@@ -1,0 +1,32 @@
+import Foundation
+import SwiftData
+
+@Model
+final class AIFinding {
+    @Attribute(.unique) var dayKey: String
+    var date: Date
+    var createdAt: Date
+    var health: String
+    var wealth: String
+    var mood: String
+    var time: String
+    var pattern: String
+    var helped: String
+    var hurt: String
+    var nextAction: String
+
+    init(dayKey: String, date: Date, payload: FindingPayload) {
+        self.dayKey = dayKey
+        self.date = date
+        self.createdAt = .now
+        self.health = payload.health
+        self.wealth = payload.wealth
+        self.mood = payload.mood
+        self.time = payload.time
+        self.pattern = payload.pattern
+        self.helped = payload.helped
+        self.hurt = payload.hurt
+        self.nextAction = payload.nextAction
+    }
+}
+

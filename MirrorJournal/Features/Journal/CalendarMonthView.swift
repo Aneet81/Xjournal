@@ -1,0 +1,95 @@
+import SwiftUI
+
+struct CalendarMonthView: View {
+    let month: Date
+    let selectedDate: Date
+    let ratings: [String: Int]
+    let isDateEnabled: (Date) -> Bool
+    let canShowNextMonth: Bool
+    let onSelect: (Date) -> Void
+    let onPreviousMonth: () -> Void
+    let onNextMonth: () -> Void
+    let onToday: () -> Void
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
+    private let calendar = Calendar.current
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Button(action: onPreviousMonth) { Image(systemName: "chevron.left") }
+                    .accessibilityLabel("Previous month")
+                Spacer()
+                Text(month.formatted(.dateTime.month(.wide).year()))
+                    .font(.headline)
+                Spacer()
+                Button(action: onToday) { Text("Today").font(.subheadline) }
+                Button(action: onNextMonth) { Image(systemName: "chevron.right") }
+                    .accessibilityLabel("Next month")
+                    .disabled(!canShowNextMonth)
+            }
+
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
+                    Text(symbol)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+
+                ForEach(Array(dateSlots.enumerated()), id: \.offset) { _, date in
+                    if let date {
+                        dayButton(date)
+                    } else {
+                        Color.clear.frame(height: 36)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    private func dayButton(_ date: Date) -> some View {
+        let key = DateKeys.dayKey(for: date, calendar: calendar)
+        let rating = ratings[key].flatMap(RatingLevel.init(rawValue:))
+        let selected = calendar.isDate(date, inSameDayAs: selectedDate)
+
+        return Button { onSelect(date) } label: {
+            Text(date.formatted(.dateTime.day()))
+                .font(.subheadline.weight(selected ? .bold : .regular))
+                .foregroundStyle(rating == .three ? Color.black : Color.primary)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(rating?.color.opacity(0.9) ?? Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                .overlay {
+                    if selected && rating == nil {
+                        RoundedRectangle(cornerRadius: 9)
+                            .stroke(.primary, lineWidth: 2)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(!isDateEnabled(date))
+        .opacity(isDateEnabled(date) ? 1 : 0.28)
+        .accessibilityLabel("\(date.formatted(date: .complete, time: .omitted))\(rating.map { ", rating \($0.rawValue)" } ?? ", unrated")")
+    }
+
+    private var weekdaySymbols: [String] {
+        let symbols = calendar.veryShortStandaloneWeekdaySymbols
+        let offset = max(0, calendar.firstWeekday - 1)
+        return Array(symbols[offset...] + symbols[..<offset])
+    }
+
+    private var dateSlots: [Date?] {
+        let start = DateKeys.startOfMonth(for: month, calendar: calendar)
+        guard let dayRange = calendar.range(of: .day, in: .month, for: start) else { return [] }
+        let weekday = calendar.component(.weekday, from: start)
+        let leading = (weekday - calendar.firstWeekday + 7) % 7
+        var slots = Array<Date?>(repeating: nil, count: leading)
+        slots.append(contentsOf: dayRange.compactMap { day in
+            calendar.date(byAdding: .day, value: day - 1, to: start)
+        })
+        while slots.count % 7 != 0 { slots.append(nil) }
+        return slots
+    }
+}

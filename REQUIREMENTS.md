@@ -1,0 +1,78 @@
+# Journal Voice iOS MVP
+
+## Goal
+
+Build a small personal iOS journal that makes lived-day patterns visible without becoming a general productivity tracker.
+
+## Current state
+
+- Native app is built, signed, and installed on the personal iPhone.
+- Xcode 27 and Swift 6.4 are installed.
+- A 30-day OpenAI project key named `journal voice` is stored in the iPhone Keychain and local `.env.local`; it must never be committed or bundled.
+
+## User-visible outcome
+
+- Exactly two tabs: **Journal** and **AI Findings**.
+- Journal tab shows a monthly calendar. A day's single 1-5 rating colors that date: red, orange, yellow, light green, or green. Unrated dates remain neutral.
+- Today and yesterday are editable. Older entries remain visible but locked, and future dates cannot be selected.
+- Daily entry appears one card at a time. All fields are optional: wake-up time, study hours, work hours, things done right, what was learned, tomorrow's plan, journal, things done wrong, bedtime, and one overall rating.
+- All ten complete cards share one compact, fixed, clipped carousel window, like the Alarm wheel. Scrolling replaces the card in that same center position; only faded portions of neighboring cards appear above and below. Changes persist locally as they are entered.
+- **Done** can be tapped repeatedly throughout the day. Each tap saves the full current entry, dismisses the keyboard, collapses the deck, and upserts the matching date row in the private Google Sheet without creating duplicate date rows.
+- Tapping today's calendar date opens the overall rating card first.
+- Cloud backup uses a private native Google Sheet with one row per date. The app shows only a simple synced/pending status; sync timestamps and the sync log remain hidden in the spreadsheet.
+- Wake-up time and bedtime use compact native clock wheels. Study and work hours use compact numeric wheels from 0–24 hours in half-hour steps. These four factual cards do not show voice input.
+- Card height follows the content: time/number/rating cards are compact, reflective cards are medium, and Journal has the largest writing area.
+- **Speak live** is available on the reflective text cards and uses Apple Speech Recognition without an OpenAI transcription charge. Captured text only grows across pauses and stop/start sessions; it is removed only by manual editing.
+- AI Findings has one **Analyze today** action, a note that analysis is available once per day, and saved local findings.
+- If today's combined entry has fewer than 50 words, analysis says the data is not ready and does not consume the daily allowance.
+- Analysis extracts evidence-based Health, Wealth, Mood, and Time snippets plus a pattern and one practical next action. It does not assign separate pillar scores.
+- Local reminders are scheduled daily at 12:00 PM and 10:30 PM after notification permission is granted. They never trigger analysis.
+
+## Technical approach
+
+- Native SwiftUI, SwiftData, Speech, AVFoundation, UserNotifications, Security/Keychain, and URLSession only.
+- iOS 17 minimum; no third-party packages.
+- One `DailyEntry` per normalized local calendar day and locally stored `AIFinding` records.
+- OpenAI Responses API for analysis; Apple Speech Recognition handles live voice transcription.
+- The API key is entered once in-app and stored in Keychain. `.env.local` is only for local developer verification.
+- Direct mobile API access is accepted as a personal-use tradeoff; no backend is added.
+
+## Files and systems affected
+
+- A new `MirrorJournal.xcodeproj`, app source, unit tests, and local configuration files in this workspace.
+- Device microphone and speech-recognition permission, notification permission, local SwiftData database, device Keychain, and OpenAI API.
+
+## Constraints and non-goals
+
+- Start with an empty database; no Bubble/Google Docs import.
+- No account, cloud sync, goal-planning system, automatic/background AI, weekly scheduler, extra tabs, or third-party dependencies.
+- Flexible text is used for legacy-style values such as `1-2`, `10:30`, or short notes.
+- Analysis applies to today; prior local days may be context. Historical analysis is deferred.
+
+## Acceptance criteria
+
+- Create/edit today with blank cards, relaunch, and retain values.
+- Records remain isolated by date.
+- Setting, changing, or clearing the rating updates the calendar color correctly.
+- Under 50 words blocks analysis without an API call or daily lockout.
+- A successful analysis is saved; a second attempt on the same local day is blocked.
+- Live voice transcription updates the selected card without replacing its earlier text; errors preserve existing text.
+- Notification denial does not block journaling; approval schedules both reminders.
+- Missing, expired, or invalid API keys leave all local journal features usable and show an actionable error.
+- The app and focused unit tests build successfully in Xcode.
+
+## Verification
+
+- Unit tests for word readiness, once-daily policy, date isolation helpers, and rating mapping.
+- Xcode build for an iOS Simulator destination.
+- Simulator smoke test when CoreSimulator is available: enter data, navigate cards/dates, rate a day, inspect calendar color, and verify AI/key error states.
+- A live API smoke test may use `.env.local` without printing the secret.
+
+## Deployment and rollback
+
+- Local Xcode project only; no App Store deployment.
+- Source changes are additive. Local app data can be removed by uninstalling the development app.
+
+## Open blockers
+
+- None. First live-voice use requires accepting the iOS Speech Recognition and Microphone permission prompts.

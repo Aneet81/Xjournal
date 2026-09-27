@@ -1,0 +1,68 @@
+import Foundation
+import SwiftData
+
+@Model
+final class DailyEntry {
+    @Attribute(.unique) var dayKey: String
+    var date: Date
+    var wakeUp: String
+    var studyHours: String
+    var workHours: String
+    var didRight: String
+    var learned: String
+    var forTomorrow: String
+    var journal: String
+    var didWrong: String
+    var bedtime: String
+    var rating: Int?
+    var updatedAt: Date
+    var lastCloudSyncAt: Date?
+    var needsCloudSync: Bool
+
+    init(date: Date, calendar: Calendar = .current) {
+        let normalizedDate = DateKeys.startOfDay(for: date, calendar: calendar)
+        self.dayKey = DateKeys.dayKey(for: normalizedDate, calendar: calendar)
+        self.date = normalizedDate
+        self.wakeUp = ""
+        self.studyHours = ""
+        self.workHours = ""
+        self.didRight = ""
+        self.learned = ""
+        self.forTomorrow = ""
+        self.journal = ""
+        self.didWrong = ""
+        self.bedtime = ""
+        self.rating = nil
+        self.updatedAt = .now
+        self.lastCloudSyncAt = nil
+        self.needsCloudSync = false
+    }
+
+    var labeledText: String {
+        labeledValues
+            .filter { !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .map { "\($0.0): \($0.1)" }
+            .joined(separator: "\n")
+    }
+
+    var userText: String {
+        labeledValues
+            .map(\.1)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .joined(separator: "\n")
+    }
+
+    private var labeledValues: [(String, String)] {
+        [
+            ("Wake up", wakeUp),
+            ("Study hours", studyHours),
+            ("Work hours", workHours),
+            ("Things I did right", didRight),
+            ("What I learned", learned),
+            ("For tomorrow", forTomorrow),
+            ("Journal", journal),
+            ("Things I did wrong", didWrong),
+            ("Bedtime", bedtime)
+        ]
+    }
+}

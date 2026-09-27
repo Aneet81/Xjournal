@@ -1,0 +1,302 @@
+import SwiftData
+import SwiftUI
+
+struct DailyEntryView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Bindable var entry: DailyEntry
+    @Binding var centeredCard: Int?
+    let onDone: (DailyEntry) -> Void
+
+    @State private var speechRecognizer = LiveSpeechRecognizer()
+    @State private var voiceField: EntryField?
+    @State private var voiceBaseText = ""
+    @State private var voiceError: String?
+    @FocusState private var focusedField: EntryField?
+
+    private let cards = EntryField.allCases
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack {
+                Text(entry.date.formatted(date: .abbreviated, time: .omitted))
+                    .font(.headline)
+                Spacer()
+                Text("\((centeredCard ?? 0) + 1) of \(cards.count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 18) {
+                    ForEach(Array(cards.enumerated()), id: \.element.id) { index, field in
+                        Group {
+                            if field == .rating {
+                                ratingCard
+                            } else if field.isTimeInput {
+                                timeCard(for: field)
+                            } else if field.isHoursInput {
+                                hoursCard(for: field)
+                            } else {
+                                textCard(for: field)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(20)
+                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
+                        .padding(.horizontal, 2)
+                        .frame(height: cardHeight(for: field))
+                        .id(index)
+                        .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                            content
+                                .scaleEffect(phase.isIdentity ? 1 : 0.88)
+                                .opacity(phase.isIdentity ? 1 : 0.30)
+                        }
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .contentMargins(.vertical, 72, for: .scrollContent)
+            .scrollPosition(id: $centeredCard, anchor: .center)
+            .scrollTargetBehavior(.viewAligned)
+            .frame(minHeight: 260, maxHeight: .infinity)
+            .clipped()
+
+            HStack {
+                Spacer()
+
+                Button("Done") { finishEditing() }
+                    .buttonStyle(.borderedProminent)
+            }
+
+            Text("Scroll up or down. Each complete card snaps into focus.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.top, 4)
+        .onAppear {
+            if centeredCard == nil { centeredCard = 0 }
+        }
+        .onChange(of: centeredCard) {
+            if speechRecognizer.isListening {
+                stopListening()
+            }
+            focusedField = nil
+        }
+        .onChange(of: speechRecognizer.transcript) { _, transcript in
+            applyLiveTranscript(transcript)
+        }
+        .onDisappear { stopListening() }
+        .alert("Voice input", isPresented: Binding(
+            get: { voiceError != nil },
+            set: { if !$0 { voiceError = nil } }
+        )) {
+            Button("OK", role: .cancel) { voiceError = nil }
+        } message: {
+            Text(voiceError ?? "")
+        }
+    }
+
+    private func textCard(for field: EntryField) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(field.title).font(.title2.bold())
+            Text(field.prompt).font(.subheadline).foregroundStyle(.secondary)
+
+            if field.isLongForm {
+                TextEditor(text: binding(for: field))
+                    .frame(minHeight: field == .journal ? 165 : 92)
+                    .padding(8)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 12))
+                    .focused($focusedField, equals: field)
+            } else {
+                TextField(field.prompt, text: binding(for: field), axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focusedField, equals: field)
+            }
+
+            if field.supportsVoice {
+                Button {
+                    Task { await toggleLiveSpeech(for: field) }
+                } label: {
+                    Label(
+                        speechRecognizer.isListening && voiceField == field ? "Stop listening" : "Speak live",
+                        systemImage: speechRecognizer.isListening && voiceField == field ? "stop.circle.fill" : "mic.fill"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .tint(speechRecognizer.isListening ? .red : .accentColor)
+
+                Text(speechRecognizer.isListening ? "Listening… captured words stay." : "Apple Speech · no OpenAI voice charge.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func timeCard(for field: EntryField) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(field.title).font(.title2.bold())
+            Text(field.prompt).font(.subheadline).foregroundStyle(.secondary)
+
+            DatePicker("", selection: timeBinding(for: field), displayedComponents: .hourAndMinute)
+                .datePickerStyle(.wheel)
+                .labelsHidden()
+                .frame(maxWidth: .infinity, maxHeight: 150)
+                .clipped()
+
+            HStack {
+                let value = value(for: field)
+                Text(value.isEmpty ? "Not set" : "Saved: \(value)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if !value.isEmpty {
+                    Button("Clear", role: .destructive) { setValue("", for: field) }
+                        .font(.caption)
+                }
+            }
+        }
+    }
+
+    private func hoursCard(for field: EntryField) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(field.title).font(.title2.bold())
+            Text(field.prompt).font(.subheadline).foregroundStyle(.secondary)
+
+            Picker(field.title, selection: binding(for: field)) {
+                Text("Not set").tag("")
+                if let current = legacyHoursValue(for: field) {
+                    Text(current).tag(current)
+                }
+                ForEach(EntryValueFormatter.hourValues, id: \.self) { value in
+                    Text(EntryValueFormatter.hoursLabel(for: value)).tag(value)
+                }
+            }
+            .pickerStyle(.wheel)
+            .frame(maxWidth: .infinity, maxHeight: 140)
+            .clipped()
+        }
+    }
+
+    private var ratingCard: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(EntryField.rating.title).font(.title2.bold())
+            Text(EntryField.rating.prompt).font(.subheadline).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                ForEach(RatingLevel.allCases) { level in
+                    Button {
+                        entry.rating = level.rawValue
+                        markChanged()
+                    } label: {
+                        Text("\(level.rawValue)")
+                            .font(.title3.bold())
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .background(level.color, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay {
+                                if entry.rating == level.rawValue {
+                                    RoundedRectangle(cornerRadius: 12).stroke(.primary, lineWidth: 3)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Rate day \(level.rawValue) out of 5")
+                }
+            }
+            if entry.rating != nil {
+                Button("Clear rating", role: .destructive) {
+                    entry.rating = nil
+                    markChanged()
+                }
+            }
+        }
+    }
+
+    private func binding(for field: EntryField) -> Binding<String> {
+        guard let keyPath = field.keyPath else { return .constant("") }
+        return Binding(
+            get: { entry[keyPath: keyPath] },
+            set: {
+                entry[keyPath: keyPath] = $0
+                markChanged()
+            }
+        )
+    }
+
+    private func timeBinding(for field: EntryField) -> Binding<Date> {
+        guard let keyPath = field.keyPath else { return .constant(entry.date) }
+        return Binding(
+            get: { EntryValueFormatter.time(from: entry[keyPath: keyPath], relativeTo: entry.date) },
+            set: {
+                entry[keyPath: keyPath] = EntryValueFormatter.timeString(from: $0)
+                markChanged()
+            }
+        )
+    }
+
+    private func value(for field: EntryField) -> String {
+        guard let keyPath = field.keyPath else { return "" }
+        return entry[keyPath: keyPath]
+    }
+
+    private func setValue(_ value: String, for field: EntryField) {
+        guard let keyPath = field.keyPath else { return }
+        entry[keyPath: keyPath] = value
+        markChanged()
+    }
+
+    private func legacyHoursValue(for field: EntryField) -> String? {
+        let current = value(for: field)
+        guard !current.isEmpty, !EntryValueFormatter.hourValues.contains(current) else { return nil }
+        return current
+    }
+
+    private func cardHeight(for field: EntryField) -> CGFloat {
+        if field.isHoursInput { return 210 }
+        if field.isTimeInput { return 260 }
+        if field == .rating { return 210 }
+        if field == .journal { return 380 }
+        return 305
+    }
+
+    private func markChanged() {
+        entry.updatedAt = .now
+        entry.needsCloudSync = true
+    }
+
+    private func toggleLiveSpeech(for field: EntryField) async {
+        do {
+            guard let keyPath = field.keyPath else { return }
+            if speechRecognizer.isListening {
+                stopListening()
+            } else {
+                focusedField = nil
+                voiceField = field
+                voiceBaseText = entry[keyPath: keyPath].trimmingCharacters(in: .whitespacesAndNewlines)
+                try await speechRecognizer.start()
+            }
+        } catch {
+            stopListening()
+            voiceError = error.localizedDescription
+        }
+    }
+
+    private func applyLiveTranscript(_ transcript: String) {
+        guard let voiceField, let keyPath = voiceField.keyPath, !transcript.isEmpty else { return }
+        entry[keyPath: keyPath] = voiceBaseText.isEmpty ? transcript : "\(voiceBaseText)\n\(transcript)"
+        markChanged()
+    }
+
+    private func stopListening() {
+        speechRecognizer.stop()
+        voiceField = nil
+        try? modelContext.save()
+    }
+
+    private func finishEditing() {
+        stopListening()
+        focusedField = nil
+        markChanged()
+        try? modelContext.save()
+        centeredCard = nil
+        onDone(entry)
+    }
+}
