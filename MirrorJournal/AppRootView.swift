@@ -1,6 +1,9 @@
+import SwiftData
 import SwiftUI
 
 struct AppRootView: View {
+    @Environment(\.modelContext) private var modelContext
+
     private enum AppTab: Hashable {
         case journal
         case findings
@@ -40,6 +43,7 @@ struct AppRootView: View {
             }
         }
         .task {
+            _ = try? JournalArchiveImporter.importBundledArchive(into: modelContext)
 #if DEBUG
             let processInfo = ProcessInfo.processInfo
             let environment = processInfo.environment
