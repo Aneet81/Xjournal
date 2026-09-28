@@ -19,4 +19,32 @@ struct TranscriptAccumulatorTests {
 
         #expect(result == "I studied for two focused hours")
     }
+
+    @Test func finalizedSpeechRemainsWhileTheNextSegmentIsPartial() {
+        var transcript = SpeechSessionTranscript()
+        transcript.updatePartial("First thought")
+        transcript.commitPartial()
+        transcript.updatePartial("second thought")
+
+        #expect(transcript.text == "First thought second thought")
+    }
+
+    @Test func shorterReplacementPartialCannotEraseCommittedSegments() {
+        var transcript = SpeechSessionTranscript()
+        transcript.updatePartial("A complete first sentence")
+        transcript.commitPartial()
+        transcript.updatePartial("New words that may change")
+        transcript.updatePartial("New words")
+
+        #expect(transcript.text == "A complete first sentence New words")
+    }
+
+    @Test func emptyFinalizationDoesNotDuplicateText() {
+        var transcript = SpeechSessionTranscript()
+        transcript.updatePartial("Keep this once")
+        transcript.commitPartial()
+        transcript.commitPartial()
+
+        #expect(transcript.text == "Keep this once")
+    }
 }

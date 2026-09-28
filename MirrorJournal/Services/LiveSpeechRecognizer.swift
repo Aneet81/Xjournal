@@ -9,9 +9,15 @@ final class LiveSpeechRecognizer {
     private let speechRecognizer = SFSpeechRecognizer(locale: .current)
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+    private var restartTask: Task<Void, Never>?
+    private var activeGeneration = UUID()
+    private var sessionTranscript = SpeechSessionTranscript()
+    private var shouldKeepListening = false
+    private var consecutiveRestartFailures = 0
 
     private(set) var isListening = false
     private(set) var transcript = ""
+    private(set) var lastError: String?
 
     func start() async throws {
         guard !isListening else { return }
@@ -25,17 +31,47 @@ final class LiveSpeechRecognizer {
             throw LiveSpeechError.recognizerUnavailable
         }
 
-        recognitionTask?.cancel()
-        recognitionTask = nil
+        stopRecognitionSegment()
+        sessionTranscript = SpeechSessionTranscript()
         transcript = ""
+        lastError = nil
 
         let audioSession = AVAudioSession.sharedInstance()
         try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
         try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
 
+        shouldKeepListening = true
+        isListening = true
+        do {
+            try startRecognitionSegment(using: speechRecognizer)
+        } catch {
+            shouldKeepListening = false
+            isListening = false
+            stopRecognitionSegment()
+            try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+            throw error
+        }
+    }
+
+    func stop() {
+        guard isListening || recognitionRequest != nil || restartTask != nil else { return }
+        shouldKeepListening = false
+        restartTask?.cancel()
+        restartTask = nil
+        commitCurrentPartial()
+        stopRecognitionSegment()
+        isListening = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func startRecognitionSegment(using speechRecognizer: SFSpeechRecognizer) throws {
+        stopRecognitionSegment()
+
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = speechRecognizer.supportsOnDeviceRecognition
+        request.taskHint = .dictation
+        request.addsPunctuation = true
         recognitionRequest = request
 
         let inputNode = audioEngine.inputNode
@@ -50,32 +86,84 @@ final class LiveSpeechRecognizer {
 
         audioEngine.prepare()
         try audioEngine.start()
-        isListening = true
 
+        let generation = UUID()
+        activeGeneration = generation
         recognitionTask = speechRecognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.activeGeneration == generation else { return }
+
                 if let result {
-                    self.transcript = TranscriptAccumulator.merge(
-                        existing: self.transcript,
-                        candidate: result.bestTranscription.formattedString
-                    )
-                    if result.isFinal { self.stop() }
-                } else if error != nil {
-                    self.stop()
+                    let candidate = result.bestTranscription.formattedString
+                    if !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.consecutiveRestartFailures = 0
+                    }
+                    self.sessionTranscript.updatePartial(candidate)
+                    self.transcript = self.sessionTranscript.text
+                }
+
+                if let error {
+                    self.commitCurrentPartial()
+                    self.consecutiveRestartFailures += 1
+                    if self.consecutiveRestartFailures >= 3 {
+                        self.finishWithError(error)
+                    } else {
+                        self.scheduleNextSegment()
+                    }
+                } else if result?.isFinal == true {
+                    self.commitCurrentPartial()
+                    self.scheduleNextSegment()
                 }
             }
         }
     }
 
-    func stop() {
-        guard isListening || recognitionRequest != nil else { return }
-        audioEngine.stop()
+    private func scheduleNextSegment() {
+        guard shouldKeepListening else { return }
+        stopRecognitionSegment()
+        restartTask?.cancel()
+        restartTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled, self.shouldKeepListening else { return }
+            guard let speechRecognizer = self.speechRecognizer, speechRecognizer.isAvailable else {
+                self.finishWithError(LiveSpeechError.recognizerUnavailable)
+                return
+            }
+
+            do {
+                try self.startRecognitionSegment(using: speechRecognizer)
+            } catch {
+                self.consecutiveRestartFailures += 1
+                if self.consecutiveRestartFailures < 3 {
+                    self.scheduleNextSegment()
+                } else {
+                    self.finishWithError(error)
+                }
+            }
+        }
+    }
+
+    private func commitCurrentPartial() {
+        sessionTranscript.commitPartial()
+        transcript = sessionTranscript.text
+    }
+
+    private func stopRecognitionSegment() {
+        activeGeneration = UUID()
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
         audioEngine.inputNode.removeTap(onBus: 0)
         recognitionRequest?.endAudio()
-        recognitionTask?.finish()
+        recognitionTask?.cancel()
         recognitionRequest = nil
         recognitionTask = nil
+    }
+
+    private func finishWithError(_ error: Error) {
+        lastError = error.localizedDescription
+        shouldKeepListening = false
+        stopRecognitionSegment()
         isListening = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -90,6 +178,25 @@ final class LiveSpeechRecognizer {
         await withCheckedContinuation { continuation in
             AVAudioApplication.requestRecordPermission { continuation.resume(returning: $0) }
         }
+    }
+}
+
+struct SpeechSessionTranscript: Equatable {
+    private(set) var committedSegments: [String] = []
+    private(set) var partial = ""
+
+    var text: String {
+        (committedSegments + [partial].filter { !$0.isEmpty }).joined(separator: " ")
+    }
+
+    mutating func updatePartial(_ value: String) {
+        partial = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    mutating func commitPartial() {
+        guard !partial.isEmpty else { return }
+        committedSegments.append(partial)
+        partial = ""
     }
 }
 

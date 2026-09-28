@@ -29,7 +29,7 @@ enum OpenAIClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
         let priorContext = history
-            .filter { $0.dayKey != today.dayKey && !$0.labeledText.isEmpty }
+            .filter { $0.date < today.date && !$0.labeledText.isEmpty }
             .suffix(7)
             .map { "Date \($0.dayKey), rating \($0.rating.map(String.init) ?? "unrated"):\n\($0.labeledText)" }
             .joined(separator: "\n\n")

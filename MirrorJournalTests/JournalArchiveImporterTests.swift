@@ -4,14 +4,45 @@ import XCTest
 
 @MainActor
 final class JournalArchiveImporterTests: XCTestCase {
+    func testBundledArchiveHasExpectedDateRangeAndCounts() throws {
+        let resourceURL = try XCTUnwrap(
+            Bundle.main.url(
+                forResource: "JournalEntries2025",
+                withExtension: "json",
+                subdirectory: "Resources"
+            ) ?? Bundle.main.url(forResource: "JournalEntries2025", withExtension: "json")
+        )
+        let archive = try JournalArchiveImporter.decodeArchive(Data(contentsOf: resourceURL))
+
+        XCTAssertEqual(archive.entries.count, 128)
+        XCTAssertEqual(archive.entries.first?.date, "2025-08-26")
+        XCTAssertEqual(archive.entries.last?.date, "2025-12-31")
+        XCTAssertEqual(archive.entries.filter { !$0.journal.isEmpty }.count, 116)
+        XCTAssertEqual(
+            archive.entries.filter {
+                [
+                    $0.wakeUp, $0.studyHours, $0.workHours, $0.didRight, $0.learned,
+                    $0.forTomorrow, $0.journal, $0.didWrong, $0.bedtime
+                ].contains { !$0.isEmpty }
+            }.count,
+            119
+        )
+    }
+
     func testImportIsDuplicateSafeAndPreservesEmptyFields() throws {
         let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: DailyEntry.self, configurations: configuration)
         let context = ModelContext(container)
         let data = Data(sampleArchive.utf8)
 
-        XCTAssertEqual(try JournalArchiveImporter.importArchive(data, into: context), 2)
-        XCTAssertEqual(try JournalArchiveImporter.importArchive(data, into: context), 0)
+        XCTAssertEqual(
+            try JournalArchiveImporter.importArchive(data, into: context),
+            JournalArchiveImportReport(archiveCount: 2, insertedCount: 2, mergedCount: 0)
+        )
+        XCTAssertEqual(
+            try JournalArchiveImporter.importArchive(data, into: context),
+            JournalArchiveImportReport(archiveCount: 2, insertedCount: 0, mergedCount: 0)
+        )
 
         let entries = try context.fetch(FetchDescriptor<DailyEntry>())
             .sorted { $0.dayKey < $1.dayKey }
@@ -20,6 +51,37 @@ final class JournalArchiveImporterTests: XCTestCase {
         XCTAssertEqual(entries[1].journal, "")
         XCTAssertFalse(entries[0].needsCloudSync)
         XCTAssertNil(entries[0].rating)
+    }
+
+    func testImportFillsMissingHistoricalFieldsWithoutOverwritingExistingText() throws {
+        let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: DailyEntry.self, configurations: configuration)
+        let context = ModelContext(container)
+        let existing = DailyEntry(date: archiveDate("2025-08-26"))
+        existing.journal = "Keep my edited journal"
+        context.insert(existing)
+        try context.save()
+
+        let report = try JournalArchiveImporter.importArchive(Data(sampleArchive.utf8), into: context)
+
+        XCTAssertEqual(
+            report,
+            JournalArchiveImportReport(archiveCount: 2, insertedCount: 1, mergedCount: 1)
+        )
+        let entries = try context.fetch(FetchDescriptor<DailyEntry>())
+        let restored = try XCTUnwrap(entries.first { $0.dayKey == "2025-08-26" })
+        XCTAssertEqual(restored.journal, "Keep my edited journal")
+        XCTAssertEqual(restored.wakeUp, "6:30")
+        XCTAssertEqual(restored.didRight, "Woke up on time")
+    }
+
+    private func archiveDate(_ value: String) -> Date {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "America/New_York")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.date(from: value)!
     }
 
     private let sampleArchive = #"""

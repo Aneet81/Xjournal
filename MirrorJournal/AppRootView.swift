@@ -10,6 +10,7 @@ struct AppRootView: View {
     }
 
     @State private var selectedTab: AppTab
+    @State private var archiveImportError: String?
 
     init() {
 #if DEBUG
@@ -43,7 +44,11 @@ struct AppRootView: View {
             }
         }
         .task {
-            _ = try? JournalArchiveImporter.importBundledArchive(into: modelContext)
+            do {
+                _ = try JournalArchiveImporter.importBundledArchive(into: modelContext)
+            } catch {
+                archiveImportError = error.localizedDescription
+            }
 #if DEBUG
             let processInfo = ProcessInfo.processInfo
             let environment = processInfo.environment
@@ -60,6 +65,14 @@ struct AppRootView: View {
                   !processInfo.arguments.contains("--mirror-skip-notifications") else { return }
 #endif
             await NotificationScheduler.requestAndScheduleIfPossible()
+        }
+        .alert("Historical journal import", isPresented: Binding(
+            get: { archiveImportError != nil },
+            set: { if !$0 { archiveImportError = nil } }
+        )) {
+            Button("OK", role: .cancel) { archiveImportError = nil }
+        } message: {
+            Text(archiveImportError ?? "")
         }
     }
 }

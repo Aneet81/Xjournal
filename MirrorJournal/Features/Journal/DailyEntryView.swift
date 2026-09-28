@@ -11,6 +11,7 @@ struct DailyEntryView: View {
     @State private var voiceField: EntryField?
     @State private var voiceBaseText = ""
     @State private var voiceError: String?
+    @State private var saveTask: Task<Void, Never>?
     @FocusState private var focusedField: EntryField?
 
     private let cards = EntryField.allCases
@@ -26,40 +27,46 @@ struct DailyEntryView: View {
                     .foregroundStyle(.secondary)
             }
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 18) {
-                    ForEach(Array(cards.enumerated()), id: \.element.id) { index, field in
-                        Group {
-                            if field == .rating {
-                                ratingCard
-                            } else if field.isTimeInput {
-                                timeCard(for: field)
-                            } else if field.isHoursInput {
-                                hoursCard(for: field)
-                            } else {
-                                textCard(for: field)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 18) {
+                        ForEach(Array(cards.enumerated()), id: \.element.id) { index, field in
+                            Group {
+                                if field == .rating {
+                                    ratingCard
+                                } else if field.isTimeInput {
+                                    timeCard(for: field)
+                                } else if field.isHoursInput {
+                                    hoursCard(for: field)
+                                } else {
+                                    textCard(for: field)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .padding(20)
+                            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
+                            .padding(.horizontal, 2)
+                            .frame(height: cardHeight(for: field))
+                            .id(index)
+                            .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                                content
+                                    .scaleEffect(phase.isIdentity ? 1 : 0.88)
+                                    .opacity(phase.isIdentity ? 1 : 0.30)
                             }
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .padding(20)
-                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
-                        .padding(.horizontal, 2)
-                        .frame(height: cardHeight(for: field))
-                        .id(index)
-                        .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                            content
-                                .scaleEffect(phase.isIdentity ? 1 : 0.88)
-                                .opacity(phase.isIdentity ? 1 : 0.30)
-                        }
                     }
+                    .scrollTargetLayout()
                 }
-                .scrollTargetLayout()
+                .contentMargins(.vertical, 72, for: .scrollContent)
+                .scrollPosition(id: $centeredCard, anchor: .center)
+                .scrollTargetBehavior(.viewAligned)
+                .frame(minHeight: 260, maxHeight: .infinity)
+                .clipped()
+                .onAppear { scrollToCenteredCard(using: proxy, animated: false) }
+                .onChange(of: entry.dayKey) {
+                    scrollToCenteredCard(using: proxy, animated: false)
+                }
             }
-            .contentMargins(.vertical, 72, for: .scrollContent)
-            .scrollPosition(id: $centeredCard, anchor: .center)
-            .scrollTargetBehavior(.viewAligned)
-            .frame(minHeight: 260, maxHeight: .infinity)
-            .clipped()
 
             HStack {
                 Spacer()
@@ -85,7 +92,14 @@ struct DailyEntryView: View {
         .onChange(of: speechRecognizer.transcript) { _, transcript in
             applyLiveTranscript(transcript)
         }
-        .onDisappear { stopListening() }
+        .onChange(of: speechRecognizer.lastError) { _, error in
+            if let error { voiceError = error }
+        }
+        .onDisappear {
+            stopListening()
+            saveTask?.cancel()
+            try? modelContext.save()
+        }
         .alert("Voice input", isPresented: Binding(
             get: { voiceError != nil },
             set: { if !$0 { voiceError = nil } }
@@ -185,7 +199,7 @@ struct DailyEntryView: View {
                 ForEach(RatingLevel.allCases) { level in
                     Button {
                         entry.rating = level.rawValue
-                        markChanged()
+                        markChanged(saveImmediately: true)
                     } label: {
                         Text("\(level.rawValue)")
                             .font(.title3.bold())
@@ -204,7 +218,7 @@ struct DailyEntryView: View {
             if entry.rating != nil {
                 Button("Clear rating", role: .destructive) {
                     entry.rating = nil
-                    markChanged()
+                    markChanged(saveImmediately: true)
                 }
             }
         }
@@ -257,9 +271,31 @@ struct DailyEntryView: View {
         return 305
     }
 
-    private func markChanged() {
+    private func scrollToCenteredCard(using proxy: ScrollViewProxy, animated: Bool) {
+        guard let centeredCard else { return }
+        Task { @MainActor in
+            await Task.yield()
+            if animated {
+                withAnimation { proxy.scrollTo(centeredCard, anchor: .center) }
+            } else {
+                proxy.scrollTo(centeredCard, anchor: .center)
+            }
+        }
+    }
+
+    private func markChanged(saveImmediately: Bool = false) {
         entry.updatedAt = .now
         entry.needsCloudSync = true
+        saveTask?.cancel()
+        if saveImmediately {
+            try? modelContext.save()
+            return
+        }
+        saveTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            try? modelContext.save()
+        }
     }
 
     private func toggleLiveSpeech(for field: EntryField) async {
@@ -287,6 +323,7 @@ struct DailyEntryView: View {
 
     private func stopListening() {
         speechRecognizer.stop()
+        applyLiveTranscript(speechRecognizer.transcript)
         voiceField = nil
         try? modelContext.save()
     }
@@ -294,7 +331,8 @@ struct DailyEntryView: View {
     private func finishEditing() {
         stopListening()
         focusedField = nil
-        markChanged()
+        saveTask?.cancel()
+        markChanged(saveImmediately: true)
         try? modelContext.save()
         centeredCard = nil
         onDone(entry)

@@ -8,6 +8,7 @@ struct AIView: View {
     @State private var isAnalyzing = false
     @State private var statusMessage: String?
     @State private var showsAPIKeySheet = false
+    @State private var hasAPIKey = false
 
     var body: some View {
         ScrollView {
@@ -29,6 +30,13 @@ struct AIView: View {
                     Text("Analysis can be completed once per day. It needs at least \(AnalysisPolicy.minimumWordCount) words across today's entry.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+
+                    LabeledContent("Today's saved words", value: "\(todayWordCount)")
+                        .font(.subheadline)
+                    LabeledContent("OpenAI key", value: hasAPIKey ? "Ready" : "Missing")
+                        .font(.subheadline)
+                    LabeledContent("Today's analysis", value: AnalysisPolicy.hasFindingToday(findings) ? "Saved" : "Not created")
+                        .font(.subheadline)
 
                     if let statusMessage {
                         Text(statusMessage)
@@ -61,7 +69,8 @@ struct AIView: View {
             .padding()
         }
         .navigationTitle("AI Findings")
-        .sheet(isPresented: $showsAPIKeySheet) { APIKeySheet() }
+        .task { refreshAPIKeyStatus() }
+        .sheet(isPresented: $showsAPIKeySheet, onDismiss: refreshAPIKeyStatus) { APIKeySheet() }
     }
 
     @MainActor
@@ -84,6 +93,7 @@ struct AIView: View {
                 showsAPIKeySheet = true
                 return
             }
+            hasAPIKey = true
             isAnalyzing = true
             defer { isAnalyzing = false }
             let payload = try await OpenAIClient.analyze(today: today, history: entries, apiKey: key)
@@ -93,6 +103,19 @@ struct AIView: View {
         } catch {
             statusMessage = "Analysis failed: \(error.localizedDescription) Your journal is still saved locally."
         }
+    }
+
+    private var todayEntry: DailyEntry? {
+        let todayKey = DateKeys.dayKey(for: .now)
+        return entries.first { $0.dayKey == todayKey }
+    }
+
+    private var todayWordCount: Int {
+        AnalysisPolicy.wordCount(in: todayEntry?.userText ?? "")
+    }
+
+    private func refreshAPIKeyStatus() {
+        hasAPIKey = ((try? KeychainStore.readAPIKey()) ?? nil)?.isEmpty == false
     }
 }
 

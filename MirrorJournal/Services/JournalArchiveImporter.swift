@@ -6,6 +6,14 @@ struct JournalArchive: Decodable {
     let entries: [ArchivedJournalEntry]
 }
 
+struct JournalArchiveImportReport: Equatable {
+    let archiveCount: Int
+    let insertedCount: Int
+    let mergedCount: Int
+
+    var existingCount: Int { archiveCount - insertedCount }
+}
+
 struct ArchivedJournalEntry: Decodable {
     let date: String
     let wakeUp: String
@@ -21,7 +29,7 @@ struct ArchivedJournalEntry: Decodable {
 
 @MainActor
 enum JournalArchiveImporter {
-    static func importBundledArchive(into modelContext: ModelContext) throws -> Int {
+    static func importBundledArchive(into modelContext: ModelContext) throws -> JournalArchiveImportReport {
         let resourceURL = Bundle.main.url(
             forResource: "JournalEntries2025",
             withExtension: "json",
@@ -38,11 +46,13 @@ enum JournalArchiveImporter {
         return archive
     }
 
-    static func importArchive(_ data: Data, into modelContext: ModelContext) throws -> Int {
+    static func importArchive(_ data: Data, into modelContext: ModelContext) throws -> JournalArchiveImportReport {
         let archive = try decodeArchive(data)
         let existingEntries = try modelContext.fetch(FetchDescriptor<DailyEntry>())
-        var existingKeys = Set(existingEntries.map(\.dayKey))
+        var entriesByKey = Dictionary(uniqueKeysWithValues: existingEntries.map { ($0.dayKey, $0) })
+        var archiveKeys = Set<String>()
         var importedCount = 0
+        var mergedCount = 0
 
         for archived in archive.entries {
             guard let date = archiveDateFormatter.date(from: archived.date) else {
@@ -50,27 +60,59 @@ enum JournalArchiveImporter {
             }
 
             let entry = DailyEntry(date: date, calendar: archiveCalendar)
-            guard existingKeys.insert(entry.dayKey).inserted else { continue }
+            guard archiveKeys.insert(entry.dayKey).inserted else {
+                throw JournalArchiveImportError.duplicateDate(entry.dayKey)
+            }
 
-            entry.wakeUp = archived.wakeUp
-            entry.studyHours = archived.studyHours
-            entry.workHours = archived.workHours
-            entry.didRight = archived.didRight
-            entry.learned = archived.learned
-            entry.forTomorrow = archived.forTomorrow
-            entry.journal = archived.journal
-            entry.didWrong = archived.didWrong
-            entry.bedtime = archived.bedtime
+            if let existing = entriesByKey[entry.dayKey] {
+                if mergeEmptyFields(from: archived, into: existing) {
+                    existing.updatedAt = date
+                    mergedCount += 1
+                }
+                continue
+            }
+
+            _ = mergeEmptyFields(from: archived, into: entry)
             entry.updatedAt = date
             entry.needsCloudSync = false
             modelContext.insert(entry)
+            entriesByKey[entry.dayKey] = entry
             importedCount += 1
         }
 
-        if importedCount > 0 {
+        if importedCount > 0 || mergedCount > 0 {
             try modelContext.save()
         }
-        return importedCount
+        return JournalArchiveImportReport(
+            archiveCount: archive.entries.count,
+            insertedCount: importedCount,
+            mergedCount: mergedCount
+        )
+    }
+
+    private static func mergeEmptyFields(
+        from archived: ArchivedJournalEntry,
+        into entry: DailyEntry
+    ) -> Bool {
+        var changed = false
+
+        func merge(_ keyPath: ReferenceWritableKeyPath<DailyEntry, String>, _ source: String) {
+            guard entry[keyPath: keyPath].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            entry[keyPath: keyPath] = source
+            changed = true
+        }
+
+        merge(\.wakeUp, archived.wakeUp)
+        merge(\.studyHours, archived.studyHours)
+        merge(\.workHours, archived.workHours)
+        merge(\.didRight, archived.didRight)
+        merge(\.learned, archived.learned)
+        merge(\.forTomorrow, archived.forTomorrow)
+        merge(\.journal, archived.journal)
+        merge(\.didWrong, archived.didWrong)
+        merge(\.bedtime, archived.bedtime)
+        return changed
     }
 
     private static var archiveCalendar: Calendar {
@@ -93,12 +135,14 @@ enum JournalArchiveImportError: LocalizedError {
     case missingResource
     case unsupportedVersion
     case invalidDate(String)
+    case duplicateDate(String)
 
     var errorDescription: String? {
         switch self {
         case .missingResource: "The bundled 2025 journal archive is missing."
         case .unsupportedVersion: "The bundled journal archive uses an unsupported format."
         case .invalidDate(let value): "The journal archive contains an invalid date: \(value)."
+        case .duplicateDate(let value): "The journal archive contains a duplicate date: \(value)."
         }
     }
 }

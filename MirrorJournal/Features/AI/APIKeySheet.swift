@@ -12,7 +12,7 @@ struct APIKeySheet: View {
                     SecureField("Paste key", text: $key)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Text("Saved only in this iPhone's Keychain. It is used for voice transcription and analysis.")
+                    Text("Saved only in this iPhone's Keychain. It is used for AI analysis; voice transcription uses Apple Speech.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

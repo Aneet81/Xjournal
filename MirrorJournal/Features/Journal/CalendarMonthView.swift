@@ -2,8 +2,9 @@ import SwiftUI
 
 struct CalendarMonthView: View {
     let month: Date
-    let selectedDate: Date
+    let selectedDate: Date?
     let ratings: [String: Int]
+    let entryKeys: Set<String>
     let isDateEnabled: (Date) -> Bool
     let canShowNextMonth: Bool
     let onSelect: (Date) -> Void
@@ -53,25 +54,39 @@ struct CalendarMonthView: View {
     private func dayButton(_ date: Date) -> some View {
         let key = DateKeys.dayKey(for: date, calendar: calendar)
         let rating = ratings[key].flatMap(RatingLevel.init(rawValue:))
-        let selected = calendar.isDate(date, inSameDayAs: selectedDate)
+        let selected = selectedDate.map { calendar.isDate(date, inSameDayAs: $0) } ?? false
+        let hasEntry = entryKeys.contains(key)
 
         return Button { onSelect(date) } label: {
-            Text(date.formatted(.dateTime.day()))
-                .font(.subheadline.weight(selected ? .bold : .regular))
-                .foregroundStyle(rating == .three ? Color.black : Color.primary)
-                .frame(maxWidth: .infinity, minHeight: 36)
-                .background(rating?.color.opacity(0.9) ?? Color.clear, in: RoundedRectangle(cornerRadius: 9))
-                .overlay {
-                    if selected && rating == nil {
-                        RoundedRectangle(cornerRadius: 9)
-                            .stroke(.primary, lineWidth: 2)
+            ZStack(alignment: .bottom) {
+                Text(date.formatted(.dateTime.day()))
+                    .font(.subheadline.weight(selected ? .bold : .regular))
+                    .foregroundStyle(rating == .three ? Color.black : Color.primary)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .background(rating?.color.opacity(0.9) ?? Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay {
+                        if selected && rating == nil {
+                            RoundedRectangle(cornerRadius: 9)
+                                .stroke(.primary, lineWidth: 2)
+                        }
                     }
+
+                if hasEntry && rating == nil {
+                    Circle()
+                        .fill(.secondary)
+                        .frame(width: 4, height: 4)
+                        .padding(.bottom, 3)
                 }
+            }
         }
         .buttonStyle(.plain)
         .disabled(!isDateEnabled(date))
         .opacity(isDateEnabled(date) ? 1 : 0.28)
-        .accessibilityLabel("\(date.formatted(date: .complete, time: .omitted))\(rating.map { ", rating \($0.rawValue)" } ?? ", unrated")")
+        .accessibilityLabel(
+            "\(date.formatted(date: .complete, time: .omitted))"
+                + (rating.map { ", rating \($0.rawValue)" } ?? ", unrated")
+                + (hasEntry ? ", journal saved" : "")
+        )
     }
 
     private var weekdaySymbols: [String] {
