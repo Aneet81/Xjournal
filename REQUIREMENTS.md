@@ -14,12 +14,13 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 
 - Exactly two tabs: **Journal** and **AI Findings**.
 - Journal tab shows a monthly calendar. A day's single 1-5 rating colors that date: red, orange, yellow, light green, or green. Unrated dates remain neutral.
+- Dates with saved text but no rating show a small neutral dot. Tapping any older dotted or colored date opens a read-only sheet with every saved section for that day.
 - Today and yesterday are editable. Older entries remain visible but locked, and future dates cannot be selected.
 - Daily entry appears one card at a time. All fields are optional: wake-up time, study hours, work hours, things done right, what was learned, tomorrow's plan, journal, things done wrong, bedtime, and one overall rating.
 - All ten complete cards share one compact, fixed, clipped carousel window, like the Alarm wheel. Scrolling replaces the card in that same center position; only faded portions of neighboring cards appear above and below. Changes persist locally as they are entered.
 - **Done** can be tapped repeatedly throughout the day. Each tap saves the full current entry, dismisses the keyboard, collapses the deck, and upserts the matching date row in the private Google Sheet without creating duplicate date rows.
 - Tapping today's calendar date opens the overall rating card first.
-- Cloud backup uses a private native Google Sheet with one row per date. The app shows only a simple synced/pending status; sync timestamps and the sync log remain hidden in the spreadsheet.
+- Cloud backup uses a private native Google Sheet with one row per date. The app must distinguish not configured, syncing, synced, pending, and rejected states instead of claiming readiness without a successful server receipt. Sync timestamps and the sync log remain hidden in the spreadsheet.
 - Wake-up time and bedtime use compact native clock wheels. Study and work hours use compact numeric wheels from 0–24 hours in half-hour steps. These four factual cards do not show voice input.
 - Card height follows the content: time/number/rating cards are compact, reflective cards are medium, and Journal has the largest writing area.
 - **Speak live** is available on the reflective text cards and uses Apple Speech Recognition without an OpenAI transcription charge. Captured text only grows across pauses and stop/start sessions; it is removed only by manual editing.
@@ -44,8 +45,9 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 
 ## Constraints and non-goals
 
-- Start with an empty database; no Bubble/Google Docs import.
-- No account, cloud sync, goal-planning system, automatic/background AI, weekly scheduler, extra tabs, or third-party dependencies.
+- On first launch, import the bundled private 2025 archive into local SwiftData. Re-running the import is idempotent, fills only missing fields, and never overwrites user-edited content.
+- The private source archive is bundled locally for the owner's device but ignored by Git and never pushed to GitHub. Uploading historical journal text to Google requires separate explicit approval.
+- No general account system, goal-planning system, automatic/background AI, weekly scheduler, extra tabs, or third-party dependencies.
 - Flexible text is used for legacy-style values such as `1-2`, `10:30`, or short notes.
 - Analysis applies to today; prior local days may be context. Historical analysis is deferred.
 
@@ -53,10 +55,13 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 
 - Create/edit today with blank cards, relaunch, and retain values.
 - Records remain isolated by date.
+- The one-time historical import restores all archive dates locally, remains duplicate-free on later launches, and preserves any newer edits.
+- Tapping an older entry date opens its complete saved content read-only; navigating months never leaves an invisible stale date selected.
 - Setting, changing, or clearing the rating updates the calendar color correctly.
 - Under 50 words blocks analysis without an API call or daily lockout.
 - A successful analysis is saved; a second attempt on the same local day is blocked.
-- Live voice transcription updates the selected card without replacing its earlier text; errors preserve existing text.
+- Live voice transcription updates the selected card without replacing its earlier text; silence, recognizer segment completion, stop/start, and errors preserve existing text.
+- Cloud sync reports success only after a successful response whose returned date matches the submitted entry; failures remain pending and can be retried.
 - Notification denial does not block journaling; approval schedules both reminders.
 - Missing, expired, or invalid API keys leave all local journal features usable and show an actionable error.
 - The app and focused unit tests build successfully in Xcode.
@@ -71,8 +76,8 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 ## Deployment and rollback
 
 - Local Xcode project only; no App Store deployment.
-- Source changes are additive. Local app data can be removed by uninstalling the development app.
+- A pre-repair copy of the physical device's app data is kept locally under the ignored `work/device-backups/` directory. Local app data can otherwise be removed by uninstalling the development app.
 
 ## Open blockers
 
-- None. First live-voice use requires accepting the iOS Speech Recognition and Microphone permission prompts.
+- Physical-device acceptance still requires the iPhone to be unlocked and Journal Voice opened once after installation. First live-voice use also requires accepting the iOS Speech Recognition and Microphone permission prompts.
