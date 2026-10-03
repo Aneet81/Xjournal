@@ -86,4 +86,4 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 
 ## Open blockers
 
-- The October 2 migration fix passed all 35 tests and builds for the phone. Installation needs the iPhone reconnected/unlocked after a device connection reset. First live-voice use also requires accepting the iOS Speech Recognition and Microphone permission prompts.
+- The migration fix passed all 35 tests and was installed and launched on the phone October 3. All 128 archive dates loaded without a local-save failure. Five entries remain pending cloud sync despite stored configuration; inspect the on-screen sync error before further repairs. First live-voice use also requires accepting the iOS Speech Recognition and Microphone permission prompts.
