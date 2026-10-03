@@ -49,23 +49,23 @@ struct JournalSyncPayload: Encodable, Equatable {
 }
 
 enum CloudSyncService {
-    static func sync(_ entry: DailyEntry) async throws -> CloudSyncReceipt {
-        guard let configuration = try KeychainStore.readCloudSync(),
-              let url = URL(string: configuration.url)
-        else { throw CloudSyncError.notConfigured }
-
+    static func sync(_ payload: JournalSyncPayload, configuration: CloudSyncConfiguration,
+                     session: URLSession = .shared) async throws -> CloudSyncReceipt {
+        guard let url = URL(string: configuration.url), url.scheme == "https" else {
+            throw CloudSyncError.notConfigured
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 20
-        request.httpBody = try JSONEncoder().encode(JournalSyncPayload(entry: entry, token: configuration.token))
+        request.httpBody = try JSONEncoder().encode(payload)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode)
         else { throw CloudSyncError.server }
 
-        return try decodeReceipt(data, expectedDate: entry.dayKey)
+        return try decodeReceipt(data, expectedDate: payload.date)
     }
 
     static func decodeReceipt(_ data: Data, expectedDate: String) throws -> CloudSyncReceipt {
@@ -73,10 +73,10 @@ enum CloudSyncService {
         guard result.ok else {
             throw CloudSyncError.rejected(result.error ?? "The Google Sheet rejected the entry.")
         }
-        guard result.date == nil || result.date == expectedDate else {
+        guard result.date == expectedDate else {
             throw CloudSyncError.invalidReceipt
         }
-        return CloudSyncReceipt(date: result.date ?? expectedDate, row: result.row)
+        return CloudSyncReceipt(date: expectedDate, row: result.row)
     }
 }
 
@@ -103,7 +103,7 @@ enum CloudSyncError: LocalizedError {
         case .notConfigured: "Cloud backup is not configured yet."
         case .server: "The Google Sheet could not be updated."
         case .rejected(let message): "Google Sheet rejected the entry: \(message)"
-        case .invalidReceipt: "Google Sheet returned a receipt for the wrong date."
+        case .invalidReceipt: "Google Sheet did not confirm the submitted date. The entry remains pending."
         }
     }
 }

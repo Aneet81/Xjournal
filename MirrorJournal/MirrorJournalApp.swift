@@ -3,11 +3,70 @@ import SwiftUI
 
 @main
 struct MirrorJournalApp: App {
+    @State private var persistence = JournalPersistence()
+    @State private var cloud = CloudSyncCoordinator()
+    @State private var container: ModelContainer?
+    @State private var storageError: String?
+
+    init() {
+        do {
+#if DEBUG && targetEnvironment(simulator)
+            if let testID = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] {
+                let url = URL.documentsDirectory.appending(path: "ui-test-\(testID).store")
+                let loaded = try ModelContainer(for: DailyEntry.self, AIFinding.self, configurations: ModelConfiguration(url: url))
+                _container = State(initialValue: loaded)
+                let context = loaded.mainContext
+                if try context.fetchCount(FetchDescriptor<DailyEntry>()) == 0 {
+                    let old = DailyEntry(date: Calendar.current.date(byAdding: .day, value: -3, to: .now)!)
+                    old.journal = "Historical journal fixture: every saved section can be read."
+                    old.didRight = "Historical success fixture"
+                    old.archiveImportVersion = 2
+                    context.insert(old)
+                    let today = DailyEntry(date: .now)
+                    today.journal = String(repeating: "A synthetic day for testing journal storage and reflection. ", count: 8)
+                    context.insert(today)
+                    try context.save()
+                }
+                _cloud = State(initialValue: CloudSyncCoordinator(configuration: { nil }))
+                return
+            }
+#endif
+            _container = State(initialValue: try ModelContainer(for: DailyEntry.self, AIFinding.self))
+        } catch {
+            _storageError = State(initialValue: error.localizedDescription)
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
-            AppRootView()
+            if let container {
+                AppRootView()
+                    .environment(persistence)
+                    .environment(cloud)
+                    .modelContainer(container)
+            } else {
+                VStack(spacing: 16) {
+                    ContentUnavailableView("Journal storage could not open", systemImage: "externaldrive.badge.exclamationmark", description: Text("Your existing journal has not been deleted. \(storageError ?? "")"))
+                    Button("Retry opening journal") {
+                        do {
+                            container = try ModelContainer(for: DailyEntry.self, AIFinding.self)
+                            storageError = nil
+                        } catch { storageError = error.localizedDescription }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding()
+            }
         }
-        .modelContainer(for: [DailyEntry.self, AIFinding.self])
+        .backgroundTask(.appRefresh(NightlyBackup.identifier)) {
+            await performNightlyBackup()
+        }
+    }
+
+    @MainActor
+    private func performNightlyBackup() async {
+        guard let container else { return }
+        NightlyBackup.schedule()
+        _ = await cloud.syncPending(in: container, persistence: persistence)
     }
 }
-

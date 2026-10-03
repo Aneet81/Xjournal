@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AIView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(JournalPersistence.self) private var persistence
     @Query(sort: \DailyEntry.date) private var entries: [DailyEntry]
     @Query(sort: \AIFinding.createdAt, order: .reverse) private var findings: [AIFinding]
     @State private var isAnalyzing = false
@@ -33,7 +34,7 @@ struct AIView: View {
 
                     LabeledContent("Today's saved words", value: "\(todayWordCount)")
                         .font(.subheadline)
-                    LabeledContent("OpenAI key", value: hasAPIKey ? "Ready" : "Missing")
+                    LabeledContent("OpenAI key", value: hasAPIKey ? "Stored" : "Missing")
                         .font(.subheadline)
                     LabeledContent("Today's analysis", value: AnalysisPolicy.hasFindingToday(findings) ? "Saved" : "Not created")
                         .font(.subheadline)
@@ -88,6 +89,10 @@ struct AIView: View {
         }
 
         do {
+            guard persistence.save(modelContext) else {
+                statusMessage = "Save your journal successfully before analyzing it."
+                return
+            }
             guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else {
                 statusMessage = "Add your OpenAI API key to use analysis."
                 showsAPIKeySheet = true
@@ -98,10 +103,13 @@ struct AIView: View {
             defer { isAnalyzing = false }
             let payload = try await OpenAIClient.analyze(today: today, history: entries, apiKey: key)
             modelContext.insert(AIFinding(dayKey: todayKey, date: today.date, payload: payload))
-            try modelContext.save()
+            guard persistence.save(modelContext) else {
+                statusMessage = "Analysis returned, but has not been saved. Use Retry saving above; no second API request is needed."
+                return
+            }
             statusMessage = "Today's finding is saved locally."
         } catch {
-            statusMessage = "Analysis failed: \(error.localizedDescription) Your journal is still saved locally."
+            statusMessage = "Analysis failed: \(error.localizedDescription)"
         }
     }
 

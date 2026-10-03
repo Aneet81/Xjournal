@@ -7,7 +7,7 @@ Journal Voice is a private SwiftUI journal for recording a day one card at a tim
 - **Journal:** choose today or yesterday, move through the ten-card vertical carousel, and tap Done to save and sync.
 - **Voice capture:** Apple Speech transcribes live into the five text cards and keeps previously captured text.
 - **Calendar:** ratings color completed dates; today opens at the rating card.
-- **AI Findings:** selected journal periods can be sent to OpenAI for pattern analysis.
+- **AI Findings:** today's entry and up to seven earlier entries can be sent to OpenAI for pattern analysis.
 - **History:** entries older than yesterday are readable but cannot be edited.
 
 ## Feature map
@@ -20,6 +20,9 @@ Journal Voice is a private SwiftUI journal for recording a day one card at a tim
 | Voice transcription | `Services/LiveSpeechRecognizer.swift` |
 | Local journal model | `Models/DailyEntry.swift` |
 | Google Sheet backup | `Services/CloudSyncService.swift`, `Services/KeychainStore.swift` |
+| Shared sync queue and nightly retry | `Services/CloudSyncCoordinator.swift`, `Services/NightlyBackup.swift` |
+| Local save errors and retry | `Services/JournalPersistence.swift` |
+| Private historical import | `Services/JournalArchiveImporter.swift`, `scripts/verify_archive.py` |
 | AI analysis | `Features/AI/AIView.swift`, `Services/OpenAIClient.swift` |
 | Editing rules and formatting | `Utilities/DateEditPolicy.swift`, `EntryValueFormatter.swift` |
 | Behavior tests | `MirrorJournalTests/` |
@@ -45,3 +48,11 @@ git commit -m "Improve journal carousel scrolling"
 ```
 
 This keeps the reason and history of each section easy to recover.
+
+## Reliability checks
+
+The default Xcode test suite includes an isolated simulator UI flow for rating persistence, historical reading, and cloud settings. Its synthetic database is separate from the ordinary journal database and fixture support is compiled only for Debug simulators. Live AI testing is opt-in with the `MirrorJournal-LiveAI` scheme and requires a key already provisioned in the simulator Keychain. It sends synthetic text and incurs an API charge.
+
+`scripts/verify_archive.py <source.docx> <private-archive.json>` compares every source cell and date placement without printing journal text. The private archive is intentionally absent from GitHub.
+
+Background backup requests 11:59 PM as the earliest start. iOS decides whether and when background work runs. Done and app activation also drain pending entries, with only matching-date receipts marking an unchanged snapshot synced.

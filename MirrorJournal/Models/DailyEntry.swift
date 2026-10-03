@@ -17,7 +17,10 @@ final class DailyEntry {
     var rating: Int?
     var updatedAt: Date
     var lastCloudSyncAt: Date?
-    var needsCloudSync: Bool
+    // Legacy stores predate this field. Queue their existing records on upgrade;
+    // newly created blank entries explicitly start false in init below.
+    var needsCloudSync: Bool = true
+    var archiveImportVersion: Int = 0
 
     init(date: Date, calendar: Calendar = .current) {
         let normalizedDate = DateKeys.startOfDay(for: date, calendar: calendar)

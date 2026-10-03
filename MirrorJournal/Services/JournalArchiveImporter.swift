@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import SwiftData
 
 struct JournalArchive: Decodable {
@@ -25,6 +26,7 @@ struct ArchivedJournalEntry: Decodable {
     let journal: String
     let didWrong: String
     let bedtime: String
+    let replacesJournalSHA256: String?
 }
 
 @MainActor
@@ -37,17 +39,31 @@ enum JournalArchiveImporter {
         ) ?? Bundle.main.url(forResource: "JournalEntries2025", withExtension: "json")
 
         guard let resourceURL else { throw JournalArchiveImportError.missingResource }
-        return try importArchive(Data(contentsOf: resourceURL), into: modelContext)
+        // Keep a failed import isolated from unsaved journal edits.
+        let importContext = ModelContext(modelContext.container)
+        importContext.autosaveEnabled = false
+        return try importArchive(Data(contentsOf: resourceURL), into: importContext)
     }
 
     static func decodeArchive(_ data: Data) throws -> JournalArchive {
         let archive = try JSONDecoder().decode(JournalArchive.self, from: data)
-        guard archive.version == 1 else { throw JournalArchiveImportError.unsupportedVersion }
+        guard (1...2).contains(archive.version) else { throw JournalArchiveImportError.unsupportedVersion }
         return archive
     }
 
     static func importArchive(_ data: Data, into modelContext: ModelContext) throws -> JournalArchiveImportReport {
         let archive = try decodeArchive(data)
+        // Validate the entire input before mutating any records.
+        var validatedKeys = Set<String>()
+        for archived in archive.entries {
+            guard let date = archiveDateFormatter.date(from: archived.date),
+                  archiveDateFormatter.string(from: date) == archived.date else {
+                throw JournalArchiveImportError.invalidDate(archived.date)
+            }
+            guard validatedKeys.insert(archived.date).inserted else {
+                throw JournalArchiveImportError.duplicateDate(archived.date)
+            }
+        }
         let existingEntries = try modelContext.fetch(FetchDescriptor<DailyEntry>())
         var entriesByKey = Dictionary(uniqueKeysWithValues: existingEntries.map { ($0.dayKey, $0) })
         var archiveKeys = Set<String>()
@@ -65,22 +81,33 @@ enum JournalArchiveImporter {
             }
 
             if let existing = entriesByKey[entry.dayKey] {
-                if mergeEmptyFields(from: archived, into: existing) {
-                    existing.updatedAt = date
+                guard existing.archiveImportVersion < archive.version else { continue }
+                var changed = false
+                if let previousHash = archived.replacesJournalSHA256,
+                   SHA256.hash(data: Data(existing.journal.utf8)).map({ String(format: "%02x", $0) }).joined() == previousHash {
+                    existing.journal = archived.journal
+                    changed = true
+                }
+                if existing.archiveImportVersion == 0 {
+                    changed = mergeEmptyFields(from: archived, into: existing) || changed
+                }
+                if changed {
                     mergedCount += 1
                 }
+                existing.archiveImportVersion = archive.version
                 continue
             }
 
             _ = mergeEmptyFields(from: archived, into: entry)
             entry.updatedAt = date
             entry.needsCloudSync = false
+            entry.archiveImportVersion = archive.version
             modelContext.insert(entry)
             entriesByKey[entry.dayKey] = entry
             importedCount += 1
         }
 
-        if importedCount > 0 || mergedCount > 0 {
+        if modelContext.hasChanges {
             try modelContext.save()
         }
         return JournalArchiveImportReport(

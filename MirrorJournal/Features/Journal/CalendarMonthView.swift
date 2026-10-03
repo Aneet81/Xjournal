@@ -80,6 +80,7 @@ struct CalendarMonthView: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("day-\(key)")
         .disabled(!isDateEnabled(date))
         .opacity(isDateEnabled(date) ? 1 : 0.28)
         .accessibilityLabel(

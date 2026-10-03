@@ -6,6 +6,7 @@ import Speech
 @Observable
 final class LiveSpeechRecognizer {
     private let audioEngine = AVAudioEngine()
+    private let audioRelay = SpeechAudioRelay()
     private let speechRecognizer = SFSpeechRecognizer(locale: .current)
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
@@ -33,6 +34,7 @@ final class LiveSpeechRecognizer {
 
         stopRecognitionSegment()
         sessionTranscript = SpeechSessionTranscript()
+        consecutiveRestartFailures = 0
         transcript = ""
         lastError = nil
 
@@ -44,10 +46,22 @@ final class LiveSpeechRecognizer {
         isListening = true
         do {
             try startRecognitionSegment(using: speechRecognizer)
+            let inputNode = audioEngine.inputNode
+            let format = inputNode.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                throw LiveSpeechError.invalidAudioFormat
+            }
+            let relay = audioRelay
+            inputNode.installTap(onBus: 0, bufferSize: 1_024, format: format) { buffer, _ in
+                relay.append(buffer)
+            }
+            audioEngine.prepare()
+            try audioEngine.start()
         } catch {
             shouldKeepListening = false
             isListening = false
             stopRecognitionSegment()
+            stopAudioCapture()
             try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
             throw error
         }
@@ -60,6 +74,7 @@ final class LiveSpeechRecognizer {
         restartTask = nil
         commitCurrentPartial()
         stopRecognitionSegment()
+        stopAudioCapture()
         isListening = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -73,19 +88,6 @@ final class LiveSpeechRecognizer {
         request.taskHint = .dictation
         request.addsPunctuation = true
         recognitionRequest = request
-
-        let inputNode = audioEngine.inputNode
-        inputNode.removeTap(onBus: 0)
-        let format = inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
-            throw LiveSpeechError.invalidAudioFormat
-        }
-        inputNode.installTap(onBus: 0, bufferSize: 1_024, format: format) { buffer, _ in
-            request.append(buffer)
-        }
-
-        audioEngine.prepare()
-        try audioEngine.start()
 
         let generation = UUID()
         activeGeneration = generation
@@ -116,6 +118,9 @@ final class LiveSpeechRecognizer {
                 }
             }
         }
+        guard audioRelay.connect({ request.append($0) }) else {
+            throw LiveSpeechError.audioBufferOverflow
+        }
     }
 
     private func scheduleNextSegment() {
@@ -123,7 +128,6 @@ final class LiveSpeechRecognizer {
         stopRecognitionSegment()
         restartTask?.cancel()
         restartTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
             guard let self, !Task.isCancelled, self.shouldKeepListening else { return }
             guard let speechRecognizer = self.speechRecognizer, speechRecognizer.isAvailable else {
                 self.finishWithError(LiveSpeechError.recognizerUnavailable)
@@ -150,20 +154,24 @@ final class LiveSpeechRecognizer {
 
     private func stopRecognitionSegment() {
         activeGeneration = UUID()
-        if audioEngine.isRunning {
-            audioEngine.stop()
-        }
-        audioEngine.inputNode.removeTap(onBus: 0)
+        audioRelay.disconnect()
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
         recognitionRequest = nil
         recognitionTask = nil
     }
 
+    private func stopAudioCapture() {
+        audioEngine.stop()
+        audioEngine.inputNode.removeTap(onBus: 0)
+        audioRelay.reset()
+    }
+
     private func finishWithError(_ error: Error) {
         lastError = error.localizedDescription
         shouldKeepListening = false
         stopRecognitionSegment()
+        stopAudioCapture()
         isListening = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -190,7 +198,7 @@ struct SpeechSessionTranscript: Equatable {
     }
 
     mutating func updatePartial(_ value: String) {
-        partial = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        partial = TranscriptAccumulator.merge(existing: partial, candidate: value)
     }
 
     mutating func commitPartial() {
@@ -224,6 +232,7 @@ enum LiveSpeechError: LocalizedError {
     case microphonePermissionDenied
     case recognizerUnavailable
     case invalidAudioFormat
+    case audioBufferOverflow
 
     var errorDescription: String? {
         switch self {
@@ -235,6 +244,64 @@ enum LiveSpeechError: LocalizedError {
             "Live transcription is temporarily unavailable."
         case .invalidAudioFormat:
             "The microphone audio format is unavailable. Try reopening the app."
+        case .audioBufferOverflow:
+            "Speech recognition could not keep up. Captured text is saved; tap Speak live to continue."
         }
+    }
+}
+
+/// The microphone keeps running while recognition tasks roll over. Buffers
+/// received between tasks are copied because the audio engine reuses its memory.
+final class SpeechAudioRelay: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sink: ((AVAudioPCMBuffer) -> Void)?
+    private var pending: [AVAudioPCMBuffer] = []
+    private var overflowed = false
+    private let maximumBuffers: Int
+
+    init(maximumBuffers: Int = 256) { self.maximumBuffers = maximumBuffers }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let sink { sink(buffer); return }
+        guard pending.count < maximumBuffers,
+              let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else {
+            overflowed = true
+            return
+        }
+        copy.frameLength = buffer.frameLength
+        let source = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: buffer.audioBufferList))
+        let destination = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+        for index in source.indices {
+            if let from = source[index].mData, let to = destination[index].mData {
+                memcpy(to, from, Int(source[index].mDataByteSize))
+            }
+        }
+        pending.append(copy)
+    }
+
+    func connect(_ sink: @escaping (AVAudioPCMBuffer) -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !overflowed else { return false }
+        pending.forEach(sink)
+        pending.removeAll(keepingCapacity: true)
+        self.sink = sink
+        return true
+    }
+
+    func disconnect() {
+        lock.lock()
+        defer { lock.unlock() }
+        sink = nil
+    }
+
+    func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        sink = nil
+        pending.removeAll()
+        overflowed = false
     }
 }

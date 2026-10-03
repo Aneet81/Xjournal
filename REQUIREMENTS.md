@@ -46,7 +46,7 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 ## Constraints and non-goals
 
 - On first launch, import the bundled private 2025 archive into local SwiftData. Re-running the import is idempotent, fills only missing fields, and never overwrites user-edited content.
-- The private source archive is bundled locally for the owner's device but ignored by Git and never pushed to GitHub. Uploading historical journal text to Google requires separate explicit approval.
+- The private source archive is bundled locally for the owner's device but ignored by Git and never pushed to GitHub. The user explicitly approved uploading it to Journal Voice Cloud Backup on September 28, 2026; all 128 dated rows were uploaded and compared field-by-field with the archive.
 - No general account system, goal-planning system, automatic/background AI, weekly scheduler, extra tabs, or third-party dependencies.
 - Flexible text is used for legacy-style values such as `1-2`, `10:30`, or short notes.
 - Analysis applies to today; prior local days may be context. Historical analysis is deferred.
@@ -62,6 +62,12 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 - A successful analysis is saved; a second attempt on the same local day is blocked.
 - Live voice transcription updates the selected card without replacing its earlier text; silence, recognizer segment completion, stop/start, and errors preserve existing text.
 - Cloud sync reports success only after a successful response whose returned date matches the submitted entry; failures remain pending and can be retried.
+- A cloud receipt acknowledges only the immutable entry snapshot sent. Edits made during upload stay pending; repeated Done requests drain through one shared queue.
+- Upgrading the original pre-cloud database preserves all journal fields and ratings. Newly added mandatory model fields require schema defaults, verified by an on-disk migration test. A database-open failure shows a retryable error and never deletes the existing store.
+- Failed local saves show a persistent error and Retry saving action. Done must not close the editor or begin cloud sync after a failed save.
+- Recognition segments share continuous microphone capture; buffers between segments are retained, and buffer overflow is surfaced. Manual text edits stop dictation before applying the correction.
+- An imported record stores its archive version. Later launches preserve intentional clearing. Version 2 restores two missing hyperlink text fragments only when the stored journal exactly matches its original import hash.
+- Cloud setup is available in the Journal toolbar. Nightly backup is requested for 11:59 PM and runs at that time while foregrounded; background execution is scheduled by iOS and is not guaranteed at an exact minute. Pending entries also retry on app activation.
 - Notification denial does not block journaling; approval schedules both reminders.
 - Missing, expired, or invalid API keys leave all local journal features usable and show an actionable error.
 - The app and focused unit tests build successfully in Xcode.
@@ -80,4 +86,4 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 
 ## Open blockers
 
-- Physical-device acceptance still requires the iPhone to be unlocked and Journal Voice opened once after installation. First live-voice use also requires accepting the iOS Speech Recognition and Microphone permission prompts.
+- The October 2 migration fix passed all 35 tests and builds for the phone. Installation needs the iPhone reconnected/unlocked after a device connection reset. First live-voice use also requires accepting the iOS Speech Recognition and Microphone permission prompts.

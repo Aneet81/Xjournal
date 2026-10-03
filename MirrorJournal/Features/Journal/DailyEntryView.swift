@@ -3,6 +3,8 @@ import SwiftUI
 
 struct DailyEntryView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(JournalPersistence.self) private var persistence
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var entry: DailyEntry
     @Binding var centeredCard: Int?
     let onDone: (DailyEntry) -> Void
@@ -60,6 +62,7 @@ struct DailyEntryView: View {
                 .contentMargins(.vertical, 72, for: .scrollContent)
                 .scrollPosition(id: $centeredCard, anchor: .center)
                 .scrollTargetBehavior(.viewAligned)
+                .accessibilityIdentifier("entry-carousel")
                 .frame(minHeight: 260, maxHeight: .infinity)
                 .clipped()
                 .onAppear { scrollToCenteredCard(using: proxy, animated: false) }
@@ -98,7 +101,14 @@ struct DailyEntryView: View {
         .onDisappear {
             stopListening()
             saveTask?.cancel()
-            try? modelContext.save()
+            persistence.save(modelContext)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                stopListening()
+                saveTask?.cancel()
+                persistence.save(modelContext)
+            }
         }
         .alert("Voice input", isPresented: Binding(
             get: { voiceError != nil },
@@ -229,6 +239,9 @@ struct DailyEntryView: View {
         return Binding(
             get: { entry[keyPath: keyPath] },
             set: {
+                // Commit dictation before a manual edit so later callbacks cannot
+                // overwrite the user's correction with the original voice base.
+                if voiceField == field { stopListening() }
                 entry[keyPath: keyPath] = $0
                 markChanged()
             }
@@ -288,13 +301,13 @@ struct DailyEntryView: View {
         entry.needsCloudSync = true
         saveTask?.cancel()
         if saveImmediately {
-            try? modelContext.save()
+            persistence.save(modelContext)
             return
         }
         saveTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
-            try? modelContext.save()
+            persistence.save(modelContext)
         }
     }
 
@@ -325,7 +338,7 @@ struct DailyEntryView: View {
         speechRecognizer.stop()
         applyLiveTranscript(speechRecognizer.transcript)
         voiceField = nil
-        try? modelContext.save()
+        persistence.save(modelContext)
     }
 
     private func finishEditing() {
@@ -333,7 +346,7 @@ struct DailyEntryView: View {
         focusedField = nil
         saveTask?.cancel()
         markChanged(saveImmediately: true)
-        try? modelContext.save()
+        guard persistence.save(modelContext) else { return }
         centeredCard = nil
         onDone(entry)
     }

@@ -59,6 +59,12 @@ final class CloudSyncPayloadTests: XCTestCase {
         }
     }
 
+    func testMissingDateCannotAcknowledgeAnEntry() {
+        XCTAssertThrowsError(try CloudSyncService.decodeReceipt(
+            Data(#"{"ok":true}"#.utf8), expectedDate: "2026-09-27"
+        ))
+    }
+
     private func archiveDate(_ value: String) -> Date {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)

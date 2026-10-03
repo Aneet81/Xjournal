@@ -1,4 +1,5 @@
 import SwiftData
+import CryptoKit
 import XCTest
 @testable import MirrorJournal
 
@@ -82,6 +83,53 @@ final class JournalArchiveImporterTests: XCTestCase {
         formatter.timeZone = TimeZone(identifier: "America/New_York")
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.date(from: value)!
+    }
+
+    func testClearedImportedTextStaysClearedOnNextLaunch() throws {
+        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let data = Data(sampleArchive.utf8)
+        _ = try JournalArchiveImporter.importArchive(data, into: context)
+        let entry = try XCTUnwrap(context.fetch(FetchDescriptor<DailyEntry>()).first { $0.dayKey == "2025-08-26" })
+        entry.journal = ""
+        entry.wakeUp = ""
+        try context.save()
+        _ = try JournalArchiveImporter.importArchive(data, into: context)
+        XCTAssertEqual(entry.journal, "")
+        XCTAssertEqual(entry.wakeUp, "")
+    }
+
+    func testInvalidLaterRowDoesNotPartiallyImportEarlierRows() throws {
+        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let invalid = sampleArchive.replacingOccurrences(of: "2025-08-27", with: "2025-02-31")
+        XCTAssertThrowsError(try JournalArchiveImporter.importArchive(Data(invalid.utf8), into: context))
+        XCTAssertTrue(try context.fetch(FetchDescriptor<DailyEntry>()).isEmpty)
+        XCTAssertFalse(context.hasChanges)
+    }
+
+    func testArchiveCorrectionOnlyReplacesExactOldImport() throws {
+        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        _ = try JournalArchiveImporter.importArchive(Data(sampleArchive.utf8), into: context)
+        let entries = try context.fetch(FetchDescriptor<DailyEntry>()).sorted { $0.dayKey < $1.dayKey }
+        let old = "First archived day"
+        let hash = SHA256.hash(data: Data(old.utf8)).map { String(format: "%02x", $0) }.joined()
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(sampleArchive.utf8)) as? [String: Any])
+        var rows = try XCTUnwrap(json["entries"] as? [[String: Any]])
+        rows[0]["journal"] = "First archived day with restored hyperlink words"
+        rows[0]["replacesJournalSHA256"] = hash
+        rows[1]["journal"] = "Never restore intentionally cleared content"
+        json["entries"] = rows
+        json["version"] = 2
+        let corrected = try JSONSerialization.data(withJSONObject: json)
+        _ = try JournalArchiveImporter.importArchive(corrected, into: context)
+        XCTAssertEqual(entries[0].journal, "First archived day with restored hyperlink words")
+        XCTAssertEqual(entries[1].journal, "")
+        entries[0].archiveImportVersion = 1
+        entries[0].journal = "My manual correction"
+        _ = try JournalArchiveImporter.importArchive(corrected, into: context)
+        XCTAssertEqual(entries[0].journal, "My manual correction")
     }
 
     private let sampleArchive = #"""

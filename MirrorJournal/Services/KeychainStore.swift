@@ -17,7 +17,9 @@ enum KeychainStore {
     }
 
     static func saveCloudSync(url: String, token: String) throws {
-        guard URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines)) != nil else {
+        guard let parsed = URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
+              parsed.scheme == "https", parsed.host == "script.google.com",
+              parsed.path.hasSuffix("/exec"), !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw KeychainError.invalidURL
         }
         try save(url, service: syncService, account: syncURLAccount)
@@ -40,8 +42,9 @@ enum KeychainStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(query as CFDictionary)
-
+        let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: Data(trimmed.utf8)] as CFDictionary)
+        if update == errSecSuccess { return }
+        guard update == errSecItemNotFound else { throw KeychainError.status(update) }
         var item = query
         item[kSecValueData as String] = Data(trimmed.utf8)
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -81,7 +84,7 @@ enum KeychainError: LocalizedError {
         case .emptyValue:
             "Enter a value first."
         case .invalidURL:
-            "The cloud sync URL is invalid."
+            "Enter the HTTPS Apps Script deployment URL ending in /exec and a nonempty sync token."
         case .status:
             "The value could not be stored securely."
         }

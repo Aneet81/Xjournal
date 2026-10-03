@@ -36,7 +36,7 @@ struct TranscriptAccumulatorTests {
         transcript.updatePartial("New words that may change")
         transcript.updatePartial("New words")
 
-        #expect(transcript.text == "A complete first sentence New words")
+        #expect(transcript.text == "A complete first sentence New words that may change")
     }
 
     @Test func emptyFinalizationDoesNotDuplicateText() {
