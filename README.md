@@ -2,6 +2,8 @@
 
 Journal Voice is a private SwiftUI journal for recording a day one card at a time, seeing calendar ratings, and reviewing AI findings. Journal entries are stored locally with SwiftData. A token-protected Google Apps Script can back up completed entries to the owner's private Google Sheet.
 
+Open `MirrorJournal.xcodeproj` at the repository root in Xcode. The ignored `outputs/MirrorJournal-iOS` folder is an old export and does not contain ongoing repairs. iPhone installs also require an active Apple account and valid provisioning profile in Xcode.
+
 ## Main flows
 
 - **Journal:** choose today or yesterday, move through the ten-card vertical carousel, and tap Done to save and sync.
@@ -17,7 +19,7 @@ Journal Voice is a private SwiftUI journal for recording a day one card at a tim
 | App tabs and launch configuration | `MirrorJournal/AppRootView.swift` |
 | Calendar and date selection | `Features/Journal/CalendarMonthView.swift`, `JournalView.swift` |
 | Ten-card carousel and input controls | `Features/Journal/DailyEntryView.swift`, `EntryField.swift` |
-| Voice transcription | `Services/LiveSpeechRecognizer.swift` |
+| Voice transcription | `Services/OpenAIVoiceInput.swift`, `Services/RealtimeVoiceProtocol.swift` |
 | Local journal model | `Models/DailyEntry.swift` |
 | Google Sheet backup | `Services/CloudSyncService.swift`, `Services/KeychainStore.swift` |
 | Shared sync queue and nightly retry | `Services/CloudSyncCoordinator.swift`, `Services/NightlyBackup.swift` |
