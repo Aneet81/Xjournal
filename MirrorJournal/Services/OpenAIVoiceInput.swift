@@ -66,7 +66,9 @@ final class OpenAIVoiceInput {
             }
             guard ready else { throw VoiceInputError.message(lastError ?? "OpenAI did not connect. Try again.") }
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+            // duckOthers is unsupported with the record category and can cause
+            // OSStatus -50 before microphone capture ever starts.
+            try session.setCategory(.record, mode: .measurement, options: [])
             try session.setActive(true)
             let format = engine.inputNode.outputFormat(forBus: 0)
             let converter = try VoicePCMConverter(format: format)

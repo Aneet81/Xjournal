@@ -39,7 +39,7 @@ final class LiveSpeechRecognizer {
         lastError = nil
 
         let audioSession = AVAudioSession.sharedInstance()
-        try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
+        try audioSession.setCategory(.record, mode: .measurement, options: [])
         try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
 
         shouldKeepListening = true
