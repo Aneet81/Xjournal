@@ -22,6 +22,7 @@ Open `MirrorJournal.xcodeproj` at the repository root in Xcode. The ignored `out
 | Voice transcription | `Services/OpenAIVoiceInput.swift`, `Services/RealtimeVoiceProtocol.swift` |
 | Local journal model | `Models/DailyEntry.swift` |
 | Google Sheet backup | `Services/CloudSyncService.swift`, `Services/KeychainStore.swift` |
+| Google server: one row per day and duplicate recovery | `GoogleAppsScript/JournalSync.gs`, `RepairDuplicateDates.gs` |
 | Shared sync queue and nightly retry | `Services/CloudSyncCoordinator.swift`, `Services/NightlyBackup.swift` |
 | Local save errors and retry | `Services/JournalPersistence.swift` |
 | Private historical import | `Services/JournalArchiveImporter.swift`, `scripts/verify_archive.py` |
@@ -58,3 +59,5 @@ The default Xcode test suite includes an isolated simulator UI flow for rating p
 `scripts/verify_archive.py <source.docx> <private-archive.json>` compares every source cell and date placement without printing journal text. The private archive is intentionally absent from GitHub.
 
 Background backup requests 11:59 PM as the earliest start. iOS decides whether and when background work runs. Done and app activation also drain pending entries, with only matching-date receipts marking an unchanged snapshot synced.
+
+Google backup stores one complete snapshot per ISO date, not one row per Done tap. The existing row is updated; a row is created only if the date does not exist. Earlier app text is already present in the snapshot, so the server must not append that same text again. See `GoogleAppsScript/README.md` for server tests and safe deployment/recovery steps.

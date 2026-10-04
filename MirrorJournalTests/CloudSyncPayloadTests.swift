@@ -3,6 +3,18 @@ import XCTest
 @testable import MirrorJournal
 
 final class CloudSyncPayloadTests: XCTestCase {
+    func testSameTimestampDifferentContentCannotShareSubmissionID() {
+        let entry = DailyEntry(date: archiveDate("2026-10-03"))
+        entry.updatedAt = archiveDate("2026-10-03")
+        entry.journal = "First"
+        let first = JournalSyncPayload(entry: entry, token: "test")
+        XCTAssertEqual(first.submissionID, JournalSyncPayload(entry: entry, token: "test").submissionID)
+        entry.journal = "First plus another recording"
+        let second = JournalSyncPayload(entry: entry, token: "test")
+        XCTAssertNotEqual(first.submissionID, second.submissionID)
+        XCTAssertEqual(first.date, second.date)
+    }
+
     func testPayloadMapsEveryJournalFieldAndRating() throws {
         let entry = DailyEntry(date: archiveDate("2026-09-27"))
         entry.wakeUp = "8:15 AM"

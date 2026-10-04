@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 struct CloudSyncConfiguration: Equatable {
     let url: String
@@ -33,7 +34,15 @@ struct JournalSyncPayload: Encodable, Equatable {
 
     init(entry: DailyEntry, token: String) {
         self.token = token
-        submissionID = "\(entry.dayKey)-\(Int(entry.updatedAt.timeIntervalSince1970 * 1_000))"
+        // A timestamp alone can collide when two edits share a millisecond.
+        // Identical retries keep their ID; changed snapshots cannot share it.
+        let revision = [String(entry.updatedAt.timeIntervalSince1970), entry.wakeUp,
+                        entry.studyHours, entry.workHours, entry.didRight, entry.learned,
+                        entry.forTomorrow, entry.journal, entry.didWrong, entry.bedtime,
+                        entry.rating.map(String.init) ?? ""]
+        let revisionData = Data(revision.map { "\($0.utf8.count):\($0)" }.joined().utf8)
+        let digest = SHA256.hash(data: revisionData).map { String(format: "%02x", $0) }.joined()
+        submissionID = "\(entry.dayKey)-\(digest)"
         date = entry.dayKey
         wakeUp = entry.wakeUp
         studyHours = entry.studyHours
