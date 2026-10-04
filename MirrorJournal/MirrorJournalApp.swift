@@ -10,6 +10,9 @@ struct MirrorJournalApp: App {
 
     init() {
         do {
+#if DEBUG
+            try KeychainStore.importCloudSetupIfPresent()
+#endif
 #if DEBUG && targetEnvironment(simulator)
             if let testID = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] {
                 let url = URL.documentsDirectory.appending(path: "ui-test-\(testID).store")

@@ -10,6 +10,14 @@ October 2: all 35 tests passed and the signed device build compiled. October 3: 
 
 ## Feature ownership
 
+### October 3: cloud credential repair and live server receipts
+
+- Owner supplied a replacement deployment URL and token. A Debug-only one-time `Library/Caches/JournalCloudSetup.json` import stores both in the existing device Keychain before sync begins, then deletes the transfer file. Credentials are never bundled or committed. The updated app built, installed, and launched on the phone; transfer-file removal was verified.
+- Live authentication succeeded. The deployed Apps Script still returned `{ok:true,duplicate:true}` for retries and `{ok:true}` for new submissions. Both omitted the required date, stopping the queue even when the Sheet had received a row. Fixed both response paths in the owner's Apps Script editor and updated the same deployment to version 7, retaining existing permissions and URL.
+- Non-writing replay of an existing submission verified a matching-date duplicate receipt. Eleven focused cloud/queue regression tests passed on iOS 26.5, with no failures or runtime warnings. Voice implementation was unchanged.
+- Final native Sheet readback found all seven live dates in `Journal!A131:L137`, including October 2 and October 3 journal text. This confirms phone-to-Sheet delivery, not just a simulated network test; blank days remain blank rather than receiving invented text.
+- Final phone health report at 02:23:53 UTC: zero pending entries, retry disabled, no local-save error, 135 entries including all 128 historical dates. The working OpenAI voice recorder was not changed.
+
 ### October 3: OpenAI voice and token diagnosis
 
 - Screenshot confirmed an Apps Script `unauthorized` response, not a local-save problem. The phone token must match `SYNC_TOKEN` in the deployed script version. The owner was asked to copy it privately into Cloud backup; no authentication bypass or token exposure was added. Delivery remains unverified until the credential is corrected.

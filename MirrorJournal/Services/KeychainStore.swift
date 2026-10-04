@@ -2,6 +2,17 @@ import Foundation
 import Security
 
 enum KeychainStore {
+#if DEBUG
+    /// Developer-assisted setup: import once, before any sync starts. Never bundle credentials.
+    static func importCloudSetupIfPresent() throws {
+        let file = URL.cachesDirectory.appending(path: "JournalCloudSetup.json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        struct Setup: Decodable { let url: String; let token: String }
+        let setup = try JSONDecoder().decode(Setup.self, from: Data(contentsOf: file))
+        try saveCloudSync(url: setup.url, token: setup.token)
+        try FileManager.default.removeItem(at: file)
+    }
+#endif
     private static let openAIService = "com.aneet.mirrorjournal.openai"
     private static let openAIAccount = "OPENAI_API_KEY"
     private static let syncService = "com.aneet.mirrorjournal.cloud-sync"
