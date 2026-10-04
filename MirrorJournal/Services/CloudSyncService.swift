@@ -102,7 +102,10 @@ enum CloudSyncError: LocalizedError {
         switch self {
         case .notConfigured: "Cloud backup is not configured yet."
         case .server: "The Google Sheet could not be updated."
-        case .rejected(let message): "Google Sheet rejected the entry: \(message)"
+        case .rejected(let message):
+            message.lowercased().contains("unauthorized")
+                ? "Sync token mismatch · open cloud settings"
+                : "Sheet sync failed: \(message)"
         case .invalidReceipt: "Google Sheet did not confirm the submitted date. The entry remains pending."
         }
     }

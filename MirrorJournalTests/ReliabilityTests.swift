@@ -59,7 +59,7 @@ final class ReliabilityTests: XCTestCase {
         XCTAssertFalse(result)
         XCTAssertTrue(entry.needsCloudSync)
         XCTAssertNil(entry.lastCloudSyncAt)
-        XCTAssertTrue(cloud.status.contains("unauthorized"))
+        XCTAssertTrue(cloud.status.contains("Sync token mismatch"))
     }
 
     func testSaveFailureIsVisibleAndOnlySuccessfulRetryClearsIt() {

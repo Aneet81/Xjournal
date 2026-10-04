@@ -25,9 +25,7 @@
   <key>LSRequiresIPhoneOS</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Journal Voice uses the microphone to transcribe speech live into the selected journal card.</string>
-  <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Journal Voice uses Apple Speech Recognition to turn your words into journal text as you speak.</string>
+  <string>Record my journal. Audio is sent to OpenAI to turn it into text.</string>
   <key>UILaunchScreen</key>
   <dict/>
   <key>UISupportedInterfaceOrientations</key>

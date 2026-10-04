@@ -23,7 +23,7 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 - Cloud backup uses a private native Google Sheet with one row per date. The app must distinguish not configured, syncing, synced, pending, and rejected states instead of claiming readiness without a successful server receipt. Sync timestamps and the sync log remain hidden in the spreadsheet.
 - Wake-up time and bedtime use compact native clock wheels. Study and work hours use compact numeric wheels from 0–24 hours in half-hour steps. These four factual cards do not show voice input.
 - Card height follows the content: time/number/rating cards are compact, reflective cards are medium, and Journal has the largest writing area.
-- **Speak live** is available on the reflective text cards and uses Apple Speech Recognition without an OpenAI transcription charge. Captured text only grows across pauses and stop/start sessions; it is removed only by manual editing.
+- **Record** is available on the reflective text cards and uses OpenAI voice with the existing owner-approved key. Captured text remains across pauses and stop/start sessions; manual editing can remove it. Stop/Done drains audio and waits for final words. Audio leaves the device only during recording; API charges apply.
 - AI Findings has one **Analyze today** action, a note that analysis is available once per day, and saved local findings.
 - If today's combined entry has fewer than 50 words, analysis says the data is not ready and does not consume the daily allowance.
 - Analysis extracts evidence-based Health, Wealth, Mood, and Time snippets plus a pattern and one practical next action. It does not assign separate pillar scores.
@@ -34,7 +34,7 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 - Native SwiftUI, SwiftData, Speech, AVFoundation, UserNotifications, Security/Keychain, and URLSession only.
 - iOS 17 minimum; no third-party packages.
 - One `DailyEntry` per normalized local calendar day and locally stored `AIFinding` records.
-- OpenAI Responses API for analysis; Apple Speech Recognition handles live voice transcription.
+- OpenAI Responses API for analysis; OpenAI Realtime transcription for voice. No additional dependency or bundled key.
 - The API key is entered once in-app and stored in Keychain. `.env.local` is only for local developer verification.
 - Direct mobile API access is accepted as a personal-use tradeoff; no backend is added.
 
@@ -86,4 +86,4 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 
 ## Open blockers
 
-- The migration fix passed all 35 tests and was installed and launched on the phone October 3. All 128 archive dates loaded without a local-save failure. Five entries remain pending cloud sync despite stored configuration; inspect the on-screen sync error before further repairs. First live-voice use also requires accepting the iOS Speech Recognition and Microphone permission prompts.
+- The migration fix was installed and launched on the phone October 3. All 128 archive dates loaded without a local-save failure. The subsequent screenshot confirmed a sync-token mismatch; the owner must privately match the phone token to the deployed Apps Script. OpenAI voice requires microphone permission, network access, and API credit; it no longer requests Apple Speech permission.

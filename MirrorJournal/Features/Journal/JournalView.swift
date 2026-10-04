@@ -46,7 +46,7 @@ struct JournalView: View {
             }
 
             if historicalEntryCount > 0 {
-                Text("\(historicalEntryCount) historical dates available · tap a dotted date to read")
+                Text("\(historicalEntryCount) saved days")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)

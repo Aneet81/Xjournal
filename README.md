@@ -5,7 +5,7 @@ Journal Voice is a private SwiftUI journal for recording a day one card at a tim
 ## Main flows
 
 - **Journal:** choose today or yesterday, move through the ten-card vertical carousel, and tap Done to save and sync.
-- **Voice capture:** Apple Speech transcribes live into the five text cards and keeps previously captured text.
+- **Voice capture:** OpenAI transcribes into the five text cards using the owner's Keychain key. Recording stays open across pauses; Stop/Done waits for final words. API charges apply.
 - **Calendar:** ratings color completed dates; today opens at the rating card.
 - **AI Findings:** today's entry and up to seven earlier entries can be sent to OpenAI for pattern analysis.
 - **History:** entries older than yesterday are readable but cannot be edited.

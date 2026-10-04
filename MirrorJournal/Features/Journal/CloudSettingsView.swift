@@ -22,7 +22,7 @@ struct CloudSettingsView: View {
                     SecureField("Sync token", text: $token)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Button("Save connection and sync pending entries") {
+                    Button("Save and sync") {
                         do {
                             try KeychainStore.saveCloudSync(url: url, token: token)
                             NightlyBackup.schedule()
@@ -37,7 +37,10 @@ struct CloudSettingsView: View {
                 Section("When backup runs") {
                     Text(nightlyStatus)
                     Text("Done saves and syncs your entry. Pending changes also retry when you reopen the app. A nightly background backup is requested for 11:59 PM; iOS decides when it can run, so the exact minute is not guaranteed.")
-                    Text("Imported historical entries stay on your device unless you explicitly choose to upload them.")
+                    Text("My 2025 archive is already in the Sheet.")
+                }
+                Section("Token mismatch?") {
+                    Text("Copy SYNC_TOKEN from my deployed Apps Script into Sync token above. They must match exactly. If I changed the script, deploy a new version first. Never use the OpenAI key here.")
                 }
             }
             .navigationTitle("Cloud backup")

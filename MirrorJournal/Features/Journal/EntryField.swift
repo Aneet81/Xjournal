@@ -31,16 +31,16 @@ enum EntryField: Int, CaseIterable, Identifiable {
 
     var prompt: String {
         switch self {
-        case .wakeUp: "Choose the time you woke up"
-        case .studyHours: "Choose total focused study time"
-        case .workHours: "Choose total work time"
-        case .didRight: "What are you glad you did?"
-        case .learned: "What did today teach you?"
+        case .wakeUp: "I woke up at"
+        case .studyHours: "Focused time"
+        case .workHours: "Time at work"
+        case .didRight: "What went well?"
+        case .learned: "What did I learn?"
         case .forTomorrow: "What matters tomorrow?"
-        case .journal: "Write the day as you actually lived it."
-        case .didWrong: "What would you change?"
-        case .bedtime: "Choose the time you went to sleep"
-        case .rating: "Your honest sense of the whole day"
+        case .journal: "My day, in my words"
+        case .didWrong: "What could I do differently?"
+        case .bedtime: "I went to sleep at"
+        case .rating: "How was my day?"
         }
     }
 

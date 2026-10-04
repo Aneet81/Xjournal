@@ -9,9 +9,8 @@ struct DailyEntryView: View {
     @Binding var centeredCard: Int?
     let onDone: (DailyEntry) -> Void
 
-    @State private var speechRecognizer = LiveSpeechRecognizer()
+    @State private var speechRecognizer = OpenAIVoiceInput()
     @State private var voiceField: EntryField?
-    @State private var voiceBaseText = ""
     @State private var voiceError: String?
     @State private var saveTask: Task<Void, Never>?
     @FocusState private var focusedField: EntryField?
@@ -74,26 +73,20 @@ struct DailyEntryView: View {
             HStack {
                 Spacer()
 
-                Button("Done") { finishEditing() }
+                Button("Done") { Task { await finishEditing() } }
                     .buttonStyle(.borderedProminent)
+                    .disabled(speechRecognizer.isConnecting || speechRecognizer.isFinishing)
             }
 
-            Text("Scroll up or down. Each complete card snaps into focus.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .padding(.top, 4)
         .onAppear {
             if centeredCard == nil { centeredCard = 0 }
         }
         .onChange(of: centeredCard) {
-            if speechRecognizer.isListening {
-                stopListening()
-            }
+            // Layout changes while dismissing the keyboard can move the scroll
+            // position. They must never cancel microphone startup or recording.
             focusedField = nil
-        }
-        .onChange(of: speechRecognizer.transcript) { _, transcript in
-            applyLiveTranscript(transcript)
         }
         .onChange(of: speechRecognizer.lastError) { _, error in
             if let error { voiceError = error }
@@ -142,14 +135,15 @@ struct DailyEntryView: View {
                     Task { await toggleLiveSpeech(for: field) }
                 } label: {
                     Label(
-                        speechRecognizer.isListening && voiceField == field ? "Stop listening" : "Speak live",
-                        systemImage: speechRecognizer.isListening && voiceField == field ? "stop.circle.fill" : "mic.fill"
+                        speechRecognizer.isListening ? "Stop" : "Record",
+                        systemImage: speechRecognizer.isListening ? "stop.circle.fill" : "mic.fill"
                     )
                 }
                 .buttonStyle(.bordered)
                 .tint(speechRecognizer.isListening ? .red : .accentColor)
+                .disabled(speechRecognizer.isConnecting || speechRecognizer.isFinishing)
 
-                Text(speechRecognizer.isListening ? "Listening… captured words stay." : "Apple Speech · no OpenAI voice charge.")
+                Text(speechRecognizer.isConnecting ? "Connecting…" : speechRecognizer.isFinishing ? "Finishing…" : speechRecognizer.isListening ? "Listening · pause whenever" : "OpenAI voice · uses API credit")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -241,7 +235,7 @@ struct DailyEntryView: View {
             set: {
                 // Commit dictation before a manual edit so later callbacks cannot
                 // overwrite the user's correction with the original voice base.
-                if voiceField == field { stopListening() }
+                if voiceField == field { speechRecognizer.cancel(); voiceField = nil }
                 entry[keyPath: keyPath] = $0
                 markChanged()
             }
@@ -317,32 +311,33 @@ struct DailyEntryView: View {
             if speechRecognizer.isListening {
                 stopListening()
             } else {
+                guard !speechRecognizer.isBusy else { return }
                 focusedField = nil
                 voiceField = field
-                voiceBaseText = entry[keyPath: keyPath].trimmingCharacters(in: .whitespacesAndNewlines)
-                try await speechRecognizer.start()
+                let base = entry[keyPath: keyPath]
+                try await speechRecognizer.start { [entry, modelContext, persistence] text in
+                    // Final words stay tied to the recording's original section/date.
+                    entry[keyPath: keyPath] = base.isEmpty ? text : "\(base)\n\(text)"
+                    entry.updatedAt = .now
+                    entry.needsCloudSync = true
+                    persistence.save(modelContext)
+                }
             }
         } catch {
+            if error is CancellationError { return }
             stopListening()
             voiceError = error.localizedDescription
         }
     }
 
-    private func applyLiveTranscript(_ transcript: String) {
-        guard let voiceField, let keyPath = voiceField.keyPath, !transcript.isEmpty else { return }
-        entry[keyPath: keyPath] = voiceBaseText.isEmpty ? transcript : "\(voiceBaseText)\n\(transcript)"
-        markChanged()
-    }
-
     private func stopListening() {
         speechRecognizer.stop()
-        applyLiveTranscript(speechRecognizer.transcript)
-        voiceField = nil
         persistence.save(modelContext)
     }
 
-    private func finishEditing() {
-        stopListening()
+    private func finishEditing() async {
+        await speechRecognizer.finish()
+        voiceField = nil
         focusedField = nil
         saveTask?.cancel()
         markChanged(saveImmediately: true)

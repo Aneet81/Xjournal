@@ -54,7 +54,7 @@ final class CloudSyncPayloadTests: XCTestCase {
         ) { error in
             XCTAssertEqual(
                 error.localizedDescription,
-                "Google Sheet rejected the entry: unauthorized"
+                "Sync token mismatch · open cloud settings"
             )
         }
     }

@@ -10,12 +10,22 @@ October 2: all 35 tests passed and the signed device build compiled. October 3: 
 
 ## Feature ownership
 
+### October 3: OpenAI voice and token diagnosis
+
+- Screenshot confirmed an Apps Script `unauthorized` response, not a local-save problem. The phone token must match `SYNC_TOKEN` in the deployed script version. The owner was asked to copy it privately into Cloud backup; no authentication bypass or token exposure was added. Delivery remains unverified until the credential is corrected.
+- `DailyEntryView` now uses `OpenAIVoiceInput` instead of Apple Speech. The owner explicitly approved reusing the existing OpenAI key. `RealtimeVoiceProtocol` uses a transcription-only WebSocket, 24 kHz mono PCM, `gpt-live-transcribe`, and manual turn commit; pauses do not stop recording.
+- Stop/Done drains queued audio, waits for the final transcript, and has a bounded timeout. Late events stay attached to the original entry/section. Manual edits cancel the recording callback. Interruption stops capture; errors keep already transcribed text. Untranscribed audio is not saved for offline retry.
+- A real synthetic speech test configured the session, received 17 live deltas, and recognized both phrases separated by three seconds of silence. Test script: `scripts/verify_realtime_voice.swift`; it prints metadata, not credentials/transcripts. Physical microphone/voice quality still needs user testing.
+- Added tests for duplicate deltas, shorter finals, late events, no silence-triggered stop configuration, and microphone PCM conversion. Personal prompts and short status labels replace tutorial copy. API usage and audio transmission remain disclosed.
+- Further removed cancellation on carousel-position changes: dismissing the keyboard may change scroll position during microphone startup. The recording remains bound to its starting field and date.
+- Final unit suite passed 38 tests; the earlier full run's historical/calendar UI flow passed. The updated signed app could not yet be installed: CoreDevice reports the embedded development provisioning profile expired (`0xe8008011`); refreshing it reports Xcode has no Apple account. Xcode was opened to complete required components and restore signing setup. No app data was deleted.
+
 - `JournalPersistence`: visible save failure, retry, and boolean success used to gate Done/cloud upload. No swallowed journal-save errors.
 - `CloudSyncCoordinator`: one shared queue for Done, app activation, and nightly work. Uploads immutable payloads; compares the current entry with the submitted payload before clearing pending status. A Done during an upload schedules another pass.
 - `CloudSyncService`: HTTPS upload, strict matching-date acknowledgement, server rejection preservation. Missing receipt date is a failure.
 - `CloudSettingsView` / `KeychainStore`: owner can configure the Apps Script URL and token; replacements update existing Keychain values rather than deleting them first.
 - `NightlyBackup` / `AppRootView`: foreground 23:59 timer, OS-scheduled background refresh, and activation retries. Exact background execution time cannot be guaranteed by iOS.
-- `LiveSpeechRecognizer`: audio engine remains running across recognition segments; a locked relay copies audio buffers received between tasks. Overflow and repeated service failures are visible. Shorter partial results preserve already captured words. Manual edits stop dictation to prevent later callbacks overwriting corrections.
+- `OpenAIVoiceInput` / `RealtimeVoiceProtocol`: active voice implementation; microphone conversion, ordered audio sending, manual stop/finalization, transcript retention, and Keychain authentication. `LiveSpeechRecognizer` is legacy, no longer used by the UI; its helper tests remain as prior-regression coverage.
 - `JournalArchiveImporter`: validates all dates/duplicates before mutation; per-record import version preserves intentional clearing. Version 2 restores hyperlink text only when the existing journal matches the old import's SHA-256, preserving manual corrections.
 - `AIView`: save journal before analysis; failed finding save stays recoverable through Retry saving without another paid API request. Stored key is labelled Stored, not validated/Ready.
 
