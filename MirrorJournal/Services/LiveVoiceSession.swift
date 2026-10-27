@@ -81,12 +81,18 @@ final class LiveVoiceSession {
     private var audio: LiveVoiceAudio?
     private var didClose = false
     private var generation = UUID()
+    private var sentAudioBytes = 0
+    private var receivedAudioBytes = 0
+    private var greetingEventID: String?
 
     func start(key: String, today: String, audioURL: URL) async {
         guard state == .idle || state == .ended || state == .failed else { return }
         state = .connecting
         message = "Connecting…"
         seconds = 0
+        sentAudioBytes = 0
+        receivedAudioBytes = 0
+        greetingEventID = nil
         didClose = false
         let token = UUID()
         generation = token
@@ -165,14 +171,31 @@ final class LiveVoiceSession {
                     deadline?.cancel()
                     guard let audio, state == .connecting else { continue }
                     let stream = try audio.startCapture()
-                    state = .listening
-                    message = "Listening"
+                    message = "Starting microphone…"
+                    deadline = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(5))
+                        guard !Task.isCancelled, self?.generation == token, self?.state == .connecting else { return }
+                        self?.fail("The microphone isn't producing audio. Your saved journal is unchanged. Try again.")
+                    }
                     sender = Task { [weak self] in
                         do {
                             for try await data in stream {
-                                try await self?.send([
+                                guard let self, self.generation == token, !self.didClose else { return }
+                                guard !data.isEmpty else { continue }
+                                try await self.send([
                                     "type": "session.input_audio.append", "audio": data.base64EncodedString(),
                                 ])
+                                self.sentAudioBytes += data.count
+                                if self.state == .connecting {
+                                    self.deadline?.cancel()
+                                    self.state = .listening
+                                    self.message = "Listening"
+                                    let id = UUID().uuidString
+                                    self.greetingEventID = id
+                                    try await self.send(["type": "session.commentary.append", "event_id": id,
+                                                         "delegation_id": NSNull(), "content": JournalVoicePrompt.greeting])
+                                    self.writeDiagnostics()
+                                }
                             }
                         } catch {
                             if self?.generation == token {
@@ -180,10 +203,13 @@ final class LiveVoiceSession {
                             }
                         }
                     }
-                    try await send(["type": "session.commentary.append", "event_id": UUID().uuidString,
-                                    "delegation_id": NSNull(), "content": JournalVoicePrompt.greeting])
                 case "session.output_audio.delta":
-                    if let delta = event.text, let data = Data(base64Encoded: delta) { try audio?.play(data) }
+                    if let delta = event.text, let data = Data(base64Encoded: delta) {
+                        let firstOutput = receivedAudioBytes == 0
+                        receivedAudioBytes += data.count
+                        try audio?.play(data)
+                        if firstOutput { writeDiagnostics() }
+                    }
                 case "session.usage.updated":
                     seconds = (event.object["usage"] as? [String: Any])?["seconds"] as? Double ?? seconds
                 case "session.closed":
@@ -198,7 +224,11 @@ final class LiveVoiceSession {
                             "No tools are available. Continue the journal conversation naturally; the app will save it after End.",
                     ])
                 case "error":
-                    let code = (event.object["error"] as? [String: Any])?["code"] as? String ?? "voice_error"
+                    let detail = event.object["error"] as? [String: Any] ?? [:]
+                    let code = detail["code"] as? String ?? "voice_error"
+                    // Closing may reject a pending greeting injection; still drain the final session event.
+                    if state == .closing, code == "context_injection_incomplete",
+                       detail["client_event_id"] as? String == greetingEventID { continue }
                     fail("Voice error (\(code)). Your captured conversation is kept.")
                 default: break
                 }
@@ -222,6 +252,7 @@ final class LiveVoiceSession {
         guard !didClose else { return }
         didClose = true
         deadline?.cancel()
+        writeDiagnostics()
         audio?.stop()
         audio = nil
         sender?.cancel()
@@ -234,6 +265,22 @@ final class LiveVoiceSession {
         }
         onClosed?(confirmed)
     }
+
+    private func writeDiagnostics() {
+#if DEBUG
+        let session = AVAudioSession.sharedInstance()
+        let report: [String: Any] = [
+            "generatedAt": Date.now.ISO8601Format(), "state": String(describing: state),
+            "capturedFrames": audio?.capturedFrames ?? 0, "sentAudioBytes": sentAudioBytes,
+            "receivedAudioBytes": receivedAudioBytes, "playedFrames": audio?.playedFrames ?? 0,
+            "outputVolume": session.outputVolume, "engineRunning": audio?.isRunning ?? false,
+            "inputRoutes": session.currentRoute.inputs.map { $0.portType.rawValue },
+            "outputRoutes": session.currentRoute.outputs.map { $0.portType.rawValue }
+        ]
+        try? JSONSerialization.data(withJSONObject: report, options: .sortedKeys)
+            .write(to: URL.cachesDirectory.appending(path: "JournalLiveVoice.json"), options: .atomic)
+#endif
+    }
 }
 
 /// Owns echo-cancelled input and ordered speaker playback; no third-party audio library.
@@ -241,11 +288,16 @@ final class LiveVoiceSession {
 private final class LiveVoiceAudio {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
+    private let captureMixer = AVAudioMixerNode()
     private let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
     private let audioURL: URL
     private var continuation: AsyncThrowingStream<Data, Error>.Continuation?
     private var hasTap = false
     private var pendingBuffers = 0
+    private var captureWriter: VoiceAudioCapture?
+    private(set) var playedFrames: Int64 = 0
+    var capturedFrames: Int64 { captureWriter?.frames ?? 0 }
+    var isRunning: Bool { engine.isRunning }
 
     init(audioURL: URL) throws {
         self.audioURL = audioURL
@@ -254,7 +306,16 @@ private final class LiveVoiceAudio {
         try session.setActive(true)
         try engine.inputNode.setVoiceProcessingEnabled(true)
         engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: format)
+        engine.attach(captureMixer)
+        captureMixer.outputVolume = 0
+        engine.connect(player, to: engine.mainMixerNode, fromBus: 0, toBus: 0, format: format)
+        let hardware = engine.inputNode.outputFormat(forBus: 0)
+        // VoiceProcessingIO must have an actively rendered input path, even before the assistant speaks.
+        engine.connect(engine.inputNode, to: captureMixer, format: hardware)
+        engine.connect(captureMixer, to: engine.mainMixerNode, fromBus: 0, toBus: 1, format: hardware)
+        if session.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) {
+            try session.overrideOutputAudioPort(.speaker)
+        }
     }
 
     func startCapture() throws -> AsyncThrowingStream<Data, Error> {
@@ -266,6 +327,7 @@ private final class LiveVoiceAudio {
             at: audioURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let writer = try VoiceAudioCapture(
             file: AVAudioFile(forWriting: audioURL, settings: hardware.settings), converter: converter)
+        captureWriter = writer
         engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: hardware) { buffer, _ in
             do {
                 let data = try writer.accept(buffer)
@@ -297,8 +359,9 @@ private final class LiveVoiceAudio {
             }
         }
         pendingBuffers += 1
+        let frames = Int64(buffer.frameLength)
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            Task { @MainActor in self?.pendingBuffers -= 1 }
+            Task { @MainActor in self?.pendingBuffers -= 1; self?.playedFrames += frames }
         }
     }
 
@@ -322,12 +385,16 @@ private final class LiveVoiceAudio {
 private final class VoiceAudioCapture: @unchecked Sendable {
     let file: AVAudioFile
     let converter: VoicePCMConverter
+    private let lock = NSLock()
+    private var frameCount: Int64 = 0
+    var frames: Int64 { lock.lock(); defer { lock.unlock() }; return frameCount }
     init(file: AVAudioFile, converter: VoicePCMConverter) {
         self.file = file
         self.converter = converter
     }
     func accept(_ buffer: AVAudioPCMBuffer) throws -> Data {
         try file.write(from: buffer)
+        lock.lock(); frameCount += Int64(buffer.frameLength); lock.unlock()
         return try converter.convert(buffer)
     }
 }

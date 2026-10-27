@@ -4,7 +4,7 @@
 
 The owner confirmed a two-way GPT voice conversation as the main tab and Today's Journal as the second tab. The journal tab must show the color-coded calendar, organized journal for the selected day, then a table of past entries. Keep both speakers' original transcript fragments privately; journal facts come from the owner only. Autosave during conversation, append journal contributions after each ended session, and perform the separate deeper reflection once per completed day. Preserve intentional repetition; prevent duplicate event/job application. Show honest save/processing progress and then the resulting journal automatically. Notifications remain off.
 
-The implemented agent instructions, data model, processing/recovery rules, verification evidence and deployment blockers are in [LIVE_VOICE_DESIGN.md](docs/LIVE_VOICE_DESIGN.md). The live-voice version builds and is tested in Simulator, with real OpenAI session and extraction checks. It is not yet installed on the phone because Xcode is missing its Apple signing account/profile. It supersedes conflicting older tab/recording requirements below.
+The implemented agent instructions, data model, processing/recovery rules, verification evidence and deployment notes are in [LIVE_VOICE_DESIGN.md](docs/LIVE_VOICE_DESIGN.md). The live-voice version builds and is tested in Simulator, with real OpenAI session and extraction checks. It was installed October 27 after sign-in/profile trust. A physical microphone-flow correction is installed but awaits a successful phone conversation check. It supersedes conflicting older tab/recording requirements below.
 
 ## Goal
 
@@ -12,9 +12,9 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 
 ## Current state
 
-- An earlier app version was installed on the personal iPhone. The new live-voice version is locally built/tested; physical installation is pending signing.
+- The new live-voice version is installed on the personal iPhone. Existing data is backed up locally and preserved; audio verification is still in progress.
 - Xcode 27 and Swift 6.4 are installed.
-- The expired key was replaced with owner-approved `journal x`, stored in ignored owner-only `.env.local`. Provision it into the phone Keychain with the update; never commit or bundle it.
+- The expired key was replaced with owner-approved `journal x`, stored in ignored owner-only `.env.local` and provisioned into the phone Keychain; never commit or bundle it.
 
 ## User-visible outcome
 

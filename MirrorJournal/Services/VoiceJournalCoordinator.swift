@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Observation
 import SwiftData
@@ -58,12 +59,24 @@ final class VoiceJournalCoordinator {
         do {
             let pending = try context.fetch(
                 FetchDescriptor<VoiceConversation>(
-                    predicate: #Predicate { !$0.applied }, sortBy: [SortDescriptor(\.startedAt)]))
+                    predicate: #Predicate { !$0.applied && $0.state != "empty" }, sortBy: [SortDescriptor(\.startedAt)]))
             for conversation in pending {
                 if conversation.endedAt == nil {
                     conversation.endedAt = .now
                     conversation.state = "interrupted"
                     try context.save()
+                }
+                let originalWords = try VoiceConversationStore.userWords(for: conversation, context: context)
+                let audioURL = Self.audioDirectory.appending(path: conversation.audioName)
+                if originalWords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let hasAudio = FileManager.default.fileExists(atPath: audioURL.path)
+                        && ((try? AVAudioFile(forReading: audioURL).length) ?? 0) > 0
+                    if !hasAudio {
+                        // Retain the diagnostic session, but do not retry an empty recording forever.
+                        conversation.state = "empty"
+                        try context.save()
+                        continue
+                    }
                 }
                 if !conversation.closeConfirmed, conversation.recoveredUserWords == nil,
                     FileManager.default.fileExists(
@@ -140,6 +153,7 @@ final class VoiceJournalCoordinator {
         current.closeConfirmed = confirmed
         current.durationSeconds = live.seconds
         current.state = confirmed ? "pending" : "interrupted"
+        current.failure = confirmed ? nil : live.message
         do {
             try context.save()
             if !confirmed {
@@ -192,7 +206,7 @@ enum VoiceReflectionPolicy {
         -> DailyEntry?
     {
         let completedKeys = Set(conversations.filter { $0.applied }.map { DateKeys.dayKey(for: $0.date) })
-        let pendingKeys = Set(conversations.filter { !$0.applied }.map { DateKeys.dayKey(for: $0.date) })
+        let pendingKeys = Set(conversations.filter { !$0.applied && $0.state != "empty" }.map { DateKeys.dayKey(for: $0.date) })
         return entries.sorted { $0.date < $1.date }.first { entry in
             entry.date < DateKeys.startOfDay(for: now) && completedKeys.contains(entry.dayKey)
                 && !pendingKeys.contains(entry.dayKey) && AnalysisPolicy.isReady(text: entry.userText)
