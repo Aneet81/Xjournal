@@ -6,6 +6,8 @@ import SwiftData
 @MainActor @Observable
 final class VoiceJournalCoordinator {
     let live = LiveVoiceSession()
+    // Development talks are intentionally ephemeral until the owner enables saving again.
+    let savesTalks: Bool
     private(set) var status = ""
     private(set) var error: String?
     private(set) var isProcessing = false
@@ -15,6 +17,8 @@ final class VoiceJournalCoordinator {
     private var cloud: CloudSyncCoordinator?
     private var persistence: JournalPersistence?
     private var isReflecting = false
+
+    init(savesTalks: Bool = false) { self.savesTalks = savesTalks }
 
     var isActive: Bool { live.state == .connecting || live.state == .listening || live.state == .closing }
 
@@ -36,17 +40,22 @@ final class VoiceJournalCoordinator {
             guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else {
                 throw JournalRecordingError.message("Add your OpenAI key in Settings.")
             }
-            let conversation = VoiceConversation()
-            conversation.audioName = "live-\(conversation.id.uuidString).caf"
-            context.insert(conversation)
-            try context.save()
-            current = conversation
-            let dayKey = DateKeys.dayKey(for: conversation.date)
+            current = nil
+            var audioURL: URL?
+            if savesTalks {
+                let conversation = VoiceConversation()
+                conversation.audioName = "live-\(conversation.id.uuidString).caf"
+                context.insert(conversation)
+                try context.save()
+                current = conversation
+                audioURL = Self.audioDirectory.appending(path: conversation.audioName)
+            }
+            let dayKey = DateKeys.dayKey(for: current?.date ?? .now)
             let today = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == dayKey }))
                 .first
             await live.start(
                 key: key, today: today?.labeledText ?? "",
-                audioURL: Self.audioDirectory.appending(path: conversation.audioName))
+                audioURL: audioURL)
         } catch { self.error = error.localizedDescription }
     }
 
@@ -55,7 +64,7 @@ final class VoiceJournalCoordinator {
     }
 
     func recoverPending() async {
-        guard !isActive, !isProcessing, let context else { return }
+        guard savesTalks, !isActive, !isProcessing, let context else { return }
         do {
             let pending = try context.fetch(
                 FetchDescriptor<VoiceConversation>(
@@ -103,7 +112,7 @@ final class VoiceJournalCoordinator {
     }
 
     func reflectCompletedDay() async {
-        guard !isActive, !isProcessing, !isReflecting, let context else { return }
+        guard savesTalks, !isActive, !isProcessing, !isReflecting, let context else { return }
         #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil { return }
         #endif
@@ -128,7 +137,7 @@ final class VoiceJournalCoordinator {
     }
 
     private func receive(_ event: LiveVoiceEvent) throws {
-        guard let current, let context else { return }
+        guard savesTalks, let current, let context else { return }
         if event.type == "session.started" {
             current.remoteID = (event.object["session"] as? [String: Any])?["id"] as? String
             try context.save()
@@ -148,6 +157,12 @@ final class VoiceJournalCoordinator {
     }
 
     private func closed(confirmed: Bool) async {
+        guard savesTalks else {
+            current = nil
+            status = "Talk ended"
+            error = confirmed ? nil : live.message
+            return
+        }
         guard let current, let context else { return }
         current.endedAt = .now
         current.closeConfirmed = confirmed
@@ -170,7 +185,7 @@ final class VoiceJournalCoordinator {
     }
 
     private func process(_ conversation: VoiceConversation) async throws {
-        guard !isProcessing, let context, !conversation.applied else { return }
+        guard savesTalks, !isProcessing, let context, !conversation.applied else { return }
         isProcessing = true
         status = "Updating journal…"
         defer { isProcessing = false }

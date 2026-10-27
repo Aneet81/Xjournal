@@ -1,8 +1,22 @@
 # Journal Voice: live conversation design
 
-Status: implemented October 26 and installed on the owner's iPhone October 27 after Xcode sign-in and renewed profile trust. Simulator build, database/regression tests, real OpenAI extraction and server-generated speech are verified. Physical microphone capture still fails: the owner confirmed silence and the new microphone watchdog error after the first correction. Voice is NOT operational on the phone. This document supersedes conflicting older screen/recording requirements. Existing records, historical imports, notification-off policy and Google Sheets receipt checks are preserved.
+Status: the owner confirmed audible GPT replies October 27 after standard microphone capture replaced the failing VoiceProcessingIO path. The owner then reported cracking and interview-like behavior, requested a masculine voice, and explicitly disabled talk saving during development. The development preview below supersedes transcript/journal-saving behavior until the owner re-enables it. Existing journal data is preserved.
 
-### Current microphone investigation brief
+## October 27 development preview brief
+
+- Goal: relaxed back-and-forth, masculine voice, smoother speech; development talks must not become saved conversations or journal contributions.
+- Current state: standard capture works on the phone; GPT speaks. Packet-at-a-time playback has no jitter cushion, and the prompt emphasizes follow-up questions.
+- Approach: Meridian voice; reactions and conversational turns rather than serial questioning; 200 ms queued audio before starting/restarting playback, with a 250 ms release for short utterances. Keep the proven standard input path.
+- Persistence: `VoiceJournalCoordinator(savesTalks: false)` is the app default. Do not insert conversations or transcript fragments, open an audio recording file, extract journal sections, recover previous pending talks, run daily reflections, or enqueue talk-driven Sheets updates. OpenAI session `store: false` remains. This is app/session-storage behavior, not a claim of provider-wide zero data retention.
+- Preserve pre-existing records. Existing journal backup/manual editing remains available; new test talk produces no journal update. Do not silently delete older saved talks.
+- Files: LiveVoiceSession, VoiceJournalCoordinator, LiveVoiceView, focused conversation tests. No dependencies, credentials, schema changes, extra buttons or popups.
+- Acceptance: focused tests of default no-save event/close/recovery behavior and session voice/storage settings; signed build/install; phone check of sound quality and friendly turn-taking. Compilation alone does not establish sound quality.
+- Deployment: install in place and push. Re-enable saving only on owner request; update the preview prompt together with the saving policy when restoring journaling.
+- Sources: [Live voice options](https://developers.openai.com/api/docs/guides/live-conversations#voice-options), [ordered PCM streaming and playback](https://developers.openai.com/api/docs/guides/voice-websockets?api=live).
+
+Verification: signed device build succeeded; six focused conversation tests passed (zero failures) including development no-save behavior and masculine voice/storage configuration. Installed in place October 27. Launch was denied because the iPhone was locked; owner asked to open it and check smoothness/tone. Those subjective improvements are not yet verified. No paid service probe or new test talk was sent by the coding agent in this change.
+
+### Earlier microphone investigation (resolved capture)
 
 - Goal/user outcome: a real spoken conversation on the connected iPhone, with captured audio and audible GPT replies.
 - Current state: the first graph change did not restore capture. The watchdog correctly exposes the failure. Four focused conversation regression tests passed; this does not verify hardware.

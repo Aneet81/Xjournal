@@ -1,5 +1,9 @@
 # Journal Voice iOS MVP
 
+## October 27 development override
+
+Owner confirmed GPT speaks on the phone. Current development talks must remain ephemeral: no saved conversation, transcript, audio recording, journal contribution or talk-driven Sheets update. Preserve existing journal data. Use a masculine voice and relaxed friendly turn-taking; avoid interview-style repeated questions. Add a small playback jitter cushion for cracking. See the current preview brief in docs/LIVE_VOICE_DESIGN.md. This override takes precedence over saving requirements below until the owner asks to restore saving.
+
 ## Next version: October 26 decisions
 
 The owner confirmed a two-way GPT voice conversation as the main tab and Today's Journal as the second tab. The journal tab must show the color-coded calendar, organized journal for the selected day, then a table of past entries. Keep both speakers' original transcript fragments privately; journal facts come from the owner only. Autosave during conversation, append journal contributions after each ended session, and perform the separate deeper reflection once per completed day. Preserve intentional repetition; prevent duplicate event/job application. Show honest save/processing progress and then the resulting journal automatically. Notifications remain off.

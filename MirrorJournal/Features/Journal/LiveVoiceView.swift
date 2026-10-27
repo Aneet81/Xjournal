@@ -16,8 +16,9 @@ struct LiveVoiceView: View {
                 .font(.subheadline).foregroundStyle(.secondary)
             if let error = voice.error {
                 Text(error).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
-                Button("Retry saved conversation") { Task { await voice.recoverPending() } }
+                if voice.savesTalks { Button("Retry saved conversation") { Task { await voice.recoverPending() } }
                     .font(.caption).disabled(voice.isActive || voice.isProcessing)
+                }
             }
             Spacer()
         }

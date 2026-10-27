@@ -6,6 +6,36 @@ import XCTest
 
 @MainActor
 final class VoiceConversationTests: XCTestCase {
+    func testDevelopmentTalkDoesNotPersistEventsOrRecoverOldTalks() async throws {
+        let (container, previous) = try fixture()
+        let context = container.mainContext
+        let coordinator = VoiceJournalCoordinator()
+        coordinator.configure(context: context, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        XCTAssertFalse(coordinator.savesTalks)
+        let event = try LiveVoiceEvent(data: Data(
+            #"{"type":"session.input_transcript.delta","event_id":"test","delta":"Development only"}"#.utf8))
+        try coordinator.live.onEvent?(event)
+        coordinator.live.onClosed?(true)
+        await coordinator.recoverPending()
+        await coordinator.reflectCompletedDay()
+        await Task.yield()
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<VoiceConversation>()), 1)
+        XCTAssertNil(previous.endedAt)
+        XCTAssertFalse(previous.applied)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), 0)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<DailyEntry>()), 0)
+        XCTAssertNil(coordinator.savedDay)
+        XCTAssertNil(coordinator.error)
+    }
+
+    func testLiveVoiceUsesMasculineVoiceAndNoServerSessionStorage() throws {
+        let session = try XCTUnwrap(JournalVoicePrompt.configuration(today: "")["session"] as? [String: Any])
+        XCTAssertEqual(session["store"] as? Bool, false)
+        let audio = try XCTUnwrap(session["audio"] as? [String: Any])
+        let output = try XCTUnwrap(audio["output"] as? [String: Any])
+        XCTAssertEqual(output["voice"] as? String, "meridian")
+    }
+
     private func fixture() throws -> (ModelContainer, VoiceConversation) {
         let container = try ModelContainer(
             for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
