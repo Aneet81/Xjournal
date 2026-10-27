@@ -1,0 +1,35 @@
+import SwiftUI
+
+struct LiveVoiceView: View {
+    @Environment(VoiceJournalCoordinator.self) private var voice
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            JournalRecordButton(isRecording: voice.isActive, isBusy: voice.live.state == .closing || voice.isProcessing)
+            {
+                Task { if voice.isActive { await voice.end() } else { await voice.start() } }
+            }
+            .accessibilityLabel(voice.isActive ? "End conversation" : "Start conversation")
+            .accessibilityIdentifier("live-voice-toggle")
+            Text(voice.isProcessing ? voice.status : voice.isActive ? voice.live.message : "Let’s talk")
+                .font(.subheadline).foregroundStyle(.secondary)
+            if let error = voice.error {
+                Text(error).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
+                Button("Retry saved conversation") { Task { await voice.recoverPending() } }
+                    .font(.caption).disabled(voice.isActive || voice.isProcessing)
+            }
+            Spacer()
+        }
+        .padding(24).frame(maxWidth: .infinity)
+        .navigationTitle("Journal Voice").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            NavigationLink {
+                ConnectionSettingsView()
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .accessibilityLabel("Settings")
+        }
+    }
+}

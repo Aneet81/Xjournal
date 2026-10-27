@@ -12,7 +12,7 @@ struct CloudSettingsView: View {
     @AppStorage(NightlyBackup.statusKey) private var nightlyStatus = "Nightly backup has not been scheduled yet."
 
     var body: some View {
-        NavigationStack {
+        Group {
             Form {
                 Section("Google Sheet connection") {
                     TextField("Apps Script deployment URL", text: $url)
@@ -44,7 +44,6 @@ struct CloudSettingsView: View {
                 }
             }
             .navigationTitle("Cloud backup")
-            .toolbar { Button("Close") { dismiss() } }
             .task {
                 do {
                     if let saved = try KeychainStore.readCloudSync() {

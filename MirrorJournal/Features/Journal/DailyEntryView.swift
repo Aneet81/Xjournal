@@ -18,19 +18,20 @@ struct DailyEntryView: View {
     private let cards = EntryField.allCases
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 5) {
             HStack {
                 Text(entry.date.formatted(date: .abbreviated, time: .omitted))
                     .font(.headline)
                 Spacer()
-                Text("\((centeredCard ?? 0) + 1) of \(cards.count)")
+                Text("\((centeredCard ?? 0) + 1) / \(cards.count)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             ScrollViewReader { proxy in
+                GeometryReader { viewport in
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 18) {
+                    VStack(spacing: 5) {
                         ForEach(Array(cards.enumerated()), id: \.element.id) { index, field in
                             Group {
                                 if field == .rating {
@@ -44,10 +45,10 @@ struct DailyEntryView: View {
                                 }
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .padding(20)
+                            .padding(5)
                             .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
                             .padding(.horizontal, 2)
-                            .frame(height: cardHeight(for: field))
+                            .frame(height: min(cardHeight(for: field), max(260, viewport.size.height)))
                             .id(index)
                             .scrollTransition(.interactive, axis: .vertical) { content, phase in
                                 content
@@ -68,7 +69,9 @@ struct DailyEntryView: View {
                 .onChange(of: entry.dayKey) {
                     scrollToCenteredCard(using: proxy, animated: false)
                 }
+                }
             }
+            .frame(minHeight: 260, maxHeight: .infinity)
 
             HStack {
                 Spacer()
@@ -103,25 +106,19 @@ struct DailyEntryView: View {
                 persistence.save(modelContext)
             }
         }
-        .alert("Voice input", isPresented: Binding(
-            get: { voiceError != nil },
-            set: { if !$0 { voiceError = nil } }
-        )) {
-            Button("OK", role: .cancel) { voiceError = nil }
-        } message: {
-            Text(voiceError ?? "")
+        .safeAreaInset(edge: .top) {
+            if let voiceError { Text(voiceError).font(.caption).foregroundStyle(.red) }
         }
     }
 
     private func textCard(for field: EntryField) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(field.title).font(.title2.bold())
-            Text(field.prompt).font(.subheadline).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(field.title).font(.headline)
 
             if field.isLongForm {
                 TextEditor(text: binding(for: field))
-                    .frame(minHeight: field == .journal ? 165 : 92)
-                    .padding(8)
+                    .frame(minHeight: field == .journal ? 140 : 70, maxHeight: .infinity)
+                    .padding(5)
                     .background(.background, in: RoundedRectangle(cornerRadius: 12))
                     .focused($focusedField, equals: field)
             } else {
@@ -140,10 +137,11 @@ struct DailyEntryView: View {
                     )
                 }
                 .buttonStyle(.bordered)
+                .frame(minHeight: 44)
                 .tint(speechRecognizer.isListening ? .red : .accentColor)
                 .disabled(speechRecognizer.isConnecting || speechRecognizer.isFinishing)
 
-                Text(speechRecognizer.isConnecting ? "Connecting…" : speechRecognizer.isFinishing ? "Finishing…" : speechRecognizer.isListening ? "Listening · pause whenever" : "OpenAI voice · uses API credit")
+                Text(speechRecognizer.isConnecting ? "Connecting…" : speechRecognizer.isFinishing ? "Finishing…" : speechRecognizer.isListening ? "Listening…" : "OpenAI · paid voice")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -151,34 +149,33 @@ struct DailyEntryView: View {
     }
 
     private func timeCard(for field: EntryField) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(field.title).font(.title2.bold())
-            Text(field.prompt).font(.subheadline).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(field.title).font(.headline)
 
             DatePicker("", selection: timeBinding(for: field), displayedComponents: .hourAndMinute)
                 .datePickerStyle(.wheel)
                 .labelsHidden()
-                .frame(maxWidth: .infinity, maxHeight: 150)
+                .frame(maxWidth: .infinity, maxHeight: 115)
                 .clipped()
 
             HStack {
                 let value = value(for: field)
-                Text(value.isEmpty ? "Not set" : "Saved: \(value)")
+                Text(value.isEmpty ? "Not set" : value)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if !value.isEmpty {
                     Button("Clear", role: .destructive) { setValue("", for: field) }
                         .font(.caption)
+                        .frame(minHeight: 44)
                 }
             }
         }
     }
 
     private func hoursCard(for field: EntryField) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(field.title).font(.title2.bold())
-            Text(field.prompt).font(.subheadline).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(field.title).font(.headline)
 
             Picker(field.title, selection: binding(for: field)) {
                 Text("Not set").tag("")
@@ -190,16 +187,15 @@ struct DailyEntryView: View {
                 }
             }
             .pickerStyle(.wheel)
-            .frame(maxWidth: .infinity, maxHeight: 140)
+            .frame(maxWidth: .infinity, maxHeight: 115)
             .clipped()
         }
     }
 
     private var ratingCard: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(EntryField.rating.title).font(.title2.bold())
-            Text(EntryField.rating.prompt).font(.subheadline).foregroundStyle(.secondary)
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(EntryField.rating.title).font(.headline)
+            HStack(spacing: 5) {
                 ForEach(RatingLevel.allCases) { level in
                     Button {
                         entry.rating = level.rawValue
@@ -207,7 +203,7 @@ struct DailyEntryView: View {
                     } label: {
                         Text("\(level.rawValue)")
                             .font(.title3.bold())
-                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             .background(level.color, in: RoundedRectangle(cornerRadius: 12))
                             .overlay {
                                 if entry.rating == level.rawValue {
@@ -224,6 +220,7 @@ struct DailyEntryView: View {
                     entry.rating = nil
                     markChanged(saveImmediately: true)
                 }
+                .frame(minHeight: 44)
             }
         }
     }
@@ -271,11 +268,11 @@ struct DailyEntryView: View {
     }
 
     private func cardHeight(for field: EntryField) -> CGFloat {
-        if field.isHoursInput { return 210 }
-        if field.isTimeInput { return 260 }
-        if field == .rating { return 210 }
-        if field == .journal { return 380 }
-        return 305
+        if field.isHoursInput { return 160 }
+        if field.isTimeInput { return 205 }
+        if field == .rating { return 165 }
+        if field == .journal { return 410 }
+        return 215
     }
 
     private func scrollToCenteredCard(using proxy: ScrollViewProxy, animated: Bool) {

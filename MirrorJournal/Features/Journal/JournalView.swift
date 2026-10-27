@@ -2,196 +2,339 @@ import SwiftData
 import SwiftUI
 
 struct JournalView: View {
-    @Environment(\.modelContext) private var modelContext
+    var requestedDay: String? = nil
+    @Environment(\.modelContext) private var context
     @Environment(JournalPersistence.self) private var persistence
     @Environment(CloudSyncCoordinator.self) private var cloud
     @Query(sort: \DailyEntry.date) private var entries: [DailyEntry]
+    @Query(sort: \AIFinding.date) private var findings: [AIFinding]
     @State private var selectedDate: Date? = DateKeys.startOfDay(for: .now)
-    @State private var displayedMonth = DateKeys.startOfMonth(for: .now)
-    @State private var selectedEntry: DailyEntry?
-    @State private var presentedHistoricalEntry: DailyEntry?
-    @State private var isEditorVisible = true
-    @State private var centeredCard: Int?
-    @State private var showsCloudSettings = false
+    @State private var month = DateKeys.startOfMonth(for: .now)
+    @State private var recordingError: String?
+    @State private var showsManualInput = false
+
+    private var showsDayContent: Bool {
+        showsManualInput || !(selectedEntry?.labeledText.isEmpty ?? true) || selectedEntry?.rating != nil
+    }
+
+    private var selectedEntry: DailyEntry? {
+        guard let selectedDate else { return nil }
+        return entries.first { $0.dayKey == DateKeys.dayKey(for: selectedDate) }
+    }
 
     var body: some View {
-        VStack(spacing: 12) {
-            CalendarMonthView(
-                month: displayedMonth,
-                selectedDate: selectedDate,
-                ratings: Dictionary(uniqueKeysWithValues: entries.compactMap { entry in
-                    entry.rating.map { (entry.dayKey, $0) }
-                }),
-                entryKeys: Set(entries.compactMap { entry in
-                    entry.labeledText.isEmpty ? nil : entry.dayKey
-                }),
-                isDateEnabled: { !DateEditPolicy.isFuture($0) },
-                canShowNextMonth: displayedMonth < DateKeys.startOfMonth(for: .now),
-                onSelect: select,
-                onPreviousMonth: { changeMonth(-1) },
-                onNextMonth: { changeMonth(1) },
-                onToday: { select(.now) }
-            )
-            .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 8) {
-                Label(cloud.status, systemImage: cloud.isSyncing ? "arrow.triangle.2.circlepath" : "icloud")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if cloud.canRetry && !cloud.isSyncing {
-                    Button("Sync now") { retryPendingSyncs() }
-                        .font(.caption.bold())
-                }
-            }
-
-            if historicalEntryCount > 0 {
-                Text("\(historicalEntryCount) saved days")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if let selectedEntry, canEditSelectedDate, isEditorVisible {
-                DailyEntryView(entry: selectedEntry, centeredCard: $centeredCard) {
-                    entry in
-                    withAnimation { isEditorVisible = false }
-                    sync(entry)
-                }
-                .id(selectedEntry.dayKey)
-                .frame(maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    if let selectedEntry, canEditSelectedDate {
-                        Button {
-                            withAnimation {
-                                isEditorVisible = true
-                                centeredCard = Calendar.current.isDateInToday(selectedEntry.date)
-                                    ? EntryField.rating.rawValue
-                                    : EntryField.wakeUp.rawValue
-                            }
-                        } label: {
-                            Label("Open \(selectedEntry.date.formatted(date: .abbreviated, time: .omitted)) entry", systemImage: "square.and.pencil")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    } else {
-                        historicalView
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 12) {
+                    CalendarMonthView(
+                        month: month, selectedDate: selectedDate,
+                        ratings: Dictionary(
+                            uniqueKeysWithValues: entries.compactMap { entry in entry.rating.map { (entry.dayKey, $0) }
+                            }),
+                        entryKeys: Set(entries.filter { !$0.labeledText.isEmpty || $0.rating != nil }.map(\.dayKey)),
+                        isDateEnabled: { !DateEditPolicy.isFuture($0) },
+                        canShowNextMonth: month < DateKeys.startOfMonth(for: .now),
+                        onSelect: select, onPreviousMonth: { changeMonth(-1) },
+                        onNextMonth: { changeMonth(1) }, onToday: { select(.now) }
+                    )
+                    .id("calendar")
+                    if let entry = selectedEntry, showsDayContent {
+                        InlineDayView(entry: entry, allowsEditing: showsManualInput)
+                            .id(entry.dayKey + (showsManualInput ? "-edit" : "-read"))
+                    } else if selectedEntry == nil, let selectedDate {
+                        Text(selectedDate.formatted(date: .abbreviated, time: .omitted)).font(.headline)
+                        Text("No entry").foregroundStyle(.secondary)
                     }
+                    if let entry = selectedEntry, let finding = findings.first(where: { $0.dayKey == entry.dayKey }) {
+                        DisclosureGroup("Reflection") {
+                            Text(finding.pattern).textSelection(.enabled)
+                            Text(finding.nextAction).font(.callout).textSelection(.enabled)
+                        }.padding(5)
+                    }
+                    journalActions
+                    historyTable(proxy: proxy)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .navigationTitle("Today’s Journal").navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Color(uiColor: .systemBackground), for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .task {
+                if let requestedDay, let date = entries.first(where: { $0.dayKey == requestedDay })?.date {
+                    select(date)
+                }
+                ensureEntry()
+                cloud.refresh(context)
+            }
+            .onChange(of: requestedDay) { _, key in
+                if let date = entries.first(where: { $0.dayKey == key })?.date { select(date) }
+            }
         }
-        .padding()
-        .navigationTitle("Journal Voice")
-        .toolbar {
-            Button("Cloud backup", systemImage: "icloud") { showsCloudSettings = true }
+    }
+
+    @ViewBuilder
+    private var journalActions: some View {
+        VStack(spacing: 12) {
+            if let recordingError { Text(recordingError).font(.caption).foregroundStyle(.red) }
+            if cloud.canRetry { Text(cloud.status).font(.caption).foregroundStyle(.secondary) }
+            if let selectedDate, DateEditPolicy.isEditable(selectedDate) {
+                Button(showsManualInput ? "Hide manual" : "Manual") { showsManualInput.toggle() }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(minHeight: 44).accessibilityIdentifier("manual-input")
+            }
         }
-        .task {
-            ensureSelectedEntry()
-            cloud.refresh(modelContext)
-        }
-        .onChange(of: entries.count) {
-            ensureSelectedEntry()
-        }
-        .sheet(item: $presentedHistoricalEntry) { entry in
-            HistoricalEntrySheet(entry: entry)
-        }
-        .sheet(isPresented: $showsCloudSettings, onDismiss: { cloud.refresh(modelContext) }) {
-            CloudSettingsView()
-        }
+    }
+
+    private func historyTable(proxy: ScrollViewProxy) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Date").frame(width: 80, alignment: .leading)
+                Text("★").frame(width: 28)
+                Text("Journal")
+            }.font(.caption).foregroundStyle(.secondary).padding(.vertical, 8)
+            ForEach(
+                entries.reversed().filter {
+                    $0.date < DateKeys.startOfDay(for: .now) && (!$0.labeledText.isEmpty || $0.rating != nil)
+                }
+            ) { entry in
+                Button {
+                    select(entry.date)
+                    proxy.scrollTo("calendar", anchor: .top)
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(entry.date.formatted(date: .numeric, time: .omitted)).frame(width: 80, alignment: .leading)
+                        Text(entry.rating.map(String.init) ?? "—").frame(width: 28)
+                        Text(entry.journal.isEmpty ? entry.labeledText : entry.journal)
+                            .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    }.font(.caption).foregroundStyle(Color.primary).padding(.vertical, 10)
+                }.buttonStyle(.plain).accessibilityIdentifier("history-\(entry.dayKey)")
+                Divider()
+            }
+        }.padding(5)
     }
 
     private func select(_ date: Date) {
         guard !DateEditPolicy.isFuture(date) else { return }
         selectedDate = DateKeys.startOfDay(for: date)
-        displayedMonth = DateKeys.startOfMonth(for: date)
-        ensureSelectedEntry()
-        if canEditSelectedDate {
-            isEditorVisible = true
-        } else {
-            isEditorVisible = false
-            presentedHistoricalEntry = selectedEntry
+        showsManualInput = false
+        month = DateKeys.startOfMonth(for: date)
+        ensureEntry()
+    }
+
+    @discardableResult
+    private func ensureEntry() -> DailyEntry? {
+        if let selectedEntry { return selectedEntry }
+        guard let selectedDate, DateEditPolicy.isEditable(selectedDate) else { return nil }
+        let key = DateKeys.dayKey(for: selectedDate)
+        // Query observation can lag during insertion or the midnight rollover.
+        // Fetch first rather than upserting a second blank instance of the day.
+        do {
+            if let existing = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == key }))
+                .first
+            {
+                return existing
+            }
+            let entry = DailyEntry(date: selectedDate)
+            context.insert(entry)
+            return persistence.save(context) ? entry : nil
+        } catch {
+            recordingError = error.localizedDescription
+            return nil
         }
-        centeredCard = Calendar.current.isDateInToday(date)
-            ? EntryField.rating.rawValue
-            : EntryField.wakeUp.rawValue
     }
 
     private func changeMonth(_ amount: Int) {
-        guard let month = Calendar.current.date(byAdding: .month, value: amount, to: displayedMonth) else { return }
-        guard month <= DateKeys.startOfMonth(for: .now) else { return }
-        displayedMonth = DateKeys.startOfMonth(for: month)
+        guard let next = Calendar.current.date(byAdding: .month, value: amount, to: month),
+            next <= DateKeys.startOfMonth(for: .now)
+        else { return }
+        month = next
         selectedDate = nil
-        selectedEntry = nil
-        isEditorVisible = false
-        centeredCard = nil
+        showsManualInput = false
     }
 
-    private func ensureSelectedEntry() {
-        guard let selectedDate else {
-            selectedEntry = nil
-            return
-        }
-        let key = DateKeys.dayKey(for: selectedDate)
-        if let existing = entries.first(where: { $0.dayKey == key }) {
-            selectedEntry = existing
-            return
-        }
-        guard canEditSelectedDate else {
-            selectedEntry = nil
-            return
-        }
-        let entry = DailyEntry(date: selectedDate)
-        modelContext.insert(entry)
-        persistence.save(modelContext)
-        selectedEntry = entry
-    }
+}
 
-    private var canEditSelectedDate: Bool {
-        selectedDate.map { DateEditPolicy.isEditable($0) } ?? false
-    }
+private struct InlineDayView: View {
+    @Bindable var entry: DailyEntry
+    let allowsEditing: Bool
+    @Environment(\.modelContext) private var context
+    @Environment(JournalPersistence.self) private var persistence
+    @Environment(CloudSyncCoordinator.self) private var cloud
+    @State private var expandedTime: String?
+    @State private var showsRating = false
+    private var editable: Bool { allowsEditing && DateEditPolicy.isEditable(entry.date) }
 
-    private var historicalEntryCount: Int {
-        let yesterday = Calendar.current.date(
-            byAdding: .day,
-            value: -1,
-            to: DateKeys.startOfDay(for: .now)
-        ) ?? .now
-        return entries.count { $0.date < yesterday && !$0.labeledText.isEmpty }
-    }
-
-    @ViewBuilder
-    private var historicalView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(selectedDate == nil ? "Choose a date" : "Read-only history", systemImage: selectedDate == nil ? "calendar" : "lock.fill")
-                .font(.headline)
-            Text(selectedDate == nil ? "Tap a date to read its saved entry." : "Only today and yesterday can be edited.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            if let selectedEntry, !selectedEntry.labeledText.isEmpty {
-                Text(selectedEntry.labeledText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            } else {
-                Text("No journal was saved for this date.")
-                    .foregroundStyle(.secondary)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(entry.date.formatted(date: .abbreviated, time: .omitted)).font(.headline)
+            HStack(alignment: .top, spacing: 5) {
+                time("Wake", field: "wake", path: \.wakeUp)
+                time("Sleep", field: "sleep", path: \.bedtime)
+                VStack(spacing: 4) {
+                    Text("Rating").font(.caption).foregroundStyle(.secondary)
+                    if editable {
+                        Button {
+                            showsRating.toggle()
+                            expandedTime = nil
+                        } label: {
+                            ratingValue
+                        }
+                        .buttonStyle(.plain).accessibilityIdentifier("inline-rating")
+                    } else {
+                        ratingValue
+                    }
+                }.frame(maxWidth: .infinity)
+            }
+            if let expandedTime {
+                DatePicker(
+                    "Time", selection: timeBinding(expandedTime == "wake" ? \.wakeUp : \.bedtime),
+                    displayedComponents: .hourAndMinute
+                )
+                .datePickerStyle(.wheel).labelsHidden().frame(height: 120).clipped()
+                Button("Clear", role: .destructive) {
+                    binding(expandedTime == "wake" ? \.wakeUp : \.bedtime).wrappedValue = ""
+                    self.expandedTime = nil
+                }.font(.caption)
+            }
+            if showsRating && editable {
+                Picker(
+                    "Rating",
+                    selection: Binding(
+                        get: { entry.rating ?? 0 },
+                        set: {
+                            guard DateEditPolicy.isEditable(entry.date) else { return }
+                            entry.rating = $0 == 0 ? nil : $0
+                            changed()
+                        })
+                ) {
+                    Text("—").tag(0)
+                    ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
+                }.pickerStyle(.segmented).accessibilityIdentifier("rating-picker")
+            }
+            HStack(spacing: 5) {
+                hours("Study", path: \.studyHours)
+                hours("Work", path: \.workHours)
+            }
+            if editable || !entry.journal.isEmpty { section("Journal", path: \.journal, height: 220) }
+            if editable || !entry.learned.isEmpty || !entry.forTomorrow.isEmpty {
+                HStack(alignment: .top, spacing: 5) {
+                    section("Learned", path: \.learned, height: 60)
+                    section("Tomorrow", path: \.forTomorrow, height: 60)
+                }
+            }
+            if editable || !entry.didRight.isEmpty || !entry.didWrong.isEmpty {
+                HStack(alignment: .top, spacing: 5) {
+                    section("Good", path: \.didRight, height: 70)
+                    section("Bad", path: \.didWrong, height: 70)
+                }
             }
         }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
-    }
-
-    private func sync(_ entry: DailyEntry) {
-        entry.needsCloudSync = true
-        guard persistence.save(modelContext) else { return }
-        retryPendingSyncs()
-    }
-
-    private func retryPendingSyncs() {
-        Task { @MainActor in
-            await cloud.syncPending(modelContext, persistence: persistence)
+        .padding(5)
+        .task(id: entry.updatedAt) {
+            guard entry.needsCloudSync else { return }
+            do {
+                try await Task.sleep(for: .seconds(2))
+                try Task.checkCancellation()
+            } catch { return }
+            await cloud.syncPending(context, persistence: persistence)
         }
+        .onDisappear {
+            if entry.needsCloudSync { Task { await cloud.syncPending(context, persistence: persistence) } }
+        }
+    }
+
+    private var ratingValue: some View {
+        Text(entry.rating.map(String.init) ?? "—")
+            .font(.headline.monospacedDigit()).frame(minWidth: 44, minHeight: 44)
+            .background(
+                entry.rating.flatMap(RatingLevel.init(rawValue:))?.color.opacity(0.8) ?? Color.clear,
+                in: RoundedRectangle(cornerRadius: 10)
+            )
+            .accessibilityLabel("Rating \(entry.rating.map(String.init) ?? "not set")")
+    }
+
+    private func time(_ title: String, field: String, path: ReferenceWritableKeyPath<DailyEntry, String>) -> some View {
+        VStack(spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            if editable {
+                Button {
+                    expandedTime = expandedTime == field ? nil : field
+                    showsRating = false
+                } label: {
+                    Text(entry[keyPath: path].isEmpty ? "—" : entry[keyPath: path]).font(.headline.monospacedDigit())
+                        .frame(minHeight: 44)
+                }.buttonStyle(.plain).accessibilityLabel(title + " time")
+            } else {
+                Text(entry[keyPath: path].isEmpty ? "—" : entry[keyPath: path]).font(.headline.monospacedDigit()).frame(
+                    minHeight: 44)
+            }
+        }.frame(maxWidth: .infinity)
+    }
+
+    private func hours(_ title: String, path: ReferenceWritableKeyPath<DailyEntry, String>) -> some View {
+        HStack {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            if editable {
+                TextField(
+                    "—",
+                    text: Binding(
+                        get: { entry[keyPath: path] },
+                        set: { value in
+                            guard EntryValueFormatter.isValidHourInput(value) else { return }
+                            binding(path).wrappedValue = value
+                        })
+                ).keyboardType(.decimalPad).multilineTextAlignment(.trailing).accessibilityLabel(title + " hours")
+            } else {
+                Spacer()
+                Text(entry[keyPath: path].isEmpty ? "—" : entry[keyPath: path])
+            }
+        }.padding(5).frame(maxWidth: .infinity)
+    }
+
+    private func section(_ title: String, path: ReferenceWritableKeyPath<DailyEntry, String>, height: CGFloat)
+        -> some View
+    {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if editable {
+                TextField("—", text: binding(path), axis: .vertical)
+                    .lineLimit((title == "Journal" ? 8 : 2)...).accessibilityIdentifier("day-" + title.lowercased())
+            } else {
+                Text(entry[keyPath: path].isEmpty ? "—" : entry[keyPath: path]).textSelection(.enabled)
+                    .accessibilityIdentifier("read-\(title.lowercased())-\(entry.dayKey)")
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading).padding(5)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func binding(_ path: ReferenceWritableKeyPath<DailyEntry, String>) -> Binding<String> {
+        Binding(
+            get: { entry[keyPath: path] },
+            set: { value in
+                guard DateEditPolicy.isEditable(entry.date) else { return }
+                entry[keyPath: path] = value
+                changed()
+            })
+    }
+
+    private func timeBinding(_ path: ReferenceWritableKeyPath<DailyEntry, String>) -> Binding<Date> {
+        Binding(
+            get: {
+                EntryValueFormatter.time(from: entry[keyPath: path], relativeTo: entry.date)
+            },
+            set: { value in
+                guard DateEditPolicy.isEditable(entry.date) else { return }
+                entry[keyPath: path] = EntryValueFormatter.timeString(from: value)
+                changed()
+            })
+    }
+
+    private func changed() {
+        entry.updatedAt = .now
+        entry.needsCloudSync = true
+        persistence.save(context)
     }
 }

@@ -3,6 +3,7 @@ import SwiftUI
 struct HistoricalEntrySheet: View {
     @Environment(\.dismiss) private var dismiss
     let entry: DailyEntry
+    var onRate: (() -> Void)? = nil
 
     var body: some View {
         NavigationStack {
@@ -24,7 +25,7 @@ struct HistoricalEntrySheet: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .textSelection(.enabled)
                             }
-                            .padding()
+                            .padding(5)
                             .background(
                                 Color(uiColor: .secondarySystemBackground),
                                 in: RoundedRectangle(cornerRadius: 16)
@@ -37,6 +38,11 @@ struct HistoricalEntrySheet: View {
             .navigationTitle(entry.date.formatted(date: .complete, time: .omitted))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let onRate {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("Rate day") { onRate(); dismiss() }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }

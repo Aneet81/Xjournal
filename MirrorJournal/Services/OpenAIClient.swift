@@ -62,6 +62,7 @@ enum OpenAIClient {
 
         let payload: [String: Any] = [
             "model": analysisModel,
+            "store": false,
             "instructions": "You are Mirror, a private reflection aid. Be specific, concise, non-clinical, and evidence-bound. Do not diagnose, moralize, or assign separate scores to Health, Wealth, Mood, or Time.",
             "input": input,
             "text": [

@@ -14,6 +14,7 @@ final class AIFinding {
     var helped: String
     var hurt: String
     var nextAction: String
+    var sourceUpdatedAt: Date? = nil
 
     init(dayKey: String, date: Date, payload: FindingPayload) {
         self.dayKey = dayKey

@@ -28,16 +28,9 @@ struct AIView: View {
                     .controlSize(.large)
                     .disabled(isAnalyzing || AnalysisPolicy.hasFindingToday(findings))
 
-                    Text("Analysis can be completed once per day. It needs at least \(AnalysisPolicy.minimumWordCount) words across today's entry.")
+                    Text("Once daily · \(todayWordCount)/\(AnalysisPolicy.minimumWordCount) words · uses OpenAI credit")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-
-                    LabeledContent("Today's saved words", value: "\(todayWordCount)")
-                        .font(.subheadline)
-                    LabeledContent("OpenAI key", value: hasAPIKey ? "Stored" : "Missing")
-                        .font(.subheadline)
-                    LabeledContent("Today's analysis", value: AnalysisPolicy.hasFindingToday(findings) ? "Saved" : "Not created")
-                        .font(.subheadline)
 
                     if let statusMessage {
                         Text(statusMessage)
@@ -45,19 +38,15 @@ struct AIView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    Button("Set or replace OpenAI API key") {
-                        showsAPIKeySheet = true
-                    }
-                    .font(.footnote)
                 }
                 .padding()
                 .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
 
                 if findings.isEmpty {
                     ContentUnavailableView(
-                        "No findings yet",
+                        "No findings",
                         systemImage: "sparkles",
-                        description: Text("Record a lived day, then analyze it when enough detail is available.")
+                        description: Text("Record your day, then analyze.")
                     )
                 } else {
                     LazyVStack(spacing: 14) {
@@ -70,8 +59,15 @@ struct AIView: View {
             .padding()
         }
         .navigationTitle("AI Findings")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Color(uiColor: .systemBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar {
+            NavigationLink { ConnectionSettingsView() } label: { Image(systemName: "gearshape") }
+                .accessibilityLabel("Settings")
+        }
         .task { refreshAPIKeyStatus() }
-        .sheet(isPresented: $showsAPIKeySheet, onDismiss: refreshAPIKeyStatus) { APIKeySheet() }
+        .navigationDestination(isPresented: $showsAPIKeySheet) { APIKeySheet() }
     }
 
     @MainActor
@@ -84,7 +80,7 @@ struct AIView: View {
         guard let today = entries.first(where: { $0.dayKey == todayKey }),
               AnalysisPolicy.isReady(text: today.userText)
         else {
-            statusMessage = "Data is not ready for analysis yet. Add more detail to today's cards."
+            statusMessage = "Add more to today's journal first."
             return
         }
 

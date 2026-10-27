@@ -16,7 +16,7 @@ struct MirrorJournalApp: App {
 #if DEBUG && targetEnvironment(simulator)
             if let testID = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] {
                 let url = URL.documentsDirectory.appending(path: "ui-test-\(testID).store")
-                let loaded = try ModelContainer(for: DailyEntry.self, AIFinding.self, configurations: ModelConfiguration(url: url))
+                let loaded = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(url: url))
                 _container = State(initialValue: loaded)
                 let context = loaded.mainContext
                 if try context.fetchCount(FetchDescriptor<DailyEntry>()) == 0 {
@@ -34,7 +34,7 @@ struct MirrorJournalApp: App {
                 return
             }
 #endif
-            _container = State(initialValue: try ModelContainer(for: DailyEntry.self, AIFinding.self))
+            _container = State(initialValue: try ModelContainer(for: VoiceDatabase.schema))
         } catch {
             _storageError = State(initialValue: error.localizedDescription)
         }
@@ -52,7 +52,7 @@ struct MirrorJournalApp: App {
                     ContentUnavailableView("Journal storage could not open", systemImage: "externaldrive.badge.exclamationmark", description: Text("Your existing journal has not been deleted. \(storageError ?? "")"))
                     Button("Retry opening journal") {
                         do {
-                            container = try ModelContainer(for: DailyEntry.self, AIFinding.self)
+                            container = try ModelContainer(for: VoiceDatabase.schema)
                             storageError = nil
                         } catch { storageError = error.localizedDescription }
                     }

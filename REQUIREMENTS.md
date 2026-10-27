@@ -1,35 +1,52 @@
 # Journal Voice iOS MVP
 
+## Next version: October 26 decisions
+
+The owner confirmed a two-way GPT voice conversation as the main tab and Today's Journal as the second tab. The journal tab must show the color-coded calendar, organized journal for the selected day, then a table of past entries. Keep both speakers' original transcript fragments privately; journal facts come from the owner only. Autosave during conversation, append journal contributions after each ended session, and perform the separate deeper reflection once per completed day. Preserve intentional repetition; prevent duplicate event/job application. Show honest save/processing progress and then the resulting journal automatically. Notifications remain off.
+
+The implemented agent instructions, data model, processing/recovery rules, verification evidence and deployment blockers are in [LIVE_VOICE_DESIGN.md](docs/LIVE_VOICE_DESIGN.md). The live-voice version builds and is tested in Simulator, with real OpenAI session and extraction checks. It is not yet installed on the phone because Xcode is missing its Apple signing account/profile. It supersedes conflicting older tab/recording requirements below.
+
 ## Goal
 
 Build a small personal iOS journal that makes lived-day patterns visible without becoming a general productivity tracker.
 
 ## Current state
 
-- Native app is built, signed, and installed on the personal iPhone.
+- An earlier app version was installed on the personal iPhone. The new live-voice version is locally built/tested; physical installation is pending signing.
 - Xcode 27 and Swift 6.4 are installed.
-- A 30-day OpenAI project key named `journal voice` is stored in the iPhone Keychain and local `.env.local`; it must never be committed or bundled.
+- The expired key was replaced with owner-approved `journal x`, stored in ignored owner-only `.env.local`. Provision it into the phone Keychain with the update; never commit or bundle it.
 
 ## User-visible outcome
 
 - Exactly two tabs: **Journal** and **AI Findings**.
 - Journal tab shows a monthly calendar. A day's single 1-5 rating colors that date: red, orange, yellow, light green, or green. Unrated dates remain neutral.
-- Dates with saved text but no rating show a small neutral dot. Tapping any older dotted or colored date opens a read-only sheet with every saved section for that day.
+- Dates with saved text but no rating show a small neutral dot. Tapping a date shows that day's exact saved sections inline below the calendar, never in a sheet.
 - Today and yesterday are editable. Older entries remain visible but locked, and future dates cannot be selected.
-- Daily entry appears one card at a time. All fields are optional: wake-up time, study hours, work hours, things done right, what was learned, tomorrow's plan, journal, things done wrong, bedtime, and one overall rating.
-- All ten complete cards share one compact, fixed, clipped carousel window, like the Alarm wheel. Scrolling replaces the card in that same center position; only faded portions of neighboring cards appear above and below. Changes persist locally as they are entered.
-- **Done** can be tapped repeatedly throughout the day. Each tap saves the full current entry, dismisses the keyboard, collapses the deck, and upserts the matching date row in the private Google Sheet without creating duplicate date rows.
-- Tapping today's calendar date opens the overall rating card first.
+- No carousel or separate reader: Wake / Sleep / Rating share a compact top row, Study / Work share a numeric row, Journal has the largest central area, Learned / Tomorrow share a row, and Good / Bad share the bottom row. All fields remain optional.
+- Manual input is hidden on opening and on date/month changes. A small Manual button reveals the compact editable sections for today/yesterday; Hide manual collapses editing. Blank days show no input sections by default. Saved dates still show their content read-only inline.
+- Direct edits on today/yesterday save locally immediately and debounce cloud sync. Recording Done still applies each draft once and upserts the same dated Sheet row; repeated recordings add to today's sections without duplicate rows.
+- One icon-only circular Record button on the Journal home screen starts today's whole-day recording directly, even when reading an older date. Center the disc and its small Manual action together in the space beneath the calendar on an empty day; use a compact action area when showing saved content or manual inputs. Stop/Done and draft controls appear only inside the active recording workflow. No routine success banner, Read/Edit buttons, archive counts or setup toolbar on Journal.
 - Cloud backup uses a private native Google Sheet with one row per date. The app must distinguish not configured, syncing, synced, pending, and rejected states instead of claiming readiness without a successful server receipt. Sync timestamps and the sync log remain hidden in the spreadsheet.
-- Wake-up time and bedtime use compact native clock wheels. Study and work hours use compact numeric wheels from 0–24 hours in half-hour steps. These four factual cards do not show voice input.
-- Card height follows the content: time/number/rating cards are compact, reflective cards are medium, and Journal has the largest writing area.
-- **Record** is available on the reflective text cards and uses OpenAI voice with the existing owner-approved key. Captured text remains across pauses and stop/start sessions; manual editing can remove it. Stop/Done drains audio and waits for final words. Audio leaves the device only during recording; API charges apply.
+- Wake/sleep values expand a clock wheel inline; rating expands an inline segmented control. Hours use a decimal keyboard and accept only 0–24 numeric input. Existing imported values remain untouched until manually changed.
+- Sections use 5-point inner padding and gaps. Journal grows to show all words, with a 220-point minimum. The whole-day transcript editor retains its 300-point minimum.
+- Keep interface copy minimal and navigation headers compact/opaque. Calendar hides during recording to maximize transcript space. Errors, draft safeguards and paid-AI disclosure remain visible. Settings push normally from AI Findings; no app-owned sheets or alerts.
 - AI Findings has one **Analyze today** action, a note that analysis is available once per day, and saved local findings.
 - If today's combined entry has fewer than 50 words, analysis says the data is not ready and does not consume the daily allowance.
 - Analysis extracts evidence-based Health, Wealth, Mood, and Time snippets plus a pattern and one practical next action. It does not assign separate pillar scores.
-- Local reminders are scheduled daily at 12:00 PM and 10:30 PM after notification permission is granted. They never trigger analysis.
+- Notifications are disabled at the user's request (October 17, 2026). Startup removes all previously scheduled and delivered app notifications. Do not request notification permission or schedule reminders.
 
 ## Technical approach
+
+### Whole-day recording (October 7)
+
+- A circular microphone button starts listening directly inside Journal, without opening a sheet or requiring a second tap. VoiceOver labels it Record journal. The October 8 inline daily layout replaces the old cards; returning from a different tab must not automatically restart capture.
+- Physical iPhone 13 Pro Max runtime check confirmed `SpeechTranscriber.isAvailable = true`, English supported, speech assets initially not installed. Use iOS 26 SpeechAnalyzer with explicit Record/Pause/Resume/Stop, no silence timeout and no automatic paid fallback.
+- Save raw audio under the private app container and transcript in a persistent local draft. Assets download on first Record; no Apple Intelligence dependency.
+- Stop organizes only the current transcript using `gpt-4o-mini` Structured Outputs, `store: false`. Examples define placement, never today's facts. Validate exact source quotations; missing sections remain empty; rating is manual.
+- Review editable proposals alongside original words and the existing day. Done atomically marks the draft applied and updates the pinned day once. Full original words append to Journal; selected time/hour values replace only after review; reflective fields append. Existing content is never cleared for absent fields.
+- Drafts resume for today/yesterday. Stale entry revisions require renewed review; midnight never retargets a recording to a new day. Applying older drafts is blocked.
+- Reuse the existing immutable full-snapshot Google Sheets sync. No new backend or dependencies.
+- Acceptance: on-disk migration and draft persistence, apply-once, missing-field preservation, evidence validation, date pinning, stale review protection, HTTP/refusal failures, previous regression suite, then real-phone speech/pause/Stop test. Audio export and local retry transcription are available. Recovered words are staged for review; replacing the draft requires an explicit tap and does not update the saved day until Done. Missing/empty/corrupt audio and cancellation keep the original draft.
 
 - Native SwiftUI, SwiftData, Speech, AVFoundation, UserNotifications, Security/Keychain, and URLSession only.
 - iOS 17 minimum; no third-party packages.
@@ -41,7 +58,7 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 ## Files and systems affected
 
 - A new `MirrorJournal.xcodeproj`, app source, unit tests, and local configuration files in this workspace.
-- Device microphone and speech-recognition permission, notification permission, local SwiftData database, device Keychain, and OpenAI API.
+- Device microphone and speech-recognition permission, local SwiftData database, device Keychain, and OpenAI API.
 
 ## Constraints and non-goals
 
@@ -67,8 +84,8 @@ Build a small personal iOS journal that makes lived-day patterns visible without
 - Failed local saves show a persistent error and Retry saving action. Done must not close the editor or begin cloud sync after a failed save.
 - Recognition segments share continuous microphone capture; buffers between segments are retained, and buffer overflow is surfaced. Manual text edits stop dictation before applying the correction.
 - An imported record stores its archive version. Later launches preserve intentional clearing. Version 2 restores two missing hyperlink text fragments only when the stored journal exactly matches its original import hash.
-- Cloud setup is available in the Journal toolbar. Nightly backup is requested for 11:59 PM and runs at that time while foregrounded; background execution is scheduled by iOS and is not guaranteed at an exact minute. Pending entries also retry on app activation.
-- Notification denial does not block journaling; approval schedules both reminders.
+- Cloud setup is available under AI Findings → Settings → Cloud backup. Nightly backup is requested for 11:59 PM and runs at that time while foregrounded; background execution is scheduled by iOS and is not guaranteed at an exact minute. Pending entries also retry on app activation.
+- Journaling requires no notification permission; reminders remain disabled.
 - Missing, expired, or invalid API keys leave all local journal features usable and show an actionable error.
 - The app and focused unit tests build successfully in Xcode.
 

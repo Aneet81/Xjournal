@@ -51,7 +51,7 @@ final class LegacyMigrationTests: XCTestCase {
             old.mainContext.insert(PreCloudSchema.DailyEntry())
             try old.mainContext.save()
         }
-        let upgraded = try ModelContainer(for: DailyEntry.self, AIFinding.self,
+        let upgraded = try ModelContainer(for: DailyEntry.self, AIFinding.self, JournalRecordingDraft.self,
                                           configurations: ModelConfiguration(url: url))
         let entries = try upgraded.mainContext.fetch(FetchDescriptor<DailyEntry>())
         XCTAssertEqual(entries.count, 1)

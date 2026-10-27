@@ -1,6 +1,13 @@
 import Foundation
 
 enum EntryValueFormatter {
+    static func isValidHourInput(_ value: String) -> Bool {
+        guard !value.isEmpty else { return true }
+        guard value.allSatisfy({ "0123456789.".contains($0) }), value.filter({ $0 == "." }).count <= 1 else { return false }
+        if value == "." { return true }
+        guard let number = Double(value) else { return false }
+        return (0...24).contains(number)
+    }
     static let hourValues: [String] = (0...48).map { step in
         let value = Double(step) / 2
         return value.rounded() == value ? String(Int(value)) : String(format: "%.1f", value)

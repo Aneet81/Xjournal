@@ -6,13 +6,13 @@ struct APIKeySheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        NavigationStack {
+        Group {
             Form {
                 Section("OpenAI API key") {
                     SecureField("Paste key", text: $key)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Text("Saved only in this iPhone's Keychain. It is used for AI analysis; voice transcription uses Apple Speech.")
+                    Text("Stored in Keychain. Live voice and journal processing use OpenAI credit.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -25,9 +25,6 @@ struct APIKeySheet: View {
             .navigationTitle("Secure API Setup")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
                         .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

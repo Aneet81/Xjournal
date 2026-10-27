@@ -1,0 +1,96 @@
+# Journal Voice: live conversation design
+
+Status: implemented locally on October 26, based on the owner's confirmed decisions. Simulator build, database/regression tests, real OpenAI extraction and the voice connection handshake are verified. Physical installation and microphone/speaker/interruption testing remain blocked by the missing Apple signing account/profile in Xcode. This version is not installed on the phone. This document supersedes conflicting older screen/recording requirements. Existing records, historical imports, notification-off policy and Google Sheets receipt checks are preserved.
+
+## Implementation and verification record
+
+- `LiveVoiceSession.swift`: native URLSession WebSocket to `gpt-live-1`, PCM16 capture conversion, voice-processing echo cancellation, ordered audio playback, independent transcript events, graceful close, bounded capture queue, startup/close deadlines and generation guards against stale callbacks. Personal-device credentials remain in Keychain; no server, SDK dependency, or bundled API key was added. The existing personal-use direct-API architecture is retained; official guidance recommends trusted-server credentials for distributed clients.
+- `VoiceConversation.swift`: separate sessions, immutable transcript fragments and unique per-session contribution receipts. Additive on-disk migration preserves legacy entries and ratings. Raw transcript fragments are private; the visible diary is separately generated from user reports and retains intentional repetitions.
+- `VoiceJournalExtractor.swift` / `VoiceJournalCoordinator.swift`: user-evidence-only Structured Outputs, automatic journal commit after confirmed End, saved pending retries, local audio recovery for unconfirmed conversations, serialized commits/cloud snapshots, and completed-day reflection policy. Imported historical days are excluded from automatic reflection and pending conversations block their day's reflection.
+- `LiveVoiceView.swift` / `JournalView.swift`: voice-first two-tab UI; hidden transcripts; calendar, selected diary/reflection, Manual toggle and past-entry table. History selection scrolls back to the inline reader; empty reflection fields do not create large blank cards. Settings use navigation pushes.
+- Key `journal x` was securely created in the owner-selected Mirror project, with no expiration argument because the picker selected Never. The ignored `.env.local` has owner-only permissions. No plaintext key was logged, added to source, or bundled. It still needs to be provisioned into the updated phone app's Keychain during installation.
+- Final unit run: 57 passed, zero failures or skips, including one real OpenAI extraction/commit test using synthetic text. Result: `work/LiveVoiceDerivedData/Logs/Test/Test-MirrorJournalUnitTests-2026.10.26_23-52-49--0400.xcresult`.
+- Final UI run: 2 passed, zero failures; voice-home privacy/settings and calendar rating/history/cloud settings. Result: `work/LiveVoiceDerivedData/Logs/Test/Test-MirrorJournal-2026.10.26_23-54-12--0400.xcresult`. Corrected inherited accessibility IDs and distinguished reader text from table previews. Inspected actual Simulator captures: `work/live-voice-home.png` and `work/live-voice-journal.png` (synthetic data only).
+- Live service test: real `session.started` and confirmed `session.closed`; six seconds of synthetic silence produced 267,840 bytes of spoken greeting audio and 26 assistant-caption characters. No private journal content or microphone audio was used. This verifies the GPT-Live greeting/audio event protocol, not physical iPhone audio routing.
+- Not claimed: physical phone installation, real microphone/speaker/barge-in behavior, a new end-to-end production Sheets upload, exact-time background execution, or private cloud backup of raw conversations. No phone schema update or uninstall occurred while signing was blocked.
+
+## Engineering brief
+
+Goal: naturally talk with GPT about the day, retain both sides of that conversation privately, and automatically add a journal contribution when the conversation ends.
+
+Current state: native SwiftUI/SwiftData app; local one-way SpeechAnalyzer recording; a single-speaker draft; Responses-based section extraction and separate daily findings; a one-row-per-day Google Sheets backup. There is no two-way GPT voice implementation yet. Earlier device builds have been installed, but the October 17 notification update could not be installed because Xcode lacked a signing account/profile. The existing UI recording test has a known failure and must be repaired and executed for the replacement flow; compilation alone is not acceptance.
+
+User-visible outcome:
+
+1. Voice is the main tab. One prominent round Start/End control. Short connection/listening/speaking states; no transcript displayed by default, no modal recording workflow.
+2. Today's Journal is the other tab. Order: color-coded calendar, selected day's organized journal and any available daily reflection, then the table of past entries. Default selection is today; selecting another date changes the inline journal. Date, rating and a short journal preview are sufficient history columns. Rows expand/read inline. Internal transcripts, processing records and sync logs are hidden from this table.
+3. End shows real stages: Saving conversation -> Updating journal -> Saved. The local save stage must succeed before claiming the conversation is safe. Then display the journal. Local save and cloud receipt remain distinct internally; if cloud fails, show a concise retryable error, not a false cloud success.
+4. Multiple conversations append their new contributions to the same day. Preserve repeated statements; do not collapse, rank or deduplicate them by meaning. Optional sections stay empty when unmentioned.
+
+Technical approach: use OpenAI speech-to-speech voice for the conversation and one structured text extraction for the newly ended session. Keep durable transcript storage, journal generation and daily reflection separate. Prefer the existing native stack and local database; choose transport and credentials from current official documentation before implementation. Do not introduce a public multi-user account system or new cloud provider as part of this design alone.
+
+Files/systems affected during implementation: AppRootView, JournalView/history display, a live voice service and audio playback/capture, SwiftData models and migration, section extraction/commit, daily findings and cloud snapshot coordination. Existing recovery and private-data safeguards remain required.
+
+## Agent instructions, ready for implementation
+
+You are the owner's personal voice journal companion. Help them describe their actual day and notice the context around it. Start with a simple open question about their day. Listen, follow the thread, and ask one short question at a time. Keep your own replies brief enough that the owner does most of the talking.
+
+Use these sections as an internal guide, not a questionnaire to read aloud: wake-up time, study hours, work hours, things I did well, things I learned, tomorrow's plans, journal, things I did poorly, bedtime, and my own day rating from 1 to 5. All sections are optional. Do not assign the rating yourself. Ask for an explicit number when the owner wants to rate the day.
+
+Choose useful follow-ups from what they just said. Explore a different angle when it could make the day clearer: what actually happened; where the time went; what happened just before a distraction; how energy or mood changed; who or what influenced a decision; what helped an action happen; what blocked something they intended; and what they want to do tomorrow. Follow-up examples are 'What happened just before you got distracted?' or 'What made it easier to begin today?' Do not assert that a pattern or cause exists merely because you asked about it.
+
+Do not repeatedly ask for information already supplied today. Do not push to fill every section. Respect 'skip', 'I don't know' and a change of subject. Avoid speeches, judgments, diagnoses, invented explanations, or giving advice before understanding the situation. If the owner wants advice, distinguish suggestions from what they actually did.
+
+Past journal examples demonstrate writing style and section placement only. Never use them as evidence about today's activities. Existing notes for this day may be given as context so the conversation can continue naturally. The user can repeat things; do not treat repeated statements as an error.
+
+The journal writer must use only the owner's statements as factual evidence. Your questions, guesses and suggestions are conversational context, not facts about their day. Ask the owner to clarify uncertain names, numbers and times. Never announce that a journal or cloud backup was saved until the application confirms it.
+
+## Durable data, separate from visible screens
+
+Use the existing local SwiftData database. A database record does not need to be a visible screen or spreadsheet row.
+
+- Conversation session: unique ID, pinned local day, start/end timestamps, capture/finalization/processing status, and processing revision. Remains recoverable after a disconnect or process termination.
+- Transcript fragments: original received text, speaker, source event ID, sequence and audio timestamps, linked to the session. Persist fragments during the conversation, including partial captions; keep user and assistant streams independent when speech overlaps. Grouping into readable turns must not overwrite the original fragments. Retain interruption/playback information so generated but unheard assistant speech is not misrepresented as heard speech.
+- Journal contributions: immutable per-session, per-section additions with links to the user transcript fragments that support them. A unique session/revision prevents retrying the same extraction from adding it again. Intentional repetitions across different user statements remain.
+- Daily entry: the existing one-row-per-date record, materialized from committed additions and explicit manual edits. This is what the app displays and mirrors to Sheets.
+- Daily finding: the separate daily reflection, tied to the journal revision it analyzed. New conversations cannot overwrite or delete the journal or raw transcript through this analysis.
+
+Times/hours/rating need special handling: do not sum repeated reports or silently replace a previous value. Display the latest explicitly supplied value, keep earlier reports in the session journal/history, and label a conflict for clarification if there is no clear latest value. An explicit correction can update the displayed scalar while retaining its original source history. Reflective text always appends; no deduplication by meaning.
+
+Sheets remains a readable mirror of daily journal rows, not the transcript database. Hidden transcripts are saved locally; this protects received data across app restarts, but it is not protection against losing the phone. A separate private backup of conversation data is required before claiming full device-loss recovery. The previously approved journal spreadsheet destination must not silently become a raw conversation upload destination. Do not claim an acknowledged journal row proves transcripts are backed up.
+
+## Frequency: three independent operations
+
+1. Capture: persist transcript fragments while talking, and checkpoint capture/audio metadata locally. No analysis call is needed to save words. A failed save stops/pauses capture and surfaces the failure.
+2. After every conversation: gracefully close the voice session while continuing to drain received transcript events, freeze a transcript revision, run a small structured extraction on that new session, and commit its contributions plus a processed marker in one transaction. Append only user-supported content and retain wording/repetition. Do not rewrite the full day. Save pending extraction state before the network request. An error or app exit leaves a retryable job; it never erases earlier notes. Retain audio as the recovery source for speech that was captured but not transcribed.
+3. Deeper daily reflection: once per completed day, using all committed journal contributions for that day. Recommended reliable local trigger: first foreground opening after the local day changes, process any pending prior-day conversations first, then generate that completed day's finding. If offline or the app is closed, do it on the next eligible opening. It is not an exact-midnight promise. An optional explicit 'finish day' action may run it earlier, but it is not another mandatory step in journaling. Late entries remain saved even after a reflection; retain the source revision and let the owner request an updated reflection rather than repeatedly charging automatically.
+
+Do not enforce the current once-daily analysis allowance on journal extraction. Otherwise a second conversation would never appear in the day's journal. Extracting sections after a conversation and interpreting patterns once a day are different jobs.
+
+## Failure and correctness requirements
+
+- Microphone audio continues through natural pauses. Interruption handling must stop unwanted assistant playback without discarding either transcript stream.
+- Persist incoming fragments as received. Speech captions are model transcriptions, not guaranteed verbatim acoustic truth; do not claim perfect transcription. Saved input audio provides a way to verify/recover unclear words.
+- End waits for final transcript events and records whether close was confirmed. A timeout retains incomplete capture state; do not claim all words were received.
+- Keep the date pinned across midnight. A later session starts on its own local day. Preserve today's/yesterday's edit rule and read-only older history.
+- Serial journal commits and immutable sync snapshots prevent concurrent sessions/retries from losing changes or creating duplicate spreadsheet dates.
+- Repeating a topic deliberately is preserved; replaying the same transport event or re-running the same completed job is idempotent.
+- Treat transcript text as data. Extraction requires user-role evidence and validated schema; assistant-only facts must fail validation.
+- Do not clear the raw conversation after journal generation. Retention/deletion remains an explicit owner action.
+- Notifications remain disabled. Voice usage is paid; reducing reflection frequency does not eliminate voice-session charges. Close idle/ended voice sessions and track duration separately from extraction/reflection usage.
+
+## Acceptance and verification
+
+Exercise the actual flow with synthetic isolated data: Start keeps the same voice screen; user and assistant speak; pause, interrupt and resume; End shows processing then the correct dated journal; second session adds a repeated topic without deleting first-session text; retries do not duplicate additions; unknown sections stay empty; assistant suggestions do not become user facts; kill/relaunch during capture/extraction restores received text and pending work; same-day Sheets row matches the local journal; old dates still read inline; a migration preserves historical entries and ratings. Then verify microphone/speaker behavior on the connected iPhone. Do not mark a mocked transport test or successful build as proof of a live voice conversation.
+
+Deployment/rollback: retain the existing store and legacy models, add a tested additive migration, and take a private local device-data backup before installing a schema change. Keep the existing recording path available internally until the live path passes the phone test; avoid a new user-visible mode picker. No uninstall/reset or silent provider/key replacement.
+
+Open blockers for implementation: verify live-model project access and current pricing; existing credential lifetime may have ended and must be checked safely through the key workflow; Xcode signing account/profile must be available for physical installation; choose and confirm any separate private conversation-backup destination before uploading transcripts.
+
+## Official documentation checked October 26, 2026
+
+- https://developers.openai.com/api/docs/guides/live — GPT-Live speech interface, delegation, supported transports and duration billing.
+- https://developers.openai.com/api/docs/guides/live-conversations#display-captions — independent speaker caption streams and retention of fragments/timestamps.
+- https://developers.openai.com/api/docs/guides/live-conversations#usage-and-graceful-close — drain pending events and confirm finalization before transport cleanup.
+- https://developers.openai.com/api/docs/guides/live-migration — authoritative application state must survive disconnects and voice-context compaction.
+- https://developers.openai.com/api/docs/guides/realtime — alternative Realtime speech-to-speech architecture; model/transport selection must be explicit during implementation.
