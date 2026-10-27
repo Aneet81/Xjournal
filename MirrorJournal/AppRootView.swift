@@ -67,7 +67,8 @@ struct AppRootView: View {
                     await voice.reflectCompletedDay()
                 }
             } else if phase == .background {
-                Task { await voice.end() }
+                // An active audio conversation continues through screen lock/background.
+                if voice.live.state == .connecting { voice.live.cancelConnecting() }
                 persistence.save(modelContext)
                 NightlyBackup.schedule()
             }

@@ -1,5 +1,21 @@
 # Journal Voice: live conversation design
 
+## October 27 locked-screen and conversation-method brief
+
+Goal/outcome: an already-started talk continues when the iPhone locks; after about five quiet seconds the companion offers one relevant continuation; a reusable general conversation script defines its method, without personal profiling.
+
+Current state: AppRootView explicitly ends voice on background; Info.plist only declares fetch. Friendlier inline instructions and standard capture are installed. Owner says tone improved. Development no-save stays enabled.
+
+Approach: add audio background mode using the existing playAndRecord session, remove automatic End for an active listening talk, cancel connecting if backgrounded before audio is active, and handle audio interruptions without silently restarting. Extract the runtime script into a bundled text resource with an explicit error if missing. Use a monotonic five-second silence policy gated by local microphone energy, incoming output and queued/playing audio; one nudge per quiet spell, reset by a user transcript, canceled on End/error. The script respects requests to think/wait/end and chooses natural wording.
+
+Files: Config/Info.plist, AppRootView, LiveVoiceSession, bundled ConversationGuide.txt, focused tests and this document. Existing Keychain/API/model/voice, journal storage and Sheets remain unchanged. No personalized profile, extra tab, notifications, transcript saving or new dependencies.
+
+Acceptance/verification: test bundled script, no-save guard, silence timing/ongoing speech/playback/no-repeat/rearm; signed build with audio background mode; install and test lock/pause/Stop on real phone. Treat simulator tests as logic proof, not proof of locked-phone audio. Deploy in place, preserve existing data and pre-upgrade backup; revert this focused commit if needed. Blocker: phone must be connected/unlocked for installation, and owner must confirm locked-screen sound.
+
+Sources: [Apple playAndRecord](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playandrecord), [OpenAI live prompting](https://developers.openai.com/api/docs/guides/live-prompting), [context commands and timing](https://developers.openai.com/api/docs/guides/live-conversations).
+
+Verification: signed build succeeded; eight focused conversation tests passed with zero failures/skips, including bundled guide/background-audio configuration, silence timing, microphone/playback gating, no-repeat/rearm, and development no-save regression. Result: work/LiveVoiceDerivedData/Logs/Test/Test-MirrorJournalUnitTests-2026.10.27_10-44-23--0400.xcresult. Confirmed the built device bundle contains ConversationGuide.txt and UIBackgroundModes includes audio. Installed in place on the owner's iPhone October 27. Physical locked-screen/pause/Stop behavior awaits owner verification.
+
 Status: the owner confirmed audible GPT replies October 27 after standard microphone capture replaced the failing VoiceProcessingIO path. The owner then reported cracking and interview-like behavior, requested a masculine voice, and explicitly disabled talk saving during development. The development preview below supersedes transcript/journal-saving behavior until the owner re-enables it. Existing journal data is preserved.
 
 ## October 27 development preview brief

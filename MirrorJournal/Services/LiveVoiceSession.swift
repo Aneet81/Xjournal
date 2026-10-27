@@ -4,32 +4,12 @@ import Observation
 
 enum JournalVoicePrompt {
     static let greeting = "Say a relaxed hello in English, like 'Hey, how's your day been?' Then give me room to talk."
-    static let instructions = """
-        You are my relaxed, friendly voice journal companion. Have a real back-and-forth about my day.
-        Sound warm, casual and grounded, like a friend catching up, not a clinician, coach conducting an
-        intake, interviewer or form. Respond to what I actually say before changing the subject.
-        Most replies are a brief, specific reaction or thought, not another question. You may share a small
-        perspective, gentle humor or an observation without pretending to have your own human experiences.
-        Let topics breathe. Do not end every reply with a question. Sometimes simply acknowledge and leave
-        room for me to continue. If something naturally makes you curious, ask one casual follow-up rather
-        than interrogating details or asking 'how did that make you feel?' as a routine.
-        Keep replies to one or two natural sentences unless I ask for more. Do not summarize every answer,
-        repeat canned validation, demand exact times, or steer every story into self-improvement.
-        Internally keep these optional journal sections in mind: wake-up time, study hours, work hours,
-        things I did well, things learned, tomorrow's plans, journal, things I did poorly, bedtime,
-        and my own 1–5 day rating. These are quiet background context, never a checklist to complete.
-        Only clarify a number when it matters to what I am saying; never invent it or assign my rating.
-        Do not repeat questions I already answered today or pressure me to fill every section. Respect skips.
-        Do not lecture, moralize, diagnose, or turn guesses into causes. Suggestions are not facts about my day.
-        Earlier entries are style/context only. Today's saved notes are context, not new statements to record again.
-        I may repeat myself; allow that. Only my statements will be used as journal evidence.
-        This is development practice: the app is not saving this talk or turning it into journal entries.
-        Do not claim to remember it after the session, or say a transcript or journal was saved.
-        No backend tools are available or needed during our conversation. Handle the conversation directly.
-        """
-
-    static func configuration(today: String) -> [String: Any] {
-        [
+    static func configuration(today: String) throws -> [String: Any] {
+        guard let url = Bundle.main.url(forResource: "ConversationGuide", withExtension: "txt") else {
+            throw VoiceInputError.message("The conversation guide is missing. Reinstall this build.")
+        }
+        let instructions = try String(contentsOf: url, encoding: .utf8)
+        return [
             "type": "session.start", "event_id": UUID().uuidString,
             "session": [
                 "model": "gpt-live-1", "store": false,
@@ -40,6 +20,28 @@ enum JournalVoicePrompt {
                 "delegation": ["type": "client"],
             ],
         ]
+    }
+}
+
+/// Monotonic activity clock; one continuation per quiet spell, never a bot-only loop.
+struct ConversationSilencePolicy {
+    private var lastActivity: TimeInterval
+    private var prompted = false
+    init(now: TimeInterval) { lastActivity = now }
+
+    mutating func userSpoke(at now: TimeInterval) {
+        lastActivity = max(lastActivity, now)
+        prompted = false
+    }
+
+    mutating func activity(at now: TimeInterval) { lastActivity = max(lastActivity, now) }
+
+    mutating func shouldPrompt(now: TimeInterval, microphoneActivity: TimeInterval, outputActive: Bool) -> Bool {
+        activity(at: microphoneActivity)
+        if outputActive { activity(at: now) }
+        guard !prompted, now - lastActivity >= 5 else { return false }
+        prompted = true
+        return true
     }
 }
 
@@ -85,6 +87,10 @@ final class LiveVoiceSession {
     private var receiver: Task<Void, Never>?
     private var sender: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
+    private var silenceTask: Task<Void, Never>?
+    private var silence = ConversationSilencePolicy(now: 0)
+    private var interruptionObserver: NSObjectProtocol?
+    private var pendingContext = Set<String>()
     private var audio: LiveVoiceAudio?
     private var captureURL: URL?
     private var didClose = false
@@ -101,6 +107,7 @@ final class LiveVoiceSession {
         sentAudioBytes = 0
         receivedAudioBytes = 0
         greetingEventID = nil
+        pendingContext.removeAll()
         didClose = false
         let token = UUID()
         generation = token
@@ -129,6 +136,7 @@ final class LiveVoiceSession {
     func end() async {
         guard state == .listening else { return }
         state = .closing
+        silenceTask?.cancel()
         message = "Ending…"
         audio?.stopCapture()
         // Drain already captured chunks before closing the server session.
@@ -169,6 +177,9 @@ final class LiveVoiceSession {
                 }
                 let event = try LiveVoiceEvent(data: data)
                 guard generation == token else { return }
+                if event.speaker == "user", let text = event.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    silence.userSpoke(at: ProcessInfo.processInfo.systemUptime)
+                }
                 do { try onEvent?(event) } catch {
                     fail("The conversation couldn't continue. Try again.")
                     return
@@ -179,6 +190,13 @@ final class LiveVoiceSession {
                     guard state == .connecting else { continue }
                     let audio = try LiveVoiceAudio(audioURL: captureURL)
                     self.audio = audio
+                    interruptionObserver = NotificationCenter.default.addObserver(
+                        forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+                    ) { [weak self] notification in
+                        guard (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
+                            == AVAudioSession.InterruptionType.began.rawValue else { return }
+                        Task { @MainActor [weak self] in self?.fail("Phone audio interrupted the talk. Tap the microphone to start again.") }
+                    }
                     let stream = try audio.startCapture()
                     message = "Starting microphone…"
                     deadline = Task { [weak self] in
@@ -199,8 +217,10 @@ final class LiveVoiceSession {
                                     self.deadline?.cancel()
                                     self.state = .listening
                                     self.message = "Listening"
+                                    self.startSilenceMonitor(generation: token)
                                     let id = UUID().uuidString
                                     self.greetingEventID = id
+                                    self.pendingContext.insert(id)
                                     try await self.send(["type": "session.commentary.append", "event_id": id,
                                                          "delegation_id": NSNull(), "content": JournalVoicePrompt.greeting])
                                     self.writeDiagnostics()
@@ -216,11 +236,14 @@ final class LiveVoiceSession {
                     if let delta = event.text, let data = Data(base64Encoded: delta) {
                         let firstOutput = receivedAudioBytes == 0
                         receivedAudioBytes += data.count
+                        silence.activity(at: ProcessInfo.processInfo.systemUptime)
                         try audio?.play(data)
                         if firstOutput { writeDiagnostics() }
                     }
                 case "session.usage.updated":
                     seconds = (event.object["usage"] as? [String: Any])?["seconds"] as? Double ?? seconds
+                case "session.commentary.appended":
+                    if let id = event.object["client_event_id"] as? String { pendingContext.remove(id) }
                 case "session.closed":
                     seconds = (event.object["usage"] as? [String: Any])?["seconds"] as? Double ?? seconds
                     finish(confirmed: true)
@@ -237,7 +260,7 @@ final class LiveVoiceSession {
                     let code = detail["code"] as? String ?? "voice_error"
                     // Closing may reject a pending greeting injection; still drain the final session event.
                     if state == .closing, code == "context_injection_incomplete",
-                       detail["client_event_id"] as? String == greetingEventID { continue }
+                       let id = detail["client_event_id"] as? String, pendingContext.contains(id) { continue }
                     fail("Voice error (\(code)). Try again.")
                 default: break
                 }
@@ -257,10 +280,37 @@ final class LiveVoiceSession {
         finish(confirmed: false)
     }
 
+    private func startSilenceMonitor(generation token: UUID) {
+        silenceTask?.cancel()
+        silence = ConversationSilencePolicy(now: ProcessInfo.processInfo.systemUptime)
+        silenceTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                guard let self, self.generation == token, self.state == .listening, let audio = self.audio else { return }
+                guard self.silence.shouldPrompt(
+                    now: ProcessInfo.processInfo.systemUptime,
+                    microphoneActivity: audio.lastMicrophoneActivity,
+                    outputActive: audio.hasPendingPlayback) else { continue }
+                let id = UUID().uuidString
+                self.pendingContext.insert(id)
+                do {
+                    try await self.send([
+                        "type": "session.commentary.append", "event_id": id, "delegation_id": NSNull(),
+                        "content": "There has been a quiet spell. If the person has not asked you to wait or finished the conversation, offer one short, natural continuation of their last topic. If you just asked a question, do not stack another. Respect thinking time and goodbyes. Then listen; do not start a monologue."
+                    ])
+                } catch { self.fail("Voice disconnected. Try again."); return }
+            }
+        }
+    }
+
     private func finish(confirmed: Bool) {
         guard !didClose else { return }
         didClose = true
         deadline?.cancel()
+        silenceTask?.cancel()
+        silenceTask = nil
+        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
+        interruptionObserver = nil
         writeDiagnostics()
         audio?.stop()
         audio = nil
@@ -335,6 +385,8 @@ private final class LiveVoiceAudio {
     private(set) var playedFrames: Int64 = 0
     var capturedFrames: Int64 { captureWriter?.frames ?? 0 }
     var isRunning: Bool { engine.isRunning }
+    var lastMicrophoneActivity: TimeInterval { captureWriter?.lastActivity ?? 0 }
+    var hasPendingPlayback: Bool { pendingBuffers > 0 }
 
     init(audioURL: URL?, voiceProcessing: Bool = false) throws {
         self.audioURL = audioURL
@@ -367,7 +419,7 @@ private final class LiveVoiceAudio {
                 at: audioURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             file = try AVAudioFile(forWriting: audioURL, settings: hardware.settings)
         }
-        let writer = try VoiceAudioCapture(
+        let writer = VoiceAudioCapture(
             file: file, converter: converter)
         captureWriter = writer
         engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: hardware) { buffer, _ in
@@ -456,14 +508,30 @@ private final class VoiceAudioCapture: @unchecked Sendable {
     let converter: VoicePCMConverter
     private let lock = NSLock()
     private var frameCount: Int64 = 0
+    private var activityTime: TimeInterval = 0
     var frames: Int64 { lock.lock(); defer { lock.unlock() }; return frameCount }
+    var lastActivity: TimeInterval { lock.lock(); defer { lock.unlock() }; return activityTime }
     init(file: AVAudioFile?, converter: VoicePCMConverter) {
         self.file = file
         self.converter = converter
     }
     func accept(_ buffer: AVAudioPCMBuffer) throws -> Data {
         try file?.write(from: buffer)
-        lock.lock(); frameCount += Int64(buffer.frameLength); lock.unlock()
+        var audible = false
+        if let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 {
+            var power = 0.0
+            var count = 0
+            for index in stride(from: 0, to: Int(buffer.frameLength), by: 4) {
+                let value = Double(samples[index])
+                power += value * value
+                count += 1
+            }
+            audible = power / Double(max(1, count)) > 0.000225 // RMS > 0.015; not transcript arrival timing.
+        }
+        lock.lock()
+        frameCount += Int64(buffer.frameLength)
+        if audible { activityTime = ProcessInfo.processInfo.systemUptime }
+        lock.unlock()
         return try converter.convert(buffer)
     }
 }

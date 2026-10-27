@@ -6,6 +6,34 @@ import XCTest
 
 @MainActor
 final class VoiceConversationTests: XCTestCase {
+    func testSilenceWaitsForMicrophoneAndPlaybackThenPromptsOnlyOnce() {
+        var policy = ConversationSilencePolicy(now: 100)
+        XCTAssertFalse(policy.shouldPrompt(now: 104.9, microphoneActivity: 100, outputActive: false))
+        // Continuing speech prevents a prompt even when transcript events have not arrived.
+        XCTAssertFalse(policy.shouldPrompt(now: 106, microphoneActivity: 105, outputActive: false))
+        // Queued speaker audio means this is not a quiet spell.
+        XCTAssertFalse(policy.shouldPrompt(now: 112, microphoneActivity: 105, outputActive: true))
+        XCTAssertFalse(policy.shouldPrompt(now: 116.9, microphoneActivity: 105, outputActive: false))
+        XCTAssertTrue(policy.shouldPrompt(now: 117, microphoneActivity: 105, outputActive: false))
+        // The bot's own continuation must not start an endless sequence of prompts.
+        policy.activity(at: 120)
+        XCTAssertFalse(policy.shouldPrompt(now: 130, microphoneActivity: 120, outputActive: false))
+        policy.userSpoke(at: 131)
+        XCTAssertFalse(policy.shouldPrompt(now: 135, microphoneActivity: 131, outputActive: false))
+        XCTAssertTrue(policy.shouldPrompt(now: 136, microphoneActivity: 131, outputActive: false))
+    }
+
+    func testConversationMethodIsBundledAndBackgroundAudioIsEnabled() throws {
+        let session = try XCTUnwrap(JournalVoicePrompt.configuration(today: "")["session"] as? [String: Any])
+        let guide = try XCTUnwrap(session["instructions"] as? String)
+        XCTAssertTrue(guide.contains("CONVERSATION METHOD"))
+        XCTAssertTrue(guide.contains("Backchannel policy:"))
+        XCTAssertTrue(guide.contains("Interruption policy:"))
+        XCTAssertTrue(guide.contains("DEVELOPMENT PRIVACY"))
+        let modes = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String])
+        XCTAssertTrue(modes.contains("audio"))
+    }
+
     func testDevelopmentTalkDoesNotPersistEventsOrRecoverOldTalks() async throws {
         let (container, previous) = try fixture()
         let context = container.mainContext
