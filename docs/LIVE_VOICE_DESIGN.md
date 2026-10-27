@@ -2,6 +2,8 @@
 
 ## October 27 visible Lock Screen panel brief
 
+Deployment update: after the owner re-authenticated Xcode Accounts, the signed build succeeded, deep/strict signature verification passed, and the app with its embedded widget was installed and launched successfully on the physical iPhone. The signing blocker described below is resolved. Owner asked to start a talk, allow Live Activities if prompted, lock the phone, and verify the panel and End action. Physical interaction confirmation is pending; Simulator action routing is verified.
+
 Goal: show a real Live Activity while a voice conversation runs, with Journal Voice, listening/speaking/ending status, elapsed time and a single End action. Background audio alone is insufficient.
 
 Approach/files: add one WidgetKit extension embedded in the app; share ActivityAttributes and a LiveActivityIntent between app/extension. Bind End to the existing live session through one app-process bridge, scoped to the session ID so an old card cannot end a new talk. Start ActivityKit in foreground during connection, update on capture/playback/close, dismiss on End/error, remove stale activities on app relaunch. Show a concise in-app warning if Live Activities are disabled or creation fails. Enable NSSupportsLiveActivities. No App Group, server, push notifications, dependencies or journal text in the card.
