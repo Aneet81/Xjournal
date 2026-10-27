@@ -79,6 +79,7 @@ final class LiveVoiceSession {
     private var sender: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
     private var audio: LiveVoiceAudio?
+    private var captureURL: URL?
     private var didClose = false
     private var generation = UUID()
     private var sentAudioBytes = 0
@@ -101,8 +102,7 @@ final class LiveVoiceSession {
                 throw VoiceInputError.message("Allow microphone access in iPhone Settings.")
             }
             guard state == .connecting, !didClose, generation == token else { return }
-            let audio = try LiveVoiceAudio(audioURL: audioURL)
-            self.audio = audio
+            captureURL = audioURL
             var request = URLRequest(url: URL(string: "wss://api.openai.com/v1/live/sessions")!)
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.timeoutInterval = 25
@@ -169,7 +169,9 @@ final class LiveVoiceSession {
                 switch event.type {
                 case "session.started":
                     deadline?.cancel()
-                    guard let audio, state == .connecting else { continue }
+                    guard let captureURL, state == .connecting else { continue }
+                    let audio = try LiveVoiceAudio(audioURL: captureURL)
+                    self.audio = audio
                     let stream = try audio.startCapture()
                     message = "Starting microphone…"
                     deadline = Task { [weak self] in
@@ -281,9 +283,34 @@ final class LiveVoiceSession {
             .write(to: URL.cachesDirectory.appending(path: "JournalLiveVoice.json"), options: .atomic)
 #endif
     }
+
+#if DEBUG
+    static func probeMicrophone() async {
+        var report: [String: Any] = [:]
+        do {
+            guard await AVAudioApplication.requestRecordPermission() else { return }
+            let url = URL.cachesDirectory.appending(path: "JournalMicrophoneProbe.caf")
+            for processing in [true, false] {
+                let audio = try LiveVoiceAudio(audioURL: url, voiceProcessing: processing)
+                defer { audio.stop() }
+                let stream = try audio.startCapture()
+                let drain = Task { for try await _ in stream {} }
+                try await Task.sleep(for: .seconds(3))
+                report[processing ? "processedFrames" : "plainFrames"] = audio.capturedFrames
+                report["engineRunning"] = audio.isRunning
+                report["inputRoutes"] = AVAudioSession.sharedInstance().currentRoute.inputs.map { $0.portType.rawValue }
+                audio.stop()
+                drain.cancel()
+            }
+            try? FileManager.default.removeItem(at: url)
+        } catch { report["error"] = error.localizedDescription }
+        try? JSONSerialization.data(withJSONObject: report, options: .sortedKeys)
+            .write(to: URL.cachesDirectory.appending(path: "JournalMicrophoneProbe.json"), options: .atomic)
+    }
+#endif
 }
 
-/// Owns echo-cancelled input and ordered speaker playback; no third-party audio library.
+/// Owns microphone input and ordered speaker playback; no third-party audio library.
 @MainActor
 private final class LiveVoiceAudio {
     private let engine = AVAudioEngine()
@@ -299,18 +326,19 @@ private final class LiveVoiceAudio {
     var capturedFrames: Int64 { captureWriter?.frames ?? 0 }
     var isRunning: Bool { engine.isRunning }
 
-    init(audioURL: URL) throws {
+    init(audioURL: URL, voiceProcessing: Bool = false) throws {
         self.audioURL = audioURL
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        try session.setCategory(.playAndRecord, mode: voiceProcessing ? .voiceChat : .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try session.setActive(true)
-        try engine.inputNode.setVoiceProcessingEnabled(true)
+        engine.isAutoShutdownEnabled = false
+        if voiceProcessing { try engine.inputNode.setVoiceProcessingEnabled(true) }
         engine.attach(player)
         engine.attach(captureMixer)
         captureMixer.outputVolume = 0
         engine.connect(player, to: engine.mainMixerNode, fromBus: 0, toBus: 0, format: format)
         let hardware = engine.inputNode.outputFormat(forBus: 0)
-        // VoiceProcessingIO must have an actively rendered input path, even before the assistant speaks.
+        // Keep input rendered even before the assistant has scheduled any output.
         engine.connect(engine.inputNode, to: captureMixer, format: hardware)
         engine.connect(captureMixer, to: engine.mainMixerNode, fromBus: 0, toBus: 1, format: hardware)
         if session.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) {

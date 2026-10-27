@@ -1,6 +1,16 @@
 # Journal Voice: live conversation design
 
-Status: implemented October 26 and installed on the owner's iPhone October 27 after Xcode sign-in and renewed profile trust. Simulator build, database/regression tests, real OpenAI extraction and server-generated speech are verified. Physical audio testing found a non-rendering input path; the targeted correction is installed and awaits another real-phone conversation check. This document supersedes conflicting older screen/recording requirements. Existing records, historical imports, notification-off policy and Google Sheets receipt checks are preserved.
+Status: implemented October 26 and installed on the owner's iPhone October 27 after Xcode sign-in and renewed profile trust. Simulator build, database/regression tests, real OpenAI extraction and server-generated speech are verified. Physical microphone capture still fails: the owner confirmed silence and the new microphone watchdog error after the first correction. Voice is NOT operational on the phone. This document supersedes conflicting older screen/recording requirements. Existing records, historical imports, notification-off policy and Google Sheets receipt checks are preserved.
+
+### Current microphone investigation brief
+
+- Goal/user outcome: a real spoken conversation on the connected iPhone, with captured audio and audible GPT replies.
+- Current state: the first graph change did not restore capture. The watchdog correctly exposes the failure. Four focused conversation regression tests passed; this does not verify hardware.
+- Approach/files: activate LiveVoiceAudio immediately before capture, disable engine auto-shutdown, and add an explicit DEBUG-only `JOURNAL_MICROPHONE_PROBE=1` launch path in AppRootView. Compare three seconds of voice-processed capture with plain capture; save only frame counts/routes, remove the temporary CAF, make no API requests. Use evidence to select the capture correction.
+- Constraints: no UI redesign, schema change, new credentials, or journal deletion. The existing key remains in Keychain.
+- Acceptance/verification: positive physical input frames followed by sent audio, received GPT audio, audible playback, and successful End persistence. Compilation alone is insufficient.
+- Deployment/rollback: build and install in place; retain the pre-upgrade backup. Production default still uses voice processing pending probe results.
+- Physical probe after reconnection: same iPhone and build, three seconds per mode, built-in microphone, running engine: processedFrames=0, plainFrames=148800. Standard capture demonstrably works while VoiceProcessingIO does not. Production default now uses standard play-and-record capture. The signed build succeeded and was installed and launched on the phone. Echo suppression/barge-in with the speaker is not yet verified. The complete OpenAI conversation still awaits the owner's test.
 
 ## October 27 deployment and audio correction
 

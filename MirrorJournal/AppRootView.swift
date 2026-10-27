@@ -97,6 +97,10 @@ struct AppRootView: View {
             #if DEBUG
                 let processInfo = ProcessInfo.processInfo
                 let environment = processInfo.environment
+                if environment["JOURNAL_MICROPHONE_PROBE"] == "1" {
+                    await LiveVoiceSession.probeMicrophone()
+                    return
+                }
                 if let key = environment["OPENAI_API_KEY"], !key.isEmpty {
                     do { try KeychainStore.saveAPIKey(key) } catch {
                         archiveImportError = "API key setup failed: \(error.localizedDescription)"
