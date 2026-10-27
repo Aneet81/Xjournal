@@ -2,6 +2,34 @@ import XCTest
 
 final class JournalFlowTests: XCTestCase {
     @MainActor
+    func testLiveActivityPanelAppearsAndEndDismissesIt() {
+        let app = XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["JOURNAL_LOCK_SCREEN_PREVIEW"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["live-voice-toggle"].waitForExistence(timeout: 10))
+        XCUIDevice.shared.press(.home)
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let top = system.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.01))
+        let bottom = system.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.8))
+        top.press(forDuration: 0.1, thenDragTo: bottom)
+        let end = system.buttons["End journal conversation"]
+        XCTAssertTrue(end.waitForExistence(timeout: 15), "The actual Live Activity must be visible in the system panel.")
+        let allow = system.buttons["Allow"]
+        if allow.waitForExistence(timeout: 3) { allow.tap() }
+        let picture = XCTAttachment(screenshot: system.screenshot())
+        picture.name = "Journal Voice Lock Screen panel"
+        picture.lifetime = .keepAlways
+        add(picture)
+        end.tap()
+        let removed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: end)
+        wait(for: [removed], timeout: 15)
+        app.activate()
+        XCTAssertTrue(app.staticTexts["lock-screen-end-received"].waitForExistence(timeout: 5),
+                      "End must reach the app's live-session handler, not only dismiss a stale card.")
+    }
+
+    @MainActor
     func testVoiceHomeKeepsTranscriptPrivateAndSettingsPushNormally() {
         let app = launch()
         let start = app.buttons["live-voice-toggle"]

@@ -1,4 +1,5 @@
 import Foundation
+import ActivityKit
 import SwiftData
 import XCTest
 
@@ -6,6 +7,20 @@ import XCTest
 
 @MainActor
 final class VoiceConversationTests: XCTestCase {
+    func testLockScreenPayloadContainsOnlyPublicStatusAndEndRoutesToApp() async throws {
+        let attributes = JournalVoiceAttributes(sessionID: "current-session", startedAt: Date(timeIntervalSince1970: 0))
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(attributes)) as! [String: Any]
+        XCTAssertEqual(Set(encoded.keys), ["sessionID", "startedAt"])
+        let previous = JournalVoiceActivityBridge.end
+        defer { JournalVoiceActivityBridge.end = previous }
+        var ended: String?
+        JournalVoiceActivityBridge.end = { id in ended = id }
+        _ = try await EndJournalConversationIntent(sessionID: "current-session").perform()
+        XCTAssertEqual(ended, "current-session")
+        XCTAssertFalse(EndJournalConversationIntent.openAppWhenRun)
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "NSSupportsLiveActivities") as? Bool, true)
+    }
+
     func testSilenceWaitsForMicrophoneAndPlaybackThenPromptsOnlyOnce() {
         var policy = ConversationSilencePolicy(now: 100)
         XCTAssertFalse(policy.shouldPrompt(now: 104.9, microphoneActivity: 100, outputActive: false))

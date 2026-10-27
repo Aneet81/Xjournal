@@ -80,6 +80,7 @@ final class LiveVoiceSession {
     enum State { case idle, connecting, listening, closing, ended, failed }
     private(set) var state: State = .idle
     private(set) var message = ""
+    private(set) var lockScreenWarning: String?
     private(set) var seconds: Double = 0
     var onEvent: ((LiveVoiceEvent) throws -> Void)?
     var onClosed: ((Bool) -> Void)?
@@ -92,6 +93,7 @@ final class LiveVoiceSession {
     private var interruptionObserver: NSObjectProtocol?
     private var pendingContext = Set<String>()
     private var audio: LiveVoiceAudio?
+    private let lockScreen = JournalVoiceActivity()
     private var captureURL: URL?
     private var didClose = false
     private var generation = UUID()
@@ -116,6 +118,11 @@ final class LiveVoiceSession {
                 throw VoiceInputError.message("Allow microphone access in iPhone Settings.")
             }
             guard state == .connecting, !didClose, generation == token else { return }
+            JournalVoiceActivityBridge.end = { [weak self] id in
+                guard let self, self.generation.uuidString == id else { return }
+                if self.state == .connecting { self.cancelConnecting() } else { await self.end() }
+            }
+            lockScreenWarning = lockScreen.start(sessionID: token.uuidString)
             captureURL = audioURL
             var request = URLRequest(url: URL(string: "wss://api.openai.com/v1/live/sessions")!)
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -138,6 +145,7 @@ final class LiveVoiceSession {
         state = .closing
         silenceTask?.cancel()
         message = "Ending…"
+        lockScreen.update("Ending…")
         audio?.stopCapture()
         // Drain already captured chunks before closing the server session.
         await sender?.value
@@ -190,6 +198,10 @@ final class LiveVoiceSession {
                     guard state == .connecting else { continue }
                     let audio = try LiveVoiceAudio(audioURL: captureURL)
                     self.audio = audio
+                    audio.onPlaybackChanged = { [weak self] speaking in
+                        guard let self, self.state == .listening else { return }
+                        self.lockScreen.update(speaking ? "Speaking" : "Listening")
+                    }
                     interruptionObserver = NotificationCenter.default.addObserver(
                         forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
                     ) { [weak self] notification in
@@ -217,6 +229,7 @@ final class LiveVoiceSession {
                                     self.deadline?.cancel()
                                     self.state = .listening
                                     self.message = "Listening"
+                                    self.lockScreen.update("Listening")
                                     self.startSilenceMonitor(generation: token)
                                     let id = UUID().uuidString
                                     self.greetingEventID = id
@@ -306,6 +319,7 @@ final class LiveVoiceSession {
     private func finish(confirmed: Bool) {
         guard !didClose else { return }
         didClose = true
+        lockScreen.end()
         deadline?.cancel()
         silenceTask?.cancel()
         silenceTask = nil
@@ -381,6 +395,7 @@ private final class LiveVoiceAudio {
     private var queuedFrames: Int64 = 0
     private var playbackWarmup: Task<Void, Never>?
     private var stopped = false
+    var onPlaybackChanged: ((Bool) -> Void)?
     private var captureWriter: VoiceAudioCapture?
     private(set) var playedFrames: Int64 = 0
     var capturedFrames: Int64 { captureWriter?.frames ?? 0 }
@@ -460,7 +475,10 @@ private final class LiveVoiceAudio {
                 self.pendingBuffers -= 1
                 self.queuedFrames -= frames
                 self.playedFrames += frames
-                if self.pendingBuffers == 0 { self.player.pause() }
+                if self.pendingBuffers == 0 {
+                    self.player.pause()
+                    self.onPlaybackChanged?(false)
+                }
             }
         }
         // Absorb network jitter before the first packet and after an underrun.
@@ -480,7 +498,10 @@ private final class LiveVoiceAudio {
     private func beginPlayback() {
         playbackWarmup?.cancel()
         playbackWarmup = nil
-        if pendingBuffers > 0, !stopped { player.play() }
+        if pendingBuffers > 0, !stopped {
+            player.play()
+            onPlaybackChanged?(true)
+        }
     }
 
     func stopCapture() {

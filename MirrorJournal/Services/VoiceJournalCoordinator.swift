@@ -30,6 +30,7 @@ final class VoiceJournalCoordinator {
         live.onClosed = { [weak self] confirmed in
             Task { await self?.closed(confirmed: confirmed) }
         }
+        if !isActive { JournalVoiceActivity.removeStale() }
     }
 
     func start() async {

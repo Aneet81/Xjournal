@@ -20,6 +20,9 @@ struct LiveVoiceView: View {
                     .font(.caption).disabled(voice.isActive || voice.isProcessing)
                 }
             }
+            if let warning = voice.live.lockScreenWarning {
+                Text(warning).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
             Spacer()
         }
         .padding(24).frame(maxWidth: .infinity)

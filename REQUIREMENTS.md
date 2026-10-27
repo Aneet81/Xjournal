@@ -2,6 +2,8 @@
 
 ## October 27 development override
 
+During an active talk, display a native Lock Screen Live Activity: Journal Voice, public status, elapsed timer and one End button. Start/update/end it with the real session; no journal text, transcript, push backend or recurring reminders. The End intent must run in the app and target the matching conversation. This feature requires the embedded MirrorJournalLiveActivity widget extension and its own development signing profile.
+
 An already-connected talk must continue through screen lock/background. After about five seconds without microphone activity or queued playback, offer one gentle continuation, then wait for the user rather than looping. The universal runtime script is MirrorJournal/Resources/ConversationGuide.txt: open, react, explore one relevant angle, connect tentatively, close naturally; include backchannel/interruption/wait policies. No per-user interaction profile yet. Stop and real audio interruptions end capture.
 
 Owner confirmed GPT speaks on the phone. Current development talks must remain ephemeral: no saved conversation, transcript, audio recording, journal contribution or talk-driven Sheets update. Preserve existing journal data. Use a masculine voice and relaxed friendly turn-taking; avoid interview-style repeated questions. Add a small playback jitter cushion for cracking. See the current preview brief in docs/LIVE_VOICE_DESIGN.md. This override takes precedence over saving requirements below until the owner asks to restore saving.

@@ -15,6 +15,9 @@ struct AppRootView: View {
 
     @State private var selectedTab: AppTab
     @State private var archiveImportError: String?
+    #if DEBUG
+        @State private var lockScreenPreviewEnded = false
+    #endif
 
     init() {
         #if DEBUG
@@ -43,9 +46,18 @@ struct AppRootView: View {
         .environment(voice)
         .onChange(of: voice.savedDay) { _, day in if day != nil { selectedTab = .journal } }
         .task {
+            #if DEBUG
+                if ProcessInfo.processInfo.environment["JOURNAL_LOCK_SCREEN_PREVIEW"] == "1" { return }
+            #endif
             voice.configure(context: modelContext, cloud: cloud, persistence: persistence)
         }
         .safeAreaInset(edge: .top) {
+            #if DEBUG
+                if lockScreenPreviewEnded {
+                    Text("Lock Screen End received").font(.caption)
+                        .accessibilityIdentifier("lock-screen-end-received")
+                }
+            #endif
             if let archiveImportError {
                 Text(archiveImportError).font(.caption).foregroundStyle(.red).padding(5)
             }
@@ -87,6 +99,20 @@ struct AppRootView: View {
         }
         .task {
             NotificationScheduler.disableReminders()
+            #if DEBUG
+                if ProcessInfo.processInfo.environment["JOURNAL_LOCK_SCREEN_PREVIEW"] == "1" {
+                    let preview = JournalVoiceActivity()
+                    _ = preview.start(sessionID: "lock-screen-preview")
+                    preview.update("Listening")
+                    JournalVoiceActivityBridge.end = { id in
+                        if id == "lock-screen-preview" {
+                            lockScreenPreviewEnded = true
+                            preview.end()
+                        }
+                    }
+                    return
+                }
+            #endif
             #if DEBUG && targetEnvironment(simulator)
                 if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil { return }
             #endif

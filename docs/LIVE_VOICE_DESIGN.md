@@ -1,5 +1,17 @@
 # Journal Voice: live conversation design
 
+## October 27 visible Lock Screen panel brief
+
+Goal: show a real Live Activity while a voice conversation runs, with Journal Voice, listening/speaking/ending status, elapsed time and a single End action. Background audio alone is insufficient.
+
+Approach/files: add one WidgetKit extension embedded in the app; share ActivityAttributes and a LiveActivityIntent between app/extension. Bind End to the existing live session through one app-process bridge, scoped to the session ID so an old card cannot end a new talk. Start ActivityKit in foreground during connection, update on capture/playback/close, dismiss on End/error, remove stale activities on app relaunch. Show a concise in-app warning if Live Activities are disabled or creation fails. Enable NSSupportsLiveActivities. No App Group, server, push notifications, dependencies or journal text in the card.
+
+Keep the proven microphone/background behavior and development no-save mode. Do not implement topic controller, spoken End or wake phrases in this slice. Verify the widget is built and embedded, the action routing and public state are tested, and inspect an actual Simulator Live Activity. Install in place; physical lock-screen interaction needs owner confirmation. Preserve data and credentials, push the focused change. Roll back the focused commit if necessary.
+
+Initial verification: nine focused tests passed; the actual Simulator system panel appeared with title/status/timer/End, and its End button dismissed the Live Activity. Captured and inspected the screenshot in work/lock-screen-ui-evidence/. The iPhone-target build compiles with signing disabled and contains PlugIns/MirrorJournalLiveActivity.appex. Signed build is blocked: Xcode reports No Accounts and no development profile for the new extension ID com.aneet.mirrorjournal.liveactivity. The existing cached main-app profile cannot sign this new bundle. Owner was asked to re-authenticate Xcode Accounts. Do not claim this version is installed on the phone until signing and installation succeed. A follow-up UI check specifically asserts that End reaches the app handler, not just stale-card cleanup.
+
+Final Simulator proof: testLiveActivityPanelAppearsAndEndDismissesIt passed with an additional assertion that the app's End handler actually ran. The test accepts the system Live Activities choice, inspects the real system presentation, taps End, waits for dismissal and verifies app-handler delivery. Result: work/LiveVoiceDerivedData/Logs/Test/Test-MirrorJournal-2026.10.27_12-19-19--0400.xcresult. Clean preview screenshot: work/lock-screen-ui-accepted-evidence/A4FAA964-007F-415C-8E5E-E351CAABAD62.png. No OpenAI session, microphone capture or private talk was used for the UI preview. Physical install/locked-device action remains blocked by signing, not compilation.
+
 ## October 27 locked-screen and conversation-method brief
 
 Goal/outcome: an already-started talk continues when the iPhone locks; after about five quiet seconds the companion offers one relevant continuation; a reusable general conversation script defines its method, without personal profiling.
