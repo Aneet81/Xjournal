@@ -10,6 +10,7 @@ final class VoiceConversation {
     var state: String = "capturing"
     var closeConfirmed: Bool = false
     var applied: Bool = false
+    var isJournalSession: Bool = false
     var failure: String?
     var remoteID: String?
     var audioName: String = ""

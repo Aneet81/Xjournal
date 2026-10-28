@@ -6,7 +6,7 @@ import SwiftData
 @MainActor @Observable
 final class VoiceJournalCoordinator {
     let live = LiveVoiceSession()
-    // Development talks are intentionally ephemeral until the owner enables saving again.
+    // Explicit preview instances can opt out; normal app conversations capture a real journal.
     let savesTalks: Bool
     private(set) var status = ""
     private(set) var error: String?
@@ -18,7 +18,7 @@ final class VoiceJournalCoordinator {
     private var persistence: JournalPersistence?
     private var isReflecting = false
 
-    init(savesTalks: Bool = false) { self.savesTalks = savesTalks }
+    init(savesTalks: Bool = true) { self.savesTalks = savesTalks }
 
     var isActive: Bool { live.state == .connecting || live.state == .listening || live.state == .closing }
 
@@ -45,6 +45,7 @@ final class VoiceJournalCoordinator {
             var audioURL: URL?
             if savesTalks {
                 let conversation = VoiceConversation()
+                conversation.isJournalSession = true
                 conversation.audioName = "live-\(conversation.id.uuidString).caf"
                 context.insert(conversation)
                 try context.save()
@@ -69,7 +70,7 @@ final class VoiceJournalCoordinator {
         do {
             let pending = try context.fetch(
                 FetchDescriptor<VoiceConversation>(
-                    predicate: #Predicate { !$0.applied && $0.state != "empty" }, sortBy: [SortDescriptor(\.startedAt)]))
+                    predicate: #Predicate { !$0.applied && $0.isJournalSession && $0.state != "empty" }, sortBy: [SortDescriptor(\.startedAt)]))
             for conversation in pending {
                 if conversation.endedAt == nil {
                     conversation.endedAt = .now
@@ -121,7 +122,7 @@ final class VoiceJournalCoordinator {
         defer { isReflecting = false }
         do {
             guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else { return }
-            let conversations = try context.fetch(FetchDescriptor<VoiceConversation>())
+            let conversations = try context.fetch(FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.isJournalSession }))
             let findings = try context.fetch(FetchDescriptor<AIFinding>())
             let entries = try context.fetch(FetchDescriptor<DailyEntry>(sortBy: [SortDescriptor(\.date)]))
             guard

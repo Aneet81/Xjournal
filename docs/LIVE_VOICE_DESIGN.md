@@ -1,5 +1,11 @@
 # Journal Voice: live conversation design
 
+## October 28 real journal activation
+
+Owner explicitly restored real journal capture and deferred the feedback/admin dashboard. Default coordinator saving becomes enabled. New real conversations are marked as journal sessions; recovery must not revive older development/test talks. Preserve existing entries and older conversation records without importing unmarked pending tests. Update the runtime guide to describe private local capture and user-only journal extraction after End, keeping server session store=false. Retain the existing append-once receipt, Sheets queue, recovery, inline diary and working Lock Screen End action. Verify production default, legacy-test exclusion, migration/persistence and extraction receipts, build/sign/install in place. No dashboard, full-history memory or topic-controller work in this change.
+
+Verification/deployment: ten focused conversation tests passed with no failures/skips; signed device build succeeded. Before installation, the full container copy timed out on older audio, so default.store plus its WAL were copied separately into ignored work/device-backups/pre-real-journal-20261028-BddEGZ/. SQLite quick_check returned ok with 141 DailyEntry rows and eight pre-existing conversation records. Installed the update in place. Launch was denied only because the phone was locked; owner asked to open it for post-migration health verification. Do not claim a new real journal or Sheets upload has been verified until an actual talk is completed.
+
 ## October 27 visible Lock Screen panel brief
 
 Deployment update: after the owner re-authenticated Xcode Accounts, the signed build succeeded, deep/strict signature verification passed, and the app with its embedded widget was installed and launched successfully on the physical iPhone. The signing blocker described below is resolved. Owner asked to start a talk, allow Live Activities if prompted, lock the phone, and verify the panel and End action. Physical interaction confirmation is pending; Simulator action routing is verified.

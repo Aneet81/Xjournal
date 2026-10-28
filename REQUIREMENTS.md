@@ -1,5 +1,9 @@
 # Journal Voice iOS MVP
 
+## October 28 real journaling — current behavior
+
+Owner restored real journal capture and deferred the admin/feedback dashboard. Normal voice sessions now save transcript fragments and microphone audio privately on device, then extract user-only facts after End, append once into the dated journal, and use the existing Google Sheets sync queue. New sessions are explicitly marked for journaling so older unfinished development talks are not automatically imported. Existing journal records, masculine voice, background audio and the confirmed Lock Screen panel/End action remain. This overrides the October 27 no-save setting below. No full-history memory or rating/training dashboard is implemented by this change.
+
 ## October 27 development override
 
 During an active talk, display a native Lock Screen Live Activity: Journal Voice, public status, elapsed timer and one End button. Start/update/end it with the real session; no journal text, transcript, push backend or recurring reminders. The End intent must run in the app and target the matching conversation. This feature requires the embedded MirrorJournalLiveActivity widget extension and its own development signing profile.

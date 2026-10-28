@@ -266,7 +266,7 @@ final class LiveVoiceSession {
                     try await send([
                         "type": "session.commentary.append", "delegation_id": id.map { $0 as Any } ?? NSNull(),
                         "content":
-                            "No tools are available. Continue chatting naturally. This development talk is not being saved.",
+                            "No live tools are available. Continue chatting naturally; the app handles journal organization after End. Do not claim a save or sync succeeded.",
                     ])
                 case "error":
                     let detail = event.object["error"] as? [String: Any] ?? [:]

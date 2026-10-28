@@ -7,6 +7,24 @@ import XCTest
 
 @MainActor
 final class VoiceConversationTests: XCTestCase {
+    func testRealJournalingIsDefaultButOldDevelopmentTalksAreNotRecovered() async throws {
+        let (container, oldTest) = try fixture()
+        let coordinator = VoiceJournalCoordinator()
+        XCTAssertTrue(coordinator.savesTalks)
+        XCTAssertFalse(oldTest.isJournalSession)
+        coordinator.configure(context: container.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        await coordinator.recoverPending()
+        XCTAssertNil(oldTest.endedAt)
+        XCTAssertFalse(oldTest.applied)
+        XCTAssertEqual(try container.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 0)
+        let real = VoiceConversation()
+        real.isJournalSession = true
+        container.mainContext.insert(real)
+        try container.mainContext.save()
+        let marked = try container.mainContext.fetch(FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.isJournalSession }))
+        XCTAssertEqual(marked.map(\.id), [real.id])
+    }
+
     func testLockScreenPayloadContainsOnlyPublicStatusAndEndRoutesToApp() async throws {
         let attributes = JournalVoiceAttributes(sessionID: "current-session", startedAt: Date(timeIntervalSince1970: 0))
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(attributes)) as! [String: Any]
@@ -44,7 +62,7 @@ final class VoiceConversationTests: XCTestCase {
         XCTAssertTrue(guide.contains("CONVERSATION METHOD"))
         XCTAssertTrue(guide.contains("Backchannel policy:"))
         XCTAssertTrue(guide.contains("Interruption policy:"))
-        XCTAssertTrue(guide.contains("DEVELOPMENT PRIVACY"))
+        XCTAssertTrue(guide.contains("JOURNAL CAPTURE AND PRIVACY"))
         let modes = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String])
         XCTAssertTrue(modes.contains("audio"))
     }
@@ -52,7 +70,7 @@ final class VoiceConversationTests: XCTestCase {
     func testDevelopmentTalkDoesNotPersistEventsOrRecoverOldTalks() async throws {
         let (container, previous) = try fixture()
         let context = container.mainContext
-        let coordinator = VoiceJournalCoordinator()
+        let coordinator = VoiceJournalCoordinator(savesTalks: false)
         coordinator.configure(context: context, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
         XCTAssertFalse(coordinator.savesTalks)
         let event = try LiveVoiceEvent(data: Data(
