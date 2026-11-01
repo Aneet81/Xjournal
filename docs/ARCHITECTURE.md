@@ -1,0 +1,48 @@
+# Architecture and file map
+
+Source audit: November 1, 2026. [Requirements](../REQUIREMENTS.md) own intent; [Status](STATUS.md) owns verification and missing pieces. Paths below are relative to repository root. Historical implementations still compile but are not automatically reachable from the current tabs.
+
+## Current flow
+
+`MirrorJournalApp` opens the additive SwiftData schema → `AppRootView` owns persistence/cloud/voice coordinator → Let’s Talk starts `LiveVoiceSession` → incoming speaker fragments/audio persist locally → End confirms close → `VoiceJournalExtractor` extracts user facts → `VoiceConversationStore.apply` atomically updates dated entry + contribution receipt → journal tab selects saved day → shared Sheets queue uploads snapshot.
+
+On activation, pending real sessions recover before eligible completed-day reflection. Live context is the last 12,000 characters of today's notes, not archive retrieval. Runtime conversation and post-End extraction use distinct instructions.
+
+## Active ownership
+
+| Area | Files |
+| --- | --- |
+| Store opening/error retry, isolated UI fixtures, background task | `MirrorJournal/MirrorJournalApp.swift` |
+| Tabs, archive startup, activation recovery/reflection, notification removal | `MirrorJournal/AppRootView.swift` |
+| Round voice action, state/errors, settings navigation | `MirrorJournal/Features/Journal/LiveVoiceView.swift`, `JournalRecordButton.swift`; `Features/AI/ConnectionSettingsView.swift` |
+| Live WebSocket, audio graph/queues, deadlines, silence policy | `MirrorJournal/Services/LiveVoiceSession.swift` |
+| Spoken style/guide | `MirrorJournal/Resources/ConversationGuide.txt` (bundled; missing file fails visibly) |
+| Capture persistence, close/process/recovery, daily reflection | `MirrorJournal/Services/VoiceJournalCoordinator.swift` |
+| Structured extraction instructions/schema, exact quote validation | `MirrorJournal/Services/VoiceJournalExtractor.swift`; `Services/JournalCategorizer.swift` supplies shared types/validation |
+| Sessions, fragments, receipts, atomic append/scalar update, schema | `MirrorJournal/Models/VoiceConversation.swift` |
+| Diary, calendar, manual editing, past table | `MirrorJournal/Features/Journal/JournalView.swift`, `CalendarMonthView.swift` |
+| Dates, ratings, numeric/time input | `MirrorJournal/Utilities/DateKeys.swift`, `DateEditPolicy.swift`, `RatingScale.swift`, `EntryValueFormatter.swift` |
+| Local entries/findings/save retry | `MirrorJournal/Models/DailyEntry.swift`, `AIFinding.swift`; `Services/JournalPersistence.swift` |
+| Reflection request and eligibility | `MirrorJournal/Services/OpenAIClient.swift`; `Utilities/AnalysisPolicy.swift`; `VoiceReflectionPolicy` in coordinator |
+| Google snapshot/receipt queue and background request | `MirrorJournal/Services/CloudSyncService.swift`, `CloudSyncCoordinator.swift`, `NightlyBackup.swift`; [server contract](../GoogleAppsScript/README.md) |
+| Keychain/configuration screens | `MirrorJournal/Services/KeychainStore.swift`; `Features/Journal/CloudSettingsView.swift`; `Features/AI/APIKeySheet.swift` (a pushed view despite its name) |
+| Lock Screen lifecycle/widget/End action | `MirrorJournal/Services/JournalVoiceActivity.swift`; `JournalActivityShared/JournalVoiceAttributes.swift`; `MirrorJournalLiveActivity/JournalVoiceWidget.swift`; `Config/*.plist` |
+| Archive import and content-free diagnostics | `MirrorJournal/Services/JournalArchiveImporter.swift`, `DebugHealthReport.swift`; `scripts/verify_archive.py` |
+
+## Data and boundaries
+
+- `DailyEntry`: unique day key, nine text fields + optional rating, import metadata, update revision and sync state. `AIFinding`: separate reflection payload and source timestamp.
+- `VoiceConversation`: pinned day, local UUID/remote ID, close/applied state, duration, audio filename, optional recovered words. `isJournalSession` defaults false for migration; new normal talks explicitly set true. Recovery/reflection exclude old unmarked development talks.
+- `VoiceTranscriptFragment`: unique session/event key, speaker, exact received text, sequence and optional audio timestamps. `VoiceJournalContribution`: one receipt per session, extracted sections/evidence and user words. This is session-level provenance, not per-field fragment-ID links or complete heard/unheard playback history.
+- Raw microphone CAFs live under private Application Support/LiveVoiceAudio. SwiftData stores transcripts; Keychain stores API/sync secrets. No raw conversation cloud backup or automatic retention cleanup.
+- Live: direct URLSession WebSocket `/v1/live/sessions`, `gpt-live-1`, masculine `meridian`, `store:false`, 24 kHz mono PCM16. Standard input path by default: a physical probe found VoiceProcessingIO produced zero frames. Muted capture mixer keeps input active; ordered playback has 200 ms warmup/250 ms short-output release. Do not blindly re-enable voice processing.
+- A microphone watchdog, bounded queues, session-generation guards and close deadline expose failures. Audio interruptions fail the talk; no silent auto-restart. Active listening survives lock/background; connecting is canceled on background. Silence policy sends one nudge after five quiet seconds, rearmed by user transcript; it is not a semantic topic controller.
+- Extraction: Responses `gpt-4o-mini`, strict nullable ten-field JSON, user-only quote evidence, 90-second timeout, 4,000 output tokens, `store:false`. Current live extractor has no explicit input-length guard; legacy recorder's 30,000-character limit does not apply here.
+- Reflection: Responses `gpt-5-mini`, current entry + up to seven earlier nonempty entries, `store:false`. One eligible completed day per activation pass, not a guaranteed midnight or weekly job.
+- App minimum iOS 17; on-device saved-audio recovery uses iOS 26 SpeechAnalyzer assets. No Apple Intelligence or Swift package dependency. Project Swift language setting is 5.0; installed compiler version is a separate environment fact.
+
+## Retained legacy paths
+
+`DailyEntryView`/`EntryField` + `OpenAIVoiceInput`/`RealtimeVoiceProtocol`: former per-card OpenAI dictation. `JournalRecordingView` + `NativeJournalRecorder`/`JournalCategorizer` + `JournalRecordingDraft`: former on-device whole-day record/review/Done, including explicit audio recovery. `HistoricalEntrySheet`: former popup reader. `AIView`: former manual Analyze today tab. `LiveSpeechRecognizer`: earlier Apple Speech path. None is mounted by the current AppRootView; retain models/recovery helpers for migration and avoid assuming filenames mean active UI.
+
+These legacy behaviors and acceptance records are preserved in [History](history/README.md). Do not delete them or expose a mode picker as part of documentation maintenance.

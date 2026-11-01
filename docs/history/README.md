@@ -1,0 +1,17 @@
+# History: reference only
+
+These are superseded snapshots, not current instructions. Start at [AGENTS.md](../../AGENTS.md), [Requirements](../../REQUIREMENTS.md) and [Status](../STATUS.md). Archived claims may contradict each other; they intentionally preserve the sequence before consolidation.
+
+The November 1, 2026 consolidation preserved the following files byte-for-byte from commit `d5dfd04`, including all dated overrides, owner constraints/non-goals, original links, evidence and unresolved-at-the-time blockers:
+
+- [AGENTS](pre-consolidation/AGENTS.md)
+- [README](pre-consolidation/README.md)
+- [Requirements](pre-consolidation/REQUIREMENTS.md)
+- [Inline journal](pre-consolidation/docs/INLINE_JOURNAL.md)
+- [Live voice design and deployment record](pre-consolidation/docs/LIVE_VOICE_DESIGN.md)
+- [Reliability incidents and live Sheet checks](pre-consolidation/docs/RELIABILITY.md)
+- [UI audit](pre-consolidation/docs/UI_AUDIT.md)
+- [Whole-day recording and recovery](pre-consolidation/docs/WHOLE_DAY_RECORDING.md)
+- [Google sync guide](pre-consolidation/GoogleAppsScript/README.md)
+
+Original relative links resolve within this snapshot where their targets were Markdown files; source paths and ignored evidence refer to the original workspace. Do not rewrite these snapshots to make old claims look current. [Decisions](../DECISIONS.md) explains replacements; [Conflicts](../CONFLICTS.md) records reconciliation. No private journal or credential files are archived here.

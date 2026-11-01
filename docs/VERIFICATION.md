@@ -1,0 +1,40 @@
+# Verification and operating notes
+
+Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
+
+## Focused checks
+
+- Documentation-only: check local Markdown links, archive preservation, changed-file scope and `git diff --check`; no app rebuild needed.
+- `MirrorJournalUnitTests` is the unit-only scheme. Run relevant tests first (for voice: `VoiceConversationTests`; cloud/date/import/migration have dedicated files in `MirrorJournalTests/`). Do not repeatedly rebuild working features without a new concern.
+- `MirrorJournal` also includes Simulator UI tests in `MirrorJournalUITests/`: synthetic isolated store via `JOURNAL_UI_TEST_ID`, no normal journal mutation or real cloud configuration. The Live Activity preview test checks the actual system panel and app End handler, not merely stale-card dismissal.
+- `MirrorJournal-LiveAI` is opt-in paid testing; inspect its current test source/scheme and provision a simulator Keychain key first. Use synthetic content, never send private archives as test fixtures. A key being stored is not proof it is valid.
+
+```sh
+xcodebuild test -project MirrorJournal.xcodeproj -scheme MirrorJournalUnitTests \
+  -destination 'platform=iOS Simulator,id=<available-simulator-id>' \
+  -only-testing:MirrorJournalTests/VoiceConversationTests
+node --test GoogleAppsScript/JournalSync.test.cjs
+python3 scripts/verify_archive.py <original.docx> <private-archive.json>
+```
+
+Archive verification compares dates/cells without printing journal text. Keep source documents, generated archive, screenshots with personal data, logs and result bundles under ignored private locations.
+
+## Acceptance for behavior changes
+
+- Voice: physical microphone → speech → several seconds pause → speech/interrupt → audible response → End → local journal. Check preserved text, optional missing fields and scalar/rating placement. Hardware probes/mocked transport/Server greeting alone cannot prove the whole flow.
+- Repeat/retry: second talk appends; same event/job retry does not duplicate; failed extraction retains pending conversation/audio; relaunch recovers. Check pinned date around midnight and unresolved old-recovery edit boundary.
+- Storage: original on-disk schema upgrade, reopen, retain text/ratings/import versions. Database opening/save failure must be retryable without resetting data or claiming success.
+- Calendar/manual: rate/change/clear, relaunch, inspect colors, read old dates inline, today/yesterday editable only, future disabled, manual hidden by default. Historical blank date must not create a record.
+- Cloud: compare the exact current dated local snapshot with the actual Sheet; repeat update with a new revision and retry the old submission. Exactly one row/date, matching fields/receipt, edits during upload still pending. See [server procedure](../GoogleAppsScript/README.md).
+- Lock Screen: start while unlocked, connect, lock, hear continuing talk, see public panel/timer, tap End and confirm actual session stops. Audio route quality requires physical checks.
+- Reflection: minimum words, imported-only exclusions, pending-session gating, once/completed-day, source revision, failures retain journals. Extraction has no once/day lockout.
+
+## Installation and recovery
+
+Use only root Xcode project. Before schema changes, privately back up the app's store/WAL and recoverable audio, verify backup completeness, then install in place. Never uninstall/reset as a repair. Development profiles for app and widget can expire; inspect current signing/account state before requesting trust or sign-in. Unlock is needed for launch/test actions when iOS blocks them.
+
+Inspect diagnostics without exposing personal text: Debug health reports show store counts/save/configuration state; live diagnostics show audio frames/routes/queued playback. No keys/transcripts in logs. Health counts/zero pending do not prove a newly completed conversation or current Sheet contents.
+
+If a failure concerns `MirrorJournalUITests-Runner` and missing XCTest, distinguish test-runner launch from app launch. Run tests through Xcode Product → Test or xcodebuild, and open Journal Voice for ordinary use. Earlier runner crash did not establish an app crash.
+
+Keep dated outcomes and proof limits in [Status](STATUS.md), detailed superseded investigations in [History](history/README.md). For a failed deployment, report what is built versus installed and verified; preserve the previous data and revert only the focused change when appropriate.

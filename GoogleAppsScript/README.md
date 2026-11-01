@@ -1,5 +1,7 @@
 # Journal Voice Google sync
 
+Current server contract. Read [AGENTS](../AGENTS.md) for repository/privacy rules, [Architecture](../docs/ARCHITECTURE.md) for the app queue, [Requirements](../REQUIREMENTS.md) for owner constraints and [Status](../docs/STATUS.md) for last live verification. Supabase is requested but does not replace this implementation yet. Deployed server/version/credentials have not been rechecked in the November 1 documentation audit.
+
 `JournalSync.gs` is the credential-free, tested server body. In the Apps Script editor, retain the owner's existing `SYNC_TOKEN` and `SPREADSHEET_ID` declarations above it. Never commit their values. Save, then edit the existing deployment and select **New version**; saving alone does not update its `/exec` URL. Preserve existing execute-as/access settings.
 
 ## Contract
@@ -13,7 +15,7 @@
 
 ## Tests and verification
 
-Run `node --test GoogleAppsScript/JournalSync.test.cjs`. Tests use built-in Node libraries and mocked Sheets; no network or private journals. Run the normal Xcode scheme for offline app regression and history/calendar UI tests.
+From repository root, run `node --test GoogleAppsScript/JournalSync.test.cjs`. Tests use built-in Node libraries and mocked Sheets; no network or private journals. See [Verification](../docs/VERIFICATION.md) for targeted app regression and isolated history/calendar UI tests. Past live receipts do not establish today's deployment or a newly saved live-talk upload.
 
 For owner-approved live verification only, `verify_live_sync.py <private-config.json> <private-snapshot.json>` sends the same existing snapshot five times, then retries one ID and checks invalid-date/auth rejection. These private files belong under ignored `work/`, with restricted permissions. Time fields must be clock text as sent by the app, not native Sheets numeric fractions. Check the actual Sheet before and after: one row for the date, all displayed field values unchanged, and no additional day rows. Remove private test files afterward. It does add receipt records in the existing hidden Sync Log.
 
