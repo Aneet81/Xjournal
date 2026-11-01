@@ -40,3 +40,7 @@ November 1, 2026 documentation-only reconciliation. All original Markdown was pr
 | 34 | Stacked “override takes precedence” sections with conflicting acceptance lists | Living Requirements/Architecture/Status/Decisions now have distinct ownership, explicit gaps and linked history; no chronological override resolution required after compaction. |
 
 The preserved original documents contain past constraints and non-goals in full, including superseded no-save/native-recording/review/old-tab requirements. Current [Decisions](DECISIONS.md) maps their replacements instead of discarding them. Proposals from chat (Supabase privacy recommendations, training dashboard, memory and wake phrase) remain proposals/open work, not owner-approved details or shipped features.
+
+## Follow-up repair disposition
+
+The log above describes the documentation-only audit at commit `67a1c5f`; it remains the reconciliation record. Subsequent code repairs close items 24 (date guard), 27 (explicit stale refresh), 29 (bounded extraction) and part of 25 (per-section fragment links). Item 26 now has periodic app-side steering and revised silence instructions, with conversational quality still unverified on phone. End/Start finalization is also bound to its original session. Current proof and remaining gaps live in [Status](STATUS.md), not additional overrides in Requirements.

@@ -6,7 +6,7 @@ struct LiveVoiceView: View {
     var body: some View {
         VStack(spacing: 18) {
             Spacer()
-            JournalRecordButton(isRecording: voice.isActive, isBusy: voice.live.state == .closing || voice.isProcessing)
+            JournalRecordButton(isRecording: voice.isActive, isBusy: voice.live.state == .closing || voice.isProcessing || voice.isFinalizing)
             {
                 Task { if voice.isActive { await voice.end() } else { await voice.start() } }
             }

@@ -6,12 +6,14 @@ struct JournalView: View {
     @Environment(\.modelContext) private var context
     @Environment(JournalPersistence.self) private var persistence
     @Environment(CloudSyncCoordinator.self) private var cloud
+    @Environment(VoiceJournalCoordinator.self) private var voice
     @Query(sort: \DailyEntry.date) private var entries: [DailyEntry]
     @Query(sort: \AIFinding.date) private var findings: [AIFinding]
     @State private var selectedDate: Date? = DateKeys.startOfDay(for: .now)
     @State private var month = DateKeys.startOfMonth(for: .now)
     @State private var recordingError: String?
     @State private var showsManualInput = false
+    @State private var reflectionError: String?
 
     private var showsDayContent: Bool {
         showsManualInput || !(selectedEntry?.labeledText.isEmpty ?? true) || selectedEntry?.rating != nil
@@ -49,6 +51,17 @@ struct JournalView: View {
                         DisclosureGroup("Reflection") {
                             Text(finding.pattern).textSelection(.enabled)
                             Text(finding.nextAction).font(.callout).textSelection(.enabled)
+                            if entry.date < DateKeys.startOfDay(for: .now), finding.sourceUpdatedAt != entry.updatedAt {
+                                Button(voice.isReflecting ? "Reflecting…" : "Refresh · uses OpenAI") {
+                                    Task {
+                                        let result = await voice.refreshReflection(for: entry)
+                                        if selectedEntry?.dayKey == entry.dayKey { reflectionError = result }
+                                    }
+                                }
+                                .font(.caption).disabled(voice.isReflecting || voice.isActive || voice.isProcessing)
+                                .accessibilityIdentifier("refresh-reflection")
+                            }
+                            if let reflectionError { Text(reflectionError).font(.caption).foregroundStyle(.red) }
                         }.padding(5)
                     }
                     journalActions
@@ -117,6 +130,7 @@ struct JournalView: View {
     private func select(_ date: Date) {
         guard !DateEditPolicy.isFuture(date) else { return }
         selectedDate = DateKeys.startOfDay(for: date)
+        reflectionError = nil
         showsManualInput = false
         month = DateKeys.startOfMonth(for: date)
         ensureEntry()

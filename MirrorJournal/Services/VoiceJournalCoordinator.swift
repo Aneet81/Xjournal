@@ -11,16 +11,17 @@ final class VoiceJournalCoordinator {
     private(set) var status = ""
     private(set) var error: String?
     private(set) var isProcessing = false
+    private(set) var isFinalizing = false
     private(set) var savedDay: String?
     private var current: VoiceConversation?
     private var context: ModelContext?
     private var cloud: CloudSyncCoordinator?
     private var persistence: JournalPersistence?
-    private var isReflecting = false
+    private(set) var isReflecting = false
 
     init(savesTalks: Bool = true) { self.savesTalks = savesTalks }
 
-    var isActive: Bool { live.state == .connecting || live.state == .listening || live.state == .closing }
+    var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
     func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence) {
         self.context = context
@@ -28,7 +29,11 @@ final class VoiceJournalCoordinator {
         self.persistence = persistence
         live.onEvent = { [weak self] event in try self?.receive(event) }
         live.onClosed = { [weak self] confirmed in
-            Task { await self?.closed(confirmed: confirmed) }
+            guard let self else { return }
+            // Bind finalization to this session before another Start or activation can run.
+            let conversation = self.current
+            self.isFinalizing = true
+            Task { await self.closed(confirmed: confirmed, conversation: conversation) }
         }
         if !isActive { JournalVoiceActivity.removeStale() }
     }
@@ -65,13 +70,19 @@ final class VoiceJournalCoordinator {
         if live.state == .connecting { live.cancelConnecting() } else { await live.end() }
     }
 
-    func recoverPending() async {
+    func recoverPending(now: Date = .now) async {
         guard savesTalks, !isActive, !isProcessing, let context else { return }
         do {
             let pending = try context.fetch(
                 FetchDescriptor<VoiceConversation>(
-                    predicate: #Predicate { !$0.applied && $0.isJournalSession && $0.state != "empty" }, sortBy: [SortDescriptor(\.startedAt)]))
+                    predicate: #Predicate { !$0.applied && $0.isJournalSession && $0.state != "empty" && $0.state != "readOnly" }, sortBy: [SortDescriptor(\.startedAt)]))
             for conversation in pending {
+                guard DateEditPolicy.isEditable(conversation.date, now: now) else {
+                    conversation.state = "readOnly"
+                    conversation.failure = "Talk kept locally; its journal date is now read-only."
+                    try context.save()
+                    continue
+                }
                 if conversation.endedAt == nil {
                     conversation.endedAt = .now
                     conversation.state = "interrupted"
@@ -121,6 +132,7 @@ final class VoiceJournalCoordinator {
         isReflecting = true
         defer { isReflecting = false }
         do {
+            guard persistence?.save(context) == true else { return }
             guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else { return }
             let conversations = try context.fetch(FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.isJournalSession }))
             let findings = try context.fetch(FetchDescriptor<AIFinding>())
@@ -131,11 +143,30 @@ final class VoiceJournalCoordinator {
             else { return }
             let sourceDate = entry.updatedAt
             let payload = try await OpenAIClient.analyze(today: entry, history: entries, apiKey: key)
-            let finding = AIFinding(dayKey: entry.dayKey, date: entry.date, payload: payload)
-            finding.sourceUpdatedAt = sourceDate
-            context.insert(finding)
-            try context.save()
+            try VoiceReflectionPolicy.save(payload, entry: entry, sourceUpdatedAt: sourceDate, context: context)
         } catch { self.error = "Daily reflection is pending. Your journal is saved. \(error.localizedDescription)" }
+    }
+
+    /// Explicit paid refresh only; late edits must not silently cause repeated reflection charges.
+    func refreshReflection(for entry: DailyEntry) async -> String? {
+        guard savesTalks, !isActive, !isProcessing, !isReflecting, let context else { return "Finish the talk first." }
+        isReflecting = true
+        defer { isReflecting = false }
+        do {
+            guard persistence?.save(context) == true else { return "Save the journal before refreshing." }
+            let findings = try context.fetch(FetchDescriptor<AIFinding>())
+            let conversations = try context.fetch(FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.isJournalSession }))
+            guard let finding = findings.first(where: { $0.dayKey == entry.dayKey }),
+                VoiceReflectionPolicy.canRefresh(entry, finding: finding, conversations: conversations) else {
+                return "Reflection is up to date or waiting for a saved talk."
+            }
+            guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else { return "Add your OpenAI key in Settings." }
+            let revision = entry.updatedAt
+            let entries = try context.fetch(FetchDescriptor<DailyEntry>(sortBy: [SortDescriptor(\.date)]))
+            let payload = try await OpenAIClient.analyze(today: entry, history: entries, apiKey: key)
+            try VoiceReflectionPolicy.save(payload, entry: entry, sourceUpdatedAt: revision, context: context)
+            return nil
+        } catch { return "Reflection unchanged. \(error.localizedDescription)" }
     }
 
     private func receive(_ event: LiveVoiceEvent) throws {
@@ -158,14 +189,15 @@ final class VoiceJournalCoordinator {
         }
     }
 
-    private func closed(confirmed: Bool) async {
+    private func closed(confirmed: Bool, conversation: VoiceConversation?) async {
+        defer { isFinalizing = false }
         guard savesTalks else {
             current = nil
             status = "Talk ended"
             error = confirmed ? nil : live.message
             return
         }
-        guard let current, let context else { return }
+        guard let current = conversation, let context else { return }
         current.endedAt = .now
         current.closeConfirmed = confirmed
         current.durationSeconds = live.seconds
@@ -188,6 +220,12 @@ final class VoiceJournalCoordinator {
 
     private func process(_ conversation: VoiceConversation) async throws {
         guard savesTalks, !isProcessing, let context, !conversation.applied else { return }
+        guard DateEditPolicy.isEditable(conversation.date) else {
+            conversation.state = "readOnly"
+            conversation.failure = "Talk kept locally; its journal date is now read-only."
+            try context.save()
+            throw JournalRecordingError.message(conversation.failure!)
+        }
         isProcessing = true
         status = "Updating journal…"
         defer { isProcessing = false }
@@ -219,6 +257,42 @@ final class VoiceJournalCoordinator {
 
 @MainActor
 enum VoiceReflectionPolicy {
+    static func canRefresh(_ entry: DailyEntry, finding: AIFinding, conversations: [VoiceConversation], now: Date = .now) -> Bool {
+        entry.date < DateKeys.startOfDay(for: now) && finding.sourceUpdatedAt != entry.updatedAt
+            && AnalysisPolicy.isReady(text: entry.userText)
+            && !conversations.contains { !$0.applied && $0.state != "empty" && DateKeys.dayKey(for: $0.date) == entry.dayKey }
+    }
+
+    static func save(_ payload: FindingPayload, entry: DailyEntry, sourceUpdatedAt: Date, context: ModelContext) throws {
+        guard entry.updatedAt == sourceUpdatedAt else {
+            throw JournalRecordingError.message("This day changed while reflecting. Try again when ready.")
+        }
+        let key = entry.dayKey
+        let existing = try context.fetch(FetchDescriptor<AIFinding>(predicate: #Predicate { $0.dayKey == key })).first
+        let finding = existing ?? AIFinding(dayKey: key, date: entry.date, payload: payload)
+        let old = (finding.health, finding.wealth, finding.mood, finding.time, finding.pattern,
+                   finding.helped, finding.hurt, finding.nextAction, finding.sourceUpdatedAt, finding.createdAt)
+        finding.health = payload.health
+        finding.wealth = payload.wealth
+        finding.mood = payload.mood
+        finding.time = payload.time
+        finding.pattern = payload.pattern
+        finding.helped = payload.helped
+        finding.hurt = payload.hurt
+        finding.nextAction = payload.nextAction
+        finding.sourceUpdatedAt = sourceUpdatedAt
+        finding.createdAt = .now
+        if existing == nil { context.insert(finding) }
+        do { try context.save() } catch {
+            if existing == nil { context.delete(finding) }
+            else {
+                (finding.health, finding.wealth, finding.mood, finding.time, finding.pattern,
+                 finding.helped, finding.hurt, finding.nextAction, finding.sourceUpdatedAt, finding.createdAt) = old
+            }
+            throw error
+        }
+    }
+
     static func next(entries: [DailyEntry], findings: [AIFinding], conversations: [VoiceConversation], now: Date = .now)
         -> DailyEntry?
     {

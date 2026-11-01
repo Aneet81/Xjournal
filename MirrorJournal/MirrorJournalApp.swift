@@ -25,6 +25,13 @@ struct MirrorJournalApp: App {
                     old.didRight = "Historical success fixture"
                     old.archiveImportVersion = 2
                     context.insert(old)
+                    if ProcessInfo.processInfo.environment["JOURNAL_STALE_REFLECTION_PREVIEW"] == "1" {
+                        old.journal = String(repeating: "A synthetic historical day with enough detail for reflection. ", count: 8)
+                        let payload = FindingPayload(health: "", wealth: "", mood: "", time: "", pattern: "Synthetic reflection", helped: "", hurt: "", nextAction: "Synthetic next step")
+                        let finding = AIFinding(dayKey: old.dayKey, date: old.date, payload: payload)
+                        finding.sourceUpdatedAt = old.updatedAt.addingTimeInterval(-1)
+                        context.insert(finding)
+                    }
                     let today = DailyEntry(date: .now)
                     today.journal = String(repeating: "A synthetic day for testing journal storage and reflection. ", count: 8)
                     context.insert(today)

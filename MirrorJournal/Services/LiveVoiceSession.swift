@@ -90,6 +90,7 @@ final class LiveVoiceSession {
     private var deadline: Task<Void, Never>?
     private var silenceTask: Task<Void, Never>?
     private var silence = ConversationSilencePolicy(now: 0)
+    private var guide = ConversationGuideController()
     private var interruptionObserver: NSObjectProtocol?
     private var pendingContext = Set<String>()
     private var audio: LiveVoiceAudio?
@@ -109,6 +110,7 @@ final class LiveVoiceSession {
         sentAudioBytes = 0
         receivedAudioBytes = 0
         greetingEventID = nil
+        guide = ConversationGuideController()
         pendingContext.removeAll()
         didClose = false
         let token = UUID()
@@ -185,6 +187,7 @@ final class LiveVoiceSession {
                 }
                 let event = try LiveVoiceEvent(data: data)
                 guard generation == token else { return }
+                guide.receive(event, now: ProcessInfo.processInfo.systemUptime)
                 if event.speaker == "user", let text = event.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     silence.userSpoke(at: ProcessInfo.processInfo.systemUptime)
                 }
@@ -255,7 +258,7 @@ final class LiveVoiceSession {
                     }
                 case "session.usage.updated":
                     seconds = (event.object["usage"] as? [String: Any])?["seconds"] as? Double ?? seconds
-                case "session.commentary.appended":
+                case "session.commentary.appended", "session.instructions.appended":
                     if let id = event.object["client_event_id"] as? String { pendingContext.remove(id) }
                 case "session.closed":
                     seconds = (event.object["usage"] as? [String: Any])?["seconds"] as? Double ?? seconds
@@ -300,6 +303,19 @@ final class LiveVoiceSession {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 guard let self, self.generation == token, self.state == .listening, let audio = self.audio else { return }
+                if self.pendingContext.isEmpty, let direction = self.guide.guidance(
+                    now: ProcessInfo.processInfo.systemUptime,
+                    microphoneActivity: audio.lastMicrophoneActivity, outputActive: audio.hasPendingPlayback) {
+                    let id = UUID().uuidString
+                    self.pendingContext.insert(id)
+                    do {
+                        try await self.send([
+                            "type": "session.instructions.append", "event_id": id,
+                            "delegation_id": NSNull(), "content": direction,
+                        ])
+                    } catch { self.fail("Voice disconnected. Try again."); return }
+                    continue
+                }
                 guard self.silence.shouldPrompt(
                     now: ProcessInfo.processInfo.systemUptime,
                     microphoneActivity: audio.lastMicrophoneActivity,
@@ -309,7 +325,7 @@ final class LiveVoiceSession {
                 do {
                     try await self.send([
                         "type": "session.commentary.append", "event_id": id, "delegation_id": NSNull(),
-                        "content": "There has been a quiet spell. If the person has not asked you to wait or finished the conversation, offer one short, natural continuation of their last topic. If you just asked a question, do not stack another. Respect thinking time and goodbyes. Then listen; do not start a monologue."
+                        "content": "There has been a quiet spell. If the person has not asked you to wait or finished, offer at most one brief natural continuation. If a story has had two or three useful exchanges, gently widen toward another part of their day rather than mining the same topic. If you just asked a question, leave room rather than stacking another. Respect thinking time and goodbyes. Then listen; do not start a monologue."
                     ])
                 } catch { self.fail("Voice disconnected. Try again."); return }
             }

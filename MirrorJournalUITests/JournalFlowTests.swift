@@ -2,6 +2,28 @@ import XCTest
 
 final class JournalFlowTests: XCTestCase {
     @MainActor
+    func testStaleReflectionRefreshIsInlineAndOnlyInsideDisclosure() {
+        let app = XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["JOURNAL_STALE_REFLECTION_PREVIEW"] = "1"
+        app.launchEnvironment["MIRROR_INITIAL_TAB"] = "journal"
+        app.launch()
+        let oldDate = Calendar.current.date(byAdding: .day, value: -3, to: .now)!
+        let row = app.buttons["history-\(dateKey(oldDate))"]
+        reveal(row, in: app, upwards: true)
+        row.tap()
+        let reflection = app.buttons["Reflection"]
+        reveal(reflection, in: app, upwards: true)
+        XCTAssertFalse(app.buttons["refresh-reflection"].isHittable)
+        reflection.tap()
+        let refresh = app.buttons["refresh-reflection"]
+        reveal(refresh, in: app, upwards: true)
+        XCTAssertTrue(refresh.label.contains("OpenAI"))
+        XCTAssertEqual(app.sheets.count, 0)
+        // Do not tap: this check verifies reachability without a paid request.
+    }
+
+    @MainActor
     func testLiveActivityPanelAppearsAndEndDismissesIt() {
         let app = XCUIApplication()
         app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
