@@ -39,5 +39,12 @@ Cloud restore is explicit: review counts/sample → Restore missing records. A d
 
 - Run `SupabaseBackupTests`: literal strings, zero/null rating, intentional repeats, both speakers, no audio/development upload, restore/replay and conflict rollback.
 - Run `supabase/tests/owner_isolation.sql` against a test project, or via MCP on this empty project: all synthetic users/records are enclosed in a rollback. It checks anonymous/nonowner denial, spoofing, idempotence, stale/missing revisions, four-pillar restriction, foreign keys and batch rollback. Never add private fixtures.
-- Real acceptance: sign in, preview/approve, read back counts and exact source fields in Table Editor; submit a second talk and retry to confirm one day row; pause network and reconnect; restore into an isolated test store. This remains pending until the owner signs in and approves real upload.
+- Real acceptance: sign in, preview/approve, read back counts and exact source fields in Table Editor; submit a second talk and retry to confirm one day row; pause network and reconnect; restore into an isolated test store. Initial owner sign-in/preview approval/upload/readback passed November 2: 998 cloud records, 10,302 fields, zero mismatches against a fresh phone store. A newly recorded talk and separate physical-device restore remain acceptance checks.
+- For content readback, `scripts/supabase_backup_manifest.py <private-store> <private-output.json> --timezone America/New_York` creates typed field fingerprints and numeric timestamps without exporting diary words. Compare all records/parent/date keys through owner-scoped SQL reads; metadata timestamps allow one microsecond of numeric tolerance. Output identifiers/hashes still belong under ignored private work paths.
 - To stop cloud writes, Pause Supabase backup or Sign out. Local saving and Sheets remain. Do not drop tables/reset the local store as rollback.
+
+## Current hosted Auth notes
+
+Owner email sign-in is confirmed. New-registration disabling was blocked by automatic approval review pending explicit owner confirmation; RLS still denies every nonowner regardless of registration. Public signup status must not be described as disabled without saved/read-back proof. Email confirmation is enabled; anonymous sign-in is disabled.
+
+After enrollment the Auth advisor reports [leaked-password protection disabled](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection). This app uses email links/codes, not password login; no password was provisioned by this work. Password-based protection/plan availability has not been changed. Do not claim the latest advisor run has zero findings.
