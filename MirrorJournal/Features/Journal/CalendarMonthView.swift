@@ -53,7 +53,8 @@ struct CalendarMonthView: View {
 
     private func dayButton(_ date: Date) -> some View {
         let key = DateKeys.dayKey(for: date, calendar: calendar)
-        let rating = ratings[key].flatMap(RatingLevel.init(rawValue:))
+        let storedRating = ratings[key]
+        let rating = storedRating.flatMap(RatingLevel.storedLevel(for:))
         let selected = selectedDate.map { calendar.isDate(date, inSameDayAs: $0) } ?? false
         let hasEntry = entryKeys.contains(key)
 
@@ -85,7 +86,7 @@ struct CalendarMonthView: View {
         .opacity(isDateEnabled(date) ? 1 : 0.28)
         .accessibilityLabel(
             "\(date.formatted(date: .complete, time: .omitted))"
-                + (rating.map { ", rating \($0.rawValue)" } ?? ", unrated")
+                + (storedRating.map { ", rating \($0)" } ?? ", unrated")
                 + (hasEntry ? ", journal saved" : "")
         )
     }

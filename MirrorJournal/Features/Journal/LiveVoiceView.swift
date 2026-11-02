@@ -28,9 +28,7 @@ struct LiveVoiceView: View {
         .padding(24).frame(maxWidth: .infinity)
         .navigationTitle("Journal Voice").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            NavigationLink {
-                ConnectionSettingsView()
-            } label: {
+            NavigationLink(value: JournalSettingsRoute.settings) {
                 Image(systemName: "gearshape")
             }
             .accessibilityLabel("Settings")

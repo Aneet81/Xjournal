@@ -1,6 +1,6 @@
 # Current status and open items
 
-Updated November 1, 2026 after the audit repairs. See the current verification row below; older proof remains dated, not a fresh device acceptance claim. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
+Updated November 2, 2026 for the approved Supabase backend; real upload acceptance remains pending. See the current verification row below; older proof remains dated, not a fresh device acceptance claim. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
 ## Implemented and last known evidence
 
@@ -24,13 +24,20 @@ Earlier dated evidence is retained from prior work/owner confirmations; the audi
 4. Reflection: completed-day automatic policy remains. A stale existing completed-day reflection now offers explicit “Refresh · uses OpenAI” inside its disclosure. Pending talks/insufficient words block refresh, old results survive failure, and an in-flight entry change rejects stale output. No automatic paid reruns or current-day manual analysis tab.
 5. Provenance improved without schema migration: receipt JSON stores per-section quotes and matching user fragment IDs, including split quotes. Recovered audio is labelled as that source without fabricated fragment links; old receipts still decode. Full heard/unheard assistant playback history and processing-revision records remain unimplemented design details.
 6. Long-talk extraction repaired: consecutive chunks up to 3,000 characters, bounded 6,000-character context and 8,000 output tokens per request. All chunks must succeed before the single journal commit; repetitions and per-chunk evidence remain. This costs one extraction request per chunk, not per conversational turn. Failed/refused/incomplete chunks retain the whole talk for retry. Real-recording recovery accuracy (iOS 26 assets), semantic classification and all long-session/interruption cases remain unverified.
-7. Raw transcripts/audio remain local with no defined automatic cleanup or device-loss backup. Google journal receipts do not prove raw conversation backup. No end-to-end encryption or Supabase access policies are implemented.
+7. Raw transcripts/audio remain local with no defined automatic cleanup or device-loss backup. Google journal receipts do not prove raw conversation backup. Supabase transcript backup is approval-gated and owner-isolated; audio stays local. No end-to-end encryption.
 8. Background backup is best effort; exact 23:59 wakeup is never guaranteed. Fresh production server version/configuration and credentials are unverified today; earlier unauthorized/receipt defects were repaired, not current assumed blockers.
+9. Owner's November 1 real talk hit generic evidence validation during extraction. Local save diagnostics show no save failure, but the rejected model proposal/section name was not retained, so its precise mismatching quote is unknown. The saved conversation remains retryable. The historical document import does not repair this separate issue.
+
+## Historical import and Supabase — current verification
+
+The reviewed 2026 DOCX import is applied locally: 247 dates, 101 explicit ratings including January 5's 0 (red). Owner confirmed the backwards block is August and six period/blank-date notes represent unjournaled gaps. Import inserted 242 dates and merged five overlapping dates. Private verification checked all 2,470 fields/ratings and 139 untouched dates, including the 2025 archive: zero local differences. Snapshot contains 386 dates. Original files/manifests/backups remain ignored. The last saved Sheet verification had only 225 dates and 170 missing/altered-field checks; do not claim cloud import complete. Apps Script v10 preserves literal time text and rating 0; finishing/rechecking existing Sheet rows remains open.
+
+Supabase schema is deployed to XJournal with owner-only RLS and a private confirmed-email allowlist. Client/settings, explicit upload preview/approval and missing-only restore are implemented. 25 focused unit tests, two final UI flows, five Python tests and 16 mocked Sheets tests passed. Initial navigation failure was corrected before the final UI run. Real journals/transcripts have **not** been imported into Supabase. Final signed build/signature verification passed; installed in place and launched on the iPhone after an integrity-checked 386-date backup. Owner email sign-in and real upload/readback remain pending. The three migrations and live synthetic rollback tests are in `supabase/`; security advisor reports no findings. New unused-index performance notices are expected on empty tables, not removed protections. [Setup and boundaries](SUPABASE.md).
 
 ## Requested / not implemented
 
-- Supabase: owner supplied project reference and requested MCP setup. CLI server registration succeeded October 31; browser authorization was waiting. Current authentication/tool availability is unverified. No Supabase SDK/schema/auth/RLS/sync/migration exists in the app. No journal data uploaded there by this work.
-- Private cloud transcript backup and full-history semantic/contextual memory: destination, retention, retrieval rules and security choices remain undecided. Today's notes are the only live journal context currently supplied.
+- Supabase real-data sign-in/upload/restore acceptance is pending; schema and client are implemented as described above. No cloud audio, conflict editor or automatic cross-device merging.
+- Full-history semantic/contextual memory is still unimplemented. Supabase text storage does not make the voice agent automatically retrieve history. Retention remains no automatic deletion; today's notes are still the live context.
 - Admin feedback/rating/corrections, versioned guide activation/retest/rollback and separate testing workflow: deferred by owner to prioritize real journaling. Feedback does not automatically train model weights.
 - Spoken End and “Hey Journal” launch: requested, not implemented. Current End control and Lock Screen End work. Siri/App Shortcuts/Vocal Shortcuts options were discussed, not built.
 - No automatic personalization/profile. No weekly/fortnightly/monthly audits or historical analysis workflow.

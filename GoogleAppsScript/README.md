@@ -24,3 +24,5 @@ For owner-approved live verification only, `verify_live_sync.py <private-config.
 `RepairDuplicateDates.gs` supplies an owner-only editor function, not an HTTP endpoint. Run `repairDuplicateDates` only after the main server's date matching is fixed. It holds the same lock, copies every affected original row to a new hidden **Duplicate Recovery** tab, keeps the most recently synced complete snapshot, and removes surplus rows in descending order. Recovery copies include original row numbers. They remain in the same private workbook and can be viewed by unhiding that tab. Latest blank fields are intentional clears; never merge old text back into them automatically.
 
 Verify recovery copies and canonical values with native Sheet reads. Historical unique dates should be untouched; the native table's range must still cover all used rows.
+
+Historical import accepts explicit rating 0 and displays it red in the app. Server writes B:J as literal text before values, preserving original strings such as `12:50`, `1-2` and `1150.`; it must not infer AM/PM. Existing converted Sheet cells require separate verified correction.

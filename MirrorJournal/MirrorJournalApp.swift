@@ -7,6 +7,7 @@ struct MirrorJournalApp: App {
     @State private var cloud = CloudSyncCoordinator()
     @State private var container: ModelContainer?
     @State private var storageError: String?
+    @State private var documentImportError: String?
 
     init() {
         do {
@@ -41,7 +42,12 @@ struct MirrorJournalApp: App {
                 return
             }
 #endif
-            _container = State(initialValue: try ModelContainer(for: VoiceDatabase.schema))
+            let loaded = try ModelContainer(for: VoiceDatabase.schema)
+            #if DEBUG
+                do { try HistoricalJournalImporter.importTransferIfPresent(container: loaded) }
+                catch { _documentImportError = State(initialValue: error.localizedDescription) }
+            #endif
+            _container = State(initialValue: loaded)
         } catch {
             _storageError = State(initialValue: error.localizedDescription)
         }
@@ -50,7 +56,7 @@ struct MirrorJournalApp: App {
     var body: some Scene {
         WindowGroup {
             if let container {
-                AppRootView()
+                AppRootView(importError: documentImportError)
                     .environment(persistence)
                     .environment(cloud)
                     .modelContainer(container)

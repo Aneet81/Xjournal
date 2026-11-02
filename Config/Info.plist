@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>SUPABASE_URL</key><string>$(SUPABASE_URL)</string>
+  <key>SUPABASE_PUBLISHABLE_KEY</key><string>$(SUPABASE_PUBLISHABLE_KEY)</string>
+  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>journalvoice</string></array></dict></array>
   <key>NSSupportsLiveActivities</key><true/>
   <key>BGTaskSchedulerPermittedIdentifiers</key>
   <array><string>com.aneet.mirrorjournal.nightly-backup</string></array>

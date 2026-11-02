@@ -8,3 +8,7 @@ outputs/
 MirrorJournal/Resources/JournalEntries2025.json
 *.xcuserstate
 xcuserdata/
+__pycache__/
+
+Config/Supabase.local.xcconfig
+supabase/.temp/

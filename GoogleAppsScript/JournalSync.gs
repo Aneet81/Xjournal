@@ -13,7 +13,7 @@ function doPost(e) {
     if (fields.some(field => data[field] == null || typeof data[field] !== "string")) {
       return respond({ ok: false, error: "complete journal snapshot required" });
     }
-    if (data.rating != null && (!Number.isInteger(data.rating) || data.rating < 1 || data.rating > 5)) {
+    if (data.rating != null && (!Number.isInteger(data.rating) || data.rating < 0 || data.rating > 5)) {
       return respond({ ok: false, error: "invalid rating" });
     }
     const submissionID = String(data.submission_id || "");
@@ -37,6 +37,9 @@ function doPost(e) {
       // If the row was removed, restore it rather than falsely claiming backup.
     }
     const row = existingRow || Math.max(journal.getLastRow() + 1, 2);
+    // These nine fields are source text, including ambiguous legacy times/hours.
+    // Plain text prevents Sheets turning "12:50" into an invented AM/PM time.
+    journal.getRange(row, 2, 1, 9).setNumberFormat("@");
     // Stable date key, independent of script timezone and Date object realms.
     // Full snapshot already contains earlier app text; appending would repeat it.
     journal.getRange(row, 1, 1, 12).setValues([[

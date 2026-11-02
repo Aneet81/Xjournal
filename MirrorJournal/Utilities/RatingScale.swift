@@ -9,6 +9,11 @@ enum RatingLevel: Int, CaseIterable, Identifiable {
 
     var id: Int { rawValue }
 
+    /// Imported legacy zero remains zero in storage; it shares the lowest (red) color.
+    static func storedLevel(for value: Int) -> RatingLevel? {
+        value == 0 ? .one : RatingLevel(rawValue: value)
+    }
+
     var color: Color {
         switch self {
         case .one: .red

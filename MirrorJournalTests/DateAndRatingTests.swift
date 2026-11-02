@@ -17,5 +17,8 @@ final class DateAndRatingTests: XCTestCase {
         XCTAssertEqual(RatingLevel.allCases.map(\.rawValue), [1, 2, 3, 4, 5])
         XCTAssertNil(RatingLevel(rawValue: 0))
         XCTAssertNil(RatingLevel(rawValue: 6))
+        XCTAssertEqual(RatingLevel.storedLevel(for: 0), .one)
+        XCTAssertNil(RatingLevel.storedLevel(for: -1))
+        XCTAssertNil(RatingLevel.storedLevel(for: 6))
     }
 }

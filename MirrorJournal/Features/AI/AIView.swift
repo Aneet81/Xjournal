@@ -130,15 +130,11 @@ private struct FindingCard: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(finding.date.formatted(date: .complete, time: .omitted))
                 .font(.headline)
-            Text(finding.pattern).font(.title3.weight(.semibold))
             insight("Health", finding.health, "heart.fill")
             insight("Wealth", finding.wealth, "chart.line.uptrend.xyaxis")
             insight("Mood", finding.mood, "cloud.sun.fill")
             insight("Time", finding.time, "clock.fill")
-            Divider()
-            insight("What helped", finding.helped, "plus.circle.fill")
-            insight("What hurt", finding.hurt, "minus.circle.fill")
-            insight("Next action", finding.nextAction, "arrow.right.circle.fill")
+
         }
         .padding()
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))

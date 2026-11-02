@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 struct AppRootView: View {
     @Environment(\.modelContext) private var modelContext
@@ -7,6 +8,8 @@ struct AppRootView: View {
     @Environment(JournalPersistence.self) private var persistence
     @Environment(CloudSyncCoordinator.self) private var cloud
     @State private var voice = VoiceJournalCoordinator()
+    @State private var supabase = SupabaseBackup()
+    @State private var settingsPath: [JournalSettingsRoute] = []
 
     private enum AppTab: Hashable {
         case journal
@@ -19,7 +22,8 @@ struct AppRootView: View {
         @State private var lockScreenPreviewEnded = false
     #endif
 
-    init() {
+    init(importError: String? = nil) {
+        _archiveImportError = State(initialValue: importError)
         #if DEBUG
             let processInfo = ProcessInfo.processInfo
             let initialTab: AppTab = processInfo.environment["MIRROR_INITIAL_TAB"] == "journal" ? .journal : .voice
@@ -31,7 +35,16 @@ struct AppRootView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            NavigationStack { LiveVoiceView() }
+            NavigationStack(path: $settingsPath) {
+                LiveVoiceView().navigationDestination(for: JournalSettingsRoute.self) { route in
+                    switch route {
+                    case .settings: ConnectionSettingsView()
+                    case .supabase: SupabaseSettingsView()
+                    case .sheets: CloudSettingsView()
+                    case .openAI: APIKeySheet()
+                    }
+                }
+            }
                 .tag(AppTab.voice)
                 .tabItem { Label("Let’s Talk", systemImage: "waveform") }
             NavigationStack {
@@ -44,7 +57,30 @@ struct AppRootView: View {
 
         }
         .environment(voice)
-        .onChange(of: voice.savedDay) { _, day in if day != nil { selectedTab = .journal } }
+        .environment(supabase)
+        .onOpenURL { url in Task { await supabase.handle(url) } }
+        .task {
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil { return }
+            #endif
+            await supabase.configure(modelContext.container)
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await supabase.sync()
+                do { try await Task.sleep(for:.seconds(30)) } catch { return }
+            }
+        }
+        .onChange(of: voice.savedDay) { _, day in
+            if day != nil { selectedTab = .journal; Task { await supabase.sync() } }
+        }
+        .onChange(of: cloud.isSyncing) { _, syncing in
+            // Let a large owner-requested backup finish while the app is foregrounded.
+            // Restore normal Auto-Lock on completion or backgrounding; manual lock still works.
+            UIApplication.shared.isIdleTimerDisabled = syncing && scenePhase == .active
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .task {
             #if DEBUG
                 if ProcessInfo.processInfo.environment["JOURNAL_LOCK_SCREEN_PREVIEW"] == "1" { return }
@@ -73,12 +109,14 @@ struct AppRootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                UIApplication.shared.isIdleTimerDisabled = cloud.isSyncing
                 Task { await cloud.syncPending(modelContext, persistence: persistence) }
                 Task {
                     await voice.recoverPending()
                     await voice.reflectCompletedDay()
                 }
             } else if phase == .background {
+                UIApplication.shared.isIdleTimerDisabled = false
                 // An active audio conversation continues through screen lock/background.
                 if voice.live.state == .connecting { voice.live.cancelConnecting() }
                 persistence.save(modelContext)

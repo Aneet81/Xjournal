@@ -1,0 +1,69 @@
+import XCTest
+import SwiftData
+@testable import MirrorJournal
+
+@MainActor final class SupabaseBackupTests: XCTestCase {
+    private func database() throws -> ModelContainer {
+        try ModelContainer(for:VoiceDatabase.schema,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+    }
+    func testRoundTripPreservesDatesLiteralTimesZeroRepeatsAndBothSpeakers() throws {
+        let source=try database(), target=try database()
+        let date=Calendar.current.date(from:DateComponents(year:2026,month:1,day:5))!
+        let e=DailyEntry(date:date); e.wakeUp="12:50"; e.bedtime="1150."; e.studyHours="1-2"; e.workHours="0"
+        e.journal="Repeated words\nRepeated words"; e.didRight="Right"; e.didWrong="Wrong"; e.rating=0
+        source.mainContext.insert(e)
+        let s=VoiceConversation(date:date); s.isJournalSession=true; s.endedAt=date; s.applied=true; s.audioName="private.caf"
+        source.mainContext.insert(s)
+        for (id,speaker,text) in [("u","user","Original words"),("a","assistant","Reply exactly") ] {
+            let f=VoiceTranscriptFragment(conversation:s,eventID:id,speaker:speaker,text:text)
+            source.mainContext.insert(f); s.nextSequence += 1
+        }
+        let f=AIFinding(dayKey:e.dayKey,date:e.date,payload:FindingPayload(health:"h",wealth:"w",mood:"m",time:"t",pattern:"Legacy private field"))
+        source.mainContext.insert(f)
+        source.mainContext.insert(VoiceJournalContribution(conversation:s,sections:Data("{}".utf8),userWords:"Original words"))
+        try source.mainContext.save()
+        let records=try SupabaseSnapshots.capture(source.mainContext)
+        XCTAssertFalse(String(data:try JSONEncoder().encode(records),encoding:.utf8)!.contains("private.caf"))
+        let finding=try XCTUnwrap(records.first {$0.table=="daily_findings"})
+        XCTAssertNil(finding.payload["pattern"])
+        XCTAssertNil(finding.payload["helped"])
+        XCTAssertNil(finding.payload["nextAction"])
+        try SupabaseSnapshots.restore(records,container:target)
+        XCTAssertEqual(try SupabaseSnapshots.capture(target.mainContext), records)
+        try SupabaseSnapshots.restore(records,container:target)
+        XCTAssertEqual(try target.mainContext.fetchCount(FetchDescriptor<DailyEntry>()),1)
+        XCTAssertEqual(try target.mainContext.fetchCount(FetchDescriptor<VoiceTranscriptFragment>()),2)
+        let restored=try XCTUnwrap(target.mainContext.fetch(FetchDescriptor<VoiceConversation>()).first)
+        XCTAssertEqual(restored.audioName,"")
+    }
+    func testConflictPreventsAllRestorationAndKeepsLocalWords() throws {
+        let source=try database(),target=try database()
+        let one=DailyEntry(date:.now); one.journal="Cloud"
+        source.mainContext.insert(one)
+        source.mainContext.insert(DailyEntry(date:Calendar.current.date(byAdding:.day,value:-1,to:.now)!))
+        let local=DailyEntry(date:.now); local.journal="Local"
+        target.mainContext.insert(local); try target.mainContext.save()
+        let records=try SupabaseSnapshots.capture(source.mainContext)
+        XCTAssertThrowsError(try SupabaseSnapshots.restore(records,container:target))
+        XCTAssertEqual(try target.mainContext.fetchCount(FetchDescriptor<DailyEntry>()),1)
+        XCTAssertEqual(local.journal,"Local")
+    }
+    func testDevelopmentTalksStayLocalAndScalarChangeChangesDigest() throws {
+        let db=try database()
+        let s=VoiceConversation(); db.mainContext.insert(s)
+        db.mainContext.insert(VoiceTranscriptFragment(conversation:s,eventID:"x",speaker:"user",text:"Development test"))
+        let e=DailyEntry(date:.now); e.rating=nil; db.mainContext.insert(e)
+        let first=try SupabaseSnapshots.capture(db.mainContext)
+        XCTAssertEqual(first.count,1)
+        e.rating=0
+        let second=try SupabaseSnapshots.capture(db.mainContext)
+        XCTAssertNotEqual(try SupabaseBackup.digest(first[0]),try SupabaseBackup.digest(second[0]))
+        XCTAssertEqual(try SupabaseBackup.digest(second[0]),try SupabaseBackup.digest(second[0]))
+    }
+    func testFourPillarResponseDecodesWithoutInventedSections() throws {
+        let p=try JSONDecoder().decode(FindingPayload.self,from:Data(#"{"health":"h","wealth":"w","mood":"m","time":"t"}"#.utf8))
+        XCTAssertEqual(p.health,"h"); XCTAssertEqual(p.pattern,"")
+        let keys=try JSONSerialization.jsonObject(with:JSONEncoder().encode(p)) as! [String:Any]
+        XCTAssertEqual(Set(keys.keys),Set(["health","wealth","mood","time"]))
+    }
+}

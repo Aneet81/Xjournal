@@ -1,0 +1,174 @@
+import Foundation
+import Observation
+import SwiftData
+import Supabase
+import CryptoKit
+
+@MainActor @Observable final class SupabaseBackup {
+    private(set) var email: String?
+    private(set) var status = "Not signed in"
+    private(set) var isBusy = false
+    private(set) var preview: [SupabaseRecord] = []
+    private(set) var restorePreview: [SupabaseRecord] = []
+    private var client: SupabaseClient?
+    private var userID: UUID?
+    private var container: ModelContainer?
+    private let defaults: UserDefaults
+    private var receiptKey: String { "supabase.receipts." + (userID?.uuidString ?? "none") }
+    private var approvalKey: String { "supabase.approved." + (userID?.uuidString ?? "none") }
+    var enabled: Bool { userID != nil && defaults.bool(forKey:approvalKey) }
+    var configured: Bool { client != nil }
+    var signedIn: Bool { userID != nil }
+    private var generation = UUID()
+
+    struct Receipt: Codable { var digest: String; var revision: Int }
+    struct RemoteRow: Decodable { var record_key: String; var day_key: String?; var conversation_key: String?; var payload: [String:AnyJSON]; var revision:Int }
+    struct Acknowledgement: Decodable { var table: String; var record_key: String; var revision:Int }
+    struct Upload: Encodable { let records:[SupabaseRecord] }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults=defaults
+        let env=ProcessInfo.processInfo.environment
+        let url=env["SUPABASE_URL"] ?? Bundle.main.object(forInfoDictionaryKey:"SUPABASE_URL") as? String ?? ""
+        let key=env["SUPABASE_PUBLISHABLE_KEY"] ?? Bundle.main.object(forInfoDictionaryKey:"SUPABASE_PUBLISHABLE_KEY") as? String ?? ""
+        if let endpoint=URL(string:url), endpoint.scheme == "https", endpoint.host?.hasSuffix(".supabase.co") == true, key.hasPrefix("sb_publishable_") {
+            client=SupabaseClient(supabaseURL:endpoint,supabaseKey:key,options:.init(auth:.init(storage:KeychainLocalStorage(service:"com.aneet.mirrorjournal.supabase"),emitLocalSessionAsInitialSession:true)))
+        } else { status="Supabase is not configured" }
+    }
+    func configure(_ container: ModelContainer) async {
+        self.container=container
+        guard let client else { return }
+        do { let session=try await client.auth.session; try await accept(session.user.id, email:session.user.email) }
+        catch { if userID == nil { status="Sign in to Supabase" } }
+    }
+    private func accept(_ id:UUID,email:String?) async throws {
+        guard let client else { throw SupabaseBackupError.configuration }
+        let owner:Bool=try await client.rpc("is_journal_owner").execute().value
+        guard owner else { throw SupabaseBackupError.differentOwner }
+        if let prior=defaults.string(forKey:"supabase.localOwner"), prior != id.uuidString { throw SupabaseBackupError.differentOwner }
+        self.userID=id; self.email=email; status=enabled ? "Ready" : "Review existing records before backup"
+    }
+    func sendCode(_ address:String) async {
+        await perform {
+            guard let client=self.client else { throw SupabaseBackupError.configuration }
+            try await client.auth.signInWithOTP(email:address.trimmingCharacters(in:.whitespacesAndNewlines),redirectTo:URL(string:"journalvoice://auth"),shouldCreateUser:true)
+            self.status="Check your email for the sign-in link or code"
+        }
+    }
+    func verifyCode(_ code:String,email:String) async {
+        await perform {
+            guard let client=self.client else { throw SupabaseBackupError.configuration }
+            _ = try await client.auth.verifyOTP(email:email,token:code,type:.email)
+            let session=try await client.auth.session
+            try await self.accept(session.user.id,email:session.user.email)
+        }
+    }
+    func handle(_ url:URL) async {
+        guard url.scheme == "journalvoice", url.host == "auth" else { return }
+        await perform {
+            guard let client=self.client else { throw SupabaseBackupError.configuration }
+            let session=try await client.auth.session(from:url)
+            try await self.accept(session.user.id,email:session.user.email)
+        }
+    }
+    func signOut() async {
+        guard !isBusy else { return }
+        await perform {
+            try await self.client?.auth.signOut()
+            self.generation=UUID(); self.userID=nil; self.email=nil; self.preview=[]; self.restorePreview=[]; self.status="Signed out · local journal kept"
+        }
+    }
+    func preparePreview() {
+        guard !isBusy, let container, signedIn else { return }
+        do { try container.mainContext.save(); preview=try SupabaseSnapshots.capture(container.mainContext); status="Review before first upload" }
+        catch { status=error.localizedDescription }
+    }
+    func approveAndUpload() async {
+        guard !isBusy, !preview.isEmpty, let userID else { return }
+        defaults.set(userID.uuidString,forKey:"supabase.localOwner")
+        defaults.set(true,forKey:approvalKey)
+        preview=[]
+        await sync()
+    }
+    func pause() { defaults.set(false,forKey:approvalKey); status="Supabase backup paused · local journal kept" }
+    static func digest(_ record:SupabaseRecord) throws -> String {
+        let encoder=JSONEncoder(); encoder.outputFormatting=[.sortedKeys]
+        return SHA256.hash(data:try encoder.encode(record.payload)).map { String(format:"%02x",$0) }.joined()
+    }
+    private func receipts() throws -> [String:Receipt] {
+        guard let data=defaults.data(forKey:receiptKey) else { return [:] }
+        return try JSONDecoder().decode([String:Receipt].self,from:data)
+    }
+    func sync() async {
+        guard enabled, !isBusy, let client, let container, let userID else { return }
+        let token=generation
+        await perform {
+            try container.mainContext.save()
+            let snapshot=try SupabaseSnapshots.capture(container.mainContext)
+            var receipts=try self.receipts()
+            var pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
+            guard !pending.isEmpty else { self.status="Backed up to Supabase"; return }
+            // On first upload/restore inspect cloud records before assigning baseline revisions.
+            if receipts.isEmpty {
+                let remote=try await self.fetchRemote()
+                let lookup=Dictionary(uniqueKeysWithValues:remote.map {($0.identity,$0)})
+                for r in snapshot {
+                    if let prior=lookup[r.identity] {
+                        guard prior.payload == r.payload else { throw SupabaseBackupError.conflict }
+                        receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:prior.expected_revision)
+                    }
+                }
+                pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
+            }
+            for start in stride(from:0,to:pending.count,by:50) {
+                try Task.checkCancellation()
+                guard self.generation == token, self.userID == userID else { throw CancellationError() }
+                let batch=pending[start..<min(start+50,pending.count)].map { r -> SupabaseRecord in
+                    var r=r; r.expected_revision=receipts[r.identity]?.revision ?? 0; return r
+                }
+                self.status="Backing up \(min(start+batch.count,pending.count)) / \(pending.count)…"
+                let ack:[Acknowledgement]=try await client.rpc("sync_journal_records",params:Upload(records:batch)).execute().value
+                guard ack.count == batch.count, Set(ack.map {$0.table+":"+$0.record_key}) == Set(batch.map(\.identity)) else { throw SupabaseBackupError.invalidRecord }
+                for r in batch {
+                    guard let receipt=ack.first(where:{$0.table==r.table && $0.record_key==r.record_key}),receipt.revision>0 else { throw SupabaseBackupError.invalidRecord }
+                    receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:receipt.revision)
+                }
+                self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+            }
+            let current=try SupabaseSnapshots.capture(container.mainContext)
+            let waiting=try current.contains { try receipts[$0.identity]?.digest != Self.digest($0) }
+            self.status=waiting ? "New changes waiting to back up" : "Backed up to Supabase"
+        }
+    }
+    private func fetchRemote() async throws -> [SupabaseRecord] {
+        guard let client else { throw SupabaseBackupError.configuration }
+        var result:[SupabaseRecord]=[]
+        for table in SupabaseRecord.tables {
+            var offset=0
+            while true {
+                let page:[RemoteRow]=try await client.from(table).select("record_key,day_key,conversation_key,payload,revision").order("record_key").range(from:offset,to:offset+499).execute().value
+                result += page.map { SupabaseRecord(table:table,record_key:$0.record_key,day_key:$0.day_key,conversation_key:$0.conversation_key,payload:$0.payload,expected_revision:$0.revision) }
+                if page.count < 500 { break }; offset += page.count
+            }
+        }
+        return result
+    }
+    func prepareRestore() async {
+        await perform { self.restorePreview=try await self.fetchRemote(); self.status="Review cloud records before restoring" }
+    }
+    func restore() async {
+        guard !restorePreview.isEmpty, let container, let userID else { return }
+        await perform {
+            try SupabaseSnapshots.restore(self.restorePreview,container:container)
+            var receipts=try self.receipts()
+            for r in self.restorePreview { receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:r.expected_revision) }
+            self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+            self.defaults.set(userID.uuidString,forKey:"supabase.localOwner")
+            self.restorePreview=[]; self.status="Restored · local audio was not backed up"
+        }
+    }
+    private func perform(_ action:() async throws -> Void) async {
+        guard !isBusy else { return }; isBusy=true; defer { isBusy=false }
+        do { try await action() } catch { status="Supabase: \(error.localizedDescription)" }
+    }
+}

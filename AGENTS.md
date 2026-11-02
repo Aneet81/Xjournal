@@ -18,6 +18,7 @@
 | [Status and open items](docs/STATUS.md) | Before continuing work, claiming something works, or asking for a blocker to be resolved. |
 | [Decisions](docs/DECISIONS.md) | Before changing a previous owner choice; distinguishes active, superseded and proposed decisions. |
 | [Verification](docs/VERIFICATION.md) | Before tests, installation, migrations or live service checks. |
+| [Supabase backend](docs/SUPABASE.md) | Before auth, cloud snapshots, RLS, migrations, first upload or restoration. |
 | [Google sync](GoogleAppsScript/README.md) | Before changing or deploying the Sheets contract/server. |
 | [Resolved doc conflicts](docs/CONFLICTS.md) | For the November 1 consolidation rationale and identified code gaps. |
 | [History](docs/history/README.md) | Only for provenance or a legacy feature; never use archived overrides as current instructions. |

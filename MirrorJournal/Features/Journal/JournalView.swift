@@ -49,8 +49,9 @@ struct JournalView: View {
                     }
                     if let entry = selectedEntry, let finding = findings.first(where: { $0.dayKey == entry.dayKey }) {
                         DisclosureGroup("Reflection") {
-                            Text(finding.pattern).textSelection(.enabled)
-                            Text(finding.nextAction).font(.callout).textSelection(.enabled)
+                            ForEach([("Health",finding.health),("Wealth",finding.wealth),("Mood",finding.mood),("Time",finding.time)],id: \.0) { label,value in
+                                VStack(alignment:.leading) { Text(label).font(.headline); Text(value).textSelection(.enabled) }
+                            }
                             if entry.date < DateKeys.startOfDay(for: .now), finding.sourceUpdatedAt != entry.updatedAt {
                                 Button(voice.isReflecting ? "Reflecting…" : "Refresh · uses OpenAI") {
                                     Task {
@@ -239,8 +240,8 @@ private struct InlineDayView: View {
             }
             if editable || !entry.didRight.isEmpty || !entry.didWrong.isEmpty {
                 HStack(alignment: .top, spacing: 5) {
-                    section("Good", path: \.didRight, height: 70)
-                    section("Bad", path: \.didWrong, height: 70)
+                    section("Things I did right", path: \.didRight, height: 70)
+                    section("Things I did wrong", path: \.didWrong, height: 70)
                 }
             }
         }
@@ -262,7 +263,7 @@ private struct InlineDayView: View {
         Text(entry.rating.map(String.init) ?? "—")
             .font(.headline.monospacedDigit()).frame(minWidth: 44, minHeight: 44)
             .background(
-                entry.rating.flatMap(RatingLevel.init(rawValue:))?.color.opacity(0.8) ?? Color.clear,
+                entry.rating.flatMap(RatingLevel.storedLevel(for:))?.color.opacity(0.8) ?? Color.clear,
                 in: RoundedRectangle(cornerRadius: 10)
             )
             .accessibilityLabel("Rating \(entry.rating.map(String.init) ?? "not set")")

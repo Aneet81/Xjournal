@@ -2,6 +2,20 @@ import XCTest
 
 final class JournalFlowTests: XCTestCase {
     @MainActor
+    func testSupabaseSettingsRequiresSignInBeforeImport() {
+        let app = launch()
+        app.buttons["Settings"].tap()
+        app.buttons["Supabase"].tap()
+        XCTAssertTrue(app.textFields["Email"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Send sign-in email"].exists)
+        XCTAssertFalse(app.buttons["Review records to back up"].exists)
+        XCTAssertFalse(app.buttons["Approve upload and enable backup"].exists)
+        XCTAssertEqual(app.sheets.count,0)
+        let image=XCTAttachment(screenshot:app.screenshot())
+        image.name="Supabase owner sign-in"; image.lifetime = .keepAlways; add(image)
+    }
+
+    @MainActor
     func testStaleReflectionRefreshIsInlineAndOnlyInsideDisclosure() {
         let app = XCUIApplication()
         app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
@@ -107,7 +121,7 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertEqual(app.sheets.count, 0)
         app.buttons["Let’s Talk"].tap()
         app.buttons["Settings"].tap()
-        app.buttons["Cloud backup"].tap()
+        app.buttons["Google Sheets"].tap()
         XCTAssertTrue(app.textFields["Apps Script deployment URL"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.secureTextFields["Sync token"].exists)
     }

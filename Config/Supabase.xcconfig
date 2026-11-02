@@ -1,0 +1,4 @@
+// Public client configuration only. Generate local override with scripts/configure_supabase.py.
+SUPABASE_URL =
+SUPABASE_PUBLISHABLE_KEY =
+#include? "Supabase.local.xcconfig"

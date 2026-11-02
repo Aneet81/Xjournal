@@ -8,6 +8,7 @@ const repairSource = fs.readFileSync(__dirname + '/RepairDuplicateDates.gs', 'ut
 function harness(initial = []) {
   let locked = false;
   let writeFailure = false;
+  const formatCalls = [];
   const journal = makeSheet([['Date'], ...initial]);
   const log = makeSheet([['Submission ID', 'Date']]);
   function makeSheet(rows) {
@@ -20,6 +21,13 @@ function harness(initial = []) {
         rows.push(values);
       },
       getRange: (row, column, height = 1, width = 1) => ({
+        setNumberFormat: format => {
+          assert(locked);
+          assert.equal(format, '@');
+          assert.equal(column, 2);
+          assert.equal(width, 9);
+          formatCalls.push({row, column, height, width, format});
+        },
         getDisplayValues: () => Array.from({length: height}, (_, i) => Array.from({length: width}, (_, j) => String(rows[row - 1 + i]?.[column - 1 + j] ?? ''))),
         getDisplayValue: () => String(rows[row - 1]?.[column - 1] ?? ''),
         setValues: values => {
@@ -47,7 +55,7 @@ function harness(initial = []) {
   vm.runInContext(source, context);
   vm.runInContext(repairSource, context);
   return {
-    journal, log, context,
+    journal, log, context, formatCalls,
     failLogOnce: () => { writeFailure = true; },
     send: data => context.doPost({postData: {contents: JSON.stringify(data)}})
   };
@@ -168,4 +176,22 @@ test('duplicate repair supports date serial timestamps and keeps distinct days',
   const plan = h.context.duplicateDatePlan(raw, [['10/03/26'], ['2026-10-03'], ['2026-10-02']]);
   assert.equal(plan.length, 1);
   assert.equal(plan[0].latest, 3);
+});
+
+test('legacy all-day zero rating is preserved and negatives rejected', () => {
+  const h = harness();
+  const receipt = h.send(snapshot({rating: 0}));
+  assert.equal(receipt.ok, true);
+  assert.equal(h.journal.rows[1][10], 0);
+  assert.equal(h.send(snapshot({submission_id: 'negative', rating: -1})).ok, false);
+});
+
+test('source text fields are formatted as text before values are written', () => {
+  const h = harness();
+  const result = h.send(snapshot({wake_up: '10:30', bedtime: '1150.'}));
+  assert.equal(result.ok, true);
+  assert.equal(h.formatCalls.length, 1);
+  assert.deepEqual(h.formatCalls[0], {row: 2, column: 2, height: 1, width: 9, format: '@'});
+  assert.equal(h.journal.rows[1][1], '10:30');
+  assert.equal(h.journal.rows[1][9], '1150.');
 });

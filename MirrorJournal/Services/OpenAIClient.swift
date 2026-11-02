@@ -5,15 +5,13 @@ struct FindingPayload: Codable, Equatable {
     let wealth: String
     let mood: String
     let time: String
-    let pattern: String
-    let helped: String
-    let hurt: String
-    let nextAction: String
+    var pattern: String = ""
+    var helped: String = ""
+    var hurt: String = ""
+    var nextAction: String = ""
 
-    enum CodingKeys: String, CodingKey {
-        case health, wealth, mood, time, pattern, helped, hurt
-        case nextAction = "next_action"
-    }
+    enum CodingKeys: String, CodingKey { case health, wealth, mood, time }
+
 }
 
 enum OpenAIClient {
@@ -51,13 +49,9 @@ enum OpenAIClient {
                 "health": stringSchema("How sleep, body, energy, or physical state appears in today's evidence."),
                 "wealth": stringSchema("How actions built, protected, or eroded future value, skills, work, or resources."),
                 "mood": stringSchema("The evidenced emotional or mental experience of the day."),
-                "time": stringSchema("Where time appears to have gone, without inventing hours."),
-                "pattern": stringSchema("One careful pattern, explicitly saying when evidence is limited."),
-                "helped": stringSchema("What helped today, or 'No clear evidence yet'."),
-                "hurt": stringSchema("What hurt today, or 'No clear evidence yet'."),
-                "next_action": stringSchema("One small, practical next action grounded in the journal.")
+                "time": stringSchema("Where time appears to have gone, without inventing hours.")
             ],
-            "required": ["health", "wealth", "mood", "time", "pattern", "helped", "hurt", "next_action"]
+            "required": ["health", "wealth", "mood", "time"]
         ]
 
         let payload: [String: Any] = [
