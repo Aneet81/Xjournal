@@ -98,6 +98,15 @@ final class VoiceAuditRepairTests: XCTestCase {
         XCTAssertEqual(old.state, "readOnly")
     }
 
+    func testExtractionKeepsPinnedDateAndTreatsHistoricalRecallAsContextOnly() async throws {
+        let session=session([try response("I walked today.",evidence:"I walked today.")])
+        let result=try await VoiceJournalExtractor.extract(userWords:"What did I learn on April 12? I walked today.",conversation:"assistant: On April 12 you learned planning.",key:"fixture",session:session,journalDay:"2026-11-03")
+        XCTAssertEqual(result.journal?.value,"I walked today.")
+        let request=try XCTUnwrap(VoiceExtractionStub.requests.first)
+        XCTAssertTrue((request["input"] as? String ?? "").contains("JOURNAL_DATE: 2026-11-03"))
+        XCTAssertTrue((request["instructions"] as? String ?? "").contains("Historical-memory questions"))
+    }
+
     private func event(_ speaker: String, _ text: String, id: String, start: Double = 0, end: Double = 1) throws -> LiveVoiceEvent {
         try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: [
             "type": speaker == "user" ? "session.input_transcript.delta" : "session.output_transcript.delta",

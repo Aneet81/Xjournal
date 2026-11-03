@@ -14,6 +14,12 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 - Manual inputs start hidden and reset on date/month change. Manual reveals controls only for today/yesterday; older dates are readable and locked. No routine success banners, archive counts or explanatory onboarding. Necessary errors/progress and paid-service disclosure remain accessible; settings use pushes. OS permissions and explicit system sharing can use system UI.
 - Compact Wake/Sleep/Rating row, Study/Work numeric row, large Journal in the middle, Learned/Tomorrow row, “Things I did right” / “Things I did wrong” row below. Five-point section padding/gaps, Journal minimum 220 points and full text readable. Time wheels and rating expand inline; hours accept numeric 0–24. Preserve legacy text such as `1-2` or `10:30` until explicitly edited. No voice buttons on scalar fields. No carousel in the current UI.
 
+## Single-day memory
+
+- During a normal voice conversation, recognize a request about one date and retrieve its combined Supabase journal, four AI findings, sessions, both speakers’ transcripts and contribution evidence. Supabase is primary; no local historical fallback. Clarify missing/ambiguous dates; relative dates use the user’s local calendar/timezone.
+- Answer naturally from verified source quotes, distinguish user reports / assistant statements / AI interpretations, and leave missing events, emotions, ratings or reasons unknown. Keep the selected day across follow-ups without re-fetching it unnecessarily. Explicit refresh re-reads it; a new date replaces it.
+- Historical retrieval is read-only, owner-authenticated, session-scoped and canceled on End. No extra UI, cross-date semantic search, trends, comparisons or history modifications. Preserve normal capture/extraction/backup; recalled facts are not today’s new events. See [implementation and limits](docs/DAY_MEMORY.md).
+
 ## Capture, extraction and reflection
 
 - Ten optional fields: wake-up time, study hours, work hours, things done well, learned, tomorrow, journal, things done poorly, bedtime, own day rating. Blank is valid; no inferred failure, lesson or rating.
@@ -40,5 +46,5 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 
 - Personal use, simple UI, one agent, targeted fixes and meaningful tests; preserve working features. No general productivity/goal-planning system, extra tabs, third-party dependency expansion or App Store deployment in current scope.
 - Supabase email sign-in and one pinned official Swift client dependency are explicitly approved. Only the confirmed owner accesses cloud records. No general multiuser sharing or admin dashboard. Initial import stays gated by preview approval; shipping schema/code does not establish a successful real-data upload.
-- Full-history contextual memory, per-user profile, spoken End, “Hey Journal” launch and a feedback/admin dashboard are requested/deferred. Do not claim ratings retrain model weights or that the app remembers unprovided history. Existing journals are examples of placement/style until a separate memory feature is designed.
+- Beyond the approved single-day recall, full-history contextual memory, per-user profile, spoken End, “Hey Journal” launch and a feedback/admin dashboard are requested/deferred. Do not claim ratings retrain model weights or that the app remembers unprovided history. Outside explicit single-day recall, existing journals remain placement/style examples, not evidence of today's facts.
 - Dashboard work was explicitly deferred to restore real journaling. Separate test feedback from real diary facts; proposed guide versioning/retesting/rollback is not implemented. See [Decisions](docs/DECISIONS.md).

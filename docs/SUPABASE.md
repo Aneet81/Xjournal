@@ -27,6 +27,10 @@ This is **not end-to-end encryption**: project administrators retain database ac
 5. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in your environment or merge them into ignored `.env.local`, following [.env.example](../.env.example). Run `python3 scripts/configure_supabase.py [optional-dotenv-path]`. It accepts only public keys and generates ignored `Config/Supabase.local.xcconfig`. Native apps do not automatically load dotenv files. Never overwrite an existing OpenAI key file just to configure Supabase.
 6. Open the root Xcode project. `supabase-swift` is pinned to 2.55.6, with transitive versions committed in `Package.resolved`. Build/install in place; do not uninstall to migrate.
 
+## Historical voice retrieval
+
+[Single-day memory](DAY_MEMORY.md) reuses the signed-in owner client to SELECT only one requested day across all five active sources, including linked transcript pages. It does not use sync/restore, write records or fall back to SwiftData. No schema or RLS change.
+
 ## First upload and restoration
 
 In **Settings → Supabase**, sign in with the owner email → Review records to back up → inspect counts and three sample days → Approve upload and enable backup. No journal upload happens merely from signing in. Original DOCX/JSON/store backups stay intact and ignored by Git.

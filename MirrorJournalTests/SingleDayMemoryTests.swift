@@ -1,0 +1,165 @@
+import XCTest
+import Supabase
+@testable import MirrorJournal
+
+@MainActor final class SingleDayMemoryTests: XCTestCase {
+    let ny=TimeZone(identifier:"America/New_York")!
+    var now:Date { ISO8601DateFormatter().date(from:"2026-11-03T02:30:00Z")! } // Nov 2 locally
+    func row(_ table:String,_ key:String,day:String?="2026-04-12",parent:String?=nil,text:String="Cloud only") -> SupabaseRecord {
+        .init(table:table,record_key:key,day_key:day,conversation_key:parent,payload:["journal":.string(text)])
+    }
+    func testDatesUseLocalCalendarDSTAndLastWeekdayWithoutChoosingYear() {
+        XCTAssertEqual(MemoryDateResolver.resolve("yesterday",now:now,timeZone:ny),.day("2026-11-01"))
+        XCTAssertEqual(MemoryDateResolver.resolve("today",now:now,timeZone:ny),.day("2026-11-02"))
+        XCTAssertEqual(MemoryDateResolver.resolve("last Friday",now:now,timeZone:ny),.day("2026-10-30"))
+        let friday=ISO8601DateFormatter().date(from:"2026-11-06T18:00:00Z")!
+        XCTAssertEqual(MemoryDateResolver.resolve("last Friday",now:friday,timeZone:ny),.day("2026-10-30"))
+        XCTAssertEqual(MemoryDateResolver.resolve("March third twenty twenty-six",now:now,timeZone:ny),.day("2026-03-03"))
+        let pending=MemoryDateResolver.Pending(month:4,day:12)
+        XCTAssertEqual(MemoryDateResolver.resolve("What happened on April 12th?",now:now,timeZone:ny),.clarify("Which year do you mean for April 12?",pending))
+        XCTAssertEqual(MemoryDateResolver.resolve("2026",now:now,timeZone:ny,pending:pending),.day("2026-04-12"))
+        XCTAssertEqual(MemoryDateResolver.resolve("12th of April last year",now:now,timeZone:ny),.day("2025-04-12"))
+        for text in ["02/03/26","Friday","February 30th 2026","April 12th or May 15th 2026","yesterday or today","April 12th 2026 versus April 13th","April 12th and 13th 2026"] {
+            guard case .clarify=MemoryDateResolver.resolve(text,now:now,timeZone:ny) else { return XCTFail("Must clarify \(text)") }
+        }
+    }
+    func testReaderChecksAllFiveSourcesAndEveryTranscriptPage() async throws {
+        var calls:[String]=[]
+        let memory=try await DayMemoryReader.read(day:"2026-04-12") { table,field,value,offset in
+            calls.append("\(table):\(field):\(value):\(offset)")
+            if table=="conversations" { return [self.row(table,"session")] }
+            if table=="transcript_fragments" {
+                let count=offset==0 ? 500 : 7
+                return (offset..<offset+count).map { self.row(table,"event\($0)",day:nil,parent:"session") }
+            }
+            return [self.row(table,"2026-04-12")]
+        }
+        XCTAssertEqual(Set(memory.records.map(\.table)),Set(SupabaseRecord.tables))
+        XCTAssertEqual(memory.records.filter {$0.table=="transcript_fragments"}.count,507)
+        XCTAssertTrue(calls.contains("transcript_fragments:conversation_key:session:500"))
+        XCTAssertFalse(calls.contains(where:{$0.contains("journal_entries:record_key")}))
+    }
+    func testFailureIsNotEmptyAndWrongDateRowsAreRejected() async throws {
+        do {
+            _ = try await DayMemoryReader.read(day:"2026-04-12") { _,_,_,_ in throw URLError(.notConnectedToInternet) }
+            XCTFail("Network failure must propagate")
+        } catch { XCTAssertTrue(error is URLError) }
+        do {
+            _ = try await DayMemoryReader.read(day:"2026-04-12") { table,_,_,_ in [self.row(table,"wrong",day:"2026-04-13")] }
+            XCTFail("Must not mix days")
+        } catch {}
+    }
+    func testFollowupsCacheSameDayButRefreshReadsAgainAndNoLocalFallback() async throws {
+        var reads:[String]=[], questions:[String]=[]
+        let memory=SingleDayMemory(read:{ day in
+            reads.append(day)
+            return DayMemory(day:day,records:[self.row("journal_entries",day,day:day)],issues:[])
+        },answer:{ question,sources,_,prior in
+            questions.append(question)
+            XCTAssertEqual(sources.first?.text,"Cloud only")
+            if questions.count>1 { XCTAssertTrue(prior.contains("Verified cloud answer")) }
+            return "Verified cloud answer"
+        })
+        _ = try await memory.reply(to:"Remember April 12th?",now:now,timeZone:ny)
+        XCTAssertTrue(reads.isEmpty)
+        _ = try await memory.reply(to:"2026",now:now,timeZone:ny)
+        _ = try await memory.reply(to:"What else did we talk about?",now:now,timeZone:ny)
+        _ = try await memory.reply(to:"What did I learn?",now:now,timeZone:ny)
+        XCTAssertEqual(reads,["2026-04-12"])
+        XCTAssertTrue(questions.first!.contains("Remember April 12th?"))
+        // A refresh deliberately resets prior spoken context as well as the cached records.
+        let refresher=SingleDayMemory(read:{ day in reads.append(day);return DayMemory(day:day,records:[self.row("journal_entries",day,day:day)],issues:[]) },answer:{ _,_,_,_ in "Verified cloud answer" })
+        _ = try await refresher.reply(to:"2026-04-12",now:now,timeZone:ny)
+        _ = try await refresher.reply(to:"check again",now:now,timeZone:ny)
+        XCTAssertEqual(reads.count,3)
+    }
+    func testSignoutBlocksCachedMemoryAndOldAsyncLookupCannotReplaceNewDay() async throws {
+        var scope:String?="owner"
+        let memory=SingleDayMemory(read:{ day in DayMemory(day:day,records:[self.row("journal_entries",day,day:day)],issues:[]) },scope:{scope},answer:{ _,_,_,_ in "Answer" })
+        _ = try await memory.reply(to:"2026-04-12",now:now,timeZone:ny)
+        scope=nil
+        do { _ = try await memory.reply(to:"what else?",now:now,timeZone:ny); XCTFail("Signed-out cache access") } catch {}
+        scope="other-owner"
+        do { _ = try await memory.reply(to:"2026-04-12",now:now,timeZone:ny); XCTFail("A different sign-in must require a new conversation") } catch {}
+        var resume:CheckedContinuation<DayMemory,Never>?
+        var requested:[String]=[]
+        let concurrent=SingleDayMemory(read:{ day in
+            requested.append(day)
+            if day=="2026-04-12" { return await withCheckedContinuation {resume=$0} }
+            return DayMemory(day:day,records:[self.row("journal_entries",day,day:day)],issues:[])
+        },answer:{ _,_,_,_ in "Answer" })
+        let old=Task { try await concurrent.reply(to:"2026-04-12",now:now,timeZone:ny) }
+        while resume==nil { await Task.yield() }
+        _ = try await concurrent.reply(to:"2026-05-03",now:now,timeZone:ny)
+        resume?.resume(returning:DayMemory(day:"2026-04-12",records:[],issues:[]))
+        do { _=try await old.value;XCTFail("Old lookup must be stale") } catch is CancellationError {} catch { XCTFail("Unexpected \(error)") }
+        let next=try await concurrent.reply(to:"what else?",now:now,timeZone:ny)
+        XCTAssertTrue(next.contains("2026-05-03"));XCTAssertEqual(requested.count,2)
+    }
+    func testYearClarificationCanPrecedeFirstDelegationAndFailedLookupCanRetrySameDay() async throws {
+        var attempts=0
+        let memory=SingleDayMemory(read:{ day in
+            attempts += 1
+            if attempts==1 { throw URLError(.timedOut) }
+            return DayMemory(day:day,records:[self.row("journal_entries",day,day:day)],issues:[])
+        },answer:{ question,_,_,_ in
+            XCTAssertTrue(question.contains("What did I learn on April 12th?"))
+            return "Answer"
+        })
+        do {
+            _ = try await memory.reply(to:"2026",now:now,timeZone:ny,priorRequests:["What did I learn on April 12th?"])
+            XCTFail("Expected network failure")
+        } catch {}
+        let result=try await memory.reply(to:"try again",now:now,timeZone:ny)
+        XCTAssertTrue(result.contains("2026-04-12"));XCTAssertEqual(attempts,2)
+    }
+
+    func testReceivedDialogueFragmentsAssembleWithoutDuplicates() throws {
+        var buffer=MemoryDialogue()
+        let a=try LiveVoiceEvent(data:Data(#"{"type":"session.input_transcript.delta","event_id":"a","delta":"Remember April "}"#.utf8))
+        let b=try LiveVoiceEvent(data:Data(#"{"type":"session.input_transcript.delta","event_id":"b","delta":"12th 2026?"}"#.utf8))
+        buffer.receive(a);buffer.receive(a);buffer.receive(b)
+        XCTAssertEqual(buffer.question,"Remember April 12th 2026?")
+    }
+    func testAllSourcesKeepSpeakerAndInterpretationLabelsAndEvidence() throws {
+        let date=Date.now,day=DateKeys.dayKey(for:date)
+        let conversation=VoiceConversation(date:date);conversation.isJournalSession=true;conversation.closeConfirmed=true;conversation.applied=true;conversation.nextSequence=3
+        let user=VoiceTranscriptFragment(conversation:conversation,eventID:"u",speaker:"user",text:"I finished the project.");user.sequence=0
+        let user2=VoiceTranscriptFragment(conversation:conversation,eventID:"u2",speaker:"user",text:" I was tired.");user2.sequence=1
+        let bot=VoiceTranscriptFragment(conversation:conversation,eventID:"a",speaker:"assistant",text:"Maybe celebrate tomorrow.");bot.sequence=2
+        let sections=VoiceJournalSections(organization:JournalOrganization(learned:.init(value:"Planning helped",evidence:"Planning helped")))
+        let receipt=VoiceJournalContribution(conversation:conversation,sections:try JSONEncoder().encode(sections),userWords:"Planning helped")
+        let records:[SupabaseRecord]=[
+            .init(table:"journal_entries",record_key:day,day_key:day,payload:["rating":.integer(0),"journal":.string("Day note")]),
+            .init(table:"daily_findings",record_key:day,day_key:day,payload:["mood":.string("AI interpretation")]),
+            try .make("conversations",conversation.id.uuidString,day:day,value:ConversationBackup(conversation)),
+            try .make("transcript_fragments",user.id,conversation:conversation.id.uuidString,value:FragmentBackup(user)),
+            try .make("transcript_fragments",user2.id,conversation:conversation.id.uuidString,value:FragmentBackup(user2)),
+            try .make("transcript_fragments",bot.id,conversation:conversation.id.uuidString,value:FragmentBackup(bot)),
+            try .make("journal_contributions",conversation.id.uuidString,day:day,conversation:conversation.id.uuidString,value:ContributionBackup(receipt))]
+        let (sources,issues)=DayMemory(day:day,records:records,issues:[]).sources()
+        XCTAssertTrue(issues.isEmpty)
+        XCTAssertTrue(sources.contains {$0.kind=="dialogue user" && $0.text=="I finished the project. I was tired."})
+        XCTAssertTrue(sources.contains {$0.kind=="dialogue assistant" && $0.text==bot.text})
+        XCTAssertTrue(sources.contains {$0.kind=="AI interpretation" && $0.text=="AI interpretation"})
+        XCTAssertTrue(sources.contains {$0.kind=="user explicit rating" && $0.text=="0"})
+        XCTAssertTrue(sources.contains {$0.text=="Planning helped"})
+    }
+    func testNoSilentTruncationAndInvalidEvidenceRejected() throws {
+        let text=String(repeating:"A source sentence. ",count:5000)
+        let sources=[DayMemorySource(id:"long",kind:"dialogue user",text:text)]
+        let batches=DayMemoryAnswerer.batches(sources)
+        XCTAssertGreaterThan(batches.count,1)
+        XCTAssertEqual(batches.flatMap {$0}.map(\.text).joined(),text)
+        let invalid=DayMemoryAnswerer.Result(citations:[.init(sourceID:"long",quote:"never said")])
+        XCTAssertThrowsError(try DayMemoryAnswerer.validate(invalid,sources:sources))
+        let fabricated=Data(#"{"answer":"You must have felt unfulfilled","citations":[{"sourceID":"long","quote":"A source sentence."}]}"#.utf8)
+        let decoded=try JSONDecoder().decode(DayMemoryAnswerer.Result.self,from:fabricated)
+        let rendered=try DayMemoryAnswerer.render(decoded,sources:sources,question:"Why was my rating low?",issues:[])
+        XCTAssertFalse(rendered.contains("You must have felt unfulfilled"))
+        XCTAssertTrue(rendered.contains("Do not speculate"))
+        let pieces=LiveMemoryContext.pieces(String(repeating:"你好🙂",count:500))
+        XCTAssertTrue(pieces.allSatisfy {$0.utf8.count<=300})
+        XCTAssertEqual(pieces.joined(),String(repeating:"你好🙂",count:500))
+    }
+}

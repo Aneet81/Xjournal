@@ -16,6 +16,7 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 | Real journal capture restored October 28; old development talks excluded | Dashboard postponed; new real talks marked explicitly. Preserve old records without processing unmarked tests. Explicit preview instances may still opt out. |
 | Friendlike masculine voice, brief reactions, natural pauses, limited follow-ups and return to day | Owner rejected doctor-like questioning and topic loops. Generic reusable guide now; personalized interaction script later. |
 | Locked-phone conversation plus native timer/status/End panel | Active background audio is not itself a visible Lock Screen interface. Public metadata only. |
+| Supabase-first single-day voice recall | November 3 owner approval: combine all five sources, local-time date clarification, keep a per-call selected-day cache. Read-only; no UI, cross-date search/trends/comparisons or guessed memories. Full-history semantic retrieval remains deferred. |
 | Notifications off (October 17 request) | Clear existing reminders; background sync/Live Activity are separate mechanisms. |
 | Local-first SwiftData + owner-only Supabase; keep journal-only Sheets mirror | Offline persistence and readable backup. One date row/full snapshot; receipt required. Exact background timing not promised. |
 | Private archive is bundled locally, never in Git | Idempotent migration/import, preserve all 128 dates, manual changes, intentional clears and corrected hyperlink text. Prior Sheet upload approval persists for that destination only. |
@@ -40,7 +41,7 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 ## Requested / deferred / proposed
 
-- Memory: owner wants all past journals available when relevant. Earlier examples demonstrate writing/placement, never establish today's facts. Retrieval by context/people/date was discussed; no retrieval or full-history upload implemented.
+- Memory: single-day, user-requested Supabase recall is now approved/implemented. Historical journal/transcript backup already exists. Context/people semantic search, comparisons and broader memory remain deferred. Earlier examples never establish today's facts.
 - Agent feedback: owner wants comments, ratings and preferred replies; sample Elo dashboard is a reference. Proposed separate test conversations, per-reply corrections, use-when examples, assembled guide, versions/drafts/activation/retest/rollback. Not automatic model training; no dashboard yet. Owner explicitly paused it for real journaling.
 - Spoken close must invoke an actual app action, not just a goodbye. Custom “Hey Journal” launch requested; Siri/Vocal Shortcuts discussed, not an always-listening app implementation.
 - Supabase approved November 2: single owner with email sign-in, journals/four AI pillars/full both-speaker real transcripts, local audio, continued Sheets backup. See [backend](SUPABASE.md); no claim of end-to-end encryption or automatic memory. Dashboard remains deferred.

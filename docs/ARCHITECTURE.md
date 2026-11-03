@@ -1,12 +1,12 @@
 # Architecture and file map
 
-Source audit: November 1, 2026. [Requirements](../REQUIREMENTS.md) own intent; [Status](STATUS.md) owns verification and missing pieces. Paths below are relative to repository root. Historical implementations still compile but are not automatically reachable from the current tabs.
+Core source audit: November 1, 2026; Supabase integration November 2 and single-day voice-memory additions November 3. [Requirements](../REQUIREMENTS.md) own intent; [Status](STATUS.md) owns verification and missing pieces. Paths below are relative to repository root. Historical implementations still compile but are not automatically reachable from the current tabs.
 
 ## Current flow
 
 `MirrorJournalApp` opens the additive SwiftData schema → `AppRootView` owns persistence/cloud/voice coordinator → Let’s Talk starts `LiveVoiceSession` → incoming speaker fragments/audio persist locally → End confirms close → `VoiceJournalExtractor` extracts user facts → `VoiceConversationStore.apply` atomically updates dated entry + contribution receipt → journal tab selects saved day → shared Sheets queue uploads snapshot.
 
-On activation, pending real sessions recover before eligible completed-day reflection. Live context is the last 12,000 characters of today's notes, not archive retrieval. Runtime conversation and post-End extraction use distinct instructions.
+On activation, pending real sessions recover before eligible completed-day reflection. Initial live context includes the last 12,000 characters of today's notes. Requested historical days use the separate authenticated Supabase reader described below. Runtime conversation and post-End extraction use distinct instructions.
 
 ## Active ownership
 
@@ -45,6 +45,10 @@ On activation, pending real sessions recover before eligible completed-day refle
 ## Supabase
 
 `SupabaseBackup.swift` owns owner Auth/Keychain, approval-gated cloud snapshots and revision receipts; `SupabaseSnapshots.swift` maps the five active record types and atomic missing-only local restore; `SupabaseSettingsView.swift` is a pushed settings route. Cloud records use six owner-scoped tables with JSONB payloads, stable keys, composite parent constraints and invoker CAS RPC. Local SwiftData schema and the independent Sheets queue are unchanged. See [schema, configuration and privacy](SUPABASE.md). New reflection requests/UI use only Health, Wealth, Mood and Time; legacy extra model properties remain for lossless local compatibility.
+
+## Single-day live memory
+
+`MemoryDateResolver.swift` resolves explicit/local-relative dates; `DayMemory.swift` owns full five-source retrieval, source attribution and one-day per-call cache; `DayMemoryAnswerer.swift` selects and validates exact quotes using the existing mini model. `LiveVoiceSession` handles client delegation asynchronously and sends bounded thinking/commentary context. `SupabaseBackup.readDayMemory` uses the existing authenticated SDK client and RLS with SELECT only. `VoiceJournalCoordinator` wires it without a UI change and passes the pinned date to extraction. [Flow, privacy and limits](DAY_MEMORY.md).
 
 ## Retained legacy paths
 

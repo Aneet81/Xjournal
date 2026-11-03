@@ -16,6 +16,7 @@ import CryptoKit
     private let defaults: UserDefaults
     private var receiptKey: String { "supabase.receipts." + (userID?.uuidString ?? "none") }
     private var approvalKey: String { "supabase.approved." + (userID?.uuidString ?? "none") }
+    var memoryScope: String? { userID.map { $0.uuidString + generation.uuidString } }
     var enabled: Bool { userID != nil && defaults.bool(forKey:approvalKey) }
     var configured: Bool { client != nil }
     var signedIn: Bool { userID != nil }
@@ -140,6 +141,29 @@ import CryptoKit
             self.status=waiting ? "New changes waiting to back up" : "Backed up to Supabase"
         }
     }
+    /// The memory feature can only SELECT this signed-in owner's requested date.
+    /// It never calls restore, sync, or accesses SwiftData.
+    func readDayMemory(_ day:String) async throws -> DayMemory {
+        guard let client, let owner=userID else {
+            throw JournalRecordingError.message("Sign in to Supabase in Settings to recall a saved day.")
+        }
+        let token=generation
+        let result=try await DayMemoryReader.read(day:day) { table,field,value,offset in
+            guard SupabaseRecord.tables.contains(table), ["day_key","conversation_key"].contains(field),
+                  self.userID==owner,self.generation==token else { throw SupabaseBackupError.differentOwner }
+            let current=try await client.auth.session
+            guard current.user.id==owner else { throw SupabaseBackupError.differentOwner }
+            let rows:[RemoteRow]=try await client.from(table)
+                .select("record_key,day_key,conversation_key,payload,revision")
+                .eq("user_id",value:owner.uuidString).eq(field,value:value)
+                .order("record_key").range(from:offset,to:offset+499).execute().value
+            guard self.userID==owner,self.generation==token else { throw SupabaseBackupError.differentOwner }
+            return rows.map { SupabaseRecord(table:table,record_key:$0.record_key,day_key:$0.day_key,conversation_key:$0.conversation_key,payload:$0.payload,expected_revision:$0.revision) }
+        }
+        guard self.userID==owner,self.generation==token else { throw SupabaseBackupError.differentOwner }
+        return result
+    }
+
     private func fetchRemote() async throws -> [SupabaseRecord] {
         guard let client else { throw SupabaseBackupError.configuration }
         var result:[SupabaseRecord]=[]

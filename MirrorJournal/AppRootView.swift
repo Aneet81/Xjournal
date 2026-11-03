@@ -64,6 +64,11 @@ struct AppRootView: View {
             if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil { return }
             #endif
             await supabase.configure(modelContext.container)
+            #if DEBUG
+            if let day=ProcessInfo.processInfo.environment["JOURNAL_DAY_MEMORY_PROBE"] {
+                await DayMemoryProbe.run(day:day,backup:supabase)
+            }
+            #endif
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
@@ -85,7 +90,9 @@ struct AppRootView: View {
             #if DEBUG
                 if ProcessInfo.processInfo.environment["JOURNAL_LOCK_SCREEN_PREVIEW"] == "1" { return }
             #endif
-            voice.configure(context: modelContext, cloud: cloud, persistence: persistence)
+            voice.configure(context: modelContext, cloud: cloud, persistence: persistence,
+                            memoryRead: { day in try await supabase.readDayMemory(day) },
+                            memoryScope: { supabase.memoryScope })
         }
         .safeAreaInset(edge: .top) {
             #if DEBUG

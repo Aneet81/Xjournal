@@ -1,0 +1,207 @@
+import Foundation
+
+struct DayMemorySource: Codable, Equatable {
+    let id: String
+    let kind: String
+    let text: String
+}
+struct DayMemory {
+    let day: String
+    let records: [SupabaseRecord]
+    let issues: [String]
+
+    /// Every available field, both speakers' ordered dialogue, and receipt evidence are considered.
+    func sources() -> ([DayMemorySource],[String]) {
+        var result:[DayMemorySource]=[], issues=issues
+        func add(_ id:String,_ kind:String,_ text:String) {
+            if !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { result.append(.init(id:id,kind:kind,text:text)) }
+        }
+        let paths=["wakeUp","studyHours","workHours","didRight","learned","forTomorrow","journal","didWrong","bedtime","rating"]
+        for r in records where r.table == "journal_entries" || r.table == "daily_findings" {
+            let fields=r.table == "daily_findings" ? ["health","wealth","mood","time"] : paths
+            for field in fields {
+                guard let value=r.payload[field], !value.isNil else { continue }
+                if let text=value.stringValue { add(r.identity+":"+field,r.table == "daily_findings" ? "AI interpretation" : "user journal field",text) }
+                else if field == "rating", let n=value.intValue { add(r.identity+":"+field,"user explicit rating",String(n)) }
+                else { issues.append("Unreadable \(r.table).\(field)") }
+            }
+        }
+        for r in records where r.table == "conversations" {
+            do {
+                let s=try r.decode(ConversationBackup.self)
+                let formatter=ISO8601DateFormatter(); formatter.timeZone = .current
+                add(r.identity+":timing","recorded session metadata","Started "+formatter.string(from:s.startedAt)+(s.endedAt.map {"; ended "+formatter.string(from:$0)} ?? "; no recorded end")+"; state "+s.state)
+                if !s.closeConfirmed || !s.applied { issues.append("Session \(r.record_key) is incomplete or not yet organized") }
+                if let words=s.recoveredUserWords { add(r.identity+":recovered","recovered user transcript",words) }
+                let rows=records.filter { $0.table == "transcript_fragments" && $0.conversation_key == r.record_key }
+                var fragments:[FragmentBackup]=[]
+                for row in rows {
+                    do { fragments.append(try row.decode(FragmentBackup.self)) }
+                    catch { issues.append("Unreadable transcript fragment: "+row.record_key) }
+                }
+                fragments.sort { left,right in
+                    if left.sequence != right.sequence { return left.sequence < right.sequence }
+                    return left.id < right.id
+                }
+                if Set(fragments.map(\.sequence)) != Set(0..<max(0,s.nextSequence)) { issues.append("The cloud transcript has missing or unexpected fragment sequences") }
+                if fragments.isEmpty { issues.append("No transcript fragments available for session \(r.record_key)") }
+                var speaker="", text="", first=0, expectedSequence=0
+                for f in fragments {
+                    if f.speaker != speaker || f.sequence != expectedSequence {
+                        add(r.identity+":\(first)","dialogue \(speaker)",text)
+                        text=""; speaker=f.speaker; first=f.sequence
+                    }
+                    text += f.text
+                    expectedSequence=f.sequence+1
+                }
+                add(r.identity+":\(first)","dialogue \(speaker)",text)
+            } catch { issues.append("Unreadable session or transcript: \(r.record_key)") }
+        }
+        for r in records where r.table == "journal_contributions" {
+            do {
+                let receipt=try r.decode(ContributionBackup.self)
+                add(r.identity+":userWords","user contribution transcript",receipt.userWords)
+                let sections=try JSONDecoder().decode(VoiceJournalSections.self,from:receipt.sections)
+                for (field,item) in sections.items.sorted(by:{$0.key<$1.key}) {
+                    add(r.identity+":"+field,"AI-extracted user contribution",item.value)
+                    add(r.identity+":quote:"+field,"user supporting quote",item.evidence)
+                }
+                if let evidence=sections.evidenceBySection {
+                    for (field,quotes) in evidence.sorted(by:{$0.key<$1.key}) { add(r.identity+":evidence:"+field,"user supporting evidence",quotes.joined(separator:"\n")) }
+                }
+            } catch { issues.append("Unreadable contribution evidence: \(r.record_key)") }
+        }
+        return (result,issues)
+    }
+}
+
+/// Injected page reader permits contract tests without an admin key or a local diary fallback.
+@MainActor enum DayMemoryReader {
+    typealias Page = (_ table:String,_ field:String,_ value:String,_ offset:Int) async throws -> [SupabaseRecord]
+    static func read(day:String,page:Page) async throws -> DayMemory {
+        guard case .day(let valid)=MemoryDateResolver.resolve(day,now:.now,timeZone:.current), valid==day else { throw SupabaseBackupError.invalidRecord }
+        var records:[SupabaseRecord]=[], issues:[String]=[]
+        func all(_ table:String,_ field:String,_ value:String) async throws -> [SupabaseRecord] {
+            var rows:[SupabaseRecord]=[],offset=0
+            while true {
+                try Task.checkCancellation()
+                let next=try await page(table,field,value,offset)
+                guard next.allSatisfy({$0.table==table && (field == "day_key" ? $0.day_key==value : $0.conversation_key==value)}) else { throw SupabaseBackupError.invalidRecord }
+                rows += next
+                if next.count < 500 { break }; offset += next.count
+            }
+            guard Set(rows.map(\.identity)).count==rows.count else { throw SupabaseBackupError.invalidRecord }
+            return rows
+        }
+        // Auth/network failures are failures, never interpreted as an empty diary.
+        for table in ["journal_entries","daily_findings","conversations","journal_contributions"] {
+            records += try await all(table,"day_key",day)
+        }
+        if !records.contains(where:{$0.table=="journal_entries"}) { issues.append("No structured journal entry is stored for this date") }
+        if !records.contains(where:{$0.table=="daily_findings"}) { issues.append("No AI reflection is stored for this date") }
+        let sessions=records.filter {$0.table=="conversations"}
+        if sessions.isEmpty { issues.append("No recorded voice session is stored for this date; journal notes are not proof of a conversation") }
+        for s in sessions { records += try await all("transcript_fragments","conversation_key",s.record_key) }
+        let ids=Set(sessions.map(\.record_key))
+        for r in records where r.table=="journal_contributions" && !ids.contains(r.conversation_key ?? "") {
+            issues.append("Contribution has no matching session for this date; no other day's dialogue was included")
+        }
+        return DayMemory(day:day,records:records,issues:issues)
+    }
+}
+
+/// Per-call state only; no writes, persistent memory index or cross-date search.
+@MainActor final class SingleDayMemory {
+    typealias Answer = (String,[DayMemorySource],[String],String) async throws -> String
+    private let read:(String) async throws -> DayMemory
+    private let answer:Answer
+    private var selected:DayMemory?
+    private var selectedDay:String?
+    private let scope:()->String?
+    private var cacheScope:String?
+    private var requestID=UUID()
+    private var pending:MemoryDateResolver.Pending?
+    private var priorAnswers=""
+    private var pendingQuestion=""
+    private var lastQuestion=""
+    init(read:@escaping (String) async throws -> DayMemory,scope:@escaping ()->String? = { "fixture" },answer:@escaping Answer) { self.read=read; self.scope=scope; self.answer=answer }
+    func reply(to question:String,now:Date = .now,timeZone:TimeZone = .current,priorRequests:[String] = []) async throws -> String {
+        let request=UUID(); requestID=request
+        guard let identity=scope() else {
+            selected=nil;selectedDay=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
+            throw JournalRecordingError.message("Sign in to Supabase in Settings to recall a saved day.")
+        }
+        if let cacheScope, cacheScope != identity {
+            selected=nil;selectedDay=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
+            throw JournalRecordingError.message("Supabase sign-in changed. Restart this conversation before recalling a day.")
+        }
+        cacheScope=identity
+        var resolution=MemoryDateResolver.resolve(question,now:now,timeZone:timeZone,pending:pending,selected:selectedDay)
+        // The live model may ask for a year before delegating. Recover that explicit request,
+        // rather than guessing a date from the bare year in the latest user turn.
+        if case .noDate=resolution, pending==nil, selectedDay==nil {
+            for prior in priorRequests.reversed() {
+                let previous=MemoryDateResolver.resolve(prior,now:now,timeZone:timeZone)
+                if case .clarify(_,let partial?)=previous {
+                    resolution=MemoryDateResolver.resolve(question,now:now,timeZone:timeZone,pending:partial)
+                    pendingQuestion=prior
+                    break
+                }
+                if case .day(let day)=previous {
+                    selectedDay=day;pendingQuestion=prior
+                    break
+                }
+            }
+        }
+        let day:String
+        switch resolution {
+        case .day(let value): day=value; pending=nil
+        case .clarify(let prompt,let partial):
+            pending=partial; pendingQuestion=question; selected=nil; selectedDay=nil; priorAnswers=""
+            return "Date clarification required. No historical facts have been retrieved for this request. Ask naturally: \(prompt)"
+        case .noDate:
+            guard let selectedDay else { return "Ask which exact date, including year, the person wants to recall. No day is selected." }
+            day=selectedDay
+        }
+        let retry=question.range(of:#"^\s*(?:please )?(?:try again|retry|look again|check again)[.!?]*\s*$"#,options:[.regularExpression,.caseInsensitive]) != nil
+        let fullQuestion = !pendingQuestion.isEmpty ? pendingQuestion+"\nDate clarification: "+question : (retry && !lastQuestion.isEmpty ? lastQuestion : question)
+        lastQuestion=fullQuestion
+        pendingQuestion=""
+        let refresh=question.range(of:#"\b(refresh|look again|check again|updated)\b"#,options:[.regularExpression,.caseInsensitive]) != nil
+        if selected?.day != day || refresh {
+            selected=nil; selectedDay=day; priorAnswers=""
+            let loaded=try await read(day)
+            try Task.checkCancellation()
+            guard requestID==request else { throw CancellationError() }
+            guard scope()==identity else { selected=nil; throw SupabaseBackupError.differentOwner }
+            guard loaded.day==day else { selected=nil; throw SupabaseBackupError.invalidRecord }
+            selected=loaded
+        }
+        guard let selected else { throw SupabaseBackupError.invalidRecord }
+        let (sources,issues)=selected.sources()
+        if sources.isEmpty {
+            return "Selected day \(day). Supabase was checked. \(selected.records.isEmpty ? "No records were found for that day." : "A date/session record exists but there is no readable journal or dialogue content.") Do not invent details. \(issues.joined(separator:"; "))"
+        }
+        let response=try await answer(fullQuestion,sources,issues,priorAnswers)
+        try Task.checkCancellation()
+        guard requestID==request else { throw CancellationError() }
+        guard scope()==identity else { self.selected=nil;throw SupabaseBackupError.differentOwner }
+        priorAnswers=String((priorAnswers+"\nQ: "+fullQuestion+"\nA: "+response).suffix(4000))
+        return "Selected historical day: \(day). These are read-only Supabase memories, not today's new journal facts.\n"+response
+    }
+}
+
+/// Caption deltas are not complete utterances; assemble contiguous speakers and deduplicate transport events.
+struct MemoryDialogue {
+    private(set) var turns:[(speaker:String,text:String)]=[]
+    private var seen=Set<String>()
+    mutating func receive(_ event:LiveVoiceEvent) {
+        guard let speaker=event.speaker,let text=event.text,seen.insert(event.id).inserted else { return }
+        if turns.last?.speaker==speaker { turns[turns.count-1].text += text }
+        else { turns.append((speaker,text)) }
+        // Only request context is bounded; the full transcript is still persisted by the existing coordinator.
+        if turns.count>12 { turns.removeFirst(turns.count-12) }
+    }
+    var priorUserQuestions:[String] { Array(turns.filter {$0.speaker=="user"}.dropLast().map(\.text)) }
+    var question:String { String((turns.last(where:{$0.speaker=="user"})?.text ?? "").suffix(10000)) }
+}

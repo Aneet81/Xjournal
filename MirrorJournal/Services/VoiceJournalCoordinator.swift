@@ -14,6 +14,8 @@ final class VoiceJournalCoordinator {
     private(set) var isFinalizing = false
     private(set) var savedDay: String?
     private var current: VoiceConversation?
+    private var memoryRead: ((String) async throws -> DayMemory)?
+    private var memoryScope: () -> String? = { nil }
     private var context: ModelContext?
     private var cloud: CloudSyncCoordinator?
     private var persistence: JournalPersistence?
@@ -23,7 +25,9 @@ final class VoiceJournalCoordinator {
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
-    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence) {
+    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }) {
+        self.memoryRead=memoryRead
+        self.memoryScope=memoryScope
         self.context = context
         self.cloud = cloud
         self.persistence = persistence
@@ -46,6 +50,11 @@ final class VoiceJournalCoordinator {
             guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else {
                 throw JournalRecordingError.message("Add your OpenAI key in Settings.")
             }
+            if let memoryRead {
+                live.memory=SingleDayMemory(read:memoryRead,scope:memoryScope) { question,sources,issues,previous in
+                    try await DayMemoryAnswerer.answer(question:question,sources:sources,issues:issues,previous:previous,key:key)
+                }
+            } else { live.memory=nil }
             current = nil
             var audioURL: URL?
             if savesTalks {
@@ -236,7 +245,7 @@ final class VoiceJournalCoordinator {
             let parts = try VoiceConversationStore.fragments(for: conversation, context: context)
             let words = try VoiceConversationStore.userWords(for: conversation, context: context)
             let transcript = parts.map { "\($0.speaker): \($0.text)" }.joined(separator: "\n")
-            let sections = try await VoiceJournalExtractor.extract(userWords: words, conversation: transcript, key: key)
+            let sections = try await VoiceJournalExtractor.extract(userWords: words, conversation: transcript, key: key, journalDay: DateKeys.dayKey(for: conversation.date))
             let entry = try VoiceConversationStore.apply(sections, conversation: conversation, context: context)
             status = "Saved"
             error = nil
