@@ -1,14 +1,14 @@
 # Single-day voice memory
 
-Approved scope: one explicitly requested calendar day, read from Supabase. No new UI, semantic search, comparisons, trends, history edits, database migrations or dependencies.
+Approved scope: one requested calendar day at a time, read from Supabase, with repeated date switches in the same conversation. No new UI, semantic search, comparisons, trends, history edits, database migrations or dependencies.
 
 ## Runtime
 
 Existing `gpt-live-1` client delegation recognizes a day-memory request. `LiveVoiceSession` assembles caption fragments without blocking microphone/audio handling, sends silent progress, then runs `SingleDayMemory`. The existing owner-authenticated Supabase client SELECTs journal entries, four-pillar findings, sessions and contribution receipts by `day_key`; it follows every dated session to its paginated transcript fragments. Reads explicitly filter the user ID as well as existing owner RLS. **No SwiftData historical fallback** and no sync/restore calls from the reader.
 
-The backend keeps one complete retrieved day in RAM for this call. Follow-ups reuse it; an explicit refresh re-reads the same day. A different date replaces the cache. Sign-out/account changes block cached access; a changed sign-in requires a new conversation. End cancels outstanding work and drops memory state. Request-generation guards reject stale replies when another day is requested.
+The backend keeps one complete retrieved day in RAM for this call. Follow-ups reuse it; an explicit refresh re-reads the same day. Each new requested date replaces the cache; there is no one-lookup-per-call limit. Sign-out/account changes block cached access; a changed sign-in requires a new conversation. End cancels outstanding work and drops memory state. Request-generation guards reject stale replies when another day is requested.
 
-`MemoryDateResolver` uses Gregorian calendar arithmetic in the phone's current timezone (including DST) for yesterday/day-before-yesterday/today/last weekday. `last Friday` means the most recent Friday strictly before today. English month/day/ordinal forms, spoken 2000s years and explicit ISO dates are supported. Missing years, unqualified weekdays, locale-ambiguous numeric dates, invalid dates, ranges and comparisons ask for clarification. Unsupported references are clarified, never guessed. A year reply can use the preceding date question even if the voice model asked the clarification before delegating.
+`MemoryDateResolver` uses Gregorian calendar arithmetic in the phone's current timezone (including DST) for yesterday/day-before-yesterday/today/last weekday. `last Friday` means the most recent Friday strictly before today. English month/day/ordinal forms, spoken 2000s years and explicit ISO dates are supported. A named month/day without a year uses the selected day’s year, otherwise the current local year; the spoken answer names the full resolved date. Explicit years and relative dates override this context. Unqualified weekdays, locale-ambiguous numeric dates, invalid dates, ranges and comparisons ask for clarification. Unsupported references are clarified, never guessed. A year correction can use the latest date question even after previous successful lookups or if the voice model asked for the year before delegating. Captions are grouped by audio timestamps to keep delayed packets/backchannels from joining separate date requests.
 
 ## Evidence and speech
 

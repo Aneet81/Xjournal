@@ -137,27 +137,37 @@ struct DayMemory {
         }
         cacheScope=identity
         var resolution=MemoryDateResolver.resolve(question,now:now,timeZone:timeZone,pending:pending,selected:selectedDay)
-        // The live model may ask for a year before delegating. Recover that explicit request,
-        // rather than guessing a date from the bare year in the latest user turn.
-        if case .noDate=resolution, pending==nil, selectedDay==nil {
+        // A live clarification can precede delegation on ANY lookup, not just the first.
+        // Resolve a bare year against the latest dated request before falling back to selection.
+        if case .noDate=resolution, pending==nil {
             for prior in priorRequests.reversed() {
-                let previous=MemoryDateResolver.resolve(prior,now:now,timeZone:timeZone)
+                let previous=MemoryDateResolver.resolve(prior,now:now,timeZone:timeZone,selected:selectedDay)
                 if case .clarify(_,let partial?)=previous {
                     resolution=MemoryDateResolver.resolve(question,now:now,timeZone:timeZone,pending:partial)
                     pendingQuestion=prior
                     break
                 }
                 if case .day(let day)=previous {
-                    selectedDay=day;pendingQuestion=prior
+                    let components=day.split(separator:"-").compactMap {Int($0)}
+                    let corrected=MemoryDateResolver.resolve(question,now:now,timeZone:timeZone,
+                        pending:.init(month:components[1],day:components[2]),selected:day)
+                    if case .day=corrected { resolution=corrected;pendingQuestion=prior }
+                    else if selectedDay==nil { selectedDay=day;pendingQuestion=prior }
                     break
                 }
             }
+        }
+        if case .noDate=resolution, let selectedDay {
+            let components=selectedDay.split(separator:"-").compactMap {Int($0)}
+            let corrected=MemoryDateResolver.resolve(question,now:now,timeZone:timeZone,
+                pending:.init(month:components[1],day:components[2]),selected:selectedDay)
+            if case .day=corrected { resolution=corrected;pendingQuestion=lastQuestion }
         }
         let day:String
         switch resolution {
         case .day(let value): day=value; pending=nil
         case .clarify(let prompt,let partial):
-            pending=partial; pendingQuestion=question; selected=nil; selectedDay=nil; priorAnswers=""
+            pending=partial; pendingQuestion=question
             return "Date clarification required. No historical facts have been retrieved for this request. Ask naturally: \(prompt)"
         case .noDate:
             guard let selectedDay else { return "Ask which exact date, including year, the person wants to recall. No day is selected." }
@@ -187,21 +197,45 @@ struct DayMemory {
         guard requestID==request else { throw CancellationError() }
         guard scope()==identity else { self.selected=nil;throw SupabaseBackupError.differentOwner }
         priorAnswers=String((priorAnswers+"\nQ: "+fullQuestion+"\nA: "+response).suffix(4000))
-        return "Selected historical day: \(day). These are read-only Supabase memories, not today's new journal facts.\n"+response
+        return "Selected historical day: \(day). Briefly name this full date, including year, in the spoken answer. Use ONLY this request's result; older retrieved days are not evidence for this date. These are read-only Supabase memories, not today's new journal facts.\n"+response
     }
 }
 
 /// Caption deltas are not complete utterances; assemble contiguous speakers and deduplicate transport events.
 struct MemoryDialogue {
-    private(set) var turns:[(speaker:String,text:String)]=[]
+    private struct Fragment {
+        let speaker:String; let text:String; let start:Double?; let end:Double?; let arrival:Int
+    }
+    private var fragments:[Fragment]=[]
     private var seen=Set<String>()
+    private var arrival=0
     mutating func receive(_ event:LiveVoiceEvent) {
         guard let speaker=event.speaker,let text=event.text,seen.insert(event.id).inserted else { return }
-        if turns.last?.speaker==speaker { turns[turns.count-1].text += text }
-        else { turns.append((speaker,text)) }
-        // Only request context is bounded; the full transcript is still persisted by the existing coordinator.
-        if turns.count>12 { turns.removeFirst(turns.count-12) }
+        fragments.append(.init(speaker:speaker,text:text,start:event.startMS,end:event.endMS,arrival:arrival))
+        arrival += 1
+        // Only request context is bounded; full capture is persisted independently.
+        if fragments.count>1000 { fragments.removeFirst(fragments.count-1000) }
     }
-    var priorUserQuestions:[String] { Array(turns.filter {$0.speaker=="user"}.dropLast().map(\.text)) }
-    var question:String { String((turns.last(where:{$0.speaker=="user"})?.text ?? "").suffix(10000)) }
+    private var userTurns:[String] {
+        // Group by audio time, not packet arrival. Backchannels and late assistant captions
+        // must not splice an old question onto the next date request.
+        let ordered=fragments.sorted { a,b in
+            if let left=a.start,let right=b.start,left != right { return left<right }
+            return a.arrival<b.arrival
+        }
+        var turns:[String]=[],lastUserEnd:Double?,assistantAfterUser=false
+        for f in ordered {
+            if f.speaker != "user" {
+                if let end=lastUserEnd,let start=f.start { if start>=end { assistantAfterUser=true } }
+                else { assistantAfterUser=true }
+                continue
+            }
+            if turns.isEmpty || assistantAfterUser { turns.append(f.text) }
+            else { turns[turns.count-1] += f.text }
+            lastUserEnd=f.end;assistantAfterUser=false
+        }
+        return Array(turns.suffix(12))
+    }
+    var priorUserQuestions:[String] { Array(userTurns.dropLast()) }
+    var question:String { String((userTurns.last ?? "").suffix(10000)) }
 }

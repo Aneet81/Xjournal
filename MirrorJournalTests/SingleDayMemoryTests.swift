@@ -8,7 +8,7 @@ import Supabase
     func row(_ table:String,_ key:String,day:String?="2026-04-12",parent:String?=nil,text:String="Cloud only") -> SupabaseRecord {
         .init(table:table,record_key:key,day_key:day,conversation_key:parent,payload:["journal":.string(text)])
     }
-    func testDatesUseLocalCalendarDSTAndLastWeekdayWithoutChoosingYear() {
+    func testDatesUseLocalCalendarDSTAndConversationalYear() {
         XCTAssertEqual(MemoryDateResolver.resolve("yesterday",now:now,timeZone:ny),.day("2026-11-01"))
         XCTAssertEqual(MemoryDateResolver.resolve("today",now:now,timeZone:ny),.day("2026-11-02"))
         XCTAssertEqual(MemoryDateResolver.resolve("last Friday",now:now,timeZone:ny),.day("2026-10-30"))
@@ -16,9 +16,11 @@ import Supabase
         XCTAssertEqual(MemoryDateResolver.resolve("last Friday",now:friday,timeZone:ny),.day("2026-10-30"))
         XCTAssertEqual(MemoryDateResolver.resolve("March third twenty twenty-six",now:now,timeZone:ny),.day("2026-03-03"))
         let pending=MemoryDateResolver.Pending(month:4,day:12)
-        XCTAssertEqual(MemoryDateResolver.resolve("What happened on April 12th?",now:now,timeZone:ny),.clarify("Which year do you mean for April 12?",pending))
+        XCTAssertEqual(MemoryDateResolver.resolve("What happened on April 12th?",now:now,timeZone:ny),.day("2026-04-12"))
+        XCTAssertEqual(MemoryDateResolver.resolve("April 12th",now:now,timeZone:ny,selected:"2025-08-08"),.day("2025-04-12"))
         XCTAssertEqual(MemoryDateResolver.resolve("2026",now:now,timeZone:ny,pending:pending),.day("2026-04-12"))
         XCTAssertEqual(MemoryDateResolver.resolve("12th of April last year",now:now,timeZone:ny),.day("2025-04-12"))
+        XCTAssertEqual(MemoryDateResolver.resolve("2024",now:now,timeZone:ny,pending:.init(month:2,day:29)),.day("2024-02-29"))
         for text in ["02/03/26","Friday","February 30th 2026","April 12th or May 15th 2026","yesterday or today","April 12th 2026 versus April 13th","April 12th and 13th 2026"] {
             guard case .clarify=MemoryDateResolver.resolve(text,now:now,timeZone:ny) else { return XCTFail("Must clarify \(text)") }
         }
@@ -57,11 +59,11 @@ import Supabase
         },answer:{ question,sources,_,prior in
             questions.append(question)
             XCTAssertEqual(sources.first?.text,"Cloud only")
-            if questions.count>1 { XCTAssertTrue(prior.contains("Verified cloud answer")) }
+            if question.contains("What else") || question.contains("What did I learn?") { XCTAssertTrue(prior.contains("Verified cloud answer")) }
             return "Verified cloud answer"
         })
         _ = try await memory.reply(to:"Remember April 12th?",now:now,timeZone:ny)
-        XCTAssertTrue(reads.isEmpty)
+        XCTAssertEqual(reads,["2026-04-12"])
         _ = try await memory.reply(to:"2026",now:now,timeZone:ny)
         _ = try await memory.reply(to:"What else did we talk about?",now:now,timeZone:ny)
         _ = try await memory.reply(to:"What did I learn?",now:now,timeZone:ny)
@@ -112,6 +114,61 @@ import Supabase
         } catch {}
         let result=try await memory.reply(to:"try again",now:now,timeZone:ny)
         XCTAssertTrue(result.contains("2026-04-12"));XCTAssertEqual(attempts,2)
+    }
+
+    func testRepeatedDateSwitchesAndYearCorrectionsAfterFirstLookup() async throws {
+        var reads:[String]=[],questionLog:[String]=[]
+        let memory=SingleDayMemory(read:{ day in
+            reads.append(day)
+            return DayMemory(day:day,records:[self.row("journal_entries",day,day:day,text:day)],issues:[])
+        },answer:{ question,sources,_,prior in
+            questionLog.append(question)
+            if !question.lowercased().contains("what else") { XCTAssertTrue(prior.isEmpty) }
+            return sources[0].text
+        })
+        for (question,expected) in [
+            ("Remember April 12th?","2026-04-12"),
+            ("What about August 8th 2025?","2025-08-08"),
+            ("What did I learn on September 15th?","2025-09-15"),
+            ("No, 2026","2026-09-15"),
+            ("What else?","2026-09-15"),
+            ("yesterday","2026-11-01"),
+            ("Remember March 3rd?","2026-03-03")
+        ] {
+            let answer=try await memory.reply(to:question,now:now,timeZone:ny)
+            XCTAssertTrue(answer.contains(expected),question)
+        }
+        XCTAssertEqual(reads,["2026-04-12","2025-08-08","2025-09-15","2026-09-15","2026-11-01","2026-03-03"])
+        // The voice model may ask a year on the SECOND date before handing it off.
+        let result=try await memory.reply(to:"2025",now:now,timeZone:ny,
+            priorRequests:["Remember March 3rd?","What happened on October 20th?"])
+        XCTAssertTrue(result.contains("2025-10-20"))
+        XCTAssertTrue(questionLog.last!.contains("October 20th"))
+    }
+    func testLateCaptionsAndBackchannelsDoNotMixDifferentDateRequests() throws {
+        var buffer=MemoryDialogue()
+        func event(_ id:String,_ type:String,_ text:String,_ start:Int,_ end:Int) throws -> LiveVoiceEvent {
+            try LiveVoiceEvent(data:JSONSerialization.data(withJSONObject:["type":type,"event_id":id,"delta":text,"start_ms":start,"end_ms":end]))
+        }
+        let input="session.input_transcript.delta",output="session.output_transcript.delta"
+        let events = [
+            try event("u1",input,"Remember April ",0,1000),
+            try event("a1",output,"I'll check.",2100,2600),
+            try event("u2",input,"12th 2026?",1000,1900), // delayed first request tail
+            try event("u3",input,"What about August ",5000,6000),
+            try event("a2",output,"Mm-hm",5500,5700), // overlapping backchannel
+            try event("u4",input,"8th?",6000,6500),
+            try event("a3",output,"August's note.",7000,8000),
+            try event("u5",input,"What did I learn on October 20th?",10000,12000)
+        ]
+        for e in events {buffer.receive(e)}
+        buffer.receive(events[2])
+        XCTAssertEqual(buffer.question,"What did I learn on October 20th?")
+        XCTAssertEqual(buffer.priorUserQuestions,["Remember April 12th 2026?","What about August 8th?"])
+        var paused=MemoryDialogue()
+        paused.receive(try event("p1",input,"Remember April ",0,1000))
+        paused.receive(try event("p2",input,"12th 2026?",7000,8000))
+        XCTAssertEqual(paused.question,"Remember April 12th 2026?")
     }
 
     func testReceivedDialogueFragmentsAssembleWithoutDuplicates() throws {

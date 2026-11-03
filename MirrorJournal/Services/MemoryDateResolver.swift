@@ -42,7 +42,7 @@ struct MemoryDateResolver {
             guard (1900...2199).contains(year), (1...12).contains(month), (1...31).contains(day),
                   let date=cal.date(from:DateComponents(year:year,month:month,day:day)),
                   cal.component(.year,from:date)==year,cal.component(.month,from:date)==month,cal.component(.day,from:date)==day else {
-                return .clarify("That date isn't valid. Which exact date do you mean?",nil)
+                return .clarify("That date isn't valid. Which exact date do you mean?",Pending(month:month,day:day))
             }
             return .day(String(format:"%04d-%02d-%02d",year,month,day))
         }
@@ -67,7 +67,9 @@ struct MemoryDateResolver {
         if lower.contains("same year"), let selected { year=Int(selected.prefix(4)) }
         if let m=dated.first, let index=months.firstIndex(where:{$0==m[1] || String($0.prefix(3))==m[1]}), let day=Int(m[2]) {
             if let year { return absolute(year,index+1,day) }
-            return .clarify("Which year do you mean for \(months[index].capitalized) \(day)?",Pending(month:index+1,day:day))
+            // Named month/day follows the conversation's year, otherwise the local current year.
+            // The spoken result always names the resolved date so it can be corrected.
+            return absolute(selected.flatMap {Int($0.prefix(4))} ?? cal.component(.year,from:now),index+1,day)
         }
         if let pending, let year { return absolute(year,pending.month,pending.day) }
         let relative:[(String,Int)]=[("day before yesterday",-2),("yesterday",-1),("today",0),("tomorrow",1)]

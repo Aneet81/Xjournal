@@ -1,6 +1,6 @@
 # Architecture and file map
 
-Core source audit: November 1, 2026; Supabase integration November 2 and single-day voice-memory additions November 3. [Requirements](../REQUIREMENTS.md) own intent; [Status](STATUS.md) owns verification and missing pieces. Paths below are relative to repository root. Historical implementations still compile but are not automatically reachable from the current tabs.
+Core source audit: November 1, 2026; Supabase integration November 2 and single-day voice-memory additions and repeated-date/year-context repair November 3. [Requirements](../REQUIREMENTS.md) own intent; [Status](STATUS.md) owns verification and missing pieces. Paths below are relative to repository root. Historical implementations still compile but are not automatically reachable from the current tabs.
 
 ## Current flow
 
