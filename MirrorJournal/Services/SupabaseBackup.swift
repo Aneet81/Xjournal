@@ -21,11 +21,22 @@ import CryptoKit
     var configured: Bool { client != nil }
     var signedIn: Bool { userID != nil }
     private var generation = UUID()
+    var turnCapture: ConversationTurnCapture?
 
     struct Receipt: Codable { var digest: String; var revision: Int }
     struct RemoteRow: Decodable { var record_key: String; var day_key: String?; var conversation_key: String?; var payload: [String:AnyJSON]; var revision:Int }
     struct Acknowledgement: Decodable { var table: String; var record_key: String; var revision:Int }
     struct Upload: Encodable { let records:[SupabaseRecord] }
+    struct TurnUpload: Encodable {
+        let session_payload: [String: AnyJSON]
+        let expected_revision: Int
+        init(_ checkpoint: TurnCheckpoint) throws {
+            // Match the existing snapshot contract: numeric Foundation dates, regardless of the SDK's ISO encoder.
+            session_payload = try SupabaseRecord.make("daily_conversations", checkpoint.session_payload.dayKey,
+                value: checkpoint.session_payload).payload
+            expected_revision = checkpoint.expected_revision
+        }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults=defaults
@@ -139,6 +150,20 @@ import CryptoKit
             let current=try SupabaseSnapshots.capture(container.mainContext)
             let waiting=try current.contains { try receipts[$0.identity]?.digest != Self.digest($0) }
             self.status=waiting ? "New changes waiting to back up" : "Backed up to Supabase"
+        }
+    }
+    func syncTurnCheckpoints() async {
+        guard enabled, let client, let owner = userID, let turnCapture else { return }
+        let token = generation
+        await turnCapture.sync(owner: owner.uuidString) { checkpoint in
+            guard self.userID == owner, self.generation == token, self.enabled,
+                  try await client.auth.session.user.id == owner else { throw SupabaseBackupError.differentOwner }
+            struct Receipt: Decodable { let revision: Int }
+            let receipt: Receipt
+            do { receipt = try await client.rpc("checkpoint_daily_conversation", params: TurnUpload(checkpoint)).execute().value }
+            catch let error as PostgrestError where error.code == "40001" { throw ConversationTurnCapture.CaptureError.conflict }
+            guard self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
+            return receipt.revision
         }
     }
     /// The memory feature can only SELECT this signed-in owner's requested date.

@@ -63,6 +63,7 @@ struct AppRootView: View {
             #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil { return }
             #endif
+            supabase.turnCapture = voice.turnCapture
             await supabase.configure(modelContext.container)
             #if DEBUG
             if let day=ProcessInfo.processInfo.environment["JOURNAL_DAY_MEMORY_PROBE"] {
@@ -74,6 +75,7 @@ struct AppRootView: View {
             guard scenePhase == .active else { return }
             while !Task.isCancelled {
                 await supabase.sync()
+                await supabase.syncTurnCheckpoints()
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
             }
         }
@@ -92,7 +94,8 @@ struct AppRootView: View {
             #endif
             voice.configure(context: modelContext, cloud: cloud, persistence: persistence,
                             memoryRead: { day in try await supabase.readDayMemory(day) },
-                            memoryScope: { supabase.memoryScope })
+                            memoryScope: { supabase.memoryScope },
+                            syncTurns: { await supabase.syncTurnCheckpoints() })
         }
         .safeAreaInset(edge: .top) {
             #if DEBUG

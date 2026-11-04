@@ -29,6 +29,10 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 Owner requires chronological, atomic, idempotent daily append. Keep one daily journal and one derived daily conversation record, with complete sessions and ordered user/GPT turns. Preserve raw capture pieces as recovery evidence rather than treating tiny pieces as the readable chat. New sessions add reflective text; retries do not duplicate it. Scalars remain one explicit value per date; later chronological reports/corrections win, with manual edits/clears protected. Preserve the once-per-completed-day four-pillar findings policy; no new paid analysis cadence or AI sections.
 
+## Turn-based source: approved target, staged implementation
+
+The owner selected the existing `daily_conversations` table as the eventual permanent dialogue source: one owner/date row, sessions and user/agent turns with speaker/time/session, later sessions appended without replacing earlier ones. Preserve interrupted received text and distinguish known output stoppage from uncertain hearing. Build/test the new path first; keep existing fragments/conversations, no deletion, no historical conversion or production cutover yet. [Implemented stage and limits](TURN_CAPTURE_STAGE.md).
+
 ## Superseded choices (preserved, not active)
 
 | Earlier choice | Replacement |

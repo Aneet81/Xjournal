@@ -88,6 +88,7 @@ final class LiveVoiceSession {
     private var memoryDelegations = Set<String>()
     var onEvent: ((LiveVoiceEvent) throws -> Void)?
     var onClosed: ((Bool) -> Void)?
+    var onPlaybackObservation: ((TurnPlayback) -> Void)?
     private var socket: URLSessionWebSocketTask?
     private var receiver: Task<Void, Never>?
     private var sender: Task<Void, Never>?
@@ -212,6 +213,7 @@ final class LiveVoiceSession {
                     self.audio = audio
                     audio.onPlaybackChanged = { [weak self] speaking in
                         guard let self, self.state == .listening else { return }
+                        if let audio = self.audio { self.onPlaybackObservation?(audio.playbackSnapshot) }
                         self.lockScreen.update(speaking ? "Speaking" : "Listening")
                     }
                     interruptionObserver = NotificationCenter.default.addObserver(
@@ -391,6 +393,12 @@ final class LiveVoiceSession {
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
         interruptionObserver = nil
         writeDiagnostics()
+        if let audio {
+            var observation = audio.playbackSnapshot
+            observation.stopped = true
+            observation.interrupted = !confirmed || audio.hasPendingPlayback
+            onPlaybackObservation?(observation)
+        }
         audio?.stop()
         audio = nil
         sender?.cancel()
@@ -467,6 +475,7 @@ private final class LiveVoiceAudio {
     var isRunning: Bool { engine.isRunning }
     var lastMicrophoneActivity: TimeInterval { captureWriter?.lastActivity ?? 0 }
     var hasPendingPlayback: Bool { pendingBuffers > 0 }
+    var playbackSnapshot: TurnPlayback { .init(playedFrames: playedFrames, queuedFrames: queuedFrames) }
 
     init(audioURL: URL?, voiceProcessing: Bool = false) throws {
         self.audioURL = audioURL

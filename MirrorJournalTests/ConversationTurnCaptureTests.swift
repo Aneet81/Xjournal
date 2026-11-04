@@ -1,0 +1,249 @@
+import XCTest
+import Foundation
+import Supabase
+@testable import MirrorJournal
+
+@MainActor final class ConversationTurnCaptureTests: XCTestCase {
+    private var folders: [URL] = []
+    override func tearDown() { for folder in folders { try? FileManager.default.removeItem(at: folder) }; folders=[] }
+    private func directory() -> URL {
+        let value=FileManager.default.temporaryDirectory.appending(path: "TurnCaptureTests-"+UUID().uuidString)
+        folders.append(value); return value
+    }
+    private func event(_ id: String, _ text: String, _ speaker: String = "user", _ start: Double = 0, _ end: Double = 100) throws -> LiveVoiceEvent {
+        try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type":speaker == "user" ? "session.input_transcript.delta" : "session.output_transcript.delta", "event_id":id,"delta":text,"start_ms":start,"end_ms":end]))
+    }
+    private let day="2026-11-04"
+    private let date=Date(timeIntervalSince1970:1793797200)
+
+    func testLongPauseDoesNotEraseOrFinalizeAndIntentionalRepeatsRemain() throws {
+        let store=ConversationTurnCapture(enabled:true,directory:directory()), id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day)
+        let first=try event("first","Very ")
+        store.receive(first,sessionID:id)
+        let turnID=store.snapshots[0].turns[0].id
+        store.receive(first,sessionID:id)
+        store.receive(try event("repeat","very ","user",9000,9100),sessionID:id)
+        store.receive(try event("last","good.","user",12000,12500),sessionID:id)
+        let session=store.snapshots[0]
+        XCTAssertEqual(session.turns.count,1)
+        XCTAssertEqual(session.turns[0].id,turnID)
+        XCTAssertEqual(session.turns[0].text,"Very very good.")
+        XCTAssertEqual(session.turns[0].completion,"provisional")
+        XCTAssertEqual(session.sourceHashes.count,3)
+        XCTAssertEqual(store.rows[0].status,"Saved on phone · waiting")
+    }
+
+    func testLateOverlappingCaptionsPreserveEveryCharacterAndStableTurnIDs() throws {
+        let store=ConversationTurnCapture(enabled:true,directory:directory()), id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day)
+        store.receive(try event("a","I ","user",0,100),sessionID:id)
+        store.receive(try event("b","finished.","user",200,400),sessionID:id)
+        let original=store.snapshots[0].turns[0].id
+        store.receive(try event("c","Mhm.","assistant",50,250),sessionID:id)
+        let turns=store.snapshots[0].turns
+        XCTAssertEqual(turns.map(\.speaker),["user","assistant","user"])
+        XCTAssertTrue(turns.contains {$0.id==original})
+        XCTAssertEqual(turns.filter {$0.speaker=="user"}.map(\.text).joined(),"I finished.")
+        XCTAssertEqual(turns[1].boundary,"overlap_inferred")
+        XCTAssertEqual(Set(turns.flatMap(\.sourceEventIDs)),["a","b","c"])
+        XCTAssertTrue(turns.allSatisfy {$0.sessionID==id.uuidString && $0.heard=="unverified"})
+    }
+
+    func testInterruptedAssistantKeepsAllReceivedTextAndNeverClaimsItWasHeard() throws {
+        let store=ConversationTurnCapture(enabled:true,directory:directory()), id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day)
+        store.receive(try event("bot","Received words, including unheard words.","assistant"),sessionID:id)
+        store.observePlayback(.init(playedFrames:2400,queuedFrames:4800,stopped:true,interrupted:true),sessionID:id)
+        store.finish(id:id,confirmed:false,at:date.addingTimeInterval(10))
+        let turn=store.snapshots[0].turns[0]
+        XCTAssertTrue(turn.interrupted)
+        XCTAssertEqual(turn.completion,"interrupted")
+        XCTAssertEqual(turn.heard,"unverified")
+        XCTAssertEqual(turn.text,"Received words, including unheard words.")
+        XCTAssertEqual(store.snapshots[0].playback.playedFrames,2400)
+    }
+
+    func testSeveralSessionsOnePinnedDayAndNoChangesToEarlierSession() throws {
+        let store=ConversationTurnCapture(enabled:true,directory:directory()), first=UUID(), second=UUID()
+        store.begin(id:first,startedAt:date,dayKey:day)
+        store.receive(try event("a","First talk."),sessionID:first)
+        store.finish(id:first,confirmed:true,at:date.addingTimeInterval(20))
+        let saved=store.snapshots[0]
+        store.begin(id:second,startedAt:date.addingTimeInterval(60),dayKey:day)
+        store.receive(try event("b","After midnight, still pinned.","user",86_400_000,86_400_100),sessionID:second)
+        XCTAssertEqual(store.snapshots[0],saved)
+        XCTAssertEqual(store.snapshots.map(\.dayKey),[day,day])
+        store.receive(try event("late","Must not rewrite."),sessionID:first)
+        XCTAssertEqual(store.snapshots[0],saved)
+    }
+
+    func testCrashRecoveryKeepsCheckpointAndMarksProvisionalAssistantInterrupted() throws {
+        let folder=directory(), id=UUID()
+        var store:ConversationTurnCapture?=ConversationTurnCapture(enabled:true,directory:folder)
+        store!.begin(id:id,startedAt:date,dayKey:day)
+        store!.receive(try event("u","My day."),sessionID:id)
+        store!.receive(try event("g","Tell me more.","assistant",200,500),sessionID:id)
+        store=nil
+        let recovered=ConversationTurnCapture(enabled:true,directory:folder)
+        XCTAssertNil(recovered.localError)
+        XCTAssertEqual(recovered.snapshots[0].state,"interrupted")
+        XCTAssertEqual(recovered.snapshots[0].turns.map(\.text),["My day.","Tell me more."])
+        XCTAssertNil(recovered.snapshots[0].endedAt)
+        XCTAssertNotNil(recovered.snapshots[0].recoveryObservedAt)
+        XCTAssertFalse(recovered.snapshots[0].turns[1].interrupted)
+        XCTAssertEqual(recovered.snapshots[0].turns[1].interruptionStatus,"possible_session_interruption")
+        XCTAssertTrue(recovered.hasPending)
+    }
+
+    func testLostAcknowledgementReplaysSameSnapshotBeforeNewSpeech() async throws {
+        let store=ConversationTurnCapture(enabled:true,directory:directory()), id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day)
+        store.receive(try event("a","First "),sessionID:id)
+        var sent:[TurnCheckpoint]=[]
+        await store.sync(owner:"owner") { request in sent.append(request); throw URLError(.networkConnectionLost) }
+        XCTAssertNotNil(store.syncError)
+        XCTAssertEqual(store.rows[0].status,"Saved on phone · sync failed")
+        store.receive(try event("b","second.","user",500,600),sessionID:id)
+        await store.sync(owner:"owner") { request in sent.append(request); return request.session_payload.revision }
+        XCTAssertEqual(sent[0],sent[1])
+        XCTAssertTrue(store.hasPending)
+        XCTAssertNotEqual(store.rows[0].status,"Synced")
+        await store.sync(owner:"owner") { request in
+            sent.append(request)
+            XCTAssertEqual(request.expected_revision,sent[0].session_payload.revision)
+            return request.session_payload.revision
+        }
+        XCTAssertEqual(sent.last?.session_payload.turns[0].text,"First second.")
+        XCTAssertFalse(store.hasPending)
+        XCTAssertEqual(store.rows[0].status,"Synced")
+    }
+
+    func testSpeechDuringUploadAndOverlappingSyncAreNotFalselyAcknowledged() async throws {
+        let store=ConversationTurnCapture(enabled:true,directory:directory()), id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day)
+        store.receive(try event("a","One "),sessionID:id)
+        var requests=0
+        await store.sync(owner:"owner") { request in
+            requests += 1
+            store.receive(try self.event("b","two.","user",500,600),sessionID:id)
+            await store.sync(owner:"owner") { _ in XCTFail("Overlapping sync must wait"); return 0 }
+            return request.session_payload.revision
+        }
+        XCTAssertEqual(requests,1)
+        XCTAssertTrue(store.hasPending)
+        XCTAssertEqual(store.snapshots[0].turns[0].text,"One two.")
+    }
+
+    func testOfflineOutboxSurvivesRelaunchIncludingLostReceipt() async throws {
+        let folder=directory(), id=UUID()
+        var store:ConversationTurnCapture?=ConversationTurnCapture(enabled:true,directory:folder)
+        store!.begin(id:id,startedAt:date,dayKey:day)
+        store!.receive(try event("a","Durable"),sessionID:id)
+        var original:TurnCheckpoint?
+        await store!.sync(owner:"owner") { request in original=request; throw URLError(.notConnectedToInternet) }
+        store=nil
+        let recovered=ConversationTurnCapture(enabled:true,directory:folder)
+        await recovered.sync(owner:"owner") { request in XCTAssertEqual(request,original); return request.session_payload.revision }
+        XCTAssertTrue(recovered.hasPending) // Crash/interrupted marker itself still needs a receipt.
+        await recovered.sync(owner:"owner") { $0.session_payload.revision }
+        XCTAssertFalse(recovered.hasPending)
+        XCTAssertEqual(recovered.snapshots[0].turns[0].text,"Durable")
+    }
+
+    func testLocalWriteFailureIsVisibleAndPreventsUploadingUnsavedMemory() async throws {
+        let folder=directory(), id=UUID()
+        var fail=false
+        let store=ConversationTurnCapture(enabled:true,directory:folder,write:{ data,url in
+            if fail { throw CocoaError(.fileWriteOutOfSpace) }; try data.write(to:url,options:.atomic)
+        })
+        store.begin(id:id,startedAt:date,dayKey:day)
+        let old=try Data(contentsOf:folder.appending(path:"outbox.json"))
+        fail=true
+        store.receive(try event("a","Keep it"),sessionID:id)
+        XCTAssertNotNil(store.localError)
+        XCTAssertEqual(try Data(contentsOf:folder.appending(path:"outbox.json")),old)
+        XCTAssertEqual(store.rows[0].status,"Not saved · retry")
+        await store.sync(owner:"owner") { _ in XCTFail("Unsaved words cannot be acknowledged"); return 0 }
+        fail=false;store.retryLocalSave()
+        XCTAssertNil(store.localError)
+        XCTAssertEqual(store.rows[0].status,"Saved on phone · waiting")
+    }
+
+    func testCorruptFileAndStaleSecondWriterNeverOverwriteExistingCheckpoint() throws {
+        let folder=directory(), id=UUID(), url=folder.appending(path:"outbox.json")
+        let first=ConversationTurnCapture(enabled:true,directory:folder)
+        first.begin(id:id,startedAt:date,dayKey:day)
+        first.receive(try event("a","Saved first"),sessionID:id)
+        let second=ConversationTurnCapture(enabled:true,directory:folder)
+        let latest=try Data(contentsOf:url)
+        first.receive(try event("b"," stale"),sessionID:id)
+        XCTAssertNotNil(first.localError)
+        XCTAssertFalse(first.canRetryLocalSave)
+        XCTAssertEqual(try Data(contentsOf:url),latest)
+        XCTAssertEqual(second.snapshots[0].turns[0].text,"Saved first")
+        try Data("corrupt-but-kept".utf8).write(to:url)
+        let broken=ConversationTurnCapture(enabled:true,directory:folder)
+        broken.begin(id:UUID(),startedAt:date,dayKey:day)
+        broken.retryLocalSave()
+        XCTAssertNotNil(broken.localError)
+        XCTAssertFalse(broken.canRetryLocalSave)
+        XCTAssertEqual(try Data(contentsOf:url),Data("corrupt-but-kept".utf8))
+    }
+
+    func testStageOffDoesNothingAndOwnerCannotBeSwitched() async throws {
+        let folder=directory(), off=ConversationTurnCapture(enabled:false,directory:folder), id=UUID()
+        off.begin(id:id,startedAt:date,dayKey:day)
+        XCTAssertTrue(off.snapshots.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath:folder.path))
+        let store=ConversationTurnCapture(enabled:true,directory:directory())
+        store.begin(id:id,startedAt:date,dayKey:day)
+        await store.sync(owner:"first") { $0.session_payload.revision }
+        await store.sync(owner:"second") { _ in XCTFail("Owner switch must not upload"); return 0 }
+        XCTAssertNotNil(store.syncError)
+    }
+
+    func testUnidentifiedOrConflictingCaptionsAreKeptAndFlaggedForReview() async throws {
+        let folder=directory(), store=ConversationTurnCapture(enabled:true,directory:folder), id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day)
+        store.receive(try event("same","Original wording"),sessionID:id)
+        store.receive(try event("same","Conflicting wording"),sessionID:id)
+        XCTAssertEqual(store.snapshots[0].turns[0].text,"Original wording")
+        XCTAssertNotNil(store.snapshots[0].integrityWarning)
+        let disk=try String(contentsOf:folder.appending(path:"outbox.json"),encoding:.utf8)
+        XCTAssertTrue(disk.contains("Original wording"))
+        XCTAssertTrue(disk.contains("Conflicting wording"))
+        XCTAssertEqual(store.rows[0].status,"Saved on phone · caption needs review")
+        await store.sync(owner:"owner") { _ in XCTFail("Conflicting source must not silently replace the cloud copy"); return 0 }
+        let missing=try LiveVoiceEvent(data:Data(#"{"type":"session.input_transcript.delta","delta":"Missing identity"}"#.utf8))
+        store.receive(missing,sessionID:id)
+        XCTAssertTrue(store.snapshots[0].turns.map(\.text).joined().contains("Missing identity"))
+    }
+
+    func testStaleCloudCopyExplainsReviewRatherThanClaimingASuccessfulSync() async throws {
+        let store=ConversationTurnCapture(enabled:true,directory:directory()), id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day)
+        store.receive(try event("a","Keep my words."),sessionID:id)
+        await store.sync(owner:"owner") { _ in throw ConversationTurnCapture.CaptureError.conflict }
+        XCTAssertTrue(store.syncError?.contains("newer checkpoint") == true)
+        XCTAssertEqual(store.rows[0].status,"Saved on phone · sync failed")
+        XCTAssertEqual(store.snapshots[0].turns[0].text,"Keep my words.")
+    }
+
+    func testRealSDKEncoderPreservesNumericDatesAndCheckpointRPCKeys() throws {
+        let store=ConversationTurnCapture(enabled:true,directory:directory()), id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day)
+        store.receive(try event("a","Exact received words."),sessionID:id)
+        let snapshot=store.snapshots[0]
+        let upload=try SupabaseBackup.TurnUpload(.init(session_payload:snapshot,expected_revision:0))
+        let bytes=try PostgrestClient.Configuration.jsonEncoder.encode(upload)
+        let body=try XCTUnwrap(JSONSerialization.jsonObject(with:bytes) as? [String:Any])
+        let session=try XCTUnwrap(body["session_payload"] as? [String:Any])
+        XCTAssertEqual((session["startedAt"] as? NSNumber)?.doubleValue,date.timeIntervalSinceReferenceDate)
+        XCTAssertEqual(body["expected_revision"] as? Int,0)
+        XCTAssertEqual(session["schemaVersion"] as? Int,2)
+        let turns=try XCTUnwrap(session["turns"] as? [[String:Any]])
+        XCTAssertNotNil(turns[0]["receivedAt"] as? NSNumber)
+        XCTAssertEqual(turns[0]["text"] as? String,"Exact received words.")
+    }
+}

@@ -60,6 +60,10 @@ Owner email sign-in is confirmed. Automatic approval review initially blocked di
 
 After enrollment the Auth advisor reports [leaked-password protection disabled](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection). This app uses email links/codes, not password login; no password was provisioned by this work. Password-based protection/plan availability has not been changed. Do not claim the latest advisor run has zero findings.
 
+## Staged turn-based capture — not deployed
+
+The owner approved `daily_conversations` as the target permanent source. The implementation and pending migration are behind a staging flag; the production table remains derived and fragment uploads/readers remain active. The new migration must not be applied to production without explicit approval after automatic approval review rejected deployment during this test-first step. No source records were migrated or deleted. See [staging contract, isolated tests and next gate](TURN_CAPTURE_STAGE.md).
+
 ## Daily conversation records
 
 `daily_conversations` is an additional owner-RLS table: **one owner/date row**, `payload.sessions[]` in session-start order, each with `turns[]` containing speaker, exact concatenated text and original fragment IDs. Same-time ties use stable IDs/sequence. Audio timestamps order captions; absent timestamps fall back to sequence as the ordering key. Original `conversations`, `transcript_fragments` and contribution receipts remain the recovery ledger; none were deleted or rewritten. Recovered audio text is separately labelled, not invented as original turns.

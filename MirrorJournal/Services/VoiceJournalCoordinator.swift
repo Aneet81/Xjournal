@@ -6,6 +6,9 @@ import SwiftData
 @MainActor @Observable
 final class VoiceJournalCoordinator {
     let live = LiveVoiceSession()
+    let turnCapture = ConversationTurnCapture()
+    private var turnCheckpointTask: Task<Void, Never>?
+    private var syncTurns: (() async -> Void)?
     // Explicit preview instances can opt out; normal app conversations capture a real journal.
     let savesTalks: Bool
     private(set) var status = ""
@@ -25,13 +28,18 @@ final class VoiceJournalCoordinator {
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
-    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }) {
+    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, syncTurns: (() async -> Void)? = nil) {
+        self.syncTurns = syncTurns
         self.memoryRead=memoryRead
         self.memoryScope=memoryScope
         self.context = context
         self.cloud = cloud
         self.persistence = persistence
         live.onEvent = { [weak self] event in try self?.receive(event) }
+        live.onPlaybackObservation = { [weak self] observation in
+            guard let self, let id = self.current?.id else { return }
+            self.turnCapture.observePlayback(observation, sessionID: id)
+        }
         live.onClosed = { [weak self] confirmed in
             guard let self else { return }
             // Bind finalization to this session before another Start or activation can run.
@@ -64,6 +72,16 @@ final class VoiceJournalCoordinator {
                 context.insert(conversation)
                 try context.save()
                 current = conversation
+                turnCapture.begin(id: conversation.id, startedAt: conversation.startedAt, dayKey: DateKeys.dayKey(for: conversation.date))
+                if turnCapture.enabled {
+                    turnCheckpointTask?.cancel()
+                    turnCheckpointTask = Task { [weak self] in
+                        while !Task.isCancelled {
+                            await self?.syncTurns?()
+                            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                        }
+                    }
+                }
                 audioURL = Self.audioDirectory.appending(path: conversation.audioName)
             }
             let dayKey = DateKeys.dayKey(for: current?.date ?? .now)
@@ -180,6 +198,7 @@ final class VoiceJournalCoordinator {
 
     private func receive(_ event: LiveVoiceEvent) throws {
         guard savesTalks, let current, let context else { return }
+        turnCapture.receive(event, sessionID: current.id)
         if event.type == "session.started" {
             current.remoteID = (event.object["session"] as? [String: Any])?["id"] as? String
             try context.save()
@@ -200,6 +219,12 @@ final class VoiceJournalCoordinator {
 
     private func closed(confirmed: Bool, conversation: VoiceConversation?) async {
         defer { isFinalizing = false }
+        turnCheckpointTask?.cancel(); turnCheckpointTask = nil
+        if let conversation {
+            turnCapture.finish(id: conversation.id, confirmed: confirmed)
+            // Raw checkpoint backup must not depend on a successful AI organization.
+            Task { await syncTurns?() }
+        }
         guard savesTalks else {
             current = nil
             status = "Talk ended"

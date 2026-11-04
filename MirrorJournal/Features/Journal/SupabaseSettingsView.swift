@@ -2,11 +2,29 @@ import SwiftUI
 
 struct SupabaseSettingsView: View {
     @Environment(SupabaseBackup.self) private var backup
+    @Environment(VoiceJournalCoordinator.self) private var voice
     @State private var email=""
     @State private var code=""
     var body: some View {
         Form {
             Section { Text(backup.status).textSelection(.enabled) }
+            if voice.turnCapture.enabled {
+                Section("Conversation saving · staged") {
+                    if let error = voice.turnCapture.localError {
+                        Text(error).foregroundStyle(.red)
+                        if voice.turnCapture.canRetryLocalSave {
+                            Button("Retry saving on phone") { voice.turnCapture.retryLocalSave() }
+                        } else { Text("Checkpoint needs review.") }
+                    }
+                    if let error = voice.turnCapture.syncError { Text(error).foregroundStyle(.red) }
+                    if !backup.enabled { Text("Sign in and enable Supabase backup to sync.") }
+                    ForEach(voice.turnCapture.rows) { row in
+                        LabeledContent("\(row.speaker) · \(row.date.formatted(date: .abbreviated, time: .standard))", value: row.status)
+                    }
+                    Button("Retry conversation backup") { Task { await backup.syncTurnCheckpoints() } }
+                        .disabled(!backup.enabled || voice.turnCapture.syncing)
+                }
+            }
             if backup.signedIn {
                 Section {
                     Text(backup.email ?? "Owner")
