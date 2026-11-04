@@ -99,12 +99,12 @@ final class VoiceAuditRepairTests: XCTestCase {
     }
 
     func testExtractionKeepsPinnedDateAndTreatsHistoricalRecallAsContextOnly() async throws {
-        let session=session([try response("I walked today.",evidence:"I walked today.")])
+        let session=session([try response(sentenceIDs:[1])])
         let result=try await VoiceJournalExtractor.extract(userWords:"What did I learn on April 12? I walked today.",conversation:"assistant: On April 12 you learned planning.",key:"fixture",session:session,journalDay:"2026-11-03")
         XCTAssertEqual(result.journal?.value,"I walked today.")
         let request=try XCTUnwrap(VoiceExtractionStub.requests.first)
         XCTAssertTrue((request["input"] as? String ?? "").contains("JOURNAL_DATE: 2026-11-03"))
-        XCTAssertTrue((request["instructions"] as? String ?? "").contains("Historical-memory questions"))
+        XCTAssertTrue((request["instructions"] as? String ?? "").contains("questions about past entries"))
     }
 
     private func event(_ speaker: String, _ text: String, id: String, start: Double = 0, end: Double = 1) throws -> LiveVoiceEvent {
@@ -173,40 +173,46 @@ final class VoiceAuditRepairTests: XCTestCase {
         return URLSession(configuration: config)
     }
 
-    private func response(_ journal: String, evidence: String) throws -> [String: Any] {
-        let sections = VoiceJournalSections(organization: .empty, journal: .init(value: journal, evidence: evidence))
-        let json = String(decoding: try JSONEncoder().encode(sections), as: UTF8.self)
-        return ["status": "completed", "output": [["content": [["type": "output_text", "text": json]]]]]
+    private func response(sentenceIDs: [Int] = [0]) throws -> [String: Any] {
+        var sections = Dictionary(uniqueKeysWithValues:VoiceOrganizationRecovery.names.map { ($0,NSNull() as Any) })
+        sections["journal"] = sentenceIDs
+        let json = String(decoding:try JSONSerialization.data(withJSONObject:sections),as:UTF8.self)
+        return ["status":"completed","output":[["content":[["type":"output_text","text":json]]]]]
     }
 
     func testLongTalkSendsBoundedRequestsAndCommitsOnlyCombinedResult() async throws {
         let text = String(repeating: "I walked. ", count: 310)
         let count = VoiceJournalExtractor.chunks(text).count
-        let client = session(try (0..<count).map { _ in try response("I walked.", evidence: "I walked.") })
+        let client = session(try (0..<count).map { _ in try response() })
         defer { client.invalidateAndCancel() }
         let result = try await VoiceJournalExtractor.extract(userWords: text, conversation: String(repeating: "Context", count: 2000), key: "synthetic", session: client)
         XCTAssertEqual(VoiceExtractionStub.requests.count, count)
         XCTAssertEqual(result.journal?.value, Array(repeating: "I walked.", count: count).joined(separator: "\n"))
         for body in VoiceExtractionStub.requests {
-            XCTAssertLessThanOrEqual((body["input"] as? String)?.count ?? Int.max, 9200)
+            XCTAssertLessThanOrEqual((body["input"] as? String)?.count ?? Int.max, 17000)
             XCTAssertEqual(body["store"] as? Bool, false)
         }
     }
 
-    func testRecoverableProviderResponseIsolatesMissingQuoteAndTargetsRequestedFields() async throws {
-        let body = #"{"journal":{"value":"I walked.","evidence":"I walked."},"learned":{"value":"Patience"}}"#
+    func testRecoverableProviderUsesSentencePlacementWithoutGeneratedQuotesOrProse() async throws {
+        let body = #"{"journal":[0],"learned":[1]}"#
         let client = session([["status":"completed","output":[["content":[["type":"output_text","text":body]]]]]])
         defer { client.invalidateAndCancel() }
-        let result = try await VoiceJournalExtractor.reportChunk(userWords:"I walked.",fullSource:"I walked.",
+        let source = "I walked. I learned patience."
+        let result = try await VoiceJournalExtractor.reportChunk(userWords:source,fullSource:source,
             conversation:"assistant: private context is not user evidence",key:"synthetic",session:client,
             journalDay:DateKeys.dayKey(for:.now),chunk:0,requested:["journal","learned"])
         XCTAssertEqual(result.accepted["journal"]?.value,"I walked.")
-        XCTAssertNil(result.accepted["learned"])
-        XCTAssertEqual(result.issues.first?.section,"learned")
-        XCTAssertEqual(result.issues.first?.rule,.missingQuote)
-        XCTAssertNotNil(result.privateProposal)
+        XCTAssertEqual(result.accepted["learned"]?.value,"I learned patience.")
+        XCTAssertTrue(result.issues.isEmpty)
         let request = try XCTUnwrap(VoiceExtractionStub.requests.first)
         XCTAssertTrue((request["input"] as? String ?? "").contains("Requested sections: journal, learned"))
+        XCTAssertTrue((request["input"] as? String ?? "").contains("USER_SENTENCES:"))
+        let format = try XCTUnwrap((request["text"] as? [String:Any])?["format"] as? [String:Any])
+        let schema = try XCTUnwrap(format["schema"] as? [String:Any])
+        let properties = try XCTUnwrap(schema["properties"] as? [String:Any])
+        XCTAssertEqual((properties["journal"] as? [String:Any])?["type"] as? String,"array")
+        XCTAssertFalse(String(decoding:try JSONSerialization.data(withJSONObject:schema),as:UTF8.self).contains("evidence"))
         XCTAssertEqual(request["model"] as? String,"gpt-4o-mini")
         XCTAssertEqual(request["store"] as? Bool,false)
     }
@@ -216,7 +222,7 @@ final class VoiceAuditRepairTests: XCTestCase {
             ["status": "incomplete", "output": []],
             ["status": "completed", "output": [["content": [["type": "refusal"], ["type": "output_text", "text": "{}"]]]]],
         ] {
-            let client = session([try response("I walked.", evidence: "I walked."), failure])
+            let client = session([try response(), failure])
             defer { client.invalidateAndCancel() }
             do {
                 _ = try await VoiceJournalExtractor.extract(userWords: String(repeating: "I walked. ", count: 310), conversation: "", key: "synthetic", session: client)

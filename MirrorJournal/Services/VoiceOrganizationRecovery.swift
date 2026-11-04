@@ -7,6 +7,7 @@ struct VoiceOrganizationOperation: Codable, Equatable {
     var chunk: Int
     var section: String
     var item: JournalOrganization.Item
+    var sourceSentenceIDs: [Int]? = nil
     var sections: VoiceJournalSections {
         var result = VoiceJournalSections(organization: .empty)
         result.set(item, for: section)
@@ -16,7 +17,7 @@ struct VoiceOrganizationOperation: Codable, Equatable {
 
 struct OrganizationIssue: Codable, Equatable {
     enum Rule: String, Codable {
-        case emptyValue, missingQuote, quoteNotInSource, quoteFromAnotherChunk, invalidRating, malformedItem, requestFailed
+        case emptyValue, missingQuote, quoteNotInSource, quoteFromAnotherChunk, invalidRating, malformedItem, requestFailed, invalidSentenceSelection
     }
     var section: String
     var rule: Rule
@@ -36,6 +37,7 @@ struct OrganizationIssue: Codable, Equatable {
         case .invalidRating: reason = "rating must be 1–5"
         case .malformedItem: reason = "unreadable section result"
         case .requestFailed: reason = "request failed"
+        case .invalidSentenceSelection: reason = "unreadable sentence placement"
         }
         return "\(VoiceOrganizationRecovery.label(section)): \(reason)"
     }
@@ -46,6 +48,7 @@ struct OrganizationChunkReport {
     var settled: Set<String> = []
     var issues: [OrganizationIssue] = []
     var privateProposal: Data?
+    var sentenceIDsBySection: [String: [Int]] = [:]
 
     static func inspect(_ data: Data, source: String, fullSource: String, chunk: Int, requested: Set<String>) throws -> Self {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -171,7 +174,7 @@ struct VoiceOrganizationProgress: Codable {
             }
             verified.settled.subtract(Set(verified.issues.map(\.section)))
             let additions = verified.accepted.filter { requested.contains($0.key) }.sorted { $0.key < $1.key }.map { name,item in
-                VoiceOrganizationOperation(id: talk.id.uuidString + ":" + String(format:"%08d",index) + ":" + name, chunk:index, section:name, item:item)
+                VoiceOrganizationOperation(id: talk.id.uuidString + ":" + String(format:"%08d",index) + ":" + name, chunk:index, section:name, item:item, sourceSentenceIDs:verified.sentenceIDsBySection[name])
             }
             state.chunks[index].operations += additions
             state.chunks[index].settled.formUnion(verified.settled.intersection(requested))
@@ -234,11 +237,19 @@ struct VoiceOrganizationProgress: Codable {
         talk.failure=state.complete ? nil : summary(state,id:id)
         if state.complete {
             var combined = VoiceJournalSections(organization:.empty)
-            for op in state.operations { combined = VoiceJournalExtractor.merge(combined,op.sections) }
+            let words = try VoiceConversationStore.userWords(for:talk,context:context)
+            let chunks = VoiceJournalExtractor.chunks(words)
+            for op in state.operations {
+                var sections = op.sections
+                if let ids = op.sourceSentenceIDs {
+                    let originals = JournalSentencePlacement.sentences(chunks[op.chunk])
+                    sections.evidenceBySection = [op.section: ids.map { originals[$0] }]
+                }
+                combined = VoiceJournalExtractor.merge(combined,sections)
+            }
             combined = try VoiceConversationStore.withSources(combined,conversation:talk,context:context)
             combined.dailyProjection=state.projection
             combined.organizationOperations=state.operations
-            let words=try VoiceConversationStore.userWords(for:talk,context:context)
             try combined.validate(userWords:words)
             context.insert(VoiceJournalContribution(conversation:talk,sections:try JSONEncoder().encode(combined),userWords:words))
         }

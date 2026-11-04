@@ -12,7 +12,8 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 | Optional ten sections, own 1–5 rating, compact scalar rows and large journal | Preserve owner's established journal structure. Numeric/time input for scalars; legacy text survives until edited. Calendar colors communicate rating, not AI scoring. |
 | Today/yesterday manually editable, older dates read-only, future disabled | Historical integrity. Conversation date pinned across midnight; expired pending talks now remain held locally without editing locked dates. |
 | Append every new session and intentional repeat; deduplicate jobs/events only | Repeated stories can carry information. Latest clear explicit scalar wins; never infer values or convert assistant suggestions into facts. |
-| Independently save supported organization sections; diagnose/retry failed sections only | November 4 owner request supersedes whole-extraction rejection. Exact source evidence remains mandatory; original dialogue and earlier entries are preserved. Final receipts remain immutable. [Contract](ORGANIZATION_RECOVERY.md). |
+| AI places original sentences; no AI-generated supporting quotes or reflective rewriting | November 4 owner decision: best-fit placement, unclear day reports in Journal, no rejection for semantic ambiguity. App copies source sentences; numeric/clock fields retain explicit values. Existing words, source links, retry and chronology protections remain. |
+| Independently save supported organization sections; diagnose/retry failed sections only | November 4 owner request supersedes whole-extraction rejection. Original-source provenance remains; the later sentence-placement decision removes generated exact-quote requirements. Original dialogue and earlier entries are preserved. Final receipts remain immutable. [Contract](ORGANIZATION_RECOVERY.md). |
 | Save received raw conversation locally, extract after every End, reflect once per completed day | Protect words without charging for repeated whole-day rewrites. Raw capture, extraction and reflection are separate jobs. |
 | Real journal capture restored October 28; old development talks excluded | Dashboard postponed; new real talks marked explicitly. Preserve old records without processing unmarked tests. Explicit preview instances may still opt out. |
 | Friendlike masculine voice, brief reactions, natural pauses, limited follow-ups and return to day | Owner rejected doctor-like questioning and topic loops. Generic reusable guide now; personalized interaction script later. |
@@ -39,6 +40,7 @@ The owner selected the existing `daily_conversations` table as the eventual perm
 
 | Earlier choice | Replacement |
 | --- | --- |
+| Model-generated value plus mandatory exact supporting quote | Owner replaced it with sentence-ID placement and app-side copying; retain old receipts/diagnostics unchanged. |
 | All extraction chunks must validate before one journal commit | November 4 section recovery: independently validated additions/checkpoints commit atomically; one final immutable receipt after resolution. Earlier whole-result behavior caused unrelated valid sections to be discarded. |
 | Per-field voice cards, Next/Skip → swipe carousel → alarm-like stacked scrolling | Inline compact fields with Manual toggle, then live voice as a separate main tab. No carousel now. |
 | Popup date reader / Today opens rating | Inline date selection; Today selects today's journal. |
