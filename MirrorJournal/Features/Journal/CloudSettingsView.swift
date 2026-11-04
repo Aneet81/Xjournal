@@ -9,12 +9,20 @@ struct CloudSettingsView: View {
     @State private var url = ""
     @State private var token = ""
     @State private var error: String?
+    @AppStorage(SheetsSyncPolicy.pauseKey) private var sheetsPaused = true
     @AppStorage(NightlyBackup.statusKey) private var nightlyStatus = "Nightly backup has not been scheduled yet."
 
     var body: some View {
         Group {
             Form {
                 Section("Google Sheet connection") {
+                    Button(sheetsPaused ? "Resume Google Sheets sync" : "Pause Google Sheets sync") {
+                        sheetsPaused.toggle()
+                        NightlyBackup.schedule()
+                        cloud.refresh(context)
+                        if !sheetsPaused { Task { await cloud.syncPending(context, persistence: persistence) } }
+                    }
+                    .disabled(cloud.isSyncing)
                     TextField("Apps Script deployment URL", text: $url)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -22,7 +30,7 @@ struct CloudSettingsView: View {
                     SecureField("Sync token", text: $token)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Button("Save and sync") {
+                    Button(sheetsPaused ? "Save connection" : "Save and sync") {
                         do {
                             try KeychainStore.saveCloudSync(url: url, token: token)
                             NightlyBackup.schedule()
@@ -36,7 +44,7 @@ struct CloudSettingsView: View {
                 }
                 Section("When backup runs") {
                     Text(nightlyStatus)
-                    Text("Done saves and syncs your entry. Pending changes also retry when you reopen the app. A nightly background backup is requested for 11:59 PM; iOS decides when it can run, so the exact minute is not guaranteed.")
+                    Text(sheetsPaused ? "Pending entries are kept. Supabase backup continues independently." : "Done and reopening retry pending entries. Nightly backup is best effort.")
                     Text("My 2025 archive is already in the Sheet.")
                 }
                 Section("Token mismatch?") {

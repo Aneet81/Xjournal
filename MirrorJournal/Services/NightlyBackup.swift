@@ -1,6 +1,12 @@
 import BackgroundTasks
 import Foundation
 
+enum SheetsSyncPolicy {
+    static let pauseKey = "google-sheets-sync-paused"
+    // Owner requested a pause; only an explicit resume may enable future transfers.
+    static var isPaused: Bool { UserDefaults.standard.object(forKey: pauseKey) as? Bool ?? true }
+}
+
 enum NightlyBackup {
     static let identifier = "com.aneet.mirrorjournal.nightly-backup"
     static let statusKey = "nightly-backup-status"
@@ -10,6 +16,11 @@ enum NightlyBackup {
     }
 
     static func schedule() {
+        guard !SheetsSyncPolicy.isPaused else {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
+            UserDefaults.standard.set("Google Sheets sync paused.", forKey: statusKey)
+            return
+        }
         guard (try? KeychainStore.readCloudSync()) != nil else { return }
         let request = BGAppRefreshTaskRequest(identifier: identifier)
         request.earliestBeginDate = nextDate(after: .now)

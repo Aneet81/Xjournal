@@ -4,6 +4,10 @@ Current server contract. Read [AGENTS](../AGENTS.md) for repository/privacy rule
 
 `JournalSync.gs` is the credential-free, tested server body. In the Apps Script editor, retain the owner's existing `SYNC_TOKEN` and `SPREADSHEET_ID` declarations above it. Never commit their values. Save, then edit the existing deployment and select **New version**; saving alone does not update its `/exec` URL. Preserve existing execute-as/access settings.
 
+## Owner pause
+
+Google Sheets sync is paused by the owner until explicit resume. The app defaults to paused, guards its shared queue (including reopening, Done and background calls), and cancels pending nightly requests. Settings → Google Sheet offers explicit Resume; saving connection details does not resume. Keep all pending snapshots, credentials and existing rows. Supabase is independent and continues. Do not perform server replay/write checks during this pause.
+
 ## Contract
 
 - The app sends all nine saved fields plus the date, optional rating, token, and submission ID. Partial requests are rejected rather than clearing unrelated sections.

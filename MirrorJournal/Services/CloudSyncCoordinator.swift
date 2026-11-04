@@ -13,17 +13,21 @@ final class CloudSyncCoordinator {
     private var rerunRequested = false
     private let send: (JournalSyncPayload, CloudSyncConfiguration) async throws -> CloudSyncReceipt
     private let configuration: () throws -> CloudSyncConfiguration?
+    private let isPaused: () -> Bool
 
     init(configuration: @escaping () throws -> CloudSyncConfiguration? = KeychainStore.readCloudSync,
+         isPaused: @escaping () -> Bool = { SheetsSyncPolicy.isPaused },
          send: @escaping (JournalSyncPayload, CloudSyncConfiguration) async throws -> CloudSyncReceipt = {
              try await CloudSyncService.sync($0, configuration: $1)
          }) {
         self.configuration = configuration
+        self.isPaused = isPaused
         self.send = send
     }
 
     func refresh(_ context: ModelContext) {
         guard !isSyncing else { return }
+        guard !showPaused() else { return }
         do {
             guard try configuration() != nil else {
                 status = "Cloud backup is not configured"
@@ -53,6 +57,7 @@ final class CloudSyncCoordinator {
 
     @discardableResult
     func syncPending(_ context: ModelContext, persistence: JournalPersistence) async -> Bool {
+        guard !showPaused() else { return false }
         guard !isSyncing else {
             rerunRequested = true
             return false
@@ -75,6 +80,7 @@ final class CloudSyncCoordinator {
                 }
                 let pending = try context.fetch(FetchDescriptor<DailyEntry>()).filter(\.needsCloudSync)
                 for entry in pending {
+                    guard !showPaused() else { return false }
                     try Task.checkCancellation()
                     status = "Syncing to Google Sheet…"
                     let payload = JournalSyncPayload(entry: entry, token: configuration.token)
@@ -94,9 +100,17 @@ final class CloudSyncCoordinator {
             refresh(context)
             return !canRetry
         } catch {
+            if showPaused() { return false }
             status = "Sync failed: \(error.localizedDescription)"
             canRetry = true
             return false
         }
     }
+    private func showPaused() -> Bool {
+        guard isPaused() else { return false }
+        status = "Google Sheets sync paused"
+        canRetry = false
+        return true
+    }
+
 }

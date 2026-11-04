@@ -64,6 +64,7 @@ enum DebugHealthReport {
             let report: [String: Any] = [
                 "generatedAt": Date.now.ISO8601Format(),
                 "voiceProvider": "OpenAI",
+                "googleSheetsPaused": SheetsSyncPolicy.isPaused,
                 "entries": entries.count,
                 "archive2025Entries": entries.filter { $0.dayKey.hasPrefix("2025-") }.count,
                 "archiveV2Entries": entries.filter { $0.archiveImportVersion == 2 }.count,

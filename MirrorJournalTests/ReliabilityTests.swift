@@ -5,6 +5,59 @@ import XCTest
 
 @MainActor
 final class ReliabilityTests: XCTestCase {
+    func testSheetsPauseKeepsPendingEntriesAndResumeUsesExistingQueue() async throws {
+        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let entry = DailyEntry(date: .now)
+        entry.journal = "Synthetic pending journal"
+        entry.needsCloudSync = true
+        container.mainContext.insert(entry)
+        try container.mainContext.save()
+        var paused = true
+        var sends = 0
+        var configurationReads = 0
+        let cloud = CloudSyncCoordinator(configuration: {
+            configurationReads += 1
+            return .init(url: "https://example.invalid", token: "synthetic")
+        }, isPaused: { paused }) { payload, _ in
+            sends += 1
+            return CloudSyncReceipt(date: payload.date, row: 2)
+        }
+        cloud.refresh(container.mainContext)
+        let blocked = await cloud.syncPending(container.mainContext, persistence: JournalPersistence())
+        XCTAssertFalse(blocked)
+        XCTAssertEqual(sends, 0)
+        XCTAssertEqual(configurationReads, 0)
+        XCTAssertTrue(entry.needsCloudSync)
+        XCTAssertNil(entry.lastCloudSyncAt)
+        XCTAssertEqual(cloud.status, "Google Sheets sync paused")
+        paused = false
+        let resumed = await cloud.syncPending(container.mainContext, persistence: JournalPersistence())
+        XCTAssertTrue(resumed)
+        XCTAssertEqual(sends, 1)
+        XCTAssertFalse(entry.needsCloudSync)
+        XCTAssertEqual(entry.journal, "Synthetic pending journal")
+    }
+
+    func testPauseDuringUploadStopsBeforeNextPendingEntry() async throws {
+        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let first = DailyEntry(date: .now)
+        let second = DailyEntry(date: .now.addingTimeInterval(-86400))
+        first.needsCloudSync = true; second.needsCloudSync = true
+        container.mainContext.insert(first); container.mainContext.insert(second)
+        var paused = false
+        var sends = 0
+        let cloud = CloudSyncCoordinator(configuration: { .init(url: "https://example.invalid", token: "synthetic") }, isPaused: { paused }) { payload, _ in
+            sends += 1
+            paused = true
+            return CloudSyncReceipt(date: payload.date, row: 2)
+        }
+        let result = await cloud.syncPending(container.mainContext, persistence: JournalPersistence())
+        XCTAssertFalse(result)
+        XCTAssertEqual(sends, 1)
+        XCTAssertEqual([first, second].filter(\.needsCloudSync).count, 1)
+        XCTAssertEqual(cloud.status, "Google Sheets sync paused")
+    }
+
     func testEditsDuringUploadStayPending() async throws {
         let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
@@ -12,7 +65,7 @@ final class ReliabilityTests: XCTestCase {
         entry.journal = "Version one"
         entry.needsCloudSync = true
         context.insert(entry)
-        let cloud = CloudSyncCoordinator(configuration: { .init(url: "https://example.invalid", token: "test") }) { payload, _ in
+        let cloud = CloudSyncCoordinator(configuration: { .init(url: "https://example.invalid", token: "test") }, isPaused: { false }) { payload, _ in
             XCTAssertEqual(payload.journal, "Version one")
             entry.journal = "Version two typed during upload"
             return CloudSyncReceipt(date: payload.date, row: 2)
@@ -33,7 +86,7 @@ final class ReliabilityTests: XCTestCase {
         context.insert(entry)
         var sent: [String] = []
         var cloud: CloudSyncCoordinator!
-        cloud = CloudSyncCoordinator(configuration: { .init(url: "https://example.invalid", token: "test") }) { payload, _ in
+        cloud = CloudSyncCoordinator(configuration: { .init(url: "https://example.invalid", token: "test") }, isPaused: { false }) { payload, _ in
             sent.append(payload.journal)
             if sent.count == 1 {
                 entry.journal = "Second"
@@ -52,7 +105,7 @@ final class ReliabilityTests: XCTestCase {
         let entry = DailyEntry(date: .now)
         entry.needsCloudSync = true
         container.mainContext.insert(entry)
-        let cloud = CloudSyncCoordinator(configuration: { .init(url: "https://example.invalid", token: "test") }) { _, _ in
+        let cloud = CloudSyncCoordinator(configuration: { .init(url: "https://example.invalid", token: "test") }, isPaused: { false }) { _, _ in
             throw CloudSyncError.rejected("unauthorized")
         }
         let result = await cloud.syncPending(container.mainContext, persistence: JournalPersistence())
