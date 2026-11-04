@@ -15,3 +15,5 @@ The November 1, 2026 consolidation preserved the following files byte-for-byte f
 - [Google sync guide](pre-consolidation/GoogleAppsScript/README.md)
 
 Original relative links resolve within this snapshot where their targets were Markdown files; source paths and ignored evidence refer to the original workspace. Do not rewrite these snapshots to make old claims look current. [Decisions](../DECISIONS.md) explains replacements; [Conflicts](../CONFLICTS.md) records reconciliation. No private journal or credential files are archived here.
+
+- [Reverted iPhone-reader draft](2026-11-03-system-reader-reverted.md): superseded owner choice and the current GPT-voice-only constraint.

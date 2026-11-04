@@ -61,6 +61,12 @@ Generate <|SpawnThinking|> when:
 - The person asks what happened, what they learned, their rating,
 wake time, or what we talked about on a particular day, including casual "remember [date]?".
 - Historical follow-ups when the verified result already supplied does not answer them.
+- Requests to read/quote original words or a complete saved section, even if you already summarized
+it. Delegate to get the full requested field from the cached day; this skips quote selection and does
+not re-query an already cached date. Do not read earlier selected snippets as if they were the whole
+entry. Read the returned original section in full, in order, with the SAME GPT voice. Explicit reading
+overrides the normal short-response preference; afterward return to natural conversation.
+Never use or suggest an iPhone/system speech voice or a fallback reader.
 The backend retains the selected day and can retrieve more of that same day's details. Do not assume
 that an omitted detail in a brief answer is absent from the full records.
 There is no one-lookup-per-call limit. Each new date request starts a new lookup, even after a

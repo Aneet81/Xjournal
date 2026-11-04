@@ -124,9 +124,12 @@ struct DayMemory {
     private var priorAnswers=""
     private var pendingQuestion=""
     private var lastQuestion=""
+    private var focusedSection="journal"
+    private(set) var readout:DayMemoryReadout?
     init(read:@escaping (String) async throws -> DayMemory,scope:@escaping ()->String? = { "fixture" },answer:@escaping Answer) { self.read=read; self.scope=scope; self.answer=answer }
     func reply(to question:String,now:Date = .now,timeZone:TimeZone = .current,priorRequests:[String] = []) async throws -> String {
         let request=UUID(); requestID=request
+        readout=nil
         guard let identity=scope() else {
             selected=nil;selectedDay=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
             throw JournalRecordingError.message("Sign in to Supabase in Settings to recall a saved day.")
@@ -136,20 +139,21 @@ struct DayMemory {
             throw JournalRecordingError.message("Supabase sign-in changed. Restart this conversation before recalling a day.")
         }
         cacheScope=identity
-        var resolution=MemoryDateResolver.resolve(question,now:now,timeZone:timeZone,pending:pending,selected:selectedDay)
+        let dateQuestion=DayMemoryReadout.dateText(question)
+        var resolution=MemoryDateResolver.resolve(dateQuestion,now:now,timeZone:timeZone,pending:pending,selected:selectedDay)
         // A live clarification can precede delegation on ANY lookup, not just the first.
         // Resolve a bare year against the latest dated request before falling back to selection.
         if case .noDate=resolution, pending==nil {
             for prior in priorRequests.reversed() {
-                let previous=MemoryDateResolver.resolve(prior,now:now,timeZone:timeZone,selected:selectedDay)
+                let previous=MemoryDateResolver.resolve(DayMemoryReadout.dateText(prior),now:now,timeZone:timeZone,selected:selectedDay)
                 if case .clarify(_,let partial?)=previous {
-                    resolution=MemoryDateResolver.resolve(question,now:now,timeZone:timeZone,pending:partial)
+                    resolution=MemoryDateResolver.resolve(dateQuestion,now:now,timeZone:timeZone,pending:partial)
                     pendingQuestion=prior
                     break
                 }
                 if case .day(let day)=previous {
                     let components=day.split(separator:"-").compactMap {Int($0)}
-                    let corrected=MemoryDateResolver.resolve(question,now:now,timeZone:timeZone,
+                    let corrected=MemoryDateResolver.resolve(dateQuestion,now:now,timeZone:timeZone,
                         pending:.init(month:components[1],day:components[2]),selected:day)
                     if case .day=corrected { resolution=corrected;pendingQuestion=prior }
                     else if selectedDay==nil { selectedDay=day;pendingQuestion=prior }
@@ -159,7 +163,7 @@ struct DayMemory {
         }
         if case .noDate=resolution, let selectedDay {
             let components=selectedDay.split(separator:"-").compactMap {Int($0)}
-            let corrected=MemoryDateResolver.resolve(question,now:now,timeZone:timeZone,
+            let corrected=MemoryDateResolver.resolve(dateQuestion,now:now,timeZone:timeZone,
                 pending:.init(month:components[1],day:components[2]),selected:selectedDay)
             if case .day=corrected { resolution=corrected;pendingQuestion=lastQuestion }
         }
@@ -179,7 +183,7 @@ struct DayMemory {
         pendingQuestion=""
         let refresh=question.range(of:#"\b(refresh|look again|check again|updated)\b"#,options:[.regularExpression,.caseInsensitive]) != nil
         if selected?.day != day || refresh {
-            selected=nil; selectedDay=day; priorAnswers=""
+            selected=nil; selectedDay=day; priorAnswers=""; focusedSection="journal"
             let loaded=try await read(day)
             try Task.checkCancellation()
             guard requestID==request else { throw CancellationError() }
@@ -188,6 +192,20 @@ struct DayMemory {
             selected=loaded
         }
         guard let selected else { throw SupabaseBackupError.invalidRecord }
+        let requestMode=DayMemoryReadout.request(fullQuestion,focus:focusedSection)
+        let mentioned=DayMemoryReadout.sections(in:question)
+        if mentioned.count==1 {focusedSection=mentioned[0]}
+        switch requestMode {
+        case .clarify:
+            return "Ask which saved journal section to read, or whether they want all sections. Do not substitute another section."
+        case .read(let fields):
+            let original=try DayMemoryReadout.make(day:day,fields:fields,records:selected.records)
+            readout=original
+            if fields.count==1 {focusedSection=fields[0]}
+            priorAnswers=String((priorAnswers+"\nExact reading requested for: "+original.sections.map(\.title).joined(separator:", ")+". This does not establish playback completion.").suffix(4000))
+            return original.context
+        case .discuss:break
+        }
         let (sources,issues)=selected.sources()
         if sources.isEmpty {
             return "Selected day \(day). Supabase was checked. \(selected.records.isEmpty ? "No records were found for that day." : "A date/session record exists but there is no readable journal or dialogue content.") Do not invent details. \(issues.joined(separator:"; "))"

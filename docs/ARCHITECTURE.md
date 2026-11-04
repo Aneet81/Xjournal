@@ -57,3 +57,5 @@ On activation, pending real sessions recover before eligible completed-day refle
 These legacy behaviors and acceptance records are preserved in [History](history/README.md). Do not delete them or expose a mode picker as part of documentation maintenance.
 
 Conversation steering uses the documented [Live instructions append event](https://developers.openai.com/api/docs/guides/live-delegation#send-the-right-kind-of-update); append acceptance is not proof of spoken behavior.
+
+Explicit full-section reading: `Services/DayMemoryReadout.swift` resolves reading intent/section focus and hands complete original cached field text to the existing Live session. `SingleDayMemory` skips quote selection for that request; `LiveVoiceSession` uses instructions rather than paraphrasing commentary. All speech remains GPT. Normal memory answers retain the existing quote-selection path. No storage/schema or audio-capture changes.
