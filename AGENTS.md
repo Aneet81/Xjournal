@@ -24,6 +24,7 @@
 | [Verification](docs/VERIFICATION.md) | Before tests, installation, migrations or live service checks. |
 | [Turn capture staging](docs/TURN_CAPTURE_STAGE.md) | Before dialogue grouping, checkpoint saving, or any cutover/migration approval. |
 | [Single-day voice memory](docs/DAY_MEMORY.md) | Before date resolution, historical retrieval, delegation, source attribution or follow-up caching. |
+| [Organization recovery](docs/ORGANIZATION_RECOVERY.md) | Before extraction validation, partial application, retry or diagnostic changes. |
 | [Supabase backend](docs/SUPABASE.md) | Before auth, cloud snapshots, RLS, migrations, first upload or restoration. |
 | [Google sync](GoogleAppsScript/README.md) | Before changing or deploying the Sheets contract/server. |
 | [Resolved doc conflicts](docs/CONFLICTS.md) | For the November 1 consolidation rationale and identified code gaps. |

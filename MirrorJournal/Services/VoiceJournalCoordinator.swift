@@ -16,6 +16,7 @@ final class VoiceJournalCoordinator {
     private(set) var isProcessing = false
     private(set) var isFinalizing = false
     private(set) var savedDay: String?
+    private(set) var organizationNeedsRetry = false
     private var current: VoiceConversation?
     private var memoryRead: ((String) async throws -> DayMemory)?
     private var memoryScope: () -> String? = { nil }
@@ -54,6 +55,7 @@ final class VoiceJournalCoordinator {
         guard !isActive, !isProcessing, let context else { return }
         error = nil
         savedDay = nil
+        organizationNeedsRetry = false
         do {
             guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else {
                 throw JournalRecordingError.message("Add your OpenAI key in Settings.")
@@ -97,56 +99,63 @@ final class VoiceJournalCoordinator {
         if live.state == .connecting { live.cancelConnecting() } else { await live.end() }
     }
 
-    func recoverPending(now: Date = .now) async {
+    func recoverPending(now: Date = .now, explicitRetry: Bool = false) async {
         guard savesTalks, !isActive, !isProcessing, let context else { return }
         do {
             let pending = try context.fetch(
                 FetchDescriptor<VoiceConversation>(
                     predicate: #Predicate { !$0.applied && $0.isJournalSession && $0.state != "empty" && $0.state != "readOnly" }, sortBy: [SortDescriptor(\.startedAt)]))
             for conversation in pending {
-                guard DateEditPolicy.isEditable(conversation.date, now: now) else {
-                    conversation.state = "readOnly"
-                    conversation.failure = "Talk kept locally; its journal date is now read-only."
-                    try context.save()
-                    continue
-                }
-                if conversation.endedAt == nil {
-                    conversation.endedAt = .now
-                    conversation.state = "interrupted"
-                    try context.save()
-                }
-                let originalWords = try VoiceConversationStore.userWords(for: conversation, context: context)
-                let audioURL = Self.audioDirectory.appending(path: conversation.audioName)
-                if originalWords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let hasAudio = FileManager.default.fileExists(atPath: audioURL.path)
-                        && ((try? AVAudioFile(forReading: audioURL).length) ?? 0) > 0
-                    if !hasAudio {
-                        // Retain the diagnostic session, but do not retry an empty recording forever.
-                        conversation.state = "empty"
+                do {
+                    guard DateEditPolicy.isEditable(conversation.date, now: now) else {
+                        conversation.state = "readOnly"
+                        conversation.failure = "Talk kept locally; its journal date is now read-only."
                         try context.save()
                         continue
                     }
-                }
-                if !conversation.closeConfirmed, conversation.recoveredUserWords == nil,
-                    FileManager.default.fileExists(
-                        atPath: Self.audioDirectory.appending(path: conversation.audioName).path),
-                    #available(iOS 26.0, *)
-                {
-                    isProcessing = true
-                    status = "Recovering conversation…"
-                    do {
-                        conversation.recoveredUserWords = try await SavedAudioTranscriber.recover(
-                            names: [conversation.audioName], directory: Self.audioDirectory)
+                    if !explicitRetry, let checkpoint = try VoiceOrganizationRecovery.progress(for: conversation, context: context),
+                       !checkpoint.issues.isEmpty { continue }
+                    if conversation.endedAt == nil {
+                        conversation.endedAt = .now
+                        conversation.state = "interrupted"
                         try context.save()
-                        isProcessing = false
-                    } catch {
-                        isProcessing = false
-                        throw error
                     }
-                }
-                let words = try VoiceConversationStore.userWords(for: conversation, context: context)
-                guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-                try await process(conversation)
+                    let originalWords = try VoiceConversationStore.userWords(for: conversation, context: context)
+                    let audioURL = Self.audioDirectory.appending(path: conversation.audioName)
+                    if originalWords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let hasAudio = FileManager.default.fileExists(atPath: audioURL.path)
+                            && ((try? AVAudioFile(forReading: audioURL).length) ?? 0) > 0
+                        if !hasAudio {
+                            // Retain the diagnostic session, but do not retry an empty recording forever.
+                            conversation.state = "empty"
+                            try context.save()
+                            continue
+                        }
+                    }
+                    if !conversation.closeConfirmed, conversation.recoveredUserWords == nil,
+                        FileManager.default.fileExists(
+                            atPath: Self.audioDirectory.appending(path: conversation.audioName).path),
+                        #available(iOS 26.0, *)
+                    {
+                        isProcessing = true
+                        status = "Recovering conversation…"
+                        do {
+                            conversation.recoveredUserWords = try await SavedAudioTranscriber.recover(
+                                names: [conversation.audioName], directory: Self.audioDirectory)
+                            try context.save()
+                            isProcessing = false
+                        } catch {
+                            isProcessing = false
+                            throw error
+                        }
+                    }
+                    let words = try VoiceConversationStore.userWords(for: conversation, context: context)
+                    guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                    try await process(conversation)
+                } catch { self.error = error.localizedDescription; continue }
+            }
+            if let message = try VoiceOrganizationRecovery.pendingMessage(context: context, now: now) {
+                error = message; organizationNeedsRetry = true
             }
         } catch { self.error = error.localizedDescription }
     }
@@ -261,23 +270,30 @@ final class VoiceJournalCoordinator {
             throw JournalRecordingError.message(conversation.failure!)
         }
         isProcessing = true
+        savedDay = nil
         status = "Updating journal…"
         defer { isProcessing = false }
-        conversation.state = "processing"
+        // Preserve the partial-save marker if this phone is missing a restored local ledger.
+        if conversation.state != "partiallySaved" { conversation.state = "processing" }
         try context.save()
         do {
             guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else { throw KeychainError.emptyValue }
             let parts = try VoiceConversationStore.fragments(for: conversation, context: context)
             let words = try VoiceConversationStore.userWords(for: conversation, context: context)
             let transcript = parts.map { "\($0.speaker): \($0.text)" }.joined(separator: "\n")
-            let sections = try await VoiceJournalExtractor.extract(userWords: words, conversation: transcript, key: key, journalDay: DateKeys.dayKey(for: conversation.date))
-            let entry = try VoiceConversationStore.apply(sections, conversation: conversation, context: context)
-            status = "Saved"
-            error = nil
-            savedDay = entry.dayKey
+            let outcome = try await VoiceOrganizationRecovery.resume(conversation, context: context) { chunk, index, requested in
+                try await VoiceJournalExtractor.reportChunk(userWords: chunk, fullSource: words,
+                    conversation: String(transcript.suffix(6000)), key: key,
+                    journalDay: DateKeys.dayKey(for: conversation.date), chunk: index, requested: requested)
+            }
+            let remaining = try? VoiceOrganizationRecovery.pendingMessage(context: context)
+            organizationNeedsRetry = !outcome.complete || remaining != nil
+            status = outcome.complete ? "Saved" : "Supported sections saved"
+            error = outcome.message ?? remaining
+            savedDay = outcome.entry?.dayKey
             if let cloud, let persistence { await cloud.syncPending(context, persistence: persistence) }
         } catch {
-            conversation.state = "pending"
+            if conversation.state != "partiallySaved" { conversation.state = "pending" }
             conversation.failure = error.localizedDescription
             try? context.save()
             throw error

@@ -11,9 +11,9 @@ SwiftData remains the immediate offline store. Supabase backs up journal snapsho
 ## Save and upload timing
 
 - Start and every received user/assistant caption fragment save immediately to SwiftData; microphone audio stays local. Local persistence protects against network loss/restart and is not proof of cloud receipt.
-- End marks the conversation locally, then extraction/validation creates the daily entry and contribution atomically. A failed extraction stays pending; it does not generate a new daily payload for Sheets.
+- End marks the conversation locally. Independently validated organization sections now update the daily entry with a local retry checkpoint atomically; accepted changes can back up to Supabase/Sheets while failed sections stay pending. The immutable contribution receipt is created only on complete resolution. Private proposal/checkpoint drafts remain local; a restored partially saved session without its ledger blocks automatic append and requires review. [Recovery contract](ORGANIZATION_RECOVERY.md).
 - Supabase snapshots include real conversations/transcripts even when extraction is pending/read-only. Approved, signed-in backup retries every 30 seconds while the app is active and is requested when a processed talk changes `savedDay`. Background/locked UI does not guarantee this foreground timer will run; the current nightly BG handler only drains Sheets. Do not claim guaranteed cloud delivery on End/background.
-- Sheets receives finalized daily entries only, immediately after successful processing and through the existing foreground/manual/nightly retry queue. It never receives raw conversation dialogue. Its pending counter is about those daily snapshots, not failed/pending talks.
+- Sheets receives committed daily journal snapshots only (including supported partial progress), immediately after processing commits and through the existing foreground/manual/nightly retry queue. It never receives raw conversation dialogue. Its pending counter is about those daily snapshots, not failed/pending talks.
 
 ## Schema and privacy
 

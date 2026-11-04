@@ -47,7 +47,23 @@ enum VoiceJournalExtractor {
         return result
     }
 
+    static func reportChunk(userWords: String, fullSource: String, conversation: String, key: String, session: URLSession = .shared, journalDay: String?, chunk: Int, requested: Set<String>) async throws -> OrganizationChunkReport {
+        let data = try await requestChunk(userWords: userWords, conversation: conversation, key: key, session: session, journalDay: journalDay, requested: requested)
+        do { return try OrganizationChunkReport.inspect(data, source: userWords, fullSource: fullSource, chunk: chunk, requested: requested) }
+        catch { return .init(issues: [.init(section: "request", rule: .malformedItem, chunk: chunk, sourceHash: VoiceOrganizationRecovery.hash(userWords), quoteHash: nil, valueHash: nil, quoteCharacters: 0)], privateProposal: data) }
+    }
+
     private static func extractChunk(userWords: String, conversation: String, key: String, session: URLSession, journalDay: String?) async throws -> VoiceJournalSections {
+        let bytes = try await requestChunk(userWords: userWords, conversation: conversation, key: key, session: session, journalDay: journalDay, requested: nil)
+        let organization = try JSONDecoder().decode(JournalOrganization.self, from: bytes)
+        struct Extra: Decodable { var rating: JournalOrganization.Item?; var journal: JournalOrganization.Item? }
+        let extra = try JSONDecoder().decode(Extra.self, from: bytes)
+        let result = VoiceJournalSections(organization: organization, rating: extra.rating, journal: extra.journal)
+        try result.validate(userWords: userWords)
+        return result
+    }
+
+    private static func requestChunk(userWords: String, conversation: String, key: String, session: URLSession, journalDay: String?, requested: Set<String>?) async throws -> Data {
         let names = [
             "wakeUp", "studyHours", "workHours", "didRight", "learned", "forTomorrow", "didWrong", "bedtime", "rating",
             "journal",
@@ -71,6 +87,7 @@ enum VoiceJournalExtractor {
         request.timeoutInterval = 90
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let retryInstruction = requested.map { "Requested sections: " + $0.sorted().joined(separator: ", ") + ". Return null for every other section; do not revise already accepted sections.\n" } ?? ""
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "model": "gpt-4o-mini", "store": false, "max_output_tokens": 8000,
             "instructions": """
@@ -95,7 +112,7 @@ enum VoiceJournalExtractor {
             This may be one consecutive part of a longer talk. Extract only facts explicitly supported in this part;
             do not borrow a time, rating, or other fact from CONVERSATION_FOR_CONTEXT_ONLY.
             """,
-            "input": "JOURNAL_DATE: \(journalDay ?? "the conversation\'s pinned day") (not the processing date).\nUSER_STATEMENTS:\n\(userWords)\n\nCONVERSATION_FOR_CONTEXT_ONLY:\n\(conversation)",
+            "input": retryInstruction + "JOURNAL_DATE: \(journalDay ?? "the conversation\'s pinned day") (not the processing date).\nUSER_STATEMENTS:\n\(userWords)\n\nCONVERSATION_FOR_CONTEXT_ONLY:\n\(conversation)",
             "text": ["format": ["type": "json_schema", "name": "voice_journal", "strict": true, "schema": schema]],
         ])
         let (data, response) = try await session.data(for: request)
@@ -114,15 +131,6 @@ enum VoiceJournalExtractor {
         else {
             throw JournalRecordingError.message("The journal update was incomplete. Your conversation is saved.")
         }
-        let bytes = Data(text.utf8)
-        let organization = try JSONDecoder().decode(JournalOrganization.self, from: bytes)
-        struct Extra: Decodable {
-            var rating: JournalOrganization.Item?
-            var journal: JournalOrganization.Item?
-        }
-        let extra = try JSONDecoder().decode(Extra.self, from: bytes)
-        let result = VoiceJournalSections(organization: organization, rating: extra.rating, journal: extra.journal)
-        try result.validate(userWords: userWords)
-        return result
+        return Data(text.utf8)
     }
 }

@@ -80,7 +80,10 @@ struct AppRootView: View {
             }
         }
         .onChange(of: voice.savedDay) { _, day in
-            if day != nil { selectedTab = .journal; Task { await supabase.sync() } }
+            if day != nil {
+                if !voice.organizationNeedsRetry { selectedTab = .journal }
+                Task { await supabase.sync() }
+            }
         }
         .onChange(of: cloud.isSyncing) { _, syncing in
             // Let a large owner-requested backup finish while the app is foregrounded.

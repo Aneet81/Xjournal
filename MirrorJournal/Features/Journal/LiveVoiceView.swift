@@ -22,7 +22,7 @@ struct LiveVoiceView: View {
             }
             if let error = voice.error {
                 Text(error).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
-                if voice.savesTalks { Button("Retry saved conversation") { Task { await voice.recoverPending() } }
+                if voice.savesTalks { Button("Retry saved conversation") { Task { await voice.recoverPending(explicitRetry: true) } }
                     .font(.caption).disabled(voice.isActive || voice.isProcessing)
                 }
             }

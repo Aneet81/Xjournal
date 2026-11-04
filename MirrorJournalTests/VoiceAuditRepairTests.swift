@@ -193,6 +193,24 @@ final class VoiceAuditRepairTests: XCTestCase {
         }
     }
 
+    func testRecoverableProviderResponseIsolatesMissingQuoteAndTargetsRequestedFields() async throws {
+        let body = #"{"journal":{"value":"I walked.","evidence":"I walked."},"learned":{"value":"Patience"}}"#
+        let client = session([["status":"completed","output":[["content":[["type":"output_text","text":body]]]]]])
+        defer { client.invalidateAndCancel() }
+        let result = try await VoiceJournalExtractor.reportChunk(userWords:"I walked.",fullSource:"I walked.",
+            conversation:"assistant: private context is not user evidence",key:"synthetic",session:client,
+            journalDay:DateKeys.dayKey(for:.now),chunk:0,requested:["journal","learned"])
+        XCTAssertEqual(result.accepted["journal"]?.value,"I walked.")
+        XCTAssertNil(result.accepted["learned"])
+        XCTAssertEqual(result.issues.first?.section,"learned")
+        XCTAssertEqual(result.issues.first?.rule,.missingQuote)
+        XCTAssertNotNil(result.privateProposal)
+        let request = try XCTUnwrap(VoiceExtractionStub.requests.first)
+        XCTAssertTrue((request["input"] as? String ?? "").contains("Requested sections: journal, learned"))
+        XCTAssertEqual(request["model"] as? String,"gpt-4o-mini")
+        XCTAssertEqual(request["store"] as? Bool,false)
+    }
+
     func testIncompleteOrRefusedChunkNeverReturnsPartialJournal() async throws {
         for failure: [String: Any] in [
             ["status": "incomplete", "output": []],

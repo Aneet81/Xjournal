@@ -87,6 +87,7 @@ struct VoiceJournalSections: Codable, Equatable {
     var sourceKind: String? = nil
     // A reversible projection checkpoint, not model-generated journal content.
     var dailyProjection: DailyJournalProjection? = nil
+    var organizationOperations: [VoiceOrganizationOperation]? = nil
 
     var items: [String: JournalOrganization.Item] {
         let values: [String: JournalOrganization.Item?] = [
@@ -237,7 +238,7 @@ enum VoiceConversationStore {
         return entry
     }
 
-    private static func withSources(_ sections: VoiceJournalSections, conversation: VoiceConversation, context: ModelContext) throws -> VoiceJournalSections {
+    static func withSources(_ sections: VoiceJournalSections, conversation: VoiceConversation, context: ModelContext) throws -> VoiceJournalSections {
         var result = sections
         let quotes = sections.evidenceBySection ?? sections.items.mapValues { [$0.evidence] }
         result.evidenceBySection = quotes
@@ -284,11 +285,16 @@ struct DailyJournalProjection: Codable, Equatable {
     ]
 
     @MainActor static func make(current: DailyEntry, previous: [Part], incoming: Part) -> Self {
+        make(current: current, previous: previous, additions: [incoming], checkpoint: nil)
+    }
+
+    @MainActor static func make(current: DailyEntry, previous: [Part], additions: [Part], checkpoint: Self?) -> Self {
         var values = paths.mapValues { current[keyPath: $0] }
         values["rating"] = current.rating.map(String.init) ?? ""
-        var state = previous.last?.sections.dailyProjection ?? Self(baseline: values, excluded: [:], rendered: values)
+        let seed = checkpoint ?? previous.last?.sections.dailyProjection
+        var state = seed ?? Self(baseline: values, excluded: [:], rendered: values)
         let oldIDs = previous.map(\.id)
-        if previous.last?.sections.dailyProjection == nil {
+        if seed == nil {
             // Upgrade legacy receipts only when their exact suffix is still intact. Otherwise preserve the manual text.
             for name in values.keys {
                 let additions = previous.compactMap { $0.sections.items[name]?.value }
@@ -315,10 +321,10 @@ struct DailyJournalProjection: Codable, Equatable {
                 state.excluded[name] = oldIDs
                 if !reflective.contains(name) { state.scalarNotBefore = (state.scalarNotBefore ?? [:]).merging([name: current.updatedAt]) { _, new in new } }
                 // A delayed old session must not overwrite a later manual edit.
-                if incoming.startedAt < current.updatedAt { state.excluded[name]?.append(incoming.id) }
+                state.excluded[name]?.append(contentsOf: additions.filter { $0.startedAt < current.updatedAt }.map(\.id))
             }
         }
-        let parts = (previous + [incoming]).sorted(by: chronological)
+        let parts = (previous + additions).sorted(by: chronological)
         for name in values.keys {
             let additions = parts.filter {
                 !(state.excluded[name] ?? []).contains($0.id)
