@@ -8,6 +8,13 @@ SwiftData remains the immediate offline store. Supabase backs up journal snapsho
 
 `SupabaseBackup` owns email sign-in, preview/approval, immutable snapshots, revision receipts, pause/retry and restore. `SupabaseSnapshots` maps all fields without normalizing old time/hour strings. `SupabaseSettingsView` is pushed from Settings; no extra tab or normal-screen transcript display. Automatic backup runs every 30 seconds while active and after a saved talk; iOS background delivery is not guaranteed. In-flight changes remain different from the acknowledged hash for the next pass. Sheets success never acknowledges Supabase, or vice versa.
 
+## Save and upload timing
+
+- Start and every received user/assistant caption fragment save immediately to SwiftData; microphone audio stays local. Local persistence protects against network loss/restart and is not proof of cloud receipt.
+- End marks the conversation locally, then extraction/validation creates the daily entry and contribution atomically. A failed extraction stays pending; it does not generate a new daily payload for Sheets.
+- Supabase snapshots include real conversations/transcripts even when extraction is pending/read-only. Approved, signed-in backup retries every 30 seconds while the app is active and is requested when a processed talk changes `savedDay`. Background/locked UI does not guarantee this foreground timer will run; the current nightly BG handler only drains Sheets. Do not claim guaranteed cloud delivery on End/background.
+- Sheets receives finalized daily entries only, immediately after successful processing and through the existing foreground/manual/nightly retry queue. It never receives raw conversation dialogue. Its pending counter is about those daily snapshots, not failed/pending talks.
+
 ## Schema and privacy
 
 Project: `jkftnlojybmfasszikbx` (XJournal). Six tables: `journal_entries`, `daily_findings`, `conversations`, `transcript_fragments`, `journal_contributions`, `import_batches`. Common columns: owner `user_id`, stable `record_key`, optional `day_key`/`conversation_key`, structured `payload` JSONB, server revision and updated timestamp. JSON payloads preserve the original model strings/timestamps and optional values; daily findings have only four content fields plus date/source metadata. No audio filenames or credentials are uploaded. `import_batches` is reserved for reviewed import bookkeeping; current per-record receipts are local.
