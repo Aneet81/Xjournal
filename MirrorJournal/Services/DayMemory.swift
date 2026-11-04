@@ -26,7 +26,12 @@ struct DayMemory {
                 else { issues.append("Unreadable \(r.table).\(field)") }
             }
         }
-        for r in records where r.table == "conversations" {
+        let sessions = records.filter { $0.table == "conversations" }.sorted {
+            let a = try? $0.decode(ConversationBackup.self).startedAt
+            let b = try? $1.decode(ConversationBackup.self).startedAt
+            return a == b ? $0.record_key < $1.record_key : (a ?? .distantPast) < (b ?? .distantPast)
+        }
+        for r in sessions {
             do {
                 let s=try r.decode(ConversationBackup.self)
                 let formatter=ISO8601DateFormatter(); formatter.timeZone = .current
@@ -40,19 +45,20 @@ struct DayMemory {
                     catch { issues.append("Unreadable transcript fragment: "+row.record_key) }
                 }
                 fragments.sort { left,right in
+                    let a=left.startMS ?? Double(left.sequence), b=right.startMS ?? Double(right.sequence)
+                    if a != b { return a < b }
                     if left.sequence != right.sequence { return left.sequence < right.sequence }
                     return left.id < right.id
                 }
                 if Set(fragments.map(\.sequence)) != Set(0..<max(0,s.nextSequence)) { issues.append("The cloud transcript has missing or unexpected fragment sequences") }
                 if fragments.isEmpty { issues.append("No transcript fragments available for session \(r.record_key)") }
-                var speaker="", text="", first=0, expectedSequence=0
+                var speaker="", text="", first=0
                 for f in fragments {
-                    if f.speaker != speaker || f.sequence != expectedSequence {
+                    if f.speaker != speaker {
                         add(r.identity+":\(first)","dialogue \(speaker)",text)
                         text=""; speaker=f.speaker; first=f.sequence
                     }
                     text += f.text
-                    expectedSequence=f.sequence+1
                 }
                 add(r.identity+":\(first)","dialogue \(speaker)",text)
             } catch { issues.append("Unreadable session or transcript: \(r.record_key)") }

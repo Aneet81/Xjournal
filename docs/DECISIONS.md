@@ -25,6 +25,10 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 | Existing Keychain key reused; direct OpenAI personal-client access accepted | No bundled secrets or automatic provider/key changes. `store:false` is not zero retention. API usage is paid; local-only journaling survives missing keys. |
 | In-place upgrades, private backup before schema changes, no resets/uninstall | Build success cannot prove data migration, sound quality or actual cloud delivery. |
 
+## Daily append contract (November 4)
+
+Owner requires chronological, atomic, idempotent daily append. Keep one daily journal and one derived daily conversation record, with complete sessions and ordered user/GPT turns. Preserve raw capture pieces as recovery evidence rather than treating tiny pieces as the readable chat. New sessions add reflective text; retries do not duplicate it. Scalars remain one explicit value per date; later chronological reports/corrections win, with manual edits/clears protected. Preserve the once-per-completed-day four-pillar findings policy; no new paid analysis cadence or AI sections.
+
 ## Superseded choices (preserved, not active)
 
 | Earlier choice | Replacement |

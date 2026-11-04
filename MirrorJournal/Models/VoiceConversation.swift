@@ -85,6 +85,8 @@ struct VoiceJournalSections: Codable, Equatable {
     var evidenceBySection: [String: [String]]? = nil
     var fragmentIDsBySection: [String: [String]]? = nil
     var sourceKind: String? = nil
+    // A reversible projection checkpoint, not model-generated journal content.
+    var dailyProjection: DailyJournalProjection? = nil
 
     var items: [String: JournalOrganization.Item] {
         let values: [String: JournalOrganization.Item?] = [
@@ -150,7 +152,8 @@ enum VoiceConversationStore {
                 predicate: #Predicate { $0.conversationID == id }, sortBy: [SortDescriptor(\.sequence)])
         )
         .sorted { left, right in
-            if let a = left.startMS, let b = right.startMS, a != b { return a < b }
+            let a = left.startMS ?? Double(left.sequence), b = right.startMS ?? Double(right.sequence)
+            if a != b { return a < b }
             return left.sequence < right.sequence
         }
     }
@@ -169,7 +172,10 @@ enum VoiceConversationStore {
         else { return }
         context.insert(fragment)
         conversation.nextSequence += 1
-        try context.save()
+        do { try context.save() } catch {
+            context.rollback()
+            throw error
+        }
     }
 
     /// The contribution receipt, day update, and processed marker commit together.
@@ -197,24 +203,29 @@ enum VoiceConversationStore {
         else {
             throw JournalRecordingError.message("This conversation already has a saved journal contribution.")
         }
-        let sourced = try withSources(sections, conversation: conversation, context: context)
+        var sourced = try withSources(sections, conversation: conversation, context: context)
         let entry = existing ?? DailyEntry(date: conversation.date)
+        let receipts = try context.fetch(FetchDescriptor<VoiceJournalContribution>(predicate: #Predicate { $0.dayKey == key }))
+            .sorted { $0.createdAt == $1.createdAt ? $0.conversationID.uuidString < $1.conversationID.uuidString : $0.createdAt < $1.createdAt }
+        let sessions = try context.fetch(FetchDescriptor<VoiceConversation>())
+        let starts = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.startedAt) })
+        let previous = try receipts.map { receipt in
+            DailyJournalProjection.Part(id: receipt.conversationID.uuidString,
+                startedAt: starts[receipt.conversationID] ?? receipt.createdAt,
+                sections: try JSONDecoder().decode(VoiceJournalSections.self, from: receipt.sections))
+        }
+        let projection = DailyJournalProjection.make(current: entry, previous: previous,
+            incoming: .init(id: conversation.id.uuidString, startedAt: conversation.startedAt, sections: sourced))
+        sourced.dailyProjection = projection
+        // Encode before mutating SwiftData; then one save commits every changed model.
+        let encoded = try JSONEncoder().encode(sourced)
         if existing == nil { context.insert(entry) }
-        let org = sections.organization
-        if let value = org.wakeUp { entry.wakeUp = value.value }
-        if let value = org.bedtime { entry.bedtime = value.value }
-        if let value = org.studyHours { entry.studyHours = value.value }
-        if let value = org.workHours { entry.workHours = value.value }
-        if let rating = sections.rating { entry.rating = Int(rating.value) }
-        entry.didRight = append(entry.didRight, org.didRight?.value)
-        entry.didWrong = append(entry.didWrong, org.didWrong?.value)
-        entry.learned = append(entry.learned, org.learned?.value)
-        entry.forTomorrow = append(entry.forTomorrow, org.forTomorrow?.value)
-        entry.journal = append(entry.journal, sections.journal?.value)
-        entry.updatedAt = .now
+        for (name, path) in DailyJournalProjection.paths { entry[keyPath: path] = projection.rendered[name] ?? "" }
+        entry.rating = projection.rendered["rating"].flatMap(Int.init)
+        entry.updatedAt = now
         entry.needsCloudSync = true
         let receipt = VoiceJournalContribution(
-            conversation: conversation, sections: try JSONEncoder().encode(sourced), userWords: words)
+            conversation: conversation, sections: encoded, userWords: words)
         context.insert(receipt)
         conversation.applied = true
         conversation.state = "saved"
@@ -224,11 +235,6 @@ enum VoiceConversationStore {
             throw error
         }
         return entry
-    }
-
-    private static func append(_ original: String, _ addition: String?) -> String {
-        guard let addition, !addition.isEmpty else { return original }
-        return original.isEmpty ? addition : original + "\n" + addition
     }
 
     private static func withSources(_ sections: VoiceJournalSections, conversation: VoiceConversation, context: ModelContext) throws -> VoiceJournalSections {
@@ -261,5 +267,72 @@ enum VoiceConversationStore {
             result.fragmentIDsBySection?[name] = ranges.map(\.0).filter { ids.contains($0) }
         }
         return result
+    }
+}
+
+/// Rebuilds only machine-owned additions. A manual edit rebases that field, including an intentional clear.
+struct DailyJournalProjection: Codable, Equatable {
+    struct Part { let id: String; let startedAt: Date; let sections: VoiceJournalSections }
+    var baseline: [String: String]
+    var excluded: [String: [String]]
+    var rendered: [String: String]
+    var scalarNotBefore: [String: Date]? = nil
+    static let reflective: Set<String> = ["journal", "learned", "didRight", "didWrong", "forTomorrow"]
+    static let paths: [String: ReferenceWritableKeyPath<DailyEntry, String>] = [
+        "wakeUp": \.wakeUp, "bedtime": \.bedtime, "studyHours": \.studyHours, "workHours": \.workHours,
+        "journal": \.journal, "learned": \.learned, "didRight": \.didRight, "didWrong": \.didWrong, "forTomorrow": \.forTomorrow,
+    ]
+
+    @MainActor static func make(current: DailyEntry, previous: [Part], incoming: Part) -> Self {
+        var values = paths.mapValues { current[keyPath: $0] }
+        values["rating"] = current.rating.map(String.init) ?? ""
+        var state = previous.last?.sections.dailyProjection ?? Self(baseline: values, excluded: [:], rendered: values)
+        let oldIDs = previous.map(\.id)
+        if previous.last?.sections.dailyProjection == nil {
+            // Upgrade legacy receipts only when their exact suffix is still intact. Otherwise preserve the manual text.
+            for name in values.keys {
+                let additions = previous.compactMap { $0.sections.items[name]?.value }
+                if reflective.contains(name), !additions.isEmpty {
+                    let suffix = additions.joined(separator: "\n")
+                    let text = values[name] ?? ""
+                    if text == suffix { state.baseline[name] = "" }
+                    else if text.hasSuffix("\n" + suffix) { state.baseline[name] = String(text.dropLast(suffix.count + 1)) }
+                    else {
+                        state.excluded[name] = oldIDs
+                    }
+                } else if !reflective.contains(name) {
+                    let latest = previous.sorted(by: chronological).last(where: { $0.sections.items[name] != nil })
+                    if latest?.sections.items[name]?.value == values[name] { state.baseline[name] = "" }
+                    else {
+                        state.excluded[name] = oldIDs
+                        if !previous.isEmpty { state.scalarNotBefore = (state.scalarNotBefore ?? [:]).merging([name: current.updatedAt]) { _, new in new } }
+                    }
+                }
+            }
+        } else {
+            for name in values.keys where values[name] != state.rendered[name] {
+                state.baseline[name] = values[name]
+                state.excluded[name] = oldIDs
+                if !reflective.contains(name) { state.scalarNotBefore = (state.scalarNotBefore ?? [:]).merging([name: current.updatedAt]) { _, new in new } }
+                // A delayed old session must not overwrite a later manual edit.
+                if incoming.startedAt < current.updatedAt { state.excluded[name]?.append(incoming.id) }
+            }
+        }
+        let parts = (previous + [incoming]).sorted(by: chronological)
+        for name in values.keys {
+            let additions = parts.filter {
+                !(state.excluded[name] ?? []).contains($0.id)
+                    && (reflective.contains(name) || $0.startedAt > (state.scalarNotBefore?[name] ?? .distantPast))
+            }.compactMap { $0.sections.items[name]?.value }
+            let base = state.baseline[name] ?? ""
+            state.rendered[name] = reflective.contains(name)
+                ? ([base] + additions).filter { !$0.isEmpty }.joined(separator: "\n")
+                : (additions.last ?? base)
+        }
+        return state
+    }
+
+    private static func chronological(_ a: Part, _ b: Part) -> Bool {
+        a.startedAt == b.startedAt ? a.id < b.id : a.startedAt < b.startedAt
     }
 }

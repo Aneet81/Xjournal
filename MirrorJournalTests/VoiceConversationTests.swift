@@ -7,6 +7,83 @@ import XCTest
 
 @MainActor
 final class VoiceConversationTests: XCTestCase {
+    func testDailyAppendUsesSessionChronologyAndLatestScalarNotProcessingOrder() throws {
+        let (db, unused) = try fixture()
+        let context = db.mainContext
+        context.delete(unused)
+        let base = DateKeys.startOfDay(for: .now).addingTimeInterval(60)
+        func apply(_ offset: Double, _ text: String, _ wake: String) throws -> (VoiceConversation, DailyEntry) {
+            let talk = VoiceConversation(date: base.addingTimeInterval(offset))
+            context.insert(talk)
+            talk.endedAt = base.addingTimeInterval(offset + 1)
+            try VoiceConversationStore.receive(.init(conversation: talk, eventID: "one", speaker: "user", text: text), conversation: talk, context: context)
+            let sections = VoiceJournalSections(organization: .init(wakeUp: .init(value: wake, evidence: text), learned: .init(value: text, evidence: text)), journal: .init(value: text, evidence: text))
+            return (talk, try VoiceConversationStore.apply(sections, conversation: talk, context: context))
+        }
+        let (_, entry) = try apply(200, "Later", "9")
+        let (earlier, _) = try apply(100, "Earlier", "8")
+        XCTAssertEqual(entry.journal, "Earlier\nLater")
+        XCTAssertEqual(entry.learned, "Earlier\nLater")
+        XCTAssertEqual(entry.wakeUp, "9")
+        _ = try VoiceConversationStore.apply(.init(organization: .empty), conversation: earlier, context: context)
+        XCTAssertEqual(entry.journal, "Earlier\nLater")
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<DailyEntry>()), 1)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 2)
+        entry.journal = "Manually revised"
+        entry.learned = "" // Clearing a field must not resurrect previous receipts.
+        entry.updatedAt = base.addingTimeInterval(250)
+        try context.save()
+        _ = try apply(300, "New", "10")
+        XCTAssertEqual(entry.journal, "Manually revised\nNew")
+        XCTAssertEqual(entry.learned, "New")
+        _ = try apply(150, "Recovered old", "7")
+        XCTAssertEqual(entry.wakeUp, "10")
+        XCTAssertEqual(entry.journal, "Manually revised\nRecovered old\nNew")
+    }
+
+    func testLegacyReceiptUpgradePreservesOriginalAndIntentionalRepetition() throws {
+        let (db, first) = try fixture()
+        let context = db.mainContext
+        let entry = DailyEntry(date: first.date)
+        entry.journal = "Imported original\nRepeated"
+        entry.wakeUp = "9"
+        entry.updatedAt = first.startedAt.addingTimeInterval(500)
+        context.insert(entry)
+        first.applied = true
+        let sections = VoiceJournalSections(organization: .init(wakeUp: .init(value: "8", evidence: "Repeated")), journal: .init(value: "Repeated", evidence: "Repeated"))
+        context.insert(VoiceJournalContribution(conversation: first, sections: try JSONEncoder().encode(sections), userWords: "Repeated"))
+        let next = VoiceConversation(date: first.startedAt.addingTimeInterval(1))
+        context.insert(next)
+        next.endedAt = .now
+        try VoiceConversationStore.receive(.init(conversation: next, eventID: "event", speaker: "user", text: "Repeated"), conversation: next, context: context)
+        _ = try VoiceConversationStore.apply(sections, conversation: next, context: context)
+        XCTAssertEqual(entry.journal, "Imported original\nRepeated\nRepeated")
+        XCTAssertEqual(entry.wakeUp, "9")
+    }
+
+    func testDelayedSessionCannotReplaceManuallyCorrectedScalar() throws {
+        let (db, first) = try fixture()
+        let context = db.mainContext
+        first.startedAt = DateKeys.startOfDay(for: .now).addingTimeInterval(60)
+        first.endedAt = .now
+        try VoiceConversationStore.receive(.init(conversation: first, eventID: "first", speaker: "user", text: "At eight"), conversation: first, context: context)
+        let entry = try VoiceConversationStore.apply(.init(organization: .init(wakeUp: .init(value: "8", evidence: "At eight"))), conversation: first, context: context)
+        entry.wakeUp = "9"
+        entry.updatedAt = first.startedAt.addingTimeInterval(500)
+        let late = VoiceConversation(date: first.startedAt.addingTimeInterval(100))
+        late.endedAt = .now
+        context.insert(late)
+        try VoiceConversationStore.receive(.init(conversation: late, eventID: "late", speaker: "user", text: "At seven"), conversation: late, context: context)
+        _ = try VoiceConversationStore.apply(.init(organization: .init(wakeUp: .init(value: "7", evidence: "At seven"))), conversation: late, context: context)
+        XCTAssertEqual(entry.wakeUp, "9")
+        let laterRecovery = VoiceConversation(date: first.startedAt.addingTimeInterval(200))
+        laterRecovery.endedAt = .now
+        context.insert(laterRecovery)
+        try VoiceConversationStore.receive(.init(conversation: laterRecovery, eventID: "more", speaker: "user", text: "At six"), conversation: laterRecovery, context: context)
+        _ = try VoiceConversationStore.apply(.init(organization: .init(wakeUp: .init(value: "6", evidence: "At six"))), conversation: laterRecovery, context: context)
+        XCTAssertEqual(entry.wakeUp, "9")
+    }
+
     func testRealJournalingIsDefaultButOldDevelopmentTalksAreNotRecovered() async throws {
         let (container, oldTest) = try fixture()
         let coordinator = VoiceJournalCoordinator()

@@ -202,6 +202,26 @@ import Supabase
         XCTAssertTrue(sources.contains {$0.kind=="user explicit rating" && $0.text=="0"})
         XCTAssertTrue(sources.contains {$0.text=="Planning helped"})
     }
+
+    func testFullSessionDialogueUsesAudioChronologyAcrossLateCaptionsAndSessions() throws {
+        let now=Date.now, day=DateKeys.dayKey(for:now)
+        var records:[SupabaseRecord]=[]
+        for offset in [200.0,100.0] {
+            let session=VoiceConversation(date:now)
+            session.startedAt=now.addingTimeInterval(offset);session.nextSequence=3
+            session.applied=true;session.closeConfirmed=true
+            records.append(try .make("conversations",session.id.uuidString,day:day,value:ConversationBackup(session)))
+            for (sequence,speaker,text,start) in [(0,"user","Hello ",10.0),(1,"assistant","Hi",20.0),(2,"user","world",11.0)] {
+                let part=VoiceTranscriptFragment(conversation:session,eventID:String(sequence),speaker:speaker,text:text,startMS:start)
+                part.sequence=sequence
+                records.append(try .make("transcript_fragments",part.id,conversation:session.id.uuidString,value:FragmentBackup(part)))
+            }
+        }
+        let (sources,issues)=DayMemory(day:day,records:records,issues:[]).sources()
+        XCTAssertTrue(issues.isEmpty)
+        XCTAssertEqual(sources.filter {$0.kind.hasPrefix("dialogue")}.map(\.text),["Hello world","Hi","Hello world","Hi"])
+        XCTAssertEqual(sources.filter {$0.kind=="recorded session metadata"}.first?.id,"conversations:"+records[4].record_key+":timing")
+    }
     func testNoSilentTruncationAndInvalidEvidenceRejected() throws {
         let text=String(repeating:"A source sentence. ",count:5000)
         let sources=[DayMemorySource(id:"long",kind:"dialogue user",text:text)]
