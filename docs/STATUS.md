@@ -6,9 +6,11 @@ Updated November 4, 2026 for installed original-sentence organization and the re
 
 The only active Journal Voice project is the root `MirrorJournal.xcodeproj`. On November 5, the obsolete ignored `outputs/MirrorJournal-iOS` export (same app identifier, 27 files, no store/audio files) was moved to macOS Trash, preserving recoverability. No canonical source or private backup was deleted. Do not recreate project/export copies. A separately identified `Documents/ELO/mirror-ios/MirrorIOS.xcodeproj` has different source/app identity and was left untouched; it is not confirmed to be a duplicate of Journal Voice. Connected-phone inspection found one matching installed app: `com.aneet.mirrorjournal` (Journal Voice). No phone app was uninstalled. The canonical project was reopened in Xcode.
 
-## Unused-code audit
+## Unused-code audit and first cleanup
 
-November 5 source/caller audit identifies four unmounted old screens, their old input/recorder helpers and unused debug/analysis methods. Shared audio helpers, SwiftData models/fields, staged capture and paused Sheets code remain required. No app code deleted. `AIView.swift` has an unrelated uncommitted edit and was left untouched. [Findings and safe cleanup order](CODE_CLEANUP_AUDIT.md). No post-removal build/phone verification yet.
+November 5 owner-approved first batch removed only DailyEntryView, its EntryField enum and HistoricalEntrySheet (503 lines), after fresh caller checks. Debug build-for-testing passed for app/widget/unit/UI targets. Baseline UI initialization timed out waiting for accessibility; the post-removal run failed installing/launching its runner with Mach error -308. Neither selected UI test executed; voice/settings and journal/history acceptance remain unverified. Release Simulator compilation also passed for the app and Live Activity extension. No phone installation or cloud/data change.
+
+The existing AIView and JournalSentencePlacement edits remain byte-identical. A separate project-file rewrite appeared during verification and was preserved outside the cleanup change. Shared audio helpers, SwiftData models/fields, staged capture and paused Sheets code remain required. [Cleanup scope and remaining candidates](CODE_CLEANUP_AUDIT.md); [verification](VERIFICATION.md#first-unused-screen-cleanup-november-5).
 
 ## Implemented and last known evidence
 

@@ -53,9 +53,9 @@ On activation, pending real sessions recover before eligible completed-day refle
 
 ## Retained legacy paths
 
-[Unused-code audit and removal boundaries](CODE_CLEANUP_AUDIT.md) identifies the unmounted screens, shared active helpers and data compatibility that must survive cleanup. No code has been removed by that audit.
+[Unused-code audit and removal boundaries](CODE_CLEANUP_AUDIT.md) identifies the unmounted screens, shared active helpers and data compatibility that must survive cleanup. The November 5 first batch removed only DailyEntryView, EntryField and HistoricalEntrySheet; shared services and data models remain.
 
-`DailyEntryView`/`EntryField` + `OpenAIVoiceInput`/`RealtimeVoiceProtocol`: former per-card OpenAI dictation. `JournalRecordingView` + `NativeJournalRecorder`/`JournalCategorizer` + `JournalRecordingDraft`: former on-device whole-day record/review/Done, including explicit audio recovery. The current organization recovery reuses its existing draft model as a private checkpoint ledger; its legacy view remains unmounted. `HistoricalEntrySheet`: former popup reader. `AIView`: former manual Analyze today tab. `LiveSpeechRecognizer`: earlier Apple Speech path. None is mounted by the current AppRootView; retain models/recovery helpers for migration and avoid assuming filenames mean active UI.
+`OpenAIVoiceInput`/`RealtimeVoiceProtocol`: retained former per-card OpenAI dictation services; their old DailyEntryView/EntryField UI was removed in the first cleanup batch. `JournalRecordingView` + `NativeJournalRecorder`/`JournalCategorizer` + `JournalRecordingDraft`: former on-device whole-day record/review/Done, including explicit audio recovery. The current organization recovery reuses its existing draft model as a private checkpoint ledger; its legacy view remains unmounted. The former HistoricalEntrySheet popup reader was removed; current JournalView reads dates inline. `AIView`: former manual Analyze today tab. `LiveSpeechRecognizer`: earlier Apple Speech path. None is mounted by the current AppRootView; retain models/recovery helpers for migration and avoid assuming filenames mean active UI.
 
 These legacy behaviors and acceptance records are preserved in [History](history/README.md). Do not delete them or expose a mode picker as part of documentation maintenance.
 

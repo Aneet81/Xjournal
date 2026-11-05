@@ -1,22 +1,27 @@
 # Unused-code audit
 
-Read-only source audit, November 5, 2026. No app code was removed or rewritten. [Architecture](ARCHITECTURE.md) owns the active file map; [Status](STATUS.md) owns verification. Owner requested identification before deletion.
+Initial read-only source audit, November 5, 2026; first cleanup batch performed the same day. [Architecture](ARCHITECTURE.md) owns the active file map; [Status](STATUS.md) owns verification. Owner reviewed the plan and authorized only the first three-file cleanup batch.
 
 ## What the app actually opens
 
 `MirrorJournalApp` → `AppRootView` → `LiveVoiceView` and `JournalView`. Settings routes open `ConnectionSettingsView`, `APIKeySheet`, `SupabaseSettingsView` and `CloudSettingsView`. Old screens listed below have no constructor/navigation references from this active tree. The project uses synchronized source groups, so unreachable files still compile into the target.
 
-## Removal candidates
+## First cleanup batch — November 5
+
+Removed only `Features/Journal/DailyEntryView.swift`, its exclusively used `EntryField.swift`, and `HistoricalEntrySheet.swift` (503 lines). Fresh searches across app/widget/test sources, project/configuration and scripts found no external callers; post-removal searches found no remaining code references. No services, models, stored fields, tests, cloud contracts or staged capture were changed by this batch.
+
+Debug build-for-testing passed for the app, Live Activity extension, unit-test and UI-test targets. Baseline UI initialization failed with “Timed out waiting for AX loaded notification”; that baseline run was then stopped. The post-removal attempt failed before either selected test executed with Mach error -308 while installing/launching the runner. The voice/settings and journal/rating/history UI checks therefore remain unverified. Release Simulator compilation also passed for the app and Live Activity extension. No phone installation or physical acceptance was performed. [Evidence and limits](VERIFICATION.md#first-unused-screen-cleanup-november-5).
+
+Existing edits in `AIView.swift` and `JournalSentencePlacement.swift` were preserved byte-for-byte. A separate Xcode project-file rewrite appeared during verification and was preserved outside the cleanup change; semantic comparison found project-format/group metadata changes, not changed build settings or target membership.
+
+## Remaining removal candidates
 
 | Code | Evidence and cleanup boundary |
 | --- | --- |
-| `Features/Journal/DailyEntryView.swift` | Unmounted old card/carousel screen. No external app/test constructor references. Retire the whole screen. |
-| `Features/Journal/EntryField.swift` | Referenced only by DailyEntryView. Includes the old `prompt` and `supportsVoice` properties discussed by the owner. Retire with that screen. |
 | `Features/Journal/JournalRecordingView.swift` | Unmounted on-device record/review/Done flow, including its private OrganizationField. No active navigation/test references. |
-| `Features/Journal/HistoricalEntrySheet.swift` | Unmounted popup day reader; current JournalView reads days inline. No active constructor/test references. |
 | `Features/AI/AIView.swift` | Unmounted old manual Analyze today tab and FindingCard. **Currently has an owner/unrelated uncommitted edit. Do not delete/overwrite or include that edit in a cleanup commit without resolving it.** Current four-pillar reflection lives in JournalView/coordinator. |
-| `Services/OpenAIVoiceInput.swift` — class only | Old per-card WebSocket recorder used only by DailyEntryView. **Keep/move VoicePCMConverter and VoiceInputError: LiveVoiceSession uses both. Do not delete this whole file first.** |
-| `Services/RealtimeVoiceProtocol.swift` | Old dictation configuration/RealtimeTranscript used only by OpenAIVoiceInput and its tests. Retire after old recorder removal. Keep/move the unrelated active PCM converter test in RealtimeTranscriptTests. |
+| `Services/OpenAIVoiceInput.swift` — class only | Old per-card WebSocket recorder formerly used by the removed DailyEntryView; no active callers remain. **Keep/move VoicePCMConverter and VoiceInputError: LiveVoiceSession uses both. Do not delete this whole file first.** |
+| `Services/RealtimeVoiceProtocol.swift` | Old dictation configuration/RealtimeTranscript used only by OpenAIVoiceInput and its tests. Retire after old recorder removal. Keep/move the unrelated active PCM converter test in RealtimeTranscriptTests. `scripts/verify_realtime_voice.swift` also depends on this old protocol; retire or update that script with protocol removal. |
 | `Services/LiveSpeechRecognizer.swift` | Earlier Apple Speech recognizer has no app callers. SpeechSessionTranscript/TranscriptAccumulator/SpeechAudioRelay are now test-only legacy helpers. Retire old helpers/tests together; keep unrelated ReliabilityTests. |
 | `Services/NativeJournalRecorder.swift` — recorder/writer only | NativeJournalRecorder is used only by the unmounted review screen; JournalAudioWriter only by that recorder. **Keep/move JournalTranscriptSegments: SavedAudioTranscriber uses it for current interrupted-audio recovery.** |
 | `Services/JournalCategorizer.swift` | Old exact-quote organizer is called only by JournalRecordingView and an unreachable debug helper. Retire it with those callers and its old provider-specific tests. The current organizer is JournalSentencePlacement + VoiceJournalExtractor. |
@@ -24,7 +29,7 @@ Read-only source audit, November 5, 2026. No app code was removed or rewritten. 
 | `JournalRecordingCommit` in `Models/JournalRecordingDraft.swift` | Old review/Done commit helper called only by JournalRecordingView and its tests. Candidate after old review removal. **Keep the draft model, JournalOrganization/Item and JournalRecordingError.** |
 | `AnalysisPolicy.hasFindingToday` | Only old AIView and its tests use this method. Remove after resolving AIView edit. Keep minimumWordCount/wordCount/isReady; current reflection uses them. |
 
-The first ten rows cover roughly 1,850 existing lines, including shared helpers that must be retained; this is not a claim that every one of those lines can be deleted.
+The original audit estimated roughly 1,850 lines across its first ten rows, including shared helpers. The first batch removed 503 lines; remaining rows are not wholesale file-deletion approval.
 
 ## Keep: active, compatibility, or intentionally staged
 
@@ -46,4 +51,4 @@ The first ten rows cover roughly 1,850 existing lines, including shared helpers 
 
 ## Limits
 
-This is static source/caller inspection, not a compiler-enforced whole-program dead-code proof. No app build, phone install, database change, real-session reprocessing or deletion was performed. No personal data or credentials were inspected. The AIView working-tree edit was left untouched. Actual cleanup and post-removal verification remain to be done after owner review.
+The original candidate list is static source/caller inspection, not a whole-program dead-code proof. The first batch has compilation evidence but its selected UI checks were blocked by Simulator infrastructure. No phone install, database change, real-session reprocessing or data deletion was performed. No personal data or credentials were inspected. Further cleanup remains separate; do not continue into services or models as part of this batch.
