@@ -26,6 +26,37 @@ struct LiveVoiceView: View {
                     .font(.caption).disabled(voice.isActive || voice.isProcessing)
                 }
             }
+            if !voice.recoveryItems.isEmpty {
+                DisclosureGroup("Saved audio recovery") {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Live captions keep their original speaker labels. Microphone recovery may include speaker echo or misheard words; it cannot guarantee every missing word.").font(.caption)
+                            ForEach(voice.recoveryItems) { record in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(record.stoppedAt ?? .now, style: .date).font(.caption)
+                                    Text(record.phase == "review" ? "Different transcripts · review needed" : record.phase == "failed" ? "Recovery failed · audio kept" : record.phase == "queued" ? "Recovery queued" : "Audio retained for two-day recovery fallback").font(.caption)
+                                    if let text = record.latestText {
+                                        DisclosureGroup("Recovered microphone text (speaker uncertain)") { Text(text).textSelection(.enabled) }
+                                        DisclosureGroup("Original live captions") { Text(voice.recoveryCaptions(record.id)).textSelection(.enabled) }
+                                    }
+                                    if record.needsReview {
+                                        Button("Keep existing text") { Task { await voice.chooseRecovery(record.id, useRecovered: false) } }
+                                        if voice.canChooseRecovered(record.id) {
+                                            Button("Use recovered text as my words for this journal") { Task { await voice.chooseRecovery(record.id, useRecovered: true) } }
+                                        } else {
+                                            Text("Journal already saved. Rerun evidence is retained without changing it.").font(.caption)
+                                        }
+                                    }
+                                    Button("Rerun audio recovery") { Task { await voice.retryAudioRecovery(record.id) } }
+                                }
+                                Divider()
+                            }
+                        }
+                    }.frame(maxHeight: 240)
+                }
+                .font(.caption).disabled(voice.isActive || voice.isProcessing)
+            }
+            if let warning = voice.audioRetentionWarning { Text(warning).font(.caption).foregroundStyle(.secondary) }
             if let warning = voice.live.lockScreenWarning {
                 Text(warning).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }

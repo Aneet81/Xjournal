@@ -75,6 +75,10 @@ struct AppRootView: View {
             guard scenePhase == .active else { return }
             while !Task.isCancelled {
                 await supabase.sync()
+                if !voice.isActive {
+                    if voice.hasQueuedAudioRecovery { await voice.recoverPending() }
+                    voice.maintainRecoveryAudio()
+                }
                 await supabase.syncTurnCheckpoints()
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
             }

@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Observation
 import SwiftData
+import UIKit
 
 @MainActor @Observable
 final class VoiceJournalCoordinator {
@@ -25,7 +26,76 @@ final class VoiceJournalCoordinator {
     private var persistence: JournalPersistence?
     private(set) var isReflecting = false
 
-    init(savesTalks: Bool = true) { self.savesTalks = savesTalks }
+    let audioRecovery: AudioRecoveryLedger
+    private let transcribeAudio: (String, URL) async throws -> String
+    private var recoveringAudio = false
+    private(set) var recoveryRevision = 0
+    private(set) var audioRetentionWarning: String?
+
+    init(savesTalks: Bool = true, recoveryDirectory: URL? = nil,
+         transcribeAudio: ((String, URL) async throws -> String)? = nil) {
+        self.savesTalks = savesTalks
+        audioRecovery = recoveryDirectory.map { AudioRecoveryLedger(directory: $0) } ?? AudioRecoveryLedger()
+        self.transcribeAudio = transcribeAudio ?? { name, directory in
+            if #available(iOS 26.0, *) { return try await SavedAudioTranscriber.recover(names: [name], directory: directory) }
+            throw JournalRecordingError.message("Audio recovery requires iOS 26. Captions and audio are kept.")
+        }
+    }
+
+    var hasQueuedAudioRecovery: Bool { audioRecovery.records.contains { $0.phase == "queued" } }
+
+    var recoveryItems: [AudioRecoveryLedger.Record] {
+        _ = recoveryRevision
+        return audioRecovery.records.filter { $0.phase != "recording" && $0.phase != "expired" && $0.phase != "running" }
+    }
+    func recoveryCaptions(_ id: UUID) -> String {
+        guard let context, let talk = try? context.fetch(FetchDescriptor<VoiceConversation>()).first(where: { $0.id == id }),
+              let parts = try? VoiceConversationStore.fragments(for: talk, context: context) else { return "" }
+        return parts.map { "\($0.speaker): \($0.text)" }.joined(separator: "\n")
+    }
+    func canChooseRecovered(_ id: UUID) -> Bool {
+        guard let context, let talk = try? context.fetch(FetchDescriptor<VoiceConversation>()).first(where: { $0.id == id }) else { return false }
+        return !talk.applied
+    }
+
+    var recoveryReviews: [AudioRecoveryLedger.Record] {
+        _ = recoveryRevision
+        return audioRecovery.records.filter(\.needsReview)
+    }
+
+    func chooseRecovery(_ id: UUID, useRecovered: Bool) async {
+        guard !isActive, !isProcessing, !recoveringAudio, let context else { return }
+        do {
+            guard let record = audioRecovery.record(id), record.needsReview,
+                  let talk = try context.fetch(FetchDescriptor<VoiceConversation>()).first(where: { $0.id == id }),
+                  record.latestText != nil else { return }
+            // Never replace a partially committed source: its stable organization ledger must remain valid.
+            if useRecovered {
+                let checkpoint = try VoiceOrganizationRecovery.progress(for: talk, context: context)
+                guard !talk.applied, talk.state != "partiallySaved", checkpoint == nil else {
+                    throw JournalRecordingError.message("This talk has saved organization. Both transcripts are kept; source replacement needs review.")
+                }
+                talk.recoveredUserWords = record.latestText
+            }
+            try context.save()
+            try audioRecovery.update(id) { $0.phase = "resolved"; $0.choice = useRecovered ? "recovered" : "existingText" }
+            recoveryRevision += 1
+            error = nil
+            await recoverPending()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func retryAudioRecovery(_ id: UUID) async {
+        guard !isActive, !isProcessing, !recoveringAudio else { return }
+        do {
+            guard let record = audioRecovery.record(id), record.phase != "expired" else { return }
+            try audioRecovery.update(id) { $0.phase = "queued"; $0.choice = "rerunRequested" }
+            recoveryRevision += 1
+            error = nil
+            await recoverPending(explicitRetry: true)
+        } catch { self.error = error.localizedDescription }
+    }
+
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
@@ -52,7 +122,7 @@ final class VoiceJournalCoordinator {
     }
 
     func start() async {
-        guard !isActive, !isProcessing, let context else { return }
+        guard !isActive, !isProcessing, !recoveringAudio, let context else { return }
         error = nil
         savedDay = nil
         organizationNeedsRetry = false
@@ -74,6 +144,7 @@ final class VoiceJournalCoordinator {
                 context.insert(conversation)
                 try context.save()
                 current = conversation
+                try audioRecovery.register(id: conversation.id, audioName: conversation.audioName)
                 turnCapture.begin(id: conversation.id, startedAt: conversation.startedAt, dayKey: DateKeys.dayKey(for: conversation.date))
                 if turnCapture.enabled {
                     turnCheckpointTask?.cancel()
@@ -100,8 +171,11 @@ final class VoiceJournalCoordinator {
     }
 
     func recoverPending(now: Date = .now, explicitRetry: Bool = false) async {
-        guard savesTalks, !isActive, !isProcessing, let context else { return }
+        guard savesTalks, !isActive, !isProcessing, !recoveringAudio, let context else { return }
+        recoveringAudio = true
+        defer { recoveringAudio = false; recoveryRevision += 1 }
         do {
+            try await recoverStoppedAudio(context: context, now: now, explicitRetry: explicitRetry)
             let pending = try context.fetch(
                 FetchDescriptor<VoiceConversation>(
                     predicate: #Predicate { !$0.applied && $0.isJournalSession && $0.state != "empty" && $0.state != "readOnly" }, sortBy: [SortDescriptor(\.startedAt)]))
@@ -132,22 +206,9 @@ final class VoiceJournalCoordinator {
                             continue
                         }
                     }
-                    if !conversation.closeConfirmed, conversation.recoveredUserWords == nil,
-                        FileManager.default.fileExists(
-                            atPath: Self.audioDirectory.appending(path: conversation.audioName).path),
-                        #available(iOS 26.0, *)
-                    {
-                        isProcessing = true
-                        status = "Recovering conversation…"
-                        do {
-                            conversation.recoveredUserWords = try await SavedAudioTranscriber.recover(
-                                names: [conversation.audioName], directory: Self.audioDirectory)
-                            try context.save()
-                            isProcessing = false
-                        } catch {
-                            isProcessing = false
-                            throw error
-                        }
+                    if !conversation.closeConfirmed, let record = audioRecovery.record(conversation.id), !record.resolved {
+                        error = "Interrupted audio needs recovery or review. Live captions and recordings are kept."
+                        continue
                     }
                     let words = try VoiceConversationStore.userWords(for: conversation, context: context)
                     guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
@@ -226,7 +287,7 @@ final class VoiceJournalCoordinator {
         }
     }
 
-    private func closed(confirmed: Bool, conversation: VoiceConversation?) async {
+    func closed(confirmed: Bool, conversation: VoiceConversation?) async {
         defer { isFinalizing = false }
         turnCheckpointTask?.cancel(); turnCheckpointTask = nil
         if let conversation {
@@ -248,8 +309,12 @@ final class VoiceJournalCoordinator {
         current.failure = confirmed ? nil : live.message
         do {
             try context.save()
+            try audioRecovery.stopped(id: current.id, audioName: current.audioName, at: current.endedAt!, interrupted: !confirmed)
+            recoveryRevision += 1
             if !confirmed {
                 error = live.message
+                isFinalizing = false // Audio has already stopped before onClosed fires.
+                await recoverPending()
                 return
             }
             let words = try VoiceConversationStore.userWords(for: current, context: context)
@@ -258,6 +323,67 @@ final class VoiceJournalCoordinator {
                 return
             }
             try await process(current)
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func recoverStoppedAudio(context: ModelContext, now: Date, explicitRetry: Bool) async throws {
+        let talks = try context.fetch(FetchDescriptor<VoiceConversation>()).filter { $0.isJournalSession }
+        for talk in talks where !talk.closeConfirmed && !talk.applied {
+            if talk.endedAt == nil {
+                talk.endedAt = now; talk.state = "interrupted"; try context.save()
+            }
+            try audioRecovery.stopped(id: talk.id, audioName: talk.audioName, at: talk.endedAt!, interrupted: true)
+            // Preserve historical recovered sources; never silently rerun/replace them.
+            if talk.recoveredUserWords != nil, audioRecovery.record(talk.id)?.attempts.isEmpty == true,
+               audioRecovery.record(talk.id)?.choice != "rerunRequested" {
+                try audioRecovery.update(talk.id) { $0.phase = "resolved"; $0.choice = "legacyRecovered" }
+            }
+        }
+        for record in audioRecovery.records where record.phase == "queued" || (explicitRetry && record.phase == "failed") {
+            guard let talk = talks.first(where: { $0.id == record.id }) else { continue }
+            isProcessing = true; status = "Recovering interrupted audio…"
+            let task = Task { try await transcribeAudio(record.audioName, Self.audioDirectory) }
+            let lease = AudioRecoveryBackgroundLease()
+            lease.begin { task.cancel() }
+            defer { lease.end(); isProcessing = false }
+            do {
+                try audioRecovery.update(record.id) { $0.phase = "running" }
+                let text = try await task.value
+                if task.isCancelled { throw CancellationError() }
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw JournalRecordingError.message("No speech recovered.") }
+                try Task.checkCancellation()
+                let captions = try VoiceConversationStore.fragments(for: talk, context: context)
+                    .filter { $0.speaker == "user" }.map(\.text).joined()
+                let agrees = AudioRecoveryLedger.agrees(captions: captions, recovered: text)
+                try audioRecovery.update(record.id) {
+                    $0.attempts.append(.init(at: now, text: text, outcome: agrees ? "exactMatch" : "uncertainOverlap"))
+                    $0.phase = agrees ? "resolved" : "review"
+                    $0.choice = agrees ? "captions" : nil
+                }
+                if !agrees { error = "Recovered microphone text differs from live captions. Review it before updating the journal." }
+            } catch {
+                let cancelled = error is CancellationError || task.isCancelled
+                task.cancel()
+                try audioRecovery.update(record.id) {
+                    $0.attempts.append(.init(at: now, text: nil, outcome: cancelled ? "suspended" : "recognitionFailed"))
+                    $0.phase = cancelled ? "queued" : "failed"
+                }
+                self.error = cancelled ? "Audio recovery queued until the app can run again." : "On-device recovery failed or isn't available. Captions and audio are kept; retry recovery."
+            }
+        }
+        maintainRecoveryAudio(now: now)
+        recoveryRevision += 1
+    }
+
+    func maintainRecoveryAudio(now: Date = .now) {
+        guard !isActive, let context else { return }
+        do {
+            let talks = try context.fetch(FetchDescriptor<VoiceConversation>())
+            let applied = Set(talks.filter(\.applied).map(\.id))
+            try audioRecovery.expire(appliedIDs: applied, directory: Self.audioDirectory, now: now)
+            let held = audioRecovery.records.filter { $0.phase != "expired" && $0.overdue(now) && (!$0.managed || !$0.resolved || !applied.contains($0.id)) }
+            audioRetentionWarning = held.isEmpty ? nil : "\(held.count) recording(s) are older than two days and kept because recovery/journaling is unresolved or they predate the new policy. Existing recordings require approval before deletion."
+            recoveryRevision += 1
         } catch { self.error = error.localizedDescription }
     }
 
@@ -353,5 +479,22 @@ enum VoiceReflectionPolicy {
                 && !pendingKeys.contains(entry.dayKey) && AnalysisPolicy.isReady(text: entry.userText)
                 && !findings.contains(where: { $0.dayKey == entry.dayKey })
         }
+    }
+}
+
+/// End the assertion at expiration, without waiting for asynchronous Speech cleanup.
+@MainActor
+private final class AudioRecoveryBackgroundLease {
+    private var token: UIBackgroundTaskIdentifier = .invalid
+    func begin(cancel: @escaping () -> Void) {
+        token = UIApplication.shared.beginBackgroundTask(withName: "Interrupted audio recovery") { [weak self] in
+            cancel()
+            Task { @MainActor in self?.end() }
+        }
+    }
+    func end() {
+        guard token != .invalid else { return }
+        let previous = token; token = .invalid
+        UIApplication.shared.endBackgroundTask(previous)
     }
 }

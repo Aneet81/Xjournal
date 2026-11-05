@@ -273,7 +273,7 @@ final class LiveVoiceSession {
                     if let id = event.object["client_event_id"] as? String { pendingContext.remove(id) }
                 case "session.closed":
                     seconds = (event.object["usage"] as? [String: Any])?["seconds"] as? Double ?? seconds
-                    finish(confirmed: true)
+                    receivedServerClose()
                 case "session.delegation.created":
                     if let delegation=event.object["delegation"] as? [String:Any],
                        delegation["target"] as? String == "client", let id=delegation["id"] as? String {
@@ -335,6 +335,11 @@ final class LiveVoiceSession {
             } catch { /* A memory failure must not stop microphone capture or journal saving. */ }
             if self.generation==token,!Task.isCancelled { self.memoryTask=nil }
         }
+    }
+
+    func receivedServerClose() {
+        if state == .closing { finish(confirmed: true) }
+        else { fail("Voice ended unexpectedly. Saved microphone audio is queued for recovery.") }
     }
 
     private func fail(_ message: String) {
