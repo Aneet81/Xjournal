@@ -35,6 +35,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         var baseURL: URL; var anonKey: String; var ownerID: UUID
         var accessToken: String; var refreshToken: String; var restoreRecordsPath: String
         var reconciliationParamsPath: String?
+        var raceFixturesPath: String?
     }
     private struct Metrics: Decodable { var requests: [String: Int] }
     private var directories: [URL] = []
@@ -233,9 +234,33 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
     }
     func testFullNativeLegacyConcurrencyFixtureRestoresAndReplaysWithoutDuplicates() throws {
         let fixture = try fixture()
+        struct Race: Decodable {
+            var name: String
+            var records: [SupabaseRecord]
+            var raceRecords: [SupabaseRecord]
+            var observedLockWait: Bool
+            var finalCheckpointRevision: Int
+        }
+        struct Races: Decodable { var cases: [Race] }
+        let racePath = URL(fileURLWithPath: try XCTUnwrap(fixture.raceFixturesPath,
+            "Export the exact native concurrency snapshots before running this gate")).resolvingSymlinksInPath()
+        guard racePath.path.hasPrefix("/private/tmp/") || racePath.path.hasPrefix("/tmp/") else { throw SupabaseBackupError.configuration }
+        let races = try JSONDecoder().decode(Races.self, from: Data(contentsOf: racePath))
+        XCTAssertEqual(Set(races.cases.map(\.name)), ["legacy-first", "checkpoint-first"])
+        for race in races.cases {
+            XCTAssertTrue(race.observedLockWait, race.name)
+            XCTAssertEqual(race.finalCheckpointRevision, 2, race.name)
+            let incomplete = try database()
+            XCTAssertThrowsError(try SupabaseSnapshots.restore(race.raceRecords, container: incomplete), race.name)
+            XCTAssertEqual(try incomplete.mainContext.fetchCount(FetchDescriptor<VoiceConversation>()), 0, race.name)
+            try assertExactRestore(race.records)
+        }
         let path = URL(fileURLWithPath: fixture.restoreRecordsPath).resolvingSymlinksInPath()
         guard path.path.hasPrefix("/private/tmp/") || path.path.hasPrefix("/tmp/") else { throw SupabaseBackupError.configuration }
         let records = try JSONDecoder().decode([SupabaseRecord].self, from: Data(contentsOf: path))
+        try assertExactRestore(records)
+    }
+    private func assertExactRestore(_ records: [SupabaseRecord]) throws {
         XCTAssertTrue(records.contains { $0.table == "daily_conversations" })
         let expected = records.filter { $0.table != "daily_conversations" }
         XCTAssertTrue(expected.contains { $0.table == "transcript_fragments" })
