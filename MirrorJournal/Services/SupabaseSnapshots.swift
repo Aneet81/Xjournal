@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import SwiftData
 import Supabase
 
@@ -145,6 +146,102 @@ struct ContributionBackup: Codable {
                   record.day_key == value.dayKey else { throw SupabaseBackupError.invalidRecord }
         default: throw SupabaseBackupError.invalidRecord
         }
+    }
+
+    struct DayIdentityCandidate: Identifiable, Equatable {
+        var id: UUID
+        var dayKey: String
+        var payloadDigest: String
+    }
+    struct DayIdentityReview: Equatable {
+        var candidates: [DayIdentityCandidate]
+        var heldConversationIDs: Set<UUID>
+        var unresolvedConversationIDs: Set<UUID> { heldConversationIDs.subtracting(candidates.map(\.id)) }
+    }
+
+    /// Narrow review only: unrelated journal/finding values are not imported or conflict-bypassed.
+    static func previewDayIdentities(_ records: [SupabaseRecord], container: ModelContainer) throws -> DayIdentityReview {
+        let context = ModelContext(container); context.autosaveEnabled = false
+        defer { context.rollback() }
+        return try dayIdentityReview(records, context: context)
+    }
+
+    /// Rechecks reviewed evidence, then changes only verified local pins. No cloud receipts or text are imported.
+    static func reconcileDayIdentities(_ records: [SupabaseRecord], container: ModelContainer,
+                                      expectedCandidates: [DayIdentityCandidate]? = nil) throws -> DayIdentityReview {
+        let context = ModelContext(container); context.autosaveEnabled = false
+        do {
+            let review = try dayIdentityReview(records, context: context)
+            if let expectedCandidates, expectedCandidates != review.candidates { throw SupabaseBackupError.conflict }
+            // An isolated save must not leave a cached main-context nil pin that can be re-derived incorrectly.
+            // Validate the live cached metadata too; don't rollback or save unrelated pending editor changes.
+            let main = container.mainContext
+            let cached = Dictionary(uniqueKeysWithValues: try main.fetch(FetchDescriptor<VoiceConversation>()).map { ($0.id, $0) })
+            var confirmed: [(VoiceConversation, String)] = []
+            for candidate in review.candidates {
+                guard let local = cached[candidate.id], local.isJournalSession,
+                      let remote = records.first(where: { $0.table == "conversations" && $0.record_key == candidate.id.uuidString }) else { throw SupabaseBackupError.conflict }
+                let payload = try SupabaseRecord.make("conversations", candidate.id.uuidString, value: ConversationBackup(local)).payload
+                guard payload == remote.payload else { throw SupabaseBackupError.conflict }
+                let previous = local.journalDayKey
+                do {
+                    try VoiceConversationStore.pinDayKey(candidate.dayKey, for: local, context: main)
+                    local.journalDayKey = previous
+                } catch {
+                    local.journalDayKey = previous
+                    throw error
+                }
+                confirmed.append((local, candidate.dayKey))
+            }
+            try context.save()
+            // Only these verified fields are mirrored after the atomic isolated save succeeds.
+            for (local, key) in confirmed { local.journalDayKey = key }
+            return review
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    private static func dayIdentityReview(_ records: [SupabaseRecord], context: ModelContext) throws -> DayIdentityReview {
+        let local = try context.fetch(FetchDescriptor<VoiceConversation>()).filter(\.isJournalSession)
+        var held = Set<UUID>()
+        for conversation in local {
+            do { _ = try VoiceConversationStore.resolveDayKey(for: conversation, context: context, establishPin: false) }
+            catch is VoiceConversationStore.DayIdentityError { held.insert(conversation.id) }
+        }
+        // Only evidence addressing held local UUIDs is in scope. This is not a general conflict-ignoring restore.
+        let evidence = records.filter { record in
+            guard record.table == "conversations" || record.table == "journal_contributions" else { return false }
+            return UUID(uuidString: record.record_key).map(held.contains) == true
+                || record.conversation_key.flatMap(UUID.init(uuidString:)).map(held.contains) == true
+        }
+        guard Set(evidence.map(\.identity)).count == evidence.count else { throw SupabaseBackupError.invalidRecord }
+        for record in evidence { try validateRestoreEnvelope(record) }
+        var candidates: [DayIdentityCandidate] = []
+        for conversation in local.filter({ held.contains($0.id) }).sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
+            let id = conversation.id
+            guard let remote = evidence.first(where: { $0.table == "conversations" && $0.record_key == id.uuidString }),
+                  let key = remote.day_key else { continue }
+            let localPayload = try SupabaseRecord.make("conversations", id.uuidString, value: ConversationBackup(conversation)).payload
+            guard localPayload == remote.payload else { throw SupabaseBackupError.conflict }
+            let receipts = evidence.filter { $0.table == "journal_contributions" && $0.record_key == id.uuidString }
+            guard receipts.allSatisfy({ $0.day_key == key }) else { throw SupabaseBackupError.conflict }
+            let localReceipts = try context.fetch(FetchDescriptor<VoiceJournalContribution>(predicate: #Predicate { $0.conversationID == id }))
+            for receipt in receipts {
+                if let previous = localReceipts.first {
+                    let payload = try SupabaseRecord.make("journal_contributions", id.uuidString, value: ContributionBackup(previous)).payload
+                    guard payload == receipt.payload else { throw SupabaseBackupError.conflict }
+                }
+            }
+            try VoiceConversationStore.pinDayKey(key, for: conversation, context: context)
+            var fingerprint = [remote] + receipts
+            for index in fingerprint.indices { fingerprint[index].expected_revision = 0 }
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+            let digest = SHA256.hash(data: try encoder.encode(fingerprint)).map { String(format: "%02x", $0) }.joined()
+            candidates.append(DayIdentityCandidate(id: id, dayKey: key, payloadDigest: digest))
+        }
+        return DayIdentityReview(candidates: candidates, heldConversationIDs: held)
     }
 
     /// Missing-only restoration, all-or-nothing. Never merges across accounts or overwrites an existing local record.

@@ -11,6 +11,8 @@ import CryptoKit
     private(set) var isBusy = false
     private(set) var preview: [SupabaseRecord] = []
     private(set) var restorePreview: [SupabaseRecord] = []
+    private(set) var dayReview: SupabaseSnapshots.DayIdentityReview?
+    private var dayReviewScope: String?
     private var client: SupabaseClient?
     private var userID: UUID?
     private var container: ModelContainer?
@@ -47,6 +49,11 @@ import CryptoKit
         if let endpoint=URL(string:url), endpoint.scheme == "https", endpoint.host?.hasSuffix(".supabase.co") == true, key.hasPrefix("sb_publishable_") {
             client=SupabaseClient(supabaseURL:endpoint,supabaseKey:key,options:.init(auth:.init(storage:KeychainLocalStorage(service:"com.aneet.mirrorjournal.supabase"),emitLocalSessionAsInitialSession:true)))
         } else { status="Supabase is not configured" }
+    }
+    // Explicit dependency injection leaves the production URL/key and Keychain configuration unchanged.
+    init(defaults: UserDefaults, client: SupabaseClient) {
+        self.defaults = defaults
+        self.client = client
     }
     func configure(_ container: ModelContainer) async {
         self.container=container
@@ -88,7 +95,7 @@ import CryptoKit
         guard !isBusy else { return }
         await perform {
             try await self.client?.auth.signOut()
-            self.generation=UUID(); self.userID=nil; self.email=nil; self.preview=[]; self.restorePreview=[]; self.dayIdentityWarning=nil; self.status="Signed out · local journal kept"
+            self.generation=UUID(); self.userID=nil; self.email=nil; self.preview=[]; self.restorePreview=[]; self.dayIdentityWarning=nil; self.dayReview=nil; self.dayReviewScope=nil; self.status="Signed out · local journal kept"
         }
     }
     private func captureAvailable(_ context: ModelContext) throws -> [SupabaseRecord] {
@@ -200,6 +207,58 @@ import CryptoKit
         return result
     }
 
+    /// Narrow, read-only evidence lookup: unrelated journals are never downloaded or restored here.
+    private func fetchDayIdentityEvidence(_ ids: Set<UUID>, owner: UUID, token: UUID) async throws -> [SupabaseRecord] {
+        guard let client else { throw SupabaseBackupError.configuration }
+        let keys = ids.map(\.uuidString).sorted()
+        var records: [SupabaseRecord] = []
+        for start in stride(from: 0, to: keys.count, by: 50) {
+            let batch = Array(keys[start..<min(start + 50, keys.count)])
+            for table in ["conversations", "journal_contributions"] {
+                guard userID == owner, generation == token,
+                      try await client.auth.session.user.id == owner else { throw SupabaseBackupError.differentOwner }
+                let rows: [RemoteRow] = try await client.from(table)
+                    .select("record_key,day_key,conversation_key,payload,revision")
+                    .eq("user_id", value: owner.uuidString).in("record_key", values: batch)
+                    .order("record_key").range(from: 0, to: 499).execute().value
+                guard userID == owner, generation == token else { throw SupabaseBackupError.differentOwner }
+                records += rows.map { SupabaseRecord(table: table, record_key: $0.record_key,
+                    day_key: $0.day_key, conversation_key: $0.conversation_key, payload: $0.payload,
+                    expected_revision: $0.revision) }
+            }
+        }
+        guard Set(records.map(\.identity)).count == records.count else { throw SupabaseBackupError.invalidRecord }
+        return records
+    }
+    func prepareDayReview() async {
+        guard !isBusy, let container, let owner = userID else { return }
+        let token = generation
+        await perform {
+            let held = try SupabaseSnapshots.previewDayIdentities([], container: container).heldConversationIDs
+            let records = try await self.fetchDayIdentityEvidence(held, owner: owner, token: token)
+            guard self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
+            self.dayReview = try SupabaseSnapshots.previewDayIdentities(records, container: container)
+            self.dayReviewScope = self.memoryScope
+            self.status = "Review original journal days · no journal text will be replaced"
+        }
+    }
+    func applyDayReview() async {
+        guard !isBusy, let container, let owner = userID, let reviewed = dayReview, !reviewed.candidates.isEmpty,
+              dayReviewScope == memoryScope else { return }
+        let token = generation
+        await perform {
+            // Re-fetch and revalidate after review, including source digests and the signed-in scope.
+            let records = try await self.fetchDayIdentityEvidence(reviewed.heldConversationIDs, owner: owner, token: token)
+            guard self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
+            let result = try SupabaseSnapshots.reconcileDayIdentities(records, container: container, expectedCandidates: reviewed.candidates)
+            self.dayReview = nil; self.dayReviewScope = nil; self.preview = []
+            self.dayIdentityWarning = result.unresolvedConversationIDs.isEmpty ? nil
+                : "\(result.unresolvedConversationIDs.count) conversation(s) still need original journal-day review. Original data stays on this phone."
+            self.status = "Original journal-day review saved on phone · journal text kept"
+        }
+    }
+    func cancelDayReview() { dayReview = nil; dayReviewScope = nil }
+
     private func fetchRemote() async throws -> [SupabaseRecord] {
         guard let client, let owner = userID else { throw SupabaseBackupError.configuration }
         let token = generation
@@ -223,7 +282,15 @@ import CryptoKit
         return result
     }
     func prepareRestore() async {
-        await perform { self.restorePreview=try await self.fetchRemote(); self.status="Review cloud records before restoring" }
+        await perform {
+            self.restorePreview = try await self.fetchRemote()
+            if let container = self.container {
+                let held = try SupabaseSnapshots.previewDayIdentities([], container: container).heldConversationIDs
+                self.dayIdentityWarning = held.isEmpty ? nil
+                    : "\(held.count) conversation(s) need original journal-day review. Original data stays on this phone."
+            }
+            self.status = "Review cloud records before restoring"
+        }
     }
     func restore() async {
         guard !restorePreview.isEmpty, let container, let userID else { return }

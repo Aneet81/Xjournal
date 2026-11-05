@@ -73,3 +73,9 @@ Use validated v2 daily rows for caption evidence while retaining original conver
 ## Preserve civil journal identity separately from absolute timestamps
 
 Restore must preserve both the explicit original journal day and the exact original Date; receiving timezones must not normalize either. A nullable local-only conversation pin carries that identity without changing existing backup JSON. Legacy pins require explicit strong evidence; no current-calendar guess or automatic historical redating. UI anchors are derived for display only. Unknowns are held with a warning, never discarded or reported fully backed up. The additive local schema is verified on synthetic migration/reopen; phone installation still requires a fresh verified backup.
+
+## Explicit reconciliation of late legacy sources
+
+Ordinary closed checkpoints remain immutable. The owner-authorized saving integration adds a separate reviewed source-reconciliation API: it may add only complete, exact legacy fragments already stored for that session, preserving prior raw proofs, speaker wording and all non-derived metadata, guarded by both observed revisions. This repairs the v2-first/legacy-later gap without weakening normal capture or inventing a merge. Turn regrouping is derived and may change when previously missing opposite-speaker evidence arrives. The app does not automatically rewrite a closed phone outbox; engineering cutoff/catch-up and physical acceptance remain required before activation.
+
+A separate confirmed original-date review may pin identical local/cloud conversation evidence despite unrelated journal conflicts. It does not restore those journal fields, override strong date conflicts, guess a date or provide a general conflict editor. [Verification](VERIFICATION.md#sdk-source-reconciliation-and-narrow-day-recovery-november-5).

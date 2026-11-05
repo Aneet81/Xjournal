@@ -43,3 +43,7 @@ Organization, edit windows, reflection eligibility, history selection and displa
 The serialized uploader dynamically discovers newly closed sessions during waits. Failed sessions are bounded per pass and keep frozen requests; a newly closed B proceeds even when A loses its receipt. No timer, parallel uploader or old-data deletion is required for that case.
 
 The staged rollback repair remains conditional on staged capture. The currently off-by-default legacy path still lacks exact-caption replay after a failed SwiftData save; audio recovery is a separate imperfect fallback. Do not claim active production capture has the staged durability until safe cutover.
+
+## Actual SDK integration and reviewed repair
+
+The current gate passes 176 tests, including real local Auth/Swift SDK coordinator receipts/reopening, exact owner REST readback, full native fixtures restored with/without original fragments, and narrow date review despite unrelated journal conflicts. Four SQL suites include the new explicit closed-source reconciliation path; previous proof bytes and all original rows remain unchanged. This API is used by guarded engineering recovery, not automatic app/outbox mutation. Hosted/phone acceptance and cutoff/catch-up remain separate gates. [Current evidence](VERIFICATION.md#sdk-source-reconciliation-and-narrow-day-recovery-november-5).

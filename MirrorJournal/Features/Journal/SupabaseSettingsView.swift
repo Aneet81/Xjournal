@@ -38,7 +38,26 @@ struct SupabaseSettingsView: View {
                         Button("Review records to back up") { backup.preparePreview() }
                     }
                     Button("Review cloud restore") { Task { await backup.prepareRestore() } }
+                    if backup.dayIdentityWarning != nil {
+                        Button("Review original conversation dates") { Task { await backup.prepareDayReview() } }
+                    }
                     Button("Sign out") { Task { await backup.signOut() } }
+                }
+                if let review = backup.dayReview {
+                    Section("Original conversation dates") {
+                        Text("Assigns the reviewed original dates to matching conversations. Journal text, transcripts and saved timestamps stay unchanged.").font(.caption)
+                        let days = Dictionary(grouping: review.candidates, by: \.dayKey)
+                        ForEach(days.keys.sorted(), id: \.self) { day in
+                            LabeledContent(day, value: "\(days[day]?.count ?? 0) conversation(s)")
+                        }
+                        if !review.unresolvedConversationIDs.isEmpty {
+                            Text("\(review.unresolvedConversationIDs.count) conversation(s) still need matching date evidence and will remain on this phone for review.").font(.caption)
+                        }
+                        if review.candidates.isEmpty { Text("No matching dates are ready to apply.").font(.caption) }
+                        Button("Apply reviewed conversation dates") { Task { await backup.applyDayReview() } }
+                            .disabled(review.candidates.isEmpty)
+                        Button("Cancel date review") { backup.cancelDayReview() }
+                    }
                 }
                 if !backup.preview.isEmpty {
                     Section("Upload preview") {
