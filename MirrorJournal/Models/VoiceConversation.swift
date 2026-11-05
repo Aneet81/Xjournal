@@ -164,8 +164,8 @@ enum VoiceConversationStore {
         return try fragments(for: conversation, context: context).filter { $0.speaker == "user" }.map(\.text).joined()
     }
 
-    static func receive(_ fragment: VoiceTranscriptFragment, conversation: VoiceConversation, context: ModelContext)
-        throws
+    static func receive(_ fragment: VoiceTranscriptFragment, conversation: VoiceConversation, context: ModelContext,
+                        save: (ModelContext) throws -> Void = { try $0.save() }) throws
     {
         let id = fragment.id
         guard
@@ -173,10 +173,45 @@ enum VoiceConversationStore {
         else { return }
         context.insert(fragment)
         conversation.nextSequence += 1
-        do { try context.save() } catch {
+        do { try save(context) } catch {
             context.rollback()
             throw error
         }
+    }
+
+    /// Atomically materialize a derived projection from immutable staged captions. Existing differences are held.
+    static func materialize(_ pieces: [TurnPiece], conversation: VoiceConversation, context: ModelContext,
+                            save: (ModelContext) throws -> Void = { try $0.save() }) throws {
+        let ordered = pieces.sorted { $0.sequence < $1.sequence }
+        let ids = ordered.map { conversation.id.uuidString + ":" + $0.id }
+        guard conversation.isJournalSession, Set(ids).count == ordered.count,
+              ordered.map(\.sequence) == Array(0..<ordered.count), conversation.nextSequence <= ordered.count else {
+            throw JournalRecordingError.message("Saved caption identities need review. Existing text and the checkpoint are kept.")
+        }
+        let existing = try fragments(for: conversation, context: context)
+        let expected = Dictionary(uniqueKeysWithValues: zip(ids, ordered))
+        for fragment in existing {
+            guard let piece = expected[fragment.id], fragment.sequence == piece.sequence,
+                  fragment.speaker == piece.speaker, fragment.text == piece.text,
+                  fragment.startMS == piece.startMS, fragment.endMS == piece.endMS,
+                  fragment.receivedAt == piece.receivedAt else {
+                throw JournalRecordingError.message("Local transcript and saved checkpoint differ. Both are kept; review is needed.")
+            }
+        }
+        let existingIDs = Set(existing.map(\.id))
+        let missing = zip(ids, ordered).filter { !existingIDs.contains($0.0) }
+        guard missing.isEmpty || (!conversation.applied && conversation.state != "partiallySaved") else {
+            throw JournalRecordingError.message("An organized transcript needs source review. Its journal and checkpoint are unchanged.")
+        }
+        guard !missing.isEmpty || conversation.nextSequence != ordered.count else { return }
+        for (_, piece) in missing {
+            let fragment = VoiceTranscriptFragment(conversation: conversation, eventID: piece.id,
+                speaker: piece.speaker, text: piece.text, startMS: piece.startMS, endMS: piece.endMS, receivedAt: piece.receivedAt)
+            fragment.sequence = piece.sequence
+            context.insert(fragment)
+        }
+        conversation.nextSequence = ordered.count
+        do { try save(context) } catch { context.rollback(); throw error }
     }
 
     /// The contribution receipt, day update, and processed marker commit together.

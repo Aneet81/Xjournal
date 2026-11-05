@@ -5,7 +5,7 @@ language plpgsql security invoker set search_path='' as $$
 declare pieces jsonb:=session_payload->'sourcePieces'; hashes jsonb:=session_payload->'sourceHashes';
  event text; raw text; piece jsonb; turn jsonb; old_turn jsonb; candidate jsonb;
  rebuilt text; same_speaker boolean; original jsonb; field text; sid text:=session_payload->>'conversationID';
- first_ms numeric; last_ms numeric; ordered_ids jsonb; submitted_ids jsonb;
+ first_ms numeric; last_ms numeric; ordered_ids jsonb; submitted_ids jsonb; previous_speaker text;
 begin
  if jsonb_typeof(pieces) is distinct from 'object' or
     (select count(*) from jsonb_object_keys(pieces))<>(select count(*) from jsonb_object_keys(hashes)) then
@@ -17,13 +17,17 @@ begin
    raise exception 'Caption proof hash mismatch' using errcode='23514';
   end if;
   piece:=raw::jsonb;
-  if not (piece ?& array['id','speaker','text','sequence','receivedAt']) or piece->>'id' is distinct from event or
+  if not (piece ?& array['id','speaker','text','sequence','receivedAt']) or
+     jsonb_typeof(piece->'id') is distinct from 'string' or piece->>'id' is distinct from event or
      (piece->>'speaker' is null or piece->>'speaker' not in ('user','assistant')) or jsonb_typeof(piece->'text') is distinct from 'string' or
      jsonb_typeof(piece->'sequence') is distinct from 'number' or jsonb_typeof(piece->'receivedAt') is distinct from 'number' then
    raise exception 'Invalid exact caption proof' using errcode='23514';
   end if;
   if (piece->>'sequence')::numeric<0 or trunc((piece->>'sequence')::numeric)<>(piece->>'sequence')::numeric or
      exists(select 1 from jsonb_each(piece) f where f.key in ('startMS','endMS') and jsonb_typeof(f.value) not in ('number','null')) or
+     exists(select 1 from jsonb_each(piece) f where f.key in ('startMS','endMS') and jsonb_typeof(f.value)='number' and
+       ((f.value::text)::numeric<0 or (f.value::text)::numeric>1.7976931348623157e308)) or
+     abs((piece->>'receivedAt')::numeric)>1.7976931348623157e308 or
      (piece->>'startMS')::numeric>(piece->>'endMS')::numeric then
    raise exception 'Invalid caption sequence or timing' using errcode='23514';
   end if;
@@ -33,8 +37,9 @@ begin
   raise exception 'Caption sequence must be unique and contiguous from zero' using errcode='23514';
  end if;
  -- Match native ordering exactly: known audio start in milliseconds, otherwise receipt sequence;
- -- sequence breaks ties. Missing timestamps stay unknown, never fabricated from receipt order.
- select coalesce(jsonb_agg(key order by coalesce((value::jsonb->>'startMS')::numeric,(value::jsonb->>'sequence')::numeric),
+ -- native Double comparison (not arbitrary-precision numeric) precedes the integer sequence tie-break.
+ -- Missing timestamps stay unknown, never fabricated from receipt order.
+ select coalesce(jsonb_agg(key order by coalesce((value::jsonb->>'startMS')::double precision,(value::jsonb->>'sequence')::double precision),
    (value::jsonb->>'sequence')::numeric),'[]') into ordered_ids from jsonb_each_text(pieces);
  select coalesce(jsonb_agg(e.value order by t.n,e.n),'[]') into submitted_ids
  from jsonb_array_elements(session_payload->'turns') with ordinality t(value,n)
@@ -43,6 +48,10 @@ begin
   raise exception 'Turn source order differs from captured timing and receipt sequence' using errcode='23514';
  end if;
  for turn in select value from jsonb_array_elements(session_payload->'turns') loop
+  if previous_speaker=turn->>'speaker' then
+   raise exception 'Adjacent same-speaker sources must form one maximal turn' using errcode='23514';
+  end if;
+  previous_speaker:=turn->>'speaker';
   select string_agg((pieces->>e.value)::jsonb->>'text','' order by e.n),
          bool_and(((pieces->>e.value)::jsonb->>'speaker')=turn->>'speaker')
    ,min(((pieces->>e.value)::jsonb->>'startMS')::numeric),max(((pieces->>e.value)::jsonb->>'endMS')::numeric)
@@ -129,6 +138,27 @@ begin
  or jsonb_typeof(session_payload->'turns') is distinct from 'array' or jsonb_typeof(session_payload->'sourceHashes') is distinct from 'object'
  or jsonb_typeof(session_payload->'startedAt') is distinct from 'number' or jsonb_typeof(session_payload->'revision') is distinct from 'number'
  or session_payload->>'state' is null or session_payload->>'state' not in ('capturing','ended','interrupted') or expected_revision<0 then raise exception 'Invalid checkpoint'; end if;
+ -- Accept only the native decoder's required numeric-date/Int64 and enum contract.
+ if jsonb_typeof(session_payload->'schemaVersion') is distinct from 'number' or
+    jsonb_typeof(session_payload->'conversationID') is distinct from 'string' or
+    jsonb_typeof(session_payload->'dayKey') is distinct from 'string' or
+    jsonb_typeof(session_payload->'timeZone') is distinct from 'string' or
+    not exists(select 1 from pg_timezone_names where name=session_payload->>'timeZone') and session_payload->>'timeZone'<>'legacy_unrecorded' or
+    session_payload->>'timeZone'='' or
+    abs((session_payload->>'startedAt')::numeric)>1.7976931348623157e308 or
+    exists(select 1 from jsonb_each(session_payload) f where f.key in ('endedAt','recoveryObservedAt') and
+      (jsonb_typeof(f.value) not in ('number','null') or jsonb_typeof(f.value)='number' and abs((f.value::text)::numeric)>1.7976931348623157e308)) or
+    session_payload->'integrityWarning' is not null and session_payload->'integrityWarning'<>'null'::jsonb or
+    jsonb_typeof(session_payload->'playback') is distinct from 'object' or
+    not ((session_payload->'playback') ?& array['playedFrames','queuedFrames','stopped','interrupted']) then
+  raise exception 'Unreadable native session metadata' using errcode='23514';
+ end if;
+ if exists(select 1 from jsonb_each(session_payload->'playback') f where
+    f.key in ('playedFrames','queuedFrames') and (jsonb_typeof(f.value) is distinct from 'number' or
+      (f.value::text)::numeric<0 or (f.value::text)::numeric>9223372036854775807 or trunc((f.value::text)::numeric)<>(f.value::text)::numeric) or
+    f.key in ('stopped','interrupted') and jsonb_typeof(f.value) is distinct from 'boolean') then
+  raise exception 'Unreadable native playback metadata' using errcode='23514';
+ end if;
  sid:=session_payload->>'conversationID';
  -- UUID parsing alone accepts alternate spellings; require one standard shape and serialize its logical identity.
  if sid is null or sid !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
@@ -137,9 +167,13 @@ begin
  perform sid::uuid;
  day:=(session_payload->>'dayKey')::date;
  if sid is null or day is null or day::text<>session_payload->>'dayKey' then raise exception 'Invalid session/day'; end if;
+ if (session_payload->>'revision')::numeric>9223372036854775807 then raise exception 'Invalid checkpoint revision' using errcode='23514'; end if;
  rev:=(session_payload->>'revision')::bigint;
  if rev<=0 or rev::numeric<>(session_payload->>'revision')::numeric then raise exception 'Invalid checkpoint revision'; end if;
  hashes:=session_payload->'sourceHashes';
+ if exists(select 1 from jsonb_each(hashes) h where jsonb_typeof(h.value) is distinct from 'string') then
+  raise exception 'Caption hashes must be JSON strings' using errcode='23514';
+ end if;
  if exists(select 1 from jsonb_each_text(hashes) h where h.key='' or h.value is null or h.value !~ '^[a-f0-9]{64}$') then raise exception 'Invalid caption identity'; end if;
  for turn in select value from jsonb_array_elements(session_payload->'turns') loop
   if turn->>'speaker' is null or not (turn ?& array['id','sessionID','speaker','text','sourceEventIDs','interrupted','heard']) or turn->>'speaker' not in ('user','assistant') or turn->>'id' is null or turn->>'id'=''
@@ -147,6 +181,20 @@ begin
    or jsonb_typeof(turn->'sourceEventIDs') is distinct from 'array'
    or jsonb_typeof(turn->'interrupted') is distinct from 'boolean'
    or turn->>'heard' is distinct from 'unverified' then raise exception 'Invalid turn'; end if;
+  if exists(select 1 from jsonb_array_elements(turn->'sourceEventIDs') e where jsonb_typeof(e.value) is distinct from 'string') then
+   raise exception 'Source event IDs must be JSON strings' using errcode='23514';
+  end if;
+  if not (turn ?& array['receivedAt','completion','changedAtRevision','boundary','interruptionStatus']) or
+     jsonb_typeof(turn->'receivedAt') is distinct from 'number' or abs((turn->>'receivedAt')::numeric)>1.7976931348623157e308 or
+     jsonb_typeof(turn->'changedAtRevision') is distinct from 'number' or
+     (turn->>'changedAtRevision')::numeric<0 or (turn->>'changedAtRevision')::numeric>rev or
+     trunc((turn->>'changedAtRevision')::numeric)<>(turn->>'changedAtRevision')::numeric or
+     turn->>'completion' is null or turn->>'completion' not in ('provisional','session_closed','interrupted','uncertain_after_interruption') or
+     turn->>'boundary' is null or turn->>'boundary' not in ('speaker_change_inferred','overlap_inferred') or
+     turn->>'interruptionStatus' is null or turn->>'interruptionStatus' not in ('none_observed','output_stopped_with_audio_queued','possible_session_interruption') or
+     left(lower(turn->>'id'),length(sid)+1)<>lower(sid)||':' then
+   raise exception 'Unreadable native turn metadata' using errcode='23514';
+  end if;
  end loop;
  if (select count(*) from jsonb_array_elements(session_payload->'turns'))<>(select count(distinct t->>'id') from jsonb_array_elements(session_payload->'turns') t)
  then raise exception 'Duplicate turn'; end if;

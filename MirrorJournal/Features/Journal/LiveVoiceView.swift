@@ -20,7 +20,7 @@ struct LiveVoiceView: View {
                     Button("Retry saving on phone") { voice.turnCapture.retryLocalSave() }.font(.caption)
                 }
             }
-            if let error = voice.error {
+            if let error = voice.captionProjectionError ?? voice.error {
                 Text(error).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
                 if voice.savesTalks { Button("Retry saved conversation") { Task { await voice.recoverPending(explicitRetry: true) } }
                     .font(.caption).disabled(voice.isActive || voice.isProcessing)

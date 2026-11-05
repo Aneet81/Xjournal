@@ -16,6 +16,10 @@
 - Original conversation remains separate from organized journal and findings. Audio follows the [two-day fallback](INTERRUPTION_RECOVERY.md), retaining unresolved and legacy recordings. Attempts retain section/rule/source identity privately. User-facing errors contain no diary text. No new model/table/schema, cloud migration, capture cutover or changes to staged turn storage.
 - When cloud restoration has captions but no audio, failed audio recovery offers an explicit existing-text choice with a missing-speech warning; it does not silently substitute an empty or invented source. Existing today/yesterday boundary remains. Expired sessions are held read-only. Source changes or a missing/corrupt partial checkpoint stop for review rather than duplicate or overwrite content. Private checkpoints remain local-only; original real conversation and committed daily entries continue existing Supabase backup. Google Sheets stays paused until owner resume.
 
+## Staged projection prerequisite
+
+When staging is enabled, retained raw captions are materialized into SwiftData before organization reads userWords. Missing inserts and the counter save atomically; existing differing text, speaker, sequence or receipt timestamps are not replaced. An already-organized/partially saved source gap requires review. Retry repairs a failed projection before on-device audio recovery or organization; independent success cannot hide another session's source conflict.
+
 ## Verification limits
 
 Synthetic tests cover copied original sentences, ambiguous Journal fallback, empty sections, distinct repeated sentences, scalar formatting, invalid IDs, old failure retries and multiple-session append. Mocked HTTP checks ensure the production schema requests IDs and has no evidence field. Actual model classification quality and real affected-session completion need separate verification; build/install evidence belongs in Status/Verification.

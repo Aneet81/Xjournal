@@ -1,0 +1,617 @@
+{
+  "cases": [
+    {
+      "name": "all-missing-timestamps",
+      "records": [
+        {
+          "table": "conversations",
+          "day_key": "2000-01-14",
+          "payload": {
+            "id": "ABCDEF01-0000-4000-8000-000000000004",
+            "date": -30456000,
+            "state": "captured",
+            "applied": false,
+            "endedAt": -30455990,
+            "startedAt": -30456000,
+            "nextSequence": 2,
+            "closeConfirmed": true,
+            "durationSeconds": 10,
+            "isJournalSession": true
+          },
+          "record_key": "ABCDEF01-0000-4000-8000-000000000004",
+          "expected_revision": 0
+        },
+        {
+          "table": "daily_conversations",
+          "day_key": "2000-01-14",
+          "payload": {
+            "dayKey": "2000-01-14",
+            "sessions": [
+              {
+                "state": "ended",
+                "turns": [
+                  {
+                    "id": "ABCDEF01-0000-4000-8000-000000000004:a",
+                    "text": "Unknown user.",
+                    "heard": "unverified",
+                    "speaker": "user",
+                    "boundary": "speaker_change_inferred",
+                    "sessionID": "ABCDEF01-0000-4000-8000-000000000004",
+                    "completion": "session_closed",
+                    "receivedAt": -30455999.875,
+                    "interrupted": false,
+                    "sourceEventIDs": [
+                      "a"
+                    ],
+                    "changedAtRevision": 1,
+                    "interruptionStatus": "none_observed"
+                  },
+                  {
+                    "id": "ABCDEF01-0000-4000-8000-000000000004:b",
+                    "text": "Unknown agent.",
+                    "heard": "unverified",
+                    "speaker": "assistant",
+                    "boundary": "speaker_change_inferred",
+                    "sessionID": "ABCDEF01-0000-4000-8000-000000000004",
+                    "completion": "session_closed",
+                    "receivedAt": -30455998.875,
+                    "interrupted": false,
+                    "sourceEventIDs": [
+                      "b"
+                    ],
+                    "changedAtRevision": 1,
+                    "interruptionStatus": "none_observed"
+                  }
+                ],
+                "dayKey": "2000-01-14",
+                "playback": {
+                  "stopped": false,
+                  "interrupted": false,
+                  "playedFrames": 0,
+                  "queuedFrames": 0
+                },
+                "revision": 1,
+                "timeZone": "UTC",
+                "startedAt": -30456000,
+                "sourceHashes": {
+                  "a": "a13ef5d4c243d102a58b2c7e7bb6a12f5ede7c84c2314f63e7ba446329c94bd5",
+                  "b": "1e3a422128f9d6f6d15ba877a94f0cfd120ac84d4ffed87b48773c35159ce9b0"
+                },
+                "sourcePieces": {
+                  "a": "{\"id\": \"a\", \"text\": \"Unknown user.\", \"speaker\": \"user\", \"sequence\": 0, \"receivedAt\": -30455999.875000}",
+                  "b": "{\"id\": \"b\", \"text\": \"Unknown agent.\", \"speaker\": \"assistant\", \"sequence\": 1, \"receivedAt\": -30455998.875000}"
+                },
+                "schemaVersion": 2,
+                "conversationID": "ABCDEF01-0000-4000-8000-000000000004"
+              }
+            ]
+          },
+          "record_key": "2000-01-14",
+          "expected_revision": 0
+        }
+      ],
+      "expectedPieces": [
+        {
+          "id": "a",
+          "text": "Unknown user.",
+          "speaker": "user",
+          "sequence": 0,
+          "receivedAt": -30455999.875
+        },
+        {
+          "id": "b",
+          "text": "Unknown agent.",
+          "speaker": "assistant",
+          "sequence": 1,
+          "receivedAt": -30455998.875
+        }
+      ]
+    },
+    {
+      "name": "empty-ended-session",
+      "records": [
+        {
+          "table": "conversations",
+          "day_key": "2000-01-16",
+          "payload": {
+            "id": "ABCDEF01-0000-4000-8000-000000000006",
+            "date": -30283200,
+            "state": "captured",
+            "applied": false,
+            "endedAt": -30283190,
+            "startedAt": -30283200,
+            "nextSequence": 0,
+            "closeConfirmed": true,
+            "durationSeconds": 10,
+            "isJournalSession": true
+          },
+          "record_key": "ABCDEF01-0000-4000-8000-000000000006",
+          "expected_revision": 0
+        },
+        {
+          "table": "daily_conversations",
+          "day_key": "2000-01-16",
+          "payload": {
+            "dayKey": "2000-01-16",
+            "sessions": [
+              {
+                "state": "ended",
+                "turns": [],
+                "dayKey": "2000-01-16",
+                "playback": {
+                  "stopped": false,
+                  "interrupted": false,
+                  "playedFrames": 0,
+                  "queuedFrames": 0
+                },
+                "revision": 1,
+                "timeZone": "UTC",
+                "startedAt": -30283200,
+                "sourceHashes": {},
+                "sourcePieces": {},
+                "schemaVersion": 2,
+                "conversationID": "ABCDEF01-0000-4000-8000-000000000006"
+              }
+            ]
+          },
+          "record_key": "2000-01-16",
+          "expected_revision": 0
+        }
+      ],
+      "expectedPieces": []
+    },
+    {
+      "name": "late-opposite-speaker",
+      "records": [
+        {
+          "table": "conversations",
+          "day_key": "2000-01-12",
+          "payload": {
+            "id": "ABCDEF01-0000-4000-8000-000000000002",
+            "date": -30628800,
+            "state": "captured",
+            "applied": false,
+            "endedAt": -30628790,
+            "startedAt": -30628800,
+            "nextSequence": 3,
+            "closeConfirmed": true,
+            "durationSeconds": 10,
+            "isJournalSession": true
+          },
+          "record_key": "ABCDEF01-0000-4000-8000-000000000002",
+          "expected_revision": 0
+        },
+        {
+          "table": "daily_conversations",
+          "day_key": "2000-01-12",
+          "payload": {
+            "dayKey": "2000-01-12",
+            "sessions": [
+              {
+                "state": "ended",
+                "turns": [
+                  {
+                    "id": "ABCDEF01-0000-4000-8000-000000000002:a",
+                    "text": "First. ",
+                    "endMS": 5,
+                    "heard": "unverified",
+                    "speaker": "user",
+                    "startMS": 0,
+                    "boundary": "speaker_change_inferred",
+                    "sessionID": "ABCDEF01-0000-4000-8000-000000000002",
+                    "completion": "session_closed",
+                    "receivedAt": -30628799.875,
+                    "interrupted": false,
+                    "sourceEventIDs": [
+                      "a"
+                    ],
+                    "changedAtRevision": 2,
+                    "interruptionStatus": "none_observed"
+                  },
+                  {
+                    "id": "ABCDEF01-0000-4000-8000-000000000002:b",
+                    "text": "Okay.",
+                    "endMS": 15,
+                    "heard": "unverified",
+                    "speaker": "assistant",
+                    "startMS": 10,
+                    "boundary": "speaker_change_inferred",
+                    "sessionID": "ABCDEF01-0000-4000-8000-000000000002",
+                    "completion": "session_closed",
+                    "receivedAt": -30628797.875,
+                    "interrupted": false,
+                    "sourceEventIDs": [
+                      "b"
+                    ],
+                    "changedAtRevision": 2,
+                    "interruptionStatus": "none_observed"
+                  },
+                  {
+                    "id": "ABCDEF01-0000-4000-8000-000000000002:c",
+                    "text": "Second.",
+                    "endMS": 30,
+                    "heard": "unverified",
+                    "speaker": "user",
+                    "startMS": 20,
+                    "boundary": "speaker_change_inferred",
+                    "sessionID": "ABCDEF01-0000-4000-8000-000000000002",
+                    "completion": "session_closed",
+                    "receivedAt": -30628798.875,
+                    "interrupted": false,
+                    "sourceEventIDs": [
+                      "c"
+                    ],
+                    "changedAtRevision": 2,
+                    "interruptionStatus": "none_observed"
+                  }
+                ],
+                "dayKey": "2000-01-12",
+                "playback": {
+                  "stopped": false,
+                  "interrupted": false,
+                  "playedFrames": 0,
+                  "queuedFrames": 0
+                },
+                "revision": 2,
+                "timeZone": "UTC",
+                "startedAt": -30628800,
+                "sourceHashes": {
+                  "a": "fb65c9e98b3467cfc122fb04752185f92d9893999c3903022ec283a41cba3f64",
+                  "b": "ba13ae530ebdcd09b09f325967b0dba9484d90140ef51895a83020eaa71ebcc8",
+                  "c": "d87f8ea47625976dc4a638b06c195166e2d5296671b4cb149d6496cf331d0751"
+                },
+                "sourcePieces": {
+                  "a": "{\"id\": \"a\", \"text\": \"First. \", \"endMS\": 5, \"speaker\": \"user\", \"startMS\": 0, \"sequence\": 0, \"receivedAt\": -30628799.875000}",
+                  "b": "{\"id\": \"b\", \"text\": \"Okay.\", \"endMS\": 15, \"speaker\": \"assistant\", \"startMS\": 10, \"sequence\": 2, \"receivedAt\": -30628797.875000}",
+                  "c": "{\"id\": \"c\", \"text\": \"Second.\", \"endMS\": 30, \"speaker\": \"user\", \"startMS\": 20, \"sequence\": 1, \"receivedAt\": -30628798.875000}"
+                },
+                "schemaVersion": 2,
+                "conversationID": "ABCDEF01-0000-4000-8000-000000000002"
+              }
+            ]
+          },
+          "record_key": "2000-01-12",
+          "expected_revision": 0
+        }
+      ],
+      "expectedPieces": [
+        {
+          "id": "a",
+          "text": "First. ",
+          "endMS": 5,
+          "speaker": "user",
+          "startMS": 0,
+          "sequence": 0,
+          "receivedAt": -30628799.875
+        },
+        {
+          "id": "c",
+          "text": "Second.",
+          "endMS": 30,
+          "speaker": "user",
+          "startMS": 20,
+          "sequence": 1,
+          "receivedAt": -30628798.875
+        },
+        {
+          "id": "b",
+          "text": "Okay.",
+          "endMS": 15,
+          "speaker": "assistant",
+          "startMS": 10,
+          "sequence": 2,
+          "receivedAt": -30628797.875
+        }
+      ]
+    },
+    {
+      "name": "merged-multi-piece",
+      "records": [
+        {
+          "table": "conversations",
+          "day_key": "2000-01-11",
+          "payload": {
+            "id": "ABCDEF01-0000-4000-8000-000000000001",
+            "date": -30715200,
+            "state": "captured",
+            "applied": false,
+            "endedAt": -30715190,
+            "startedAt": -30715200,
+            "nextSequence": 2,
+            "closeConfirmed": true,
+            "durationSeconds": 10,
+            "isJournalSession": true
+          },
+          "record_key": "ABCDEF01-0000-4000-8000-000000000001",
+          "expected_revision": 0
+        },
+        {
+          "table": "daily_conversations",
+          "day_key": "2000-01-11",
+          "payload": {
+            "dayKey": "2000-01-11",
+            "sessions": [
+              {
+                "state": "ended",
+                "turns": [
+                  {
+                    "id": "ABCDEF01-0000-4000-8000-000000000001:a",
+                    "text": "Very very good.",
+                    "endMS": 20,
+                    "heard": "unverified",
+                    "speaker": "user",
+                    "startMS": 0,
+                    "boundary": "speaker_change_inferred",
+                    "sessionID": "ABCDEF01-0000-4000-8000-000000000001",
+                    "completion": "session_closed",
+                    "receivedAt": -30715199.875,
+                    "interrupted": false,
+                    "sourceEventIDs": [
+                      "a",
+                      "b"
+                    ],
+                    "changedAtRevision": 1,
+                    "interruptionStatus": "none_observed"
+                  }
+                ],
+                "dayKey": "2000-01-11",
+                "playback": {
+                  "stopped": false,
+                  "interrupted": false,
+                  "playedFrames": 0,
+                  "queuedFrames": 0
+                },
+                "revision": 1,
+                "timeZone": "UTC",
+                "startedAt": -30715200,
+                "sourceHashes": {
+                  "a": "64bdb7eec410a93c13418e89c9bcc1492287cb5683b7a20e44d26de96c878c3e",
+                  "b": "1c9c1a6c08d6d83a758b95cf15a93c78d87d40d69afd281ad96d0ecd9912cde7"
+                },
+                "sourcePieces": {
+                  "a": "{\"id\": \"a\", \"text\": \"Very \", \"endMS\": 5, \"speaker\": \"user\", \"startMS\": 0, \"sequence\": 0, \"receivedAt\": -30715199.875000}",
+                  "b": "{\"id\": \"b\", \"text\": \"very good.\", \"endMS\": 20, \"speaker\": \"user\", \"startMS\": 10, \"sequence\": 1, \"receivedAt\": -30715198.875000}"
+                },
+                "schemaVersion": 2,
+                "conversationID": "ABCDEF01-0000-4000-8000-000000000001"
+              }
+            ]
+          },
+          "record_key": "2000-01-11",
+          "expected_revision": 0
+        }
+      ],
+      "expectedPieces": [
+        {
+          "id": "a",
+          "text": "Very ",
+          "endMS": 5,
+          "speaker": "user",
+          "startMS": 0,
+          "sequence": 0,
+          "receivedAt": -30715199.875
+        },
+        {
+          "id": "b",
+          "text": "very good.",
+          "endMS": 20,
+          "speaker": "user",
+          "startMS": 10,
+          "sequence": 1,
+          "receivedAt": -30715198.875
+        }
+      ]
+    },
+    {
+      "name": "mixed-missing-timestamps",
+      "records": [
+        {
+          "table": "conversations",
+          "day_key": "2000-01-13",
+          "payload": {
+            "id": "ABCDEF01-0000-4000-8000-000000000003",
+            "date": -30542400,
+            "state": "captured",
+            "applied": false,
+            "endedAt": -30542390,
+            "startedAt": -30542400,
+            "nextSequence": 2,
+            "closeConfirmed": true,
+            "durationSeconds": 10,
+            "isJournalSession": true
+          },
+          "record_key": "ABCDEF01-0000-4000-8000-000000000003",
+          "expected_revision": 0
+        },
+        {
+          "table": "daily_conversations",
+          "day_key": "2000-01-13",
+          "payload": {
+            "dayKey": "2000-01-13",
+            "sessions": [
+              {
+                "state": "ended",
+                "turns": [
+                  {
+                    "id": "ABCDEF01-0000-4000-8000-000000000003:unknown",
+                    "text": "Unknown. Timed.",
+                    "endMS": 120,
+                    "heard": "unverified",
+                    "speaker": "user",
+                    "startMS": 100,
+                    "boundary": "speaker_change_inferred",
+                    "sessionID": "ABCDEF01-0000-4000-8000-000000000003",
+                    "completion": "session_closed",
+                    "receivedAt": -30542398.875,
+                    "interrupted": false,
+                    "sourceEventIDs": [
+                      "unknown",
+                      "timed"
+                    ],
+                    "changedAtRevision": 1,
+                    "interruptionStatus": "none_observed"
+                  }
+                ],
+                "dayKey": "2000-01-13",
+                "playback": {
+                  "stopped": false,
+                  "interrupted": false,
+                  "playedFrames": 0,
+                  "queuedFrames": 0
+                },
+                "revision": 1,
+                "timeZone": "UTC",
+                "startedAt": -30542400,
+                "sourceHashes": {
+                  "timed": "29c7f9ad63e8fc242c5e94d75bf2de8e1e4969f78fb60334d539ea7670a73d92",
+                  "unknown": "7782745e35d40fc287a2a86b6321bc2531d57b883e6e4dc314e57a102bc0a989"
+                },
+                "sourcePieces": {
+                  "timed": "{\"id\": \"timed\", \"text\": \"Timed.\", \"endMS\": 120, \"speaker\": \"user\", \"startMS\": 100, \"sequence\": 0, \"receivedAt\": -30542399.875000}",
+                  "unknown": "{\"id\": \"unknown\", \"text\": \"Unknown. \", \"speaker\": \"user\", \"sequence\": 1, \"receivedAt\": -30542398.875000}"
+                },
+                "schemaVersion": 2,
+                "conversationID": "ABCDEF01-0000-4000-8000-000000000003"
+              }
+            ]
+          },
+          "record_key": "2000-01-13",
+          "expected_revision": 0
+        }
+      ],
+      "expectedPieces": [
+        {
+          "id": "timed",
+          "text": "Timed.",
+          "endMS": 120,
+          "speaker": "user",
+          "startMS": 100,
+          "sequence": 0,
+          "receivedAt": -30542399.875
+        },
+        {
+          "id": "unknown",
+          "text": "Unknown. ",
+          "speaker": "user",
+          "sequence": 1,
+          "receivedAt": -30542398.875
+        }
+      ]
+    },
+    {
+      "name": "overlapping-speakers",
+      "records": [
+        {
+          "table": "conversations",
+          "day_key": "2000-01-15",
+          "payload": {
+            "id": "ABCDEF01-0000-4000-8000-000000000005",
+            "date": -30369600,
+            "state": "captured",
+            "applied": false,
+            "endedAt": -30369590,
+            "startedAt": -30369600,
+            "nextSequence": 2,
+            "closeConfirmed": true,
+            "durationSeconds": 10,
+            "isJournalSession": true
+          },
+          "record_key": "ABCDEF01-0000-4000-8000-000000000005",
+          "expected_revision": 0
+        },
+        {
+          "table": "daily_conversations",
+          "day_key": "2000-01-15",
+          "payload": {
+            "dayKey": "2000-01-15",
+            "sessions": [
+              {
+                "state": "ended",
+                "turns": [
+                  {
+                    "id": "ABCDEF01-0000-4000-8000-000000000005:a",
+                    "text": "Keep going.",
+                    "endMS": 100,
+                    "heard": "unverified",
+                    "speaker": "user",
+                    "startMS": 0,
+                    "boundary": "speaker_change_inferred",
+                    "sessionID": "ABCDEF01-0000-4000-8000-000000000005",
+                    "completion": "session_closed",
+                    "receivedAt": -30369599.875,
+                    "interrupted": false,
+                    "sourceEventIDs": [
+                      "a"
+                    ],
+                    "changedAtRevision": 1,
+                    "interruptionStatus": "none_observed"
+                  },
+                  {
+                    "id": "ABCDEF01-0000-4000-8000-000000000005:b",
+                    "text": "I hear you.",
+                    "endMS": 120,
+                    "heard": "unverified",
+                    "speaker": "assistant",
+                    "startMS": 50,
+                    "boundary": "overlap_inferred",
+                    "sessionID": "ABCDEF01-0000-4000-8000-000000000005",
+                    "completion": "session_closed",
+                    "receivedAt": -30369598.875,
+                    "interrupted": false,
+                    "sourceEventIDs": [
+                      "b"
+                    ],
+                    "changedAtRevision": 1,
+                    "interruptionStatus": "none_observed"
+                  }
+                ],
+                "dayKey": "2000-01-15",
+                "playback": {
+                  "stopped": false,
+                  "interrupted": false,
+                  "playedFrames": 0,
+                  "queuedFrames": 0
+                },
+                "revision": 1,
+                "timeZone": "UTC",
+                "startedAt": -30369600,
+                "sourceHashes": {
+                  "a": "4fbaca0b3479c5f5889041360eff7aa865a5a2defe0b390a5d5f6cec1d3c9f84",
+                  "b": "2fcca91ce17277371ba869557b84f30c30efe900fb0eb42ef694a58b607b7733"
+                },
+                "sourcePieces": {
+                  "a": "{\"id\": \"a\", \"text\": \"Keep going.\", \"endMS\": 100, \"speaker\": \"user\", \"startMS\": 0, \"sequence\": 0, \"receivedAt\": -30369599.875000}",
+                  "b": "{\"id\": \"b\", \"text\": \"I hear you.\", \"endMS\": 120, \"speaker\": \"assistant\", \"startMS\": 50, \"sequence\": 1, \"receivedAt\": -30369598.875000}"
+                },
+                "schemaVersion": 2,
+                "conversationID": "ABCDEF01-0000-4000-8000-000000000005"
+              }
+            ]
+          },
+          "record_key": "2000-01-15",
+          "expected_revision": 0
+        }
+      ],
+      "expectedPieces": [
+        {
+          "id": "a",
+          "text": "Keep going.",
+          "endMS": 100,
+          "speaker": "user",
+          "startMS": 0,
+          "sequence": 0,
+          "receivedAt": -30369599.875
+        },
+        {
+          "id": "b",
+          "text": "I hear you.",
+          "endMS": 120,
+          "speaker": "assistant",
+          "startMS": 50,
+          "sequence": 1,
+          "receivedAt": -30369598.875
+        }
+      ]
+    }
+  ]
+}

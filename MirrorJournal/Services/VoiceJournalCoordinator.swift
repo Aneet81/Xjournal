@@ -7,7 +7,13 @@ import UIKit
 @MainActor @Observable
 final class VoiceJournalCoordinator {
     let live = LiveVoiceSession()
-    let turnCapture = ConversationTurnCapture()
+    let turnCapture: ConversationTurnCapture
+    private let saveCaption: (ModelContext) throws -> Void
+    private var captionProjectionFailures = Set<UUID>()
+    var captionProjectionNeedsRetry: Bool { !captionProjectionFailures.isEmpty }
+    var captionProjectionError: String? {
+        captionProjectionNeedsRetry ? "Caption storage needs review or retry. Keep the app open and retry the saved conversation." : nil
+    }
     private var turnCheckpointTask: Task<Void, Never>?
     private var syncTurns: ((Bool) async -> Void)?
     static let turnCheckpointIntervalSeconds: Double = 30
@@ -34,8 +40,12 @@ final class VoiceJournalCoordinator {
     private(set) var audioRetentionWarning: String?
 
     init(savesTalks: Bool = true, recoveryDirectory: URL? = nil,
-         transcribeAudio: ((String, URL) async throws -> String)? = nil) {
+         transcribeAudio: ((String, URL) async throws -> String)? = nil,
+         turnCapture: ConversationTurnCapture? = nil,
+         saveCaption: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
         self.savesTalks = savesTalks
+        self.turnCapture = turnCapture ?? ConversationTurnCapture()
+        self.saveCaption = saveCaption
         audioRecovery = recoveryDirectory.map { AudioRecoveryLedger(directory: $0) } ?? AudioRecoveryLedger()
         self.transcribeAudio = transcribeAudio ?? { name, directory in
             if #available(iOS 26.0, *) { return try await SavedAudioTranscriber.recover(names: [name], directory: directory) }
@@ -191,6 +201,7 @@ final class VoiceJournalCoordinator {
                     predicate: #Predicate { !$0.applied && $0.isJournalSession && $0.state != "empty" && $0.state != "readOnly" }, sortBy: [SortDescriptor(\.startedAt)]))
             for conversation in pending {
                 do {
+                    try reconcileStagedCaptions(for: conversation)
                     guard DateEditPolicy.isEditable(conversation.date, now: now) else {
                         conversation.state = "readOnly"
                         conversation.failure = "Talk kept locally; its journal date is now read-only."
@@ -278,22 +289,44 @@ final class VoiceJournalCoordinator {
 
     private func receive(_ event: LiveVoiceEvent) throws {
         guard savesTalks, let current, let context else { return }
-        turnCapture.receive(event, sessionID: current.id)
         if event.type == "session.started" {
             current.remoteID = (event.object["session"] as? [String: Any])?["id"] as? String
             try context.save()
         }
-        if let speaker = event.speaker, let text = event.text {
-            do {
+        try captureCaption(event, conversation: current)
+    }
+
+    func captureCaption(_ event: LiveVoiceEvent, conversation: VoiceConversation) throws {
+        guard savesTalks, let context, let speaker = event.speaker, let text = event.text else { return }
+        turnCapture.receive(event, sessionID: conversation.id)
+        do {
+            if let pieces = turnCapture.retainedPieces(for: conversation.id) {
+                try VoiceConversationStore.materialize(pieces, conversation: conversation, context: context, save: saveCaption)
+            } else {
                 try VoiceConversationStore.receive(
-                    .init(
-                        conversation: current, eventID: event.id, speaker: speaker, text: text, startMS: event.startMS,
-                        endMS: event.endMS, receivedAt: event.receivedAt), conversation: current, context: context)
-            } catch {
-                // Expose the existing persistent Retry saving control if the disk write still fails.
-                persistence?.save(context)
-                throw error
+                    .init(conversation: conversation, eventID: event.id, speaker: speaker, text: text,
+                          startMS: event.startMS, endMS: event.endMS, receivedAt: event.receivedAt),
+                    conversation: conversation, context: context, save: saveCaption)
             }
+            let repaired = captionProjectionFailures.remove(conversation.id) != nil
+            if repaired && captionProjectionFailures.isEmpty { error = nil }
+        } catch {
+            captionProjectionFailures.insert(conversation.id)
+            self.error = "Caption storage needs retry. Keep the app open; retry the saved conversation before organizing it."
+            throw error
+        }
+    }
+
+    func reconcileStagedCaptions(for conversation: VoiceConversation) throws {
+        guard let context, let pieces = turnCapture.retainedPieces(for: conversation.id) else { return }
+        do {
+            try VoiceConversationStore.materialize(pieces, conversation: conversation, context: context, save: saveCaption)
+            let repaired = captionProjectionFailures.remove(conversation.id) != nil
+            if repaired && captionProjectionFailures.isEmpty { error = nil }
+        } catch {
+            captionProjectionFailures.insert(conversation.id)
+            self.error = "Saved caption storage needs review or retry. The original text and phone checkpoint are kept."
+            throw error
         }
     }
 
@@ -312,12 +345,13 @@ final class VoiceJournalCoordinator {
             return
         }
         guard let current = conversation, let context else { return }
-        current.endedAt = .now
-        current.closeConfirmed = confirmed
-        current.durationSeconds = live.seconds
-        current.state = confirmed ? "pending" : "interrupted"
-        current.failure = confirmed ? nil : live.message
         do {
+            try reconcileStagedCaptions(for: current)
+            current.endedAt = .now
+            current.closeConfirmed = confirmed
+            current.durationSeconds = live.seconds
+            current.state = confirmed ? "pending" : "interrupted"
+            current.failure = confirmed ? nil : live.message
             try context.save()
             try audioRecovery.stopped(id: current.id, audioName: current.audioName, at: current.endedAt!, interrupted: !confirmed)
             recoveryRevision += 1
@@ -338,7 +372,12 @@ final class VoiceJournalCoordinator {
 
     private func recoverStoppedAudio(context: ModelContext, now: Date, explicitRetry: Bool) async throws {
         let talks = try context.fetch(FetchDescriptor<VoiceConversation>()).filter { $0.isJournalSession }
-        for talk in talks where !talk.closeConfirmed && !talk.applied {
+        var held = Set<UUID>()
+        for talk in talks {
+            do { try reconcileStagedCaptions(for: talk) }
+            catch { held.insert(talk.id) } // One conflicting projection must not starve independent sessions.
+        }
+        for talk in talks where !held.contains(talk.id) && !talk.closeConfirmed && !talk.applied {
             if talk.endedAt == nil {
                 talk.endedAt = now; talk.state = "interrupted"; try context.save()
             }
@@ -350,7 +389,7 @@ final class VoiceJournalCoordinator {
             }
         }
         for record in audioRecovery.records where record.phase == "queued" || (explicitRetry && record.phase == "failed") {
-            guard let talk = talks.first(where: { $0.id == record.id }) else { continue }
+            guard !held.contains(record.id), let talk = talks.first(where: { $0.id == record.id }) else { continue }
             isProcessing = true; status = "Recovering interrupted audio…"
             let task = Task { try await transcribeAudio(record.audioName, Self.audioDirectory) }
             let lease = AudioRecoveryBackgroundLease()
@@ -399,6 +438,7 @@ final class VoiceJournalCoordinator {
 
     private func process(_ conversation: VoiceConversation) async throws {
         guard savesTalks, !isProcessing, let context, !conversation.applied else { return }
+        try reconcileStagedCaptions(for: conversation)
         guard DateEditPolicy.isEditable(conversation.date) else {
             conversation.state = "readOnly"
             conversation.failure = "Talk kept locally; its journal date is now read-only."

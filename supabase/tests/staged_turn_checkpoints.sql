@@ -1,8 +1,21 @@
 -- Only synthetic fixtures; suitable for an isolated test database. No archive migration.
 begin;
+-- Complete only synthetic fixture metadata to match what the actual native encoder sends.
+create function pg_temp.native_shape(s jsonb) returns jsonb language plpgsql as $$
+declare t jsonb; turns jsonb:='[]'; sid text:=s->>'conversationID';
+begin
+ for t in select value from jsonb_array_elements(s->'turns') loop
+  t:=jsonb_build_object('receivedAt',0,'completion','provisional','changedAtRevision',1,
+    'boundary','speaker_change_inferred','interruptionStatus','none_observed')||t;
+  if left(t->>'id',length(sid)+1)<>sid||':' then t:=jsonb_set(t,'{id}',to_jsonb(sid||':'||(t->>'id'))); end if;
+  turns:=turns||jsonb_build_array(t);
+ end loop;
+ return s||jsonb_build_object('turns',turns,'playback',jsonb_build_object('playedFrames',0,'queuedFrames',0,'stopped',false,'interrupted',false)||coalesce(s->'playback','{}'));
+end $$;
 create function pg_temp.attach_turn_proofs(s jsonb) returns jsonb language plpgsql as $$
 declare t jsonb; event text; raw text; pieces jsonb:='{}'; hashes jsonb:='{}'; sequence integer:=0;
 begin
+ s:=pg_temp.native_shape(s);
  for t in select value from jsonb_array_elements(s->'turns') loop
   if jsonb_array_length(t->'sourceEventIDs')<>1 then raise exception 'Use explicit source fixtures for multi-piece turns'; end if;
   for event in select value from jsonb_array_elements_text(t->'sourceEventIDs') loop
@@ -82,7 +95,7 @@ begin
  begin
   perform public.checkpoint_daily_conversation(jsonb_set(jsonb_set(s,'{turns}',jsonb_build_array(t)),'{revision}','3'),2);
   raise exception 'Earlier turn removed';
- exception when raise_exception then
+ exception when check_violation then null; when raise_exception then
   if sqlerrm='Earlier turn removed' then raise; end if;
  end;
  -- Ended session is immutable. Received assistant text remains even though playback was interrupted.
@@ -154,7 +167,7 @@ begin
 end $$;
 -- Explicit raw source pieces, not reconstructed whole-turn text.
 create function pg_temp.with_sources(s jsonb, sources jsonb) returns jsonb language sql as $$
- select s||jsonb_build_object('sourcePieces',coalesce(jsonb_object_agg(p->>'id',p::text),'{}'),
+ select pg_temp.native_shape(s)||jsonb_build_object('sourcePieces',coalesce(jsonb_object_agg(p->>'id',p::text),'{}'),
   'sourceHashes',coalesce(jsonb_object_agg(p->>'id',encode(sha256(convert_to(p::text,'UTF8')),'hex')),'{}'))
  from jsonb_array_elements(sources) p;
 $$;
@@ -211,6 +224,118 @@ begin
   raise exception 'Wrong mixed timestamp order accepted';
  exception when check_violation then null; end;
 end $$;
+-- Reader/SQL contract: correctly hashed evidence is insufficient if its timing or grouping cannot be read.
+do $$
+declare s jsonb; pieces jsonb; attack jsonb; field text; rejected text[]:='{}';
+begin
+ s:='{"schemaVersion":2,"conversationID":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee","dayKey":"2000-01-06","timeZone":"UTC","startedAt":60,"state":"capturing","revision":1,"playback":{"playedFrames":0,"queuedFrames":0,"stopped":false,"interrupted":false},"turns":[{"id":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee:a","sessionID":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee","speaker":"user","text":"One. Two.","sourceEventIDs":["a","b"],"startMS":0,"endMS":20,"receivedAt":1,"interrupted":false,"interruptionStatus":"none_observed","completion":"provisional","boundary":"speaker_change_inferred","heard":"unverified","changedAtRevision":1}]}';
+ pieces:='[{"id":"a","speaker":"user","text":"One. ","sequence":0,"receivedAt":1,"startMS":0,"endMS":5},{"id":"b","speaker":"user","text":"Two.","sequence":1,"receivedAt":2,"startMS":10,"endMS":20}]';
+ -- No existing prior proof: rejection must come from the accepted contract, not immutable-source checks.
+ attack:=pg_temp.with_sources(jsonb_set(s,'{turns,0,startMS}','-1'),jsonb_set(pieces,'{0,startMS}','-1'));
+ begin
+  perform public.checkpoint_daily_conversation(attack,0);
+  rejected:=array_append(rejected,'negative start accepted');
+ exception when check_violation then null; end;
+ attack:=jsonb_set(s,'{turns}',jsonb_build_array(
+   jsonb_set(jsonb_set(jsonb_set(s#>'{turns,0}','{text}','"One. "'),'{sourceEventIDs}','["a"]'),'{endMS}','5'),
+   jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(s#>'{turns,0}','{id}','"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee:b"'),'{text}','"Two."'),'{sourceEventIDs}','["b"]'),'{startMS}','10'),'{receivedAt}','2')));
+ attack:=replace(pg_temp.with_sources(attack,pieces)::text,'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee','ffffffff-ffff-4fff-8fff-ffffffffffff')::jsonb;
+ begin
+  perform public.checkpoint_daily_conversation(attack,0);
+  rejected:=array_append(rejected,'adjacent same-speaker split accepted');
+ exception when check_violation then null; end;
+ foreach field in array array['playback','completion','receivedAt','boundary','interruptionStatus','changedAtRevision','negativeFrames','fractionalFrames','frameOverflow','badCompletion','unknownTimezone','negativeHiddenEnd','numericPieceID','numericSourceEventID','numericHashValue'] loop
+  attack:=replace(pg_temp.with_sources(s,pieces)::text,'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee','12345678-1234-4234-8234-123456789abc')::jsonb;
+  if field='playback' then attack:=jsonb_set(attack,'{playback}','{}');
+  elsif field='negativeFrames' then attack:=jsonb_set(attack,'{playback,playedFrames}','-1');
+  elsif field='fractionalFrames' then attack:=jsonb_set(attack,'{playback,queuedFrames}','0.5');
+  elsif field='frameOverflow' then attack:=jsonb_set(attack,'{playback,playedFrames}','9223372036854775808');
+  elsif field='badCompletion' then attack:=jsonb_set(attack,'{turns,0,completion}','"heard_everything"');
+  elsif field='unknownTimezone' then attack:=jsonb_set(attack,'{timeZone}','"Not/A_Zone"');
+  elsif field='negativeHiddenEnd' then
+   attack:=pg_temp.with_sources(jsonb_set(attack,'{turns,0,startMS}','10'),jsonb_set(pieces#-'{0,startMS}','{0,endMS}','-1'));
+  elsif field='numericPieceID' then
+   attack:=pg_temp.with_sources(jsonb_set(attack,'{turns,0,sourceEventIDs}','["123","b"]'),jsonb_set(pieces,'{0,id}','123'));
+  elsif field='numericSourceEventID' then
+   attack:=pg_temp.with_sources(jsonb_set(attack,'{turns,0,sourceEventIDs}','[123,"b"]'),jsonb_set(pieces,'{0,id}','"123"'));
+  elsif field='numericHashValue' then attack:=jsonb_set(attack,'{sourceHashes,a}',to_jsonb(repeat('1',64)::numeric));
+  else attack:=attack#-array['turns','0',field]; end if;
+  begin
+   perform public.checkpoint_daily_conversation(attack,0);
+   raise exception 'accepted' using errcode='ZX001';
+  exception when sqlstate 'ZX001' then rejected:=array_append(rejected,'unreadable '||field||' accepted');
+   when check_violation then null;
+  end;
+ end loop;
+ -- Native Double rounds these starts to the same value; sequence must break the tie.
+ attack:=jsonb_set(jsonb_set(jsonb_set(jsonb_set(s,'{turns,0,sourceEventIDs}','["b","a"]'),'{turns,0,text}','"Two.One. "'),'{turns,0,startMS}','9007199254740992'),'{turns,0,endMS}','9007199254741000');
+ attack:=pg_temp.with_sources(attack,
+  '[{"id":"a","speaker":"user","text":"One. ","sequence":0,"receivedAt":1,"startMS":9007199254740993,"endMS":9007199254741000},{"id":"b","speaker":"user","text":"Two.","sequence":1,"receivedAt":2,"startMS":9007199254740992,"endMS":9007199254741000}]');
+ attack:=replace(attack::text,'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee','13572468-1357-4357-8357-135724681357')::jsonb;
+ begin
+  perform public.checkpoint_daily_conversation(attack,0);
+  raise exception 'accepted' using errcode='ZX001';
+ exception when sqlstate 'ZX001' then rejected:=array_append(rejected,'Double-rounded ordering mismatch accepted');
+  when check_violation then null;
+ end;
+ if cardinality(rejected)>0 then raise exception 'SQL/reader mismatches: %',array_to_string(rejected,', '); end if;
+end $$;
+-- These fixtures are read back after actual RPC acceptance and shared with native decoder tests.
+create temporary table sql_reader_contract_cases(name text, records jsonb, expected_pieces jsonb);
+create function pg_temp.contract_session(sid text, day date, pieces jsonb, state text, revision integer) returns jsonb language sql as $$
+ with ordered as (
+  select p,n,row_number() over(order by coalesce((p->>'startMS')::numeric,(p->>'sequence')::numeric),(p->>'sequence')::numeric) as ord
+  from jsonb_array_elements(pieces) with ordinality x(p,n)
+ ), changes as (
+  select *,case when lag(p->>'speaker') over(order by ord) is distinct from p->>'speaker' then 1 else 0 end as changed from ordered
+ ), grouped as (
+  select *,sum(changed) over(order by ord) as run from changes
+ ), turns as (
+  select run,(jsonb_agg(p order by ord)->0) as first_piece,
+   jsonb_agg(p->>'id' order by ord) as ids,string_agg(p->>'text','' order by ord) as text,
+   min((p->>'startMS')::numeric) as start_ms,max((p->>'endMS')::numeric) as end_ms from grouped group by run
+ ), bounded as (select *,lag(end_ms) over(order by run) as prior_end from turns)
+ select pg_temp.with_sources(jsonb_build_object('schemaVersion',2,'conversationID',sid,'dayKey',day::text,'timeZone','UTC',
+  'startedAt',extract(epoch from day::timestamp-timestamp '2001-01-01')+43200,
+  'state',state,'revision',revision,'playback',jsonb_build_object('playedFrames',0,'queuedFrames',0,'stopped',false,'interrupted',false),
+  'turns',coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',sid||':'||(first_piece->>'id'),'sessionID',sid,
+   'speaker',first_piece->>'speaker','text',text,'sourceEventIDs',ids,'startMS',start_ms,'endMS',end_ms,
+   'receivedAt',(first_piece->>'receivedAt')::numeric,'interrupted',false,'interruptionStatus','none_observed',
+   'completion',case when state='capturing' then 'provisional' else 'session_closed' end,
+   'boundary',case when start_ms<prior_end then 'overlap_inferred' else 'speaker_change_inferred' end,
+   'heard','unverified','changedAtRevision',revision)) order by run),'[]')),pieces) from bounded;
+$$;
+do $$
+declare spec jsonb; pieces jsonb; s jsonb; meta jsonb; stored jsonb; sid text; day date; base numeric; i integer:=0;
+begin
+ for spec in select value from jsonb_array_elements('[
+  {"name":"merged-multi-piece","pieces":[{"id":"a","speaker":"user","text":"Very ","sequence":0,"startMS":0,"endMS":5},{"id":"b","speaker":"user","text":"very good.","sequence":1,"startMS":10,"endMS":20}]},
+  {"name":"late-opposite-speaker","pieces":[{"id":"a","speaker":"user","text":"First. ","sequence":0,"startMS":0,"endMS":5},{"id":"c","speaker":"user","text":"Second.","sequence":1,"startMS":20,"endMS":30},{"id":"b","speaker":"assistant","text":"Okay.","sequence":2,"startMS":10,"endMS":15}]},
+  {"name":"mixed-missing-timestamps","pieces":[{"id":"timed","speaker":"user","text":"Timed.","sequence":0,"startMS":100,"endMS":120},{"id":"unknown","speaker":"user","text":"Unknown. ","sequence":1}]},
+  {"name":"all-missing-timestamps","pieces":[{"id":"a","speaker":"user","text":"Unknown user.","sequence":0},{"id":"b","speaker":"assistant","text":"Unknown agent.","sequence":1}]},
+  {"name":"overlapping-speakers","pieces":[{"id":"a","speaker":"user","text":"Keep going.","sequence":0,"startMS":0,"endMS":100},{"id":"b","speaker":"assistant","text":"I hear you.","sequence":1,"startMS":50,"endMS":120}]},
+  {"name":"empty-ended-session","pieces":[]}
+ ]') loop
+  i:=i+1; day:=date '2000-01-10'+i; sid:='ABCDEF01-0000-4000-8000-'||lpad(i::text,12,'0');
+  base:=extract(epoch from day::timestamp-timestamp '2001-01-01')+43200;
+  select coalesce(jsonb_agg(p||jsonb_build_object('receivedAt',base+(p->>'sequence')::numeric+0.125) order by n),'[]')
+   into pieces from jsonb_array_elements(spec->'pieces') with ordinality x(p,n);
+  if spec->>'name'='late-opposite-speaker' then
+   perform public.checkpoint_daily_conversation(pg_temp.contract_session(sid,day,pieces-2,'capturing',1),0);
+  end if;
+  s:=pg_temp.contract_session(sid,day,pieces,'ended',case when spec->>'name'='late-opposite-speaker' then 2 else 1 end);
+  perform public.checkpoint_daily_conversation(s,case when spec->>'name'='late-opposite-speaker' then 1 else 0 end);
+  -- Export the stored server document, never merely the request supplied by this fixture.
+  select payload into stored from public.daily_conversations where user_id=auth.uid() and day_key=day;
+  meta:=jsonb_build_object('id',sid,'date',base,'startedAt',base,'endedAt',base+10,'state','captured',
+   'closeConfirmed',true,'applied',false,'isJournalSession',true,'nextSequence',jsonb_array_length(pieces),'durationSeconds',10);
+  insert into sql_reader_contract_cases values(spec->>'name',jsonb_build_array(
+   jsonb_build_object('table','conversations','record_key',sid,'day_key',day::text,'payload',meta,'expected_revision',0),
+   jsonb_build_object('table','daily_conversations','record_key',day::text,'day_key',day::text,'payload',stored,'expected_revision',0)),pieces);
+ end loop;
+end $$;
+select jsonb_build_object('cases',jsonb_agg(jsonb_build_object('name',name,'records',records,'expectedPieces',expected_pieces) order by name)) as sql_reader_contract
+ from sql_reader_contract_cases;
 select set_config('request.jwt.claims','{"sub":"66666666-6666-4666-8666-666666666666","role":"authenticated"}',true);
 do $$ begin
  if exists(select 1 from public.daily_conversations) then raise exception 'Nonowner read'; end if;
@@ -223,4 +348,4 @@ do $$ begin
 end $$;
 reset role;
 rollback;
-select 'passed: chronological offline insertion/ties, stable multi-piece regrouping/replay, sequence/timing/order proofs, UUID identity spelling, stale rejection, immutable closed sessions, legacy coexistence, rollback and owner isolation' as verification;
+select 'passed: chronological offline insertion/ties, stable multi-piece regrouping/replay, sequence/timing/order proofs, UUID identity spelling, reader-compatible timestamp/group/shape contract, stale rejection, immutable closed sessions, legacy coexistence, rollback and owner isolation' as verification;

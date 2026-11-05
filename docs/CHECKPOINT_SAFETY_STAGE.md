@@ -23,3 +23,13 @@ Verification: focused native and isolated SQL tests, migration rerun/rollback. R
 | Security/privacy | Owner RLS/Auth, Keychain and exact source guards retained; no credential changes | Hosted acceptance/security review and production credential strategy |
 
 No seven-area completion claim, model switch, paid upgrade or recurring service was introduced. Next implementation stage requires coordinated review.
+
+## Review regressions and repairs
+
+The review of add562f reproduced a durable-stage/SwiftData rollback omission: only the second caption remained available to organization after the first derived insert rolled back. In that simulator run the remaining caption kept sequence 1; a counter-renumber incident was not claimed. Retained staged pieces now materialize missing local fragments and the counter in one save before later captions, End, pending recovery and organization. Existing source differences or already-organized gaps are held; they are never silently renumbered/replaced. Per-session failures stay visible even after another session succeeds. Tests exercise actual organization/receipt creation and exact restore/replay after failure, retry and disk reopening.
+
+End while a checkpoint upload was suspended also reproduced a missed final drain. The serialized uploader now remembers End and sends its closed snapshot after the pending receipt; a lost receipt still replays the original frozen request after relaunch.
+
+SQL/native mismatch baselines accepted negative times, adjacent same-speaker turn splits, missing required native fields and a numeric piece ID. The local repair now rejects them. SQL ordering uses native Double comparison, including a reproduced high-precision tie case. Six exact SQL-accepted/read-back fixtures are bundled into native tests and checked by the isolated harness. Missing audio times remain nil with nonblocking inferred-order warnings. Malformed dialogue fails retrieval visibly; direct source fallback retains unrelated journal fields.
+
+A deterministic restore test also confirms a pre-existing timezone gate: an absolute New York midnight can be the prior day in Los Angeles, while the legacy upload envelope recomputes day_key using the current calendar. Original dates remain untouched. Different-timezone restore/re-upload needs a pinned-day design and acceptance before activation; this patch does not silently normalize metadata. Real parallel connections, hosted Auth/REST and physical interruption behavior remain unverified. No production deployment or deletion.

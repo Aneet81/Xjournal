@@ -8,6 +8,7 @@ enum DailyConversationSource {
         var fragmentRecords: [SupabaseRecord] = []
         var coveredSessionIDs: Set<String> = []
         var issues: [String] = []
+        var orderingWarnings: [String] = []
     }
     private struct Piece: Codable {
         var id: String; var speaker: String; var text: String
@@ -67,6 +68,9 @@ enum DailyConversationSource {
                     result.fragmentRecords.append(try .make("transcript_fragments", fragment.id, conversation: storedID, value: fragment))
                 }
                 result.coveredSessionIDs.insert(storedID)
+                if pieces.contains(where: { $0.startMS == nil || $0.endMS == nil }) {
+                    result.orderingWarnings.append("Some caption audio times are missing; ordering and boundaries are inferred, not exact speech timing.")
+                }
                 if session.state == "capturing" {
                     result.issues.append("Daily dialogue checkpoint is still open; its received captions are provisional, not a completed capture.")
                 }

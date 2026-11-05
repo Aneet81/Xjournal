@@ -20,6 +20,6 @@ enum DailyConversationBridge {
             result.append(record)
         }
         result += expanded.fragmentRecords.filter { !retained.contains($0.identity) }
-        return Result(records: result, issues: expanded.issues)
+        return Result(records: result, issues: expanded.issues + expanded.orderingWarnings)
     }
 }

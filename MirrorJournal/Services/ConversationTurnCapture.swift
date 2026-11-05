@@ -52,7 +52,7 @@ struct TurnCheckpoint: Codable, Equatable {
 }
 
 /// Local event pieces are recovery evidence during staging, never new cloud rows in this protocol.
-private struct TurnPiece: Codable {
+struct TurnPiece: Codable {
     var id: String; var speaker: String; var text: String
     var startMS: Double?; var endMS: Double?; var sequence: Int; var receivedAt: Date
 }
@@ -87,6 +87,7 @@ private struct TurnOutbox: Codable {
     private(set) var localError: String?
     private(set) var syncError: String?
     private(set) var syncing = false
+    private var closedDrainRequested = false
     var canRetryLocalSave: Bool { enabled && !loadFailed && !localConflict }
     var snapshots: [TurnSession] { archive.records.map(\.session) }
     var hasPending: Bool { pendingCheckpointCount > 0 }
@@ -233,6 +234,13 @@ private struct TurnOutbox: Codable {
         })
     }
 
+    /// Immutable local sources can rebuild a failed derived SwiftData insert without changing the outbox.
+    func retainedPieces(for sessionID: UUID) -> [TurnPiece]? {
+        guard enabled, !loadFailed, !localConflict,
+              let record = archive.records.first(where: { $0.session.conversationID == sessionID.uuidString }) else { return nil }
+        return record.pieces
+    }
+
     func retryLocalSave() { guard canRetryLocalSave else { return }; save() }
     private func save() {
         do { try persist(); diskCurrent = true; localError = nil }
@@ -255,8 +263,13 @@ private struct TurnOutbox: Codable {
     }
 
     func sync(owner: String, drainClosed: Bool = false, upload: (TurnCheckpoint) async throws -> Int) async {
-        guard enabled, !loadFailed, diskCurrent, !syncing else { return }
-        syncing = true; defer { syncing = false }
+        guard enabled, !loadFailed, diskCurrent else { return }
+        if syncing {
+            closedDrainRequested = closedDrainRequested || drainClosed
+            return
+        }
+        syncing = true; closedDrainRequested = drainClosed
+        defer { syncing = false; closedDrainRequested = false }
         do {
             guard archive.owner == nil || archive.owner == owner else { throw CaptureError.owner }
             if archive.owner == nil { archive.owner = owner; try persist() }
@@ -275,8 +288,9 @@ private struct TurnOutbox: Codable {
                 guard archive.records[i].session.integrityWarning == nil else { throw CaptureError.invalid }
                 // At End, a lost-receipt replay may precede the final closed snapshot.
                 // The closed source cannot grow, so at most two requests are needed.
-                let attempts = drainClosed && archive.records[i].session.state != "capturing" ? 2 : 1
-                for _ in 0..<attempts {
+                var attempts = closedDrainRequested && archive.records[i].session.state != "capturing" ? 2 : 1
+                while attempts > 0 {
+                    attempts -= 1
                     guard archive.records[i].inFlight != nil || archive.records[i].session.revision > archive.records[i].acknowledgedRevision else { break }
                     if archive.records[i].inFlight == nil {
                         archive.records[i].inFlight = .init(session_payload: archive.records[i].session, expected_revision: archive.records[i].acknowledgedRevision)
@@ -290,6 +304,12 @@ private struct TurnOutbox: Codable {
                     // Retire only this acknowledged envelope; keep newer words and canonical local sources.
                     archive.records[i].inFlight = nil; archive.records[i].failure = nil
                     try persist()
+                    // End may have requested a drain while this upload was suspended. Reuse this
+                    // serialized uploader for the final closed snapshot; do not wait for another timer.
+                    if closedDrainRequested, archive.records[i].session.state != "capturing",
+                       archive.records[i].session.revision > archive.records[i].acknowledgedRevision {
+                        attempts = max(attempts, 1)
+                    }
                 }
             } catch {
                 let message = (error as? CaptureError) == .conflict

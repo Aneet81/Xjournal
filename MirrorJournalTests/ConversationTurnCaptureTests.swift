@@ -393,4 +393,59 @@ import SwiftData
         XCTAssertEqual(VoiceJournalCoordinator.turnCheckpointIntervalSeconds, 30)
     }
 
+    func testEndRequestedDuringSuspendedUploadDrainsClosedSnapshotWithoutAnotherTimer() async throws {
+        let store = ConversationTurnCapture(enabled: true, directory: directory()), id = UUID()
+        store.begin(id: id, startedAt: date, dayKey: day)
+        store.receive(try event("suspended-first", "First "), sessionID: id)
+        var suspended: CheckedContinuation<Int, Error>?
+        var delivered: [TurnCheckpoint] = []
+        let task = Task {
+            await store.sync(owner: "owner") { request in
+                delivered.append(request)
+                if delivered.count == 1 { return try await withCheckedThrowingContinuation { suspended = $0 } }
+                return request.session_payload.revision
+            }
+        }
+        for _ in 0..<1000 { if suspended != nil { break }; await Task.yield() }
+        let continuation = try XCTUnwrap(suspended)
+        store.receive(try event("suspended-final", "final.", "user", 200, 300), sessionID: id)
+        store.finish(id: id, confirmed: true)
+        await store.sync(owner: "owner", drainClosed: true) { _ in XCTFail("Concurrent uploader must not start"); return -1 }
+        continuation.resume(returning: delivered[0].session_payload.revision)
+        await task.value
+        XCTAssertEqual(delivered.count, 2)
+        XCTAssertEqual(delivered.last?.session_payload.state, "ended")
+        XCTAssertEqual(delivered.last?.session_payload.turns[0].text, "First final.")
+        XCTAssertFalse(store.hasPending)
+    }
+    func testEndDuringSuspendedLostReceiptReplaysFrozenRequestAfterRelaunch() async throws {
+        let folder = directory(), id = UUID()
+        var store: ConversationTurnCapture? = ConversationTurnCapture(enabled: true, directory: folder)
+        store!.begin(id: id, startedAt: date, dayKey: day)
+        store!.receive(try event("restart-first", "First "), sessionID: id)
+        var suspended: CheckedContinuation<Int, Error>?, original: TurnCheckpoint?
+        let task = Task {
+            await store!.sync(owner: "owner") { request in
+                original = request
+                return try await withCheckedThrowingContinuation { suspended = $0 }
+            }
+        }
+        for _ in 0..<1000 { if suspended != nil { break }; await Task.yield() }
+        let continuation = try XCTUnwrap(suspended)
+        store!.receive(try event("restart-final", "final.", "user", 200, 300), sessionID: id)
+        store!.finish(id: id, confirmed: true)
+        await store!.sync(owner: "owner", drainClosed: true) { _ in XCTFail("Concurrent uploader"); return -1 }
+        continuation.resume(throwing: URLError(.networkConnectionLost))
+        await task.value
+        store = nil
+        let reopened = ConversationTurnCapture(enabled: true, directory: folder)
+        var replay: [TurnCheckpoint] = []
+        await reopened.sync(owner: "owner", drainClosed: true) { request in replay.append(request); return request.session_payload.revision }
+        XCTAssertEqual(replay.count, 2)
+        XCTAssertEqual(replay.first, original)
+        XCTAssertEqual(replay.last?.session_payload.state, "ended")
+        XCTAssertEqual(replay.last?.session_payload.turns[0].text, "First final.")
+        XCTAssertFalse(reopened.hasPending)
+    }
+
 }

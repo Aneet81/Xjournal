@@ -36,6 +36,15 @@ try {
  console.log('repair transaction rollback preserves function definitions/ACLs');
  for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql']) {
   const result=await db.exec(await fs.readFile(new URL(file,import.meta.url),'utf8'));
+  const shared=result.flatMap(r=>r.rows??[]).find(r=>r.sql_reader_contract)?.sql_reader_contract;
+  if(shared) {
+   const fixture=JSON.stringify(shared,null,2)+'\n';
+   if(process.env.SQL_READER_FIXTURE_OUT) await fs.writeFile(process.env.SQL_READER_FIXTURE_OUT,fixture);
+   const tracked=new URL('../../MirrorJournalTests/Fixtures/DailyConversationSQLContract.json',import.meta.url);
+   let expected; try { expected=await fs.readFile(tracked,'utf8'); } catch(error) { if(error.code!=='ENOENT') throw error; }
+   if(expected!==undefined && JSON.stringify(JSON.parse(expected))!==JSON.stringify(JSON.parse(fixture))) throw new Error('Stored SQL contract differs from shared native fixture; regenerate and review explicitly');
+   console.log('SQL/native contract fixtures:',shared.cases.length,expected===undefined?'generated (native fixture not yet present)':'match tracked native fixture');
+  }
   console.log(file,JSON.stringify(result.at(-1).rows));
  }
  console.log('PASS: all fixtures rolled back; isolated database only.');
