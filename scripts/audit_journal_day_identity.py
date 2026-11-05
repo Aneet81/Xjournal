@@ -6,6 +6,7 @@ counts and an equality fingerprint; does not establish pins or modify the store.
 """
 import argparse
 import collections
+from contextlib import closing
 import datetime
 import hashlib
 import json
@@ -25,7 +26,7 @@ def valid_day(value):
 
 def audit(store):
     uri = pathlib.Path(store).resolve().as_uri() + '?mode=ro'
-    with sqlite3.connect(uri, uri=True) as connection:
+    with closing(sqlite3.connect(uri, uri=True)) as connection:
         connection.execute('pragma query_only=on')
         if connection.execute('pragma quick_check').fetchone()[0] != 'ok':
             raise ValueError('Snapshot integrity check failed; nothing changed')
@@ -57,6 +58,9 @@ def audit(store):
         return {
             'snapshot_only': True,
             'real_conversations': len(conversations),
+            'excluded_non_journal': connection.execute(
+                'select count(*) from ZVOICECONVERSATION where ZISJOURNALSESSION is not 1'
+            ).fetchone()[0],
             'evidence_counts': dict(sorted(counts.items())),
             'resolved': len(resolved),
             'held': len(conversations) - len(resolved),

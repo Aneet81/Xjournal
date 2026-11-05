@@ -27,6 +27,7 @@ class DayAuditTests(unittest.TestCase):
             before = path.read_bytes()
             report = audit(path)
             self.assertEqual(report['real_conversations'], 5)
+            self.assertEqual(report['excluded_non_journal'], 1)
             self.assertEqual(report['resolved'], 2)
             self.assertEqual(report['held'], 3)
             self.assertEqual(report['evidence_counts'], dict(conflicting=1, invalid=1, missing=1,
