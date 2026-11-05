@@ -448,4 +448,72 @@ import SwiftData
         XCTAssertFalse(reopened.hasPending)
     }
 
+    func testNewSessionClosedWhileOlderUploadIsSuspendedIsDrainedWithoutAnotherTimer() async throws {
+        let store = ConversationTurnCapture(enabled: true, directory: directory()), first = UUID(), second = UUID()
+        store.begin(id: first, startedAt: date, dayKey: day)
+        store.receive(try event("A", "Session A."), sessionID: first)
+        var suspended: CheckedContinuation<Int, Error>?
+        var delivered: [TurnCheckpoint] = []
+        let task = Task {
+            await store.sync(owner: "owner") { request in
+                delivered.append(request)
+                if delivered.count == 1 { return try await withCheckedThrowingContinuation { suspended = $0 } }
+                return request.session_payload.revision
+            }
+        }
+        for _ in 0..<1000 { if suspended != nil { break }; await Task.yield() }
+        let continuation = try XCTUnwrap(suspended)
+        store.finish(id: first, confirmed: true)
+        await store.sync(owner: "owner", drainClosed: true) { _ in XCTFail("No second uploader"); return -1 }
+        store.begin(id: second, startedAt: date.addingTimeInterval(30), dayKey: day)
+        store.receive(try event("B", "Session B."), sessionID: second)
+        store.finish(id: second, confirmed: true)
+        await store.sync(owner: "owner", drainClosed: true) { _ in XCTFail("No second uploader"); return -1 }
+        continuation.resume(returning: delivered[0].session_payload.revision)
+        await task.value
+        let b = delivered.filter { $0.session_payload.conversationID == second.uuidString }
+        XCTAssertEqual(b.count, 1)
+        XCTAssertEqual(b.first?.session_payload.state, "ended")
+        XCTAssertEqual(b.first?.session_payload.turns.first?.text, "Session B.")
+        XCTAssertFalse(store.hasPending)
+    }
+
+    func testNewClosedSessionStillUploadsWhenOlderSuspendedUploadLosesReceipt() async throws {
+        let folder = directory(), first = UUID(), second = UUID()
+        let store = ConversationTurnCapture(enabled: true, directory: folder)
+        store.begin(id: first, startedAt: date, dayKey: day)
+        store.receive(try event("A", "Session A."), sessionID: first)
+        var suspended: CheckedContinuation<Int, Error>?
+        var aRequest: TurnCheckpoint?, sent: [TurnCheckpoint] = []
+        let task = Task {
+            await store.sync(owner: "owner") { request in
+                sent.append(request)
+                if request.session_payload.conversationID == first.uuidString {
+                    aRequest = request
+                    return try await withCheckedThrowingContinuation { suspended = $0 }
+                }
+                return request.session_payload.revision
+            }
+        }
+        for _ in 0..<1000 { if suspended != nil { break }; await Task.yield() }
+        let continuation = try XCTUnwrap(suspended)
+        store.finish(id: first, confirmed: true)
+        store.begin(id: second, startedAt: date.addingTimeInterval(30), dayKey: day)
+        store.receive(try event("B", "Session B."), sessionID: second)
+        store.finish(id: second, confirmed: true)
+        await store.sync(owner: "owner", drainClosed: true) { _ in XCTFail("No concurrent uploader"); return -1 }
+        continuation.resume(throwing: URLError(.networkConnectionLost))
+        await task.value
+        XCTAssertEqual(sent.filter { $0.session_payload.conversationID == first.uuidString }.count, 1)
+        XCTAssertEqual(sent.filter { $0.session_payload.conversationID == second.uuidString }.count, 1)
+        XCTAssertTrue(store.hasPending)
+        let reopened = ConversationTurnCapture(enabled: true, directory: folder)
+        var replay: [TurnCheckpoint] = []
+        await reopened.sync(owner: "owner", drainClosed: true) { request in replay.append(request); return request.session_payload.revision }
+        XCTAssertEqual(replay.first, aRequest)
+        XCTAssertEqual(replay.count, 2)
+        XCTAssertTrue(replay.allSatisfy { $0.session_payload.conversationID == first.uuidString })
+        XCTAssertFalse(reopened.hasPending)
+    }
+
 }

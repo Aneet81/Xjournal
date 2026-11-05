@@ -279,9 +279,22 @@ private struct TurnOutbox: Codable {
             return
         }
         var failures: [String] = []
-        // A failed session retains its exact in-flight snapshot without starving independent later sessions.
-        for id in archive.records.map({ $0.session.conversationID }) {
+        // Start with this pass's snapshot, then discover closed sessions arriving during awaits.
+        // A failed session is attempted once per pass, so it cannot starve an independently closed session.
+        let initialIDs = Set(archive.records.map { $0.session.conversationID })
+        var attemptedRevision: [String: Int] = [:]
+        var failedIDs = Set<String>()
+        while let next = archive.records.first(where: { record in
+            let id = record.session.conversationID
+            guard !failedIDs.contains(id) else { return false }
+            if initialIDs.contains(id), attemptedRevision[id] == nil { return true }
+            let pending = record.inFlight != nil || record.session.revision > record.acknowledgedRevision
+            return closedDrainRequested && record.session.state != "capturing" && pending
+                && attemptedRevision[id] != record.session.revision
+        }) {
             guard diskCurrent else { break }
+            let id = next.session.conversationID
+            attemptedRevision[id] = next.session.revision
             guard let i = archive.records.firstIndex(where: { $0.session.conversationID == id }),
                   archive.records[i].inFlight != nil || archive.records[i].session.revision > archive.records[i].acknowledgedRevision else { continue }
             do {
@@ -312,6 +325,7 @@ private struct TurnOutbox: Codable {
                     }
                 }
             } catch {
+                failedIDs.insert(id)
                 let message = (error as? CaptureError) == .conflict
                     ? "Cloud has a newer checkpoint. Your phone copy is kept; review is needed before replacing anything."
                     : "Conversation backup failed. Your phone checkpoint is kept; retry backup."
