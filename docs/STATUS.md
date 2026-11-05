@@ -6,6 +6,10 @@ Updated November 4, 2026 for installed original-sentence organization and the re
 
 The only active Journal Voice project is the root `MirrorJournal.xcodeproj`. On November 5, the obsolete ignored `outputs/MirrorJournal-iOS` export (same app identifier, 27 files, no store/audio files) was moved to macOS Trash, preserving recoverability. No canonical source or private backup was deleted. Do not recreate project/export copies. A separately identified `Documents/ELO/mirror-ios/MirrorIOS.xcodeproj` has different source/app identity and was left untouched; it is not confirmed to be a duplicate of Journal Voice. Connected-phone inspection found one matching installed app: `com.aneet.mirrorjournal` (Journal Voice). No phone app was uninstalled. The canonical project was reopened in Xcode.
 
+## Unused-code audit
+
+November 5 source/caller audit identifies four unmounted old screens, their old input/recorder helpers and unused debug/analysis methods. Shared audio helpers, SwiftData models/fields, staged capture and paused Sheets code remain required. No app code deleted. `AIView.swift` has an unrelated uncommitted edit and was left untouched. [Findings and safe cleanup order](CODE_CLEANUP_AUDIT.md). No post-removal build/phone verification yet.
+
 ## Implemented and last known evidence
 
 | Area | Evidence and limit |
