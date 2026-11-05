@@ -69,3 +69,7 @@ Owner authorized prompt on-device recovery once interrupted capture stops, durab
 ## Daily-caption authority during the bridge stage
 
 Use validated v2 daily rows for caption evidence while retaining original conversations/receipts for mutable organization and recovered-text metadata. Embedding those mutable fields in an immutable closed turn snapshot would freeze later recovery/organization changes. Reader and upload allowlists remain separate; source disagreement blocks rather than overwrites. Missing/open metadata remains an explicit hold. Old fragments stay until hosted catch-up/reader/restore and device acceptance prove the transition safe.
+
+## Preserve civil journal identity separately from absolute timestamps
+
+Restore must preserve both the explicit original journal day and the exact original Date; receiving timezones must not normalize either. A nullable local-only conversation pin carries that identity without changing existing backup JSON. Legacy pins require explicit strong evidence; no current-calendar guess or automatic historical redating. UI anchors are derived for display only. Unknowns are held with a warning, never discarded or reported fully backed up. The additive local schema is verified on synthetic migration/reopen; phone installation still requires a fresh verified backup.

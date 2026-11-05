@@ -124,8 +124,10 @@ struct VoiceOrganizationProgress: Codable {
     static func pendingMessage(context: ModelContext, now: Date = .now) throws -> String? {
         let talks = try context.fetch(FetchDescriptor<VoiceConversation>(
             predicate: #Predicate { !$0.applied && $0.isJournalSession && $0.state != "readOnly" }, sortBy: [SortDescriptor(\.startedAt)]))
-        for talk in talks where DateEditPolicy.isEditable(talk.date, now: now) {
+        for talk in talks {
             do {
+                let key = try VoiceConversationStore.resolveDayKey(for: talk, context: context)
+                guard DateEditPolicy.isEditable(dayKey: key, now: now) else { continue }
                 if let state = try progress(for: talk, context: context), !state.issues.isEmpty {
                     return summary(state, id: talk.id)
                 }
@@ -136,10 +138,10 @@ struct VoiceOrganizationProgress: Codable {
     }
 
     static func resume(_ talk: VoiceConversation, context: ModelContext, now: Date? = nil, request: Request) async throws -> Outcome {
-        let key = DateKeys.dayKey(for: talk.date)
+        let key = try VoiceConversationStore.resolveDayKey(for: talk, context: context)
         func entry() throws -> DailyEntry? { try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == key })).first }
         if talk.applied { return .init(entry: try entry(), complete: true, message: nil) }
-        guard DateEditPolicy.isEditable(talk.date, now: now ?? .now), talk.endedAt != nil else {
+        guard DateEditPolicy.isEditable(dayKey: key, now: now ?? .now), talk.endedAt != nil else {
             throw JournalRecordingError.message("This conversation is kept, but its journal date is read-only or it has not ended.")
         }
         let words = try VoiceConversationStore.userWords(for: talk, context: context)
@@ -188,8 +190,8 @@ struct VoiceOrganizationProgress: Codable {
 
     private static func commit(state: inout VoiceOrganizationProgress, additions: [VoiceOrganizationOperation], talk: VoiceConversation, context: ModelContext, now: Date) throws {
         // Check again after a request that could span midnight or a day-lock change.
-        guard DateEditPolicy.isEditable(talk.date, now: now) else { throw JournalRecordingError.message("The journal date is now read-only. Conversation kept.") }
-        let key = DateKeys.dayKey(for:talk.date), id = talk.id
+        let key = try VoiceConversationStore.resolveDayKey(for: talk, context: context), id = talk.id
+        guard DateEditPolicy.isEditable(dayKey: key, now: now) else { throw JournalRecordingError.message("The journal date is now read-only. Conversation kept.") }
         let existing = try context.fetch(FetchDescriptor<DailyEntry>(predicate:#Predicate { $0.dayKey == key })).first
         let drafts = try context.fetch(FetchDescriptor<JournalRecordingDraft>())
         let receipts = try context.fetch(FetchDescriptor<VoiceJournalContribution>(predicate:#Predicate { $0.dayKey == key }))
@@ -212,11 +214,11 @@ struct VoiceOrganizationProgress: Codable {
             guard !finishedIDs.contains(draft.id), let data=draft.proposal,
                   let p=try? JSONDecoder().decode(VoiceOrganizationProgress.self,from:data),
                   p.kind=="voice-organization-v1", starts[p.sessionID] != nil,
-                  sessions.first(where:{$0.id==p.sessionID}).map({DateKeys.dayKey(for:$0.date)==key}) == true else { continue }
+                  sessions.first(where:{$0.id==p.sessionID}).flatMap({try? VoiceConversationStore.resolveDayKey(for:$0,context:context)}) == key else { continue }
             include(p.operations,p.sessionID)
             if let projection=p.projection,let date=p.projectionDate { checkpoints.append((date,projection)) }
         }
-        let entry = existing ?? DailyEntry(date:talk.date)
+        let entry = existing ?? DailyEntry(date:DateKeys.date(forDayKey:key) ?? talk.date)
         if !additions.isEmpty || state.complete {
             let projection = DailyJournalProjection.make(current:entry,previous:parts,
                 additions:additions.map { .init(id:$0.id,startedAt:talk.startedAt,sections:$0.sections) },
@@ -251,7 +253,7 @@ struct VoiceOrganizationProgress: Codable {
             combined.dailyProjection=state.projection
             combined.organizationOperations=state.operations
             try combined.validate(userWords:words)
-            context.insert(VoiceJournalContribution(conversation:talk,sections:try JSONEncoder().encode(combined),userWords:words))
+            context.insert(VoiceJournalContribution(conversation:talk,sections:try JSONEncoder().encode(combined),userWords:words,dayKey:key))
         }
         do { try context.save() } catch { context.rollback(); throw error }
     }

@@ -164,7 +164,7 @@ final class VoiceJournalCoordinator {
                 try context.save()
                 current = conversation
                 try audioRecovery.register(id: conversation.id, audioName: conversation.audioName)
-                turnCapture.begin(id: conversation.id, startedAt: conversation.startedAt, dayKey: DateKeys.dayKey(for: conversation.date))
+                turnCapture.begin(id: conversation.id, startedAt: conversation.startedAt, dayKey: try VoiceConversationStore.resolveDayKey(for: conversation, context: context))
                 if turnCapture.enabled {
                     turnCheckpointTask?.cancel()
                     turnCheckpointTask = Task { [weak self] in
@@ -177,7 +177,7 @@ final class VoiceJournalCoordinator {
                 }
                 audioURL = Self.audioDirectory.appending(path: conversation.audioName)
             }
-            let dayKey = DateKeys.dayKey(for: current?.date ?? .now)
+            let dayKey = try current.map { try VoiceConversationStore.resolveDayKey(for: $0, context: context) } ?? DateKeys.dayKey(for: .now)
             let today = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == dayKey }))
                 .first
             await live.start(
@@ -202,7 +202,8 @@ final class VoiceJournalCoordinator {
             for conversation in pending {
                 do {
                     try reconcileStagedCaptions(for: conversation)
-                    guard DateEditPolicy.isEditable(conversation.date, now: now) else {
+                    let journalDay = try VoiceConversationStore.resolveDayKey(for: conversation, context: context)
+                    guard DateEditPolicy.isEditable(dayKey: journalDay, now: now) else {
                         conversation.state = "readOnly"
                         conversation.failure = "Talk kept locally; its journal date is now read-only."
                         try context.save()
@@ -253,6 +254,8 @@ final class VoiceJournalCoordinator {
             guard persistence?.save(context) == true else { return }
             guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else { return }
             let conversations = try context.fetch(FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.isJournalSession }))
+            for talk in conversations { _ = try? VoiceConversationStore.resolveDayKey(for: talk, context: context) }
+            try context.save()
             let findings = try context.fetch(FetchDescriptor<AIFinding>())
             let entries = try context.fetch(FetchDescriptor<DailyEntry>(sortBy: [SortDescriptor(\.date)]))
             guard
@@ -274,6 +277,8 @@ final class VoiceJournalCoordinator {
             guard persistence?.save(context) == true else { return "Save the journal before refreshing." }
             let findings = try context.fetch(FetchDescriptor<AIFinding>())
             let conversations = try context.fetch(FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.isJournalSession }))
+            for talk in conversations { _ = try? VoiceConversationStore.resolveDayKey(for: talk, context: context) }
+            try context.save()
             guard let finding = findings.first(where: { $0.dayKey == entry.dayKey }),
                 VoiceReflectionPolicy.canRefresh(entry, finding: finding, conversations: conversations) else {
                 return "Reflection is up to date or waiting for a saved talk."
@@ -320,6 +325,9 @@ final class VoiceJournalCoordinator {
     func reconcileStagedCaptions(for conversation: VoiceConversation) throws {
         guard let context, let pieces = turnCapture.retainedPieces(for: conversation.id) else { return }
         do {
+            if let session = turnCapture.snapshots.first(where: { $0.conversationID == conversation.id.uuidString }) {
+                try VoiceConversationStore.pinDayKey(session.dayKey, for: conversation, context: context)
+            }
             try VoiceConversationStore.materialize(pieces, conversation: conversation, context: context, save: saveCaption)
             let repaired = captionProjectionFailures.remove(conversation.id) != nil
             if repaired && captionProjectionFailures.isEmpty { error = nil }
@@ -439,7 +447,8 @@ final class VoiceJournalCoordinator {
     private func process(_ conversation: VoiceConversation) async throws {
         guard savesTalks, !isProcessing, let context, !conversation.applied else { return }
         try reconcileStagedCaptions(for: conversation)
-        guard DateEditPolicy.isEditable(conversation.date) else {
+        let journalDay = try VoiceConversationStore.resolveDayKey(for: conversation, context: context)
+        guard DateEditPolicy.isEditable(dayKey: journalDay) else {
             conversation.state = "readOnly"
             conversation.failure = "Talk kept locally; its journal date is now read-only."
             try context.save()
@@ -460,7 +469,7 @@ final class VoiceJournalCoordinator {
             let outcome = try await VoiceOrganizationRecovery.resume(conversation, context: context) { chunk, index, requested in
                 try await VoiceJournalExtractor.reportChunk(userWords: chunk, fullSource: words,
                     conversation: String(transcript.suffix(6000)), key: key,
-                    journalDay: DateKeys.dayKey(for: conversation.date), chunk: index, requested: requested)
+                    journalDay: journalDay, chunk: index, requested: requested)
             }
             let remaining = try? VoiceOrganizationRecovery.pendingMessage(context: context)
             organizationNeedsRetry = !outcome.complete || remaining != nil
@@ -484,9 +493,9 @@ final class VoiceJournalCoordinator {
 @MainActor
 enum VoiceReflectionPolicy {
     static func canRefresh(_ entry: DailyEntry, finding: AIFinding, conversations: [VoiceConversation], now: Date = .now) -> Bool {
-        entry.date < DateKeys.startOfDay(for: now) && finding.sourceUpdatedAt != entry.updatedAt
+        entry.dayKey < DateKeys.dayKey(for: now) && finding.sourceUpdatedAt != entry.updatedAt
             && AnalysisPolicy.isReady(text: entry.userText)
-            && !conversations.contains { !$0.applied && $0.state != "empty" && DateKeys.dayKey(for: $0.date) == entry.dayKey }
+            && !conversations.contains { !$0.applied && $0.state != "empty" && ($0.journalDayKey == nil || $0.journalDayKey == entry.dayKey) }
     }
 
     static func save(_ payload: FindingPayload, entry: DailyEntry, sourceUpdatedAt: Date, context: ModelContext) throws {
@@ -522,10 +531,12 @@ enum VoiceReflectionPolicy {
     static func next(entries: [DailyEntry], findings: [AIFinding], conversations: [VoiceConversation], now: Date = .now)
         -> DailyEntry?
     {
-        let completedKeys = Set(conversations.filter { $0.applied }.map { DateKeys.dayKey(for: $0.date) })
-        let pendingKeys = Set(conversations.filter { !$0.applied && $0.state != "empty" }.map { DateKeys.dayKey(for: $0.date) })
-        return entries.sorted { $0.date < $1.date }.first { entry in
-            entry.date < DateKeys.startOfDay(for: now) && completedKeys.contains(entry.dayKey)
+        let pending = conversations.filter { !$0.applied && $0.state != "empty" }
+        guard pending.allSatisfy({ $0.journalDayKey != nil }) else { return nil }
+        let completedKeys = Set(conversations.filter { $0.applied }.compactMap(\.journalDayKey))
+        let pendingKeys = Set(pending.compactMap(\.journalDayKey))
+        return entries.sorted { $0.dayKey < $1.dayKey }.first { entry in
+            entry.dayKey < DateKeys.dayKey(for: now) && completedKeys.contains(entry.dayKey)
                 && !pendingKeys.contains(entry.dayKey) && AnalysisPolicy.isReady(text: entry.userText)
                 && !findings.contains(where: { $0.dayKey == entry.dayKey })
         }

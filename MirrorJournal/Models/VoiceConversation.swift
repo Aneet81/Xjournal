@@ -17,10 +17,14 @@ final class VoiceConversation {
     var nextSequence: Int = 0
     var durationSeconds: Double = 0
     var recoveredUserWords: String? = nil
+    // Local-only durable civil day. Nil for pre-pin stores; never included in ConversationBackup JSON.
+    var journalDayKey: String? = nil
 
-    init(date: Date = .now) {
+    init(date: Date = .now, calendar: Calendar = .current) {
         id = UUID()
-        self.date = DateKeys.startOfDay(for: date)
+        let normalizedDate = DateKeys.startOfDay(for: date, calendar: calendar)
+        self.date = normalizedDate
+        journalDayKey = DateKeys.dayKey(for: normalizedDate, calendar: calendar)
         startedAt = date
     }
 }
@@ -59,9 +63,9 @@ final class VoiceJournalContribution {
     var sections: Data
     var userWords: String
 
-    init(conversation: VoiceConversation, sections: Data, userWords: String) {
+    init(conversation: VoiceConversation, sections: Data, userWords: String, dayKey: String? = nil) {
         conversationID = conversation.id
-        dayKey = DateKeys.dayKey(for: conversation.date)
+        self.dayKey = dayKey ?? conversation.journalDayKey ?? "" // Unverified legacy source must be resolved before production insertion.
         createdAt = .now
         self.sections = sections
         self.userWords = userWords
@@ -144,6 +148,50 @@ struct VoiceJournalSections: Codable, Equatable {
 
 @MainActor
 enum VoiceConversationStore {
+    enum DayIdentityError: LocalizedError {
+        case missing, conflicting, invalid
+        var errorDescription: String? {
+            switch self {
+            case .missing: "This older talk has no verified journal day. It is kept locally for review."
+            case .conflicting: "The talk has conflicting journal-day evidence. Original data is kept for review."
+            case .invalid: "The talk has an invalid journal-day identity. Original data is kept for review."
+            }
+        }
+    }
+
+    private static func strongDayKeys(for conversation: VoiceConversation, context: ModelContext) throws -> Set<String> {
+        let id = conversation.id
+        var keys: [String] = conversation.journalDayKey.map { [$0] } ?? []
+        keys += try context.fetch(FetchDescriptor<VoiceJournalContribution>(predicate: #Predicate { $0.conversationID == id })).map(\.dayKey)
+        guard keys.allSatisfy(DateKeys.isValidDayKey) else { throw DayIdentityError.invalid }
+        return Set(keys)
+    }
+
+    /// Strong pins/receipts take precedence. Exact-date entries are weak evidence and must be unique.
+    /// Conflict-only capture does not promote a weak candidate before checking an incoming restore envelope.
+    static func resolveDayKey(for conversation: VoiceConversation, context: ModelContext, establishPin: Bool = true) throws -> String {
+        var keys = try strongDayKeys(for: conversation, context: context)
+        if keys.isEmpty {
+            let date = conversation.date
+            let candidates = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.date == date })).map(\.dayKey)
+            guard candidates.allSatisfy(DateKeys.isValidDayKey) else { throw DayIdentityError.invalid }
+            keys = Set(candidates)
+        }
+        guard keys.count == 1, let key = keys.first else {
+            throw keys.isEmpty ? DayIdentityError.missing : DayIdentityError.conflicting
+        }
+        if establishPin { conversation.journalDayKey = key }
+        return key
+    }
+
+    /// A validated restore envelope is strong identity; unrelated absolute-date entry collisions cannot override it.
+    static func pinDayKey(_ key: String, for conversation: VoiceConversation, context: ModelContext) throws {
+        guard DateKeys.isValidDayKey(key) else { throw DayIdentityError.invalid }
+        let keys = try strongDayKeys(for: conversation, context: context)
+        guard keys.isEmpty || keys == [key] else { throw DayIdentityError.conflicting }
+        conversation.journalDayKey = key
+    }
+
     static func fragments(for conversation: VoiceConversation, context: ModelContext) throws
         -> [VoiceTranscriptFragment]
     {
@@ -218,10 +266,10 @@ enum VoiceConversationStore {
     static func apply(_ sections: VoiceJournalSections, conversation: VoiceConversation, context: ModelContext, now: Date = .now) throws
         -> DailyEntry
     {
-        let key = DateKeys.dayKey(for: conversation.date)
+        let key = try resolveDayKey(for: conversation, context: context)
         let existing = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == key })).first
         if conversation.applied, let existing { return existing }
-        guard DateEditPolicy.isEditable(conversation.date, now: now) else {
+        guard DateEditPolicy.isEditable(dayKey: key, now: now) else {
             throw JournalRecordingError.message("This talk is kept locally, but its journal date is now read-only.")
         }
         guard conversation.endedAt != nil else {
@@ -240,7 +288,8 @@ enum VoiceConversationStore {
             throw JournalRecordingError.message("This conversation already has a saved journal contribution.")
         }
         var sourced = try withSources(sections, conversation: conversation, context: context)
-        let entry = existing ?? DailyEntry(date: conversation.date)
+        guard let displayDate = DateKeys.date(forDayKey: key) else { throw DayIdentityError.invalid }
+        let entry = existing ?? DailyEntry(date: displayDate)
         let receipts = try context.fetch(FetchDescriptor<VoiceJournalContribution>(predicate: #Predicate { $0.dayKey == key }))
             .sorted { $0.createdAt == $1.createdAt ? $0.conversationID.uuidString < $1.conversationID.uuidString : $0.createdAt < $1.createdAt }
         let sessions = try context.fetch(FetchDescriptor<VoiceConversation>())
@@ -261,7 +310,7 @@ enum VoiceConversationStore {
         entry.updatedAt = now
         entry.needsCloudSync = true
         let receipt = VoiceJournalContribution(
-            conversation: conversation, sections: encoded, userWords: words)
+            conversation: conversation, sections: encoded, userWords: words, dayKey: key)
         context.insert(receipt)
         conversation.applied = true
         conversation.state = "saved"

@@ -52,7 +52,7 @@ struct JournalView: View {
                             ForEach([("Health",finding.health),("Wealth",finding.wealth),("Mood",finding.mood),("Time",finding.time)],id: \.0) { label,value in
                                 VStack(alignment:.leading) { Text(label).font(.headline); Text(value).textSelection(.enabled) }
                             }
-                            if entry.date < DateKeys.startOfDay(for: .now), finding.sourceUpdatedAt != entry.updatedAt {
+                            if entry.dayKey < DateKeys.dayKey(for: .now), finding.sourceUpdatedAt != entry.updatedAt {
                                 Button(voice.isReflecting ? "Reflecting…" : "Refresh · uses OpenAI") {
                                     Task {
                                         let result = await voice.refreshReflection(for: entry)
@@ -75,14 +75,14 @@ struct JournalView: View {
             .toolbarBackground(Color(uiColor: .systemBackground), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .task {
-                if let requestedDay, let date = entries.first(where: { $0.dayKey == requestedDay })?.date {
+                if let requestedDay, entries.contains(where: { $0.dayKey == requestedDay }), let date = DateKeys.date(forDayKey: requestedDay) {
                     select(date)
                 }
                 ensureEntry()
                 cloud.refresh(context)
             }
             .onChange(of: requestedDay) { _, key in
-                if let date = entries.first(where: { $0.dayKey == key })?.date { select(date) }
+                if let key, entries.contains(where: { $0.dayKey == key }), let date = DateKeys.date(forDayKey: key) { select(date) }
             }
         }
     }
@@ -108,16 +108,16 @@ struct JournalView: View {
                 Text("Journal")
             }.font(.caption).foregroundStyle(.secondary).padding(.vertical, 8)
             ForEach(
-                entries.reversed().filter {
-                    $0.date < DateKeys.startOfDay(for: .now) && (!$0.labeledText.isEmpty || $0.rating != nil)
+                entries.sorted { $0.dayKey > $1.dayKey }.filter {
+                    $0.dayKey < DateKeys.dayKey(for: .now) && (!$0.labeledText.isEmpty || $0.rating != nil)
                 }
             ) { entry in
                 Button {
-                    select(entry.date)
+                    select(entry.displayDate())
                     proxy.scrollTo("calendar", anchor: .top)
                 } label: {
                     HStack(alignment: .top, spacing: 8) {
-                        Text(entry.date.formatted(date: .numeric, time: .omitted)).frame(width: 80, alignment: .leading)
+                        Text(entry.displayDate().formatted(date: .numeric, time: .omitted)).frame(width: 80, alignment: .leading)
                         Text(entry.rating.map(String.init) ?? "—").frame(width: 28)
                         Text(entry.journal.isEmpty ? entry.labeledText : entry.journal)
                             .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
@@ -178,11 +178,11 @@ private struct InlineDayView: View {
     @Environment(CloudSyncCoordinator.self) private var cloud
     @State private var expandedTime: String?
     @State private var showsRating = false
-    private var editable: Bool { allowsEditing && DateEditPolicy.isEditable(entry.date) }
+    private var editable: Bool { allowsEditing && DateEditPolicy.isEditable(dayKey: entry.dayKey) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(entry.date.formatted(date: .abbreviated, time: .omitted)).font(.headline)
+            Text(entry.displayDate().formatted(date: .abbreviated, time: .omitted)).font(.headline)
             HStack(alignment: .top, spacing: 5) {
                 time("Wake", field: "wake", path: \.wakeUp)
                 time("Sleep", field: "sleep", path: \.bedtime)
@@ -218,7 +218,7 @@ private struct InlineDayView: View {
                     selection: Binding(
                         get: { entry.rating ?? 0 },
                         set: {
-                            guard DateEditPolicy.isEditable(entry.date) else { return }
+                            guard DateEditPolicy.isEditable(dayKey: entry.dayKey) else { return }
                             entry.rating = $0 == 0 ? nil : $0
                             changed()
                         })
@@ -329,7 +329,7 @@ private struct InlineDayView: View {
         Binding(
             get: { entry[keyPath: path] },
             set: { value in
-                guard DateEditPolicy.isEditable(entry.date) else { return }
+                guard DateEditPolicy.isEditable(dayKey: entry.dayKey) else { return }
                 entry[keyPath: path] = value
                 changed()
             })
@@ -338,10 +338,10 @@ private struct InlineDayView: View {
     private func timeBinding(_ path: ReferenceWritableKeyPath<DailyEntry, String>) -> Binding<Date> {
         Binding(
             get: {
-                EntryValueFormatter.time(from: entry[keyPath: path], relativeTo: entry.date)
+                EntryValueFormatter.time(from: entry[keyPath: path], relativeTo: entry.displayDate())
             },
             set: { value in
-                guard DateEditPolicy.isEditable(entry.date) else { return }
+                guard DateEditPolicy.isEditable(dayKey: entry.dayKey) else { return }
                 entry[keyPath: path] = EntryValueFormatter.timeString(from: value)
                 changed()
             })

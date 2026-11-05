@@ -41,6 +41,11 @@ final class DailyEntry {
         self.needsCloudSync = false
     }
 
+    /// Calendar rendering follows the stored civil day; source `date` remains byte-compatible with backups.
+    func displayDate(calendar: Calendar = .current) -> Date {
+        DateKeys.date(forDayKey: dayKey, calendar: calendar) ?? date
+    }
+
     var labeledText: String {
         labeledValues
             .filter { !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

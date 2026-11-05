@@ -25,6 +25,13 @@ struct MirrorJournalApp: App {
                     old.journal = "Historical journal fixture: every saved section can be read."
                     old.didRight = "Historical success fixture"
                     old.archiveImportVersion = 2
+                    if ProcessInfo.processInfo.environment["JOURNAL_PINNED_DAY_PREVIEW"] == "1" {
+                        // Synthetic travel fixture: source midnight belongs to another receiving-calendar day.
+                        var sourceCalendar = Calendar(identifier: .gregorian)
+                        let offset = Calendar.current.timeZone.secondsFromGMT(for: old.date) < 14 * 3600 ? 14 * 3600 : -12 * 3600
+                        sourceCalendar.timeZone = TimeZone(secondsFromGMT: offset)!
+                        old.date = DateKeys.date(forDayKey: old.dayKey, calendar: sourceCalendar)!
+                    }
                     context.insert(old)
                     if ProcessInfo.processInfo.environment["JOURNAL_STALE_REFLECTION_PREVIEW"] == "1" {
                         old.journal = String(repeating: "A synthetic historical day with enough detail for reflection. ", count: 8)

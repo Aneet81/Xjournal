@@ -140,7 +140,7 @@ final class DailyConversationSQLContractTests: XCTestCase {
         }
         XCTAssertThrowsError(try DailyConversationSource.expand(malformed))
     }
-    func testRestoredAbsolutePinnedDateCanResolveToDifferentDaysInExplicitTimeZones() throws {
+    func testRestoredAbsoluteDateStaysExactWhileUploadUsesPinnedCivilDay() throws {
         var newYork = Calendar(identifier: .gregorian), losAngeles = Calendar(identifier: .gregorian)
         newYork.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
         losAngeles.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
@@ -157,7 +157,11 @@ final class DailyConversationSQLContractTests: XCTestCase {
         XCTAssertEqual(DateKeys.dayKey(for: restored.date, calendar: newYork), originalDay)
         XCTAssertEqual(DateKeys.dayKey(for: restored.date, calendar: losAngeles), "2026-11-04")
         XCTAssertNotEqual(DateKeys.dayKey(for: restored.date, calendar: losAngeles), originalDay,
-            "Legacy recapture recomputes day_key using Calendar.current: different-timezone restore remains an activation gate")
+            "Absolute source dates must not be normalized to fake a civil day")
+        let upload = try XCTUnwrap(SupabaseSnapshots.capture(db.mainContext, calendar: losAngeles).first { $0.table == "conversations" })
+        XCTAssertEqual(upload.day_key, originalDay)
+        XCTAssertEqual(restored.journalDayKey, originalDay)
+        XCTAssertEqual(try upload.decode(ConversationBackup.self).date, pinnedMidnight)
     }
     func testAdjacentSameSpeakerSplitCannotDisagreeWithCanonicalNativeRuns() throws {
         var chosen: Case?

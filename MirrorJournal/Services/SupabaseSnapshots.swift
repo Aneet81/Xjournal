@@ -36,9 +36,10 @@ struct JournalBackup: Codable, Equatable {
         didRight=e.didRight; learned=e.learned; forTomorrow=e.forTomorrow; journal=e.journal
         didWrong=e.didWrong; bedtime=e.bedtime; rating=e.rating; updatedAt=e.updatedAt; archiveImportVersion=e.archiveImportVersion
     }
-    func restore(_ c: ModelContext) throws {
-        guard dayKey == DateKeys.dayKey(for: date), rating == nil || (0...5).contains(rating!) else { throw SupabaseBackupError.invalidRecord }
-        let e=DailyEntry(date: date)
+    func restore(_ c: ModelContext, calendar: Calendar = .current) throws {
+        guard DateKeys.isValidDayKey(dayKey), date.timeIntervalSinceReferenceDate.isFinite, rating == nil || (0...5).contains(rating!) else { throw SupabaseBackupError.invalidRecord }
+        let e=DailyEntry(date: date, calendar: calendar)
+        e.dayKey=dayKey; e.date=date // Preserve both explicit identity and original absolute source timestamp.
         e.wakeUp=wakeUp; e.studyHours=studyHours; e.workHours=workHours; e.didRight=didRight
         e.learned=learned; e.forTomorrow=forTomorrow; e.journal=journal; e.didWrong=didWrong
         e.bedtime=bedtime; e.rating=rating; e.updatedAt=updatedAt; e.archiveImportVersion=archiveImportVersion
@@ -71,7 +72,18 @@ struct ContributionBackup: Codable {
 }
 
 @MainActor enum SupabaseSnapshots {
-    static func capture(_ context: ModelContext, includeLocalOnly: Bool = false) throws -> [SupabaseRecord] {
+    struct CaptureReport {
+        var records: [SupabaseRecord]
+        var heldConversationIDs: Set<UUID>
+    }
+    static func capture(_ context: ModelContext, includeLocalOnly: Bool = false, calendar: Calendar = .current) throws -> [SupabaseRecord] {
+        let report = try captureWithDayHolds(context, includeLocalOnly: includeLocalOnly, calendar: calendar)
+        guard includeLocalOnly || report.heldConversationIDs.isEmpty else { throw SupabaseBackupError.unresolvedDayIdentity }
+        return report.records
+    }
+
+    /// Unknown legacy days are held without starving unrelated journal or newly pinned conversation uploads.
+    static func captureWithDayHolds(_ context: ModelContext, includeLocalOnly: Bool = false, calendar: Calendar = .current) throws -> CaptureReport {
         var records: [SupabaseRecord] = []
         for e in try context.fetch(FetchDescriptor<DailyEntry>(sortBy: [SortDescriptor(\.date)])) {
             records.append(try .make("journal_entries", e.dayKey, day: e.dayKey, value: JournalBackup(e)))
@@ -81,45 +93,97 @@ struct ContributionBackup: Codable {
         }
         // Old development conversations remain local; only real journaling is backed up.
         let conversations = try context.fetch(FetchDescriptor<VoiceConversation>()).filter { includeLocalOnly || $0.isJournalSession }
-        let ids = Set(conversations.map(\.id))
-        for s in conversations { records.append(try .make("conversations", s.id.uuidString, day: DateKeys.dayKey(for:s.date), value: ConversationBackup(s))) }
+        var ids = Set<UUID>(), held = Set<UUID>(), establishedPin = false
+        for conversation in conversations {
+            let before = conversation.journalDayKey
+            do {
+                let key = try VoiceConversationStore.resolveDayKey(for: conversation, context: context, establishPin: !includeLocalOnly)
+                establishedPin = establishedPin || before != conversation.journalDayKey
+                records.append(try .make("conversations", conversation.id.uuidString, day: key, value: ConversationBackup(conversation)))
+                ids.insert(conversation.id)
+            } catch is VoiceConversationStore.DayIdentityError {
+                held.insert(conversation.id)
+                if includeLocalOnly {
+                    records.append(try .make("conversations", conversation.id.uuidString, day: nil, value: ConversationBackup(conversation)))
+                    ids.insert(conversation.id)
+                }
+            }
+        }
         for f in try context.fetch(FetchDescriptor<VoiceTranscriptFragment>(sortBy: [SortDescriptor(\.sequence)])) where includeLocalOnly || ids.contains(f.conversationID) {
             records.append(try .make("transcript_fragments", f.id, conversation:f.conversationID.uuidString, value: FragmentBackup(f)))
         }
         for r in try context.fetch(FetchDescriptor<VoiceJournalContribution>()) where includeLocalOnly || ids.contains(r.conversationID) {
             records.append(try .make("journal_contributions", r.conversationID.uuidString, day:r.dayKey, conversation:r.conversationID.uuidString, value: ContributionBackup(r)))
         }
-        return records
+        // Conflict-only capture runs in a separate restore transaction; never save it before all checks succeed.
+        if establishedPin && !includeLocalOnly { try context.save() }
+        return CaptureReport(records: records, heldConversationIDs: held)
+    }
+
+    /// Validate even identical-payload replays: envelope metadata participates in remote receipt identity.
+    private static func validateRestoreEnvelope(_ record: SupabaseRecord) throws {
+        switch record.table {
+        case "journal_entries":
+            let value = try record.decode(JournalBackup.self)
+            guard DateKeys.isValidDayKey(value.dayKey), record.record_key == value.dayKey,
+                  record.day_key == value.dayKey, record.conversation_key == nil else { throw SupabaseBackupError.invalidRecord }
+        case "daily_findings":
+            _ = try record.decode(FindingBackup.self)
+            guard DateKeys.isValidDayKey(record.record_key), record.day_key == record.record_key,
+                  record.conversation_key == nil else { throw SupabaseBackupError.invalidRecord }
+        case "conversations":
+            let value = try record.decode(ConversationBackup.self)
+            guard value.id.uuidString == record.record_key, let day = record.day_key,
+                  DateKeys.isValidDayKey(day), record.conversation_key == nil else { throw SupabaseBackupError.invalidRecord }
+        case "transcript_fragments":
+            let value = try record.decode(FragmentBackup.self)
+            guard value.id == record.record_key, value.conversationID.uuidString == record.conversation_key else { throw SupabaseBackupError.invalidRecord }
+        case "journal_contributions":
+            let value = try record.decode(ContributionBackup.self)
+            guard value.conversationID.uuidString == record.record_key,
+                  record.conversation_key == record.record_key, DateKeys.isValidDayKey(value.dayKey),
+                  record.day_key == value.dayKey else { throw SupabaseBackupError.invalidRecord }
+        default: throw SupabaseBackupError.invalidRecord
+        }
     }
 
     /// Missing-only restoration, all-or-nothing. Never merges across accounts or overwrites an existing local record.
-    static func restore(_ records: [SupabaseRecord], container: ModelContainer) throws {
+    static func restore(_ records: [SupabaseRecord], container: ModelContainer, calendar: Calendar = .current) throws {
         let records = try DailyConversationBridge.normalize(records, requireComplete: true).records
+        for record in records { try validateRestoreEnvelope(record) }
         let c=ModelContext(container); c.autosaveEnabled=false
         // Local-only development/held records are protected too; @unique must never silently upsert them.
-        let existing=Dictionary(uniqueKeysWithValues: try capture(c, includeLocalOnly: true).map { ($0.identity,$0.payload) })
+        let existing=Dictionary(uniqueKeysWithValues: try capture(c, includeLocalOnly: true, calendar: calendar).map { ($0.identity,$0.payload) })
         for r in records {
             if let prior=existing[r.identity], prior != r.payload { throw SupabaseBackupError.conflict }
         }
         var conversations=Dictionary(uniqueKeysWithValues: try c.fetch(FetchDescriptor<VoiceConversation>()).map {($0.id,$0)})
+        for r in records where r.table == "conversations" {
+            let payload = try r.decode(ConversationBackup.self)
+            guard payload.id.uuidString == r.record_key, let day = r.day_key, DateKeys.isValidDayKey(day) else { throw SupabaseBackupError.invalidRecord }
+            if let local = conversations[payload.id] { try VoiceConversationStore.pinDayKey(day, for: local, context: c) }
+        }
         for table in SupabaseRecord.tables {
             for r in records where r.table == table && existing[r.identity] == nil {
                 switch table {
                 case "journal_entries":
                     let d=try r.decode(JournalBackup.self)
                     guard d.dayKey == r.record_key else { throw SupabaseBackupError.invalidRecord }
-                    try d.restore(c)
+                    guard r.day_key == d.dayKey else { throw SupabaseBackupError.invalidRecord }
+                    try d.restore(c, calendar: calendar)
                 case "daily_findings":
                     let d=try r.decode(FindingBackup.self)
                     let f=AIFinding(dayKey:r.record_key,date:d.date,payload:FindingPayload(health:d.health,wealth:d.wealth,mood:d.mood,time:d.time))
                     f.createdAt=d.createdAt; f.sourceUpdatedAt=d.sourceUpdatedAt; c.insert(f)
                 case "conversations":
                     let d=try r.decode(ConversationBackup.self)
-                    guard d.id.uuidString == r.record_key else { throw SupabaseBackupError.invalidRecord }
+                    guard d.id.uuidString == r.record_key, let day = r.day_key, DateKeys.isValidDayKey(day) else { throw SupabaseBackupError.invalidRecord }
                     let s=VoiceConversation(date:d.startedAt); s.id=d.id; s.date=d.date; s.endedAt=d.endedAt
                     s.state=d.state; s.closeConfirmed=d.closeConfirmed; s.applied=d.applied; s.isJournalSession=d.isJournalSession
                     s.failure=d.failure; s.remoteID=d.remoteID; s.nextSequence=d.nextSequence; s.durationSeconds=d.durationSeconds
                     s.recoveredUserWords=d.recoveredUserWords; s.audioName="" // Audio was never uploaded.
+                    s.journalDayKey=nil // Discard only the detached initializer's guessed pin; use the validated original envelope.
+                    try VoiceConversationStore.pinDayKey(day, for: s, context: c)
                     c.insert(s); conversations[s.id]=s
                 case "transcript_fragments":
                     let d=try r.decode(FragmentBackup.self)
@@ -129,7 +193,9 @@ struct ContributionBackup: Codable {
                 case "journal_contributions":
                     let d=try r.decode(ContributionBackup.self)
                     guard let s=conversations[d.conversationID], d.conversationID.uuidString == r.record_key else { throw SupabaseBackupError.invalidRecord }
-                    let receipt=VoiceJournalContribution(conversation:s,sections:d.sections,userWords:d.userWords)
+                    guard r.day_key == d.dayKey, r.conversation_key == s.id.uuidString, DateKeys.isValidDayKey(d.dayKey) else { throw SupabaseBackupError.invalidRecord }
+                    try VoiceConversationStore.pinDayKey(d.dayKey, for: s, context: c)
+                    let receipt=VoiceJournalContribution(conversation:s,sections:d.sections,userWords:d.userWords,dayKey:d.dayKey)
                     receipt.dayKey=d.dayKey; receipt.createdAt=d.createdAt; c.insert(receipt)
                 default: throw SupabaseBackupError.invalidRecord
                 }
@@ -140,13 +206,14 @@ struct ContributionBackup: Codable {
 }
 
 enum SupabaseBackupError: LocalizedError {
-    case conflict, invalidRecord, differentOwner, configuration
+    case conflict, invalidRecord, differentOwner, configuration, unresolvedDayIdentity
     var errorDescription: String? {
         switch self {
         case .conflict: "Local and cloud records differ. Both copies are kept; resolve the difference before syncing."
         case .invalidRecord: "The backup contains an invalid record. Nothing was replaced."
         case .differentOwner: "This local journal belongs to another signed-in account. Sign in with its original account."
         case .configuration: "Supabase is not configured."
+        case .unresolvedDayIdentity: "Some older conversations have no verified journal day. They remain on this phone for review; backup is incomplete."
         }
     }
 }

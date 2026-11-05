@@ -7,6 +7,7 @@ import CryptoKit
 @MainActor @Observable final class SupabaseBackup {
     private(set) var email: String?
     private(set) var status = "Not signed in"
+    private(set) var dayIdentityWarning: String?
     private(set) var isBusy = false
     private(set) var preview: [SupabaseRecord] = []
     private(set) var restorePreview: [SupabaseRecord] = []
@@ -87,12 +88,22 @@ import CryptoKit
         guard !isBusy else { return }
         await perform {
             try await self.client?.auth.signOut()
-            self.generation=UUID(); self.userID=nil; self.email=nil; self.preview=[]; self.restorePreview=[]; self.status="Signed out · local journal kept"
+            self.generation=UUID(); self.userID=nil; self.email=nil; self.preview=[]; self.restorePreview=[]; self.dayIdentityWarning=nil; self.status="Signed out · local journal kept"
         }
+    }
+    private func captureAvailable(_ context: ModelContext) throws -> [SupabaseRecord] {
+        let report = try SupabaseSnapshots.captureWithDayHolds(context)
+        dayIdentityWarning = report.heldConversationIDs.isEmpty ? nil : "\(report.heldConversationIDs.count) conversation(s) need original journal-day review. They and their linked records stay on this phone; other records can back up."
+        // A newly resolved local pin is durable before its envelope is sent; payload dates never change.
+        try context.save()
+        return report.records
+    }
+    private var settledStatus: String {
+        dayIdentityWarning == nil ? "Backed up to Supabase" : "Available records backed up · journal-day review needed"
     }
     func preparePreview() {
         guard !isBusy, let container, signedIn else { return }
-        do { try container.mainContext.save(); preview=try SupabaseSnapshots.capture(container.mainContext); status="Review before first upload" }
+        do { try container.mainContext.save(); preview=try captureAvailable(container.mainContext); status="Review before first upload" }
         catch { status=error.localizedDescription }
     }
     func approveAndUpload() async {
@@ -116,10 +127,10 @@ import CryptoKit
         let token=generation
         await perform {
             try container.mainContext.save()
-            let snapshot=try SupabaseSnapshots.capture(container.mainContext)
+            let snapshot=try self.captureAvailable(container.mainContext)
             var receipts=try self.receipts()
             var pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
-            guard !pending.isEmpty else { self.status="Backed up to Supabase"; return }
+            guard !pending.isEmpty else { self.status=self.settledStatus; return }
             // On first upload/restore inspect cloud records before assigning baseline revisions.
             if receipts.isEmpty {
                 let remote=try await self.fetchRemote()
@@ -147,9 +158,9 @@ import CryptoKit
                 }
                 self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
             }
-            let current=try SupabaseSnapshots.capture(container.mainContext)
+            let current=try self.captureAvailable(container.mainContext)
             let waiting=try current.contains { try receipts[$0.identity]?.digest != Self.digest($0) }
-            self.status=waiting ? "New changes waiting to back up" : "Backed up to Supabase"
+            self.status=waiting ? "New changes waiting to back up" : self.settledStatus
         }
     }
     func syncTurnCheckpoints(drainClosed: Bool = true) async {

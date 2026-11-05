@@ -88,6 +88,28 @@ final class JournalFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testHistorySelectionUsesPinnedDayWhenSourceMidnightIsInAnotherTimeZone() {
+        let app = XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["JOURNAL_PINNED_DAY_PREVIEW"] = "1"
+        app.launchEnvironment["MIRROR_INITIAL_TAB"] = "journal"
+        app.launch()
+        let key = dateKey(Calendar.current.date(byAdding: .day, value: -3, to: .now)!)
+        let row = app.buttons["history-\(key)"]
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 10))
+        reveal(row, in: app, upwards: true) // Lazy history rows are created only after scrolling.
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let words = app.staticTexts["read-journal-\(key)"]
+        XCTAssertTrue(words.waitForExistence(timeout: 10))
+        XCTAssertEqual(words.label, "Historical journal fixture: every saved section can be read.")
+        XCTAssertFalse(app.buttons["manual-input"].exists)
+        XCTAssertEqual(app.sheets.count, 0)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Pinned journal day after timezone restore"; attachment.lifetime = .keepAlways; add(attachment)
+    }
+
+    @MainActor
     func testJournalRatingHistoryAndCloudSettingsStayAvailable() {
         let app = launch(journal: true)
         let today = app.buttons["day-\(dateKey(.now))"]

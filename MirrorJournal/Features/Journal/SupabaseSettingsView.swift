@@ -7,7 +7,10 @@ struct SupabaseSettingsView: View {
     @State private var code=""
     var body: some View {
         Form {
-            Section { Text(backup.status).textSelection(.enabled) }
+            Section {
+                Text(backup.status).textSelection(.enabled)
+                if let warning = backup.dayIdentityWarning { Text(warning).foregroundStyle(.orange) }
+            }
             if voice.turnCapture.enabled {
                 Section("Conversation saving · staged") {
                     if let error = voice.turnCapture.localError {
