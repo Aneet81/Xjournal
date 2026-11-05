@@ -13,7 +13,7 @@ try {
   grant usage on schema auth,public to authenticated,anon;`);
  const root=new URL('../migrations/',import.meta.url);
  for(const file of (await fs.readdir(root)).filter(x=>x.endsWith('.sql')).sort()) {
-  if(file==='20261105142541_harden_daily_turn_integrity.sql') {
+  if(['20261105142541_harden_daily_turn_integrity.sql','20261105232222_reconcile_daily_conversation_sources.sql'].includes(file)) {
    const snapshot=async()=>JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
    const original=await snapshot();
    await db.exec('begin');
@@ -24,17 +24,17 @@ try {
   }
   await db.exec(await fs.readFile(new URL(file,root),'utf8')); console.log('migration OK:',file);
  }
- const repair=await fs.readFile(new URL('20261105142541_harden_daily_turn_integrity.sql',root),'utf8');
- await db.exec(repair);
+ const repairs=await Promise.all(['20261105142541_harden_daily_turn_integrity.sql','20261105232222_reconcile_daily_conversation_sources.sql'].map(file=>fs.readFile(new URL(file,root),'utf8')));
+ for(const repair of repairs) await db.exec(repair);
  console.log('repair full-file replay OK');
  const before=JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
  await db.exec('begin');
- await db.exec(repair);
+ for(const repair of repairs) await db.exec(repair);
  await db.exec('rollback');
  const after=JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
  if(before!==after) throw new Error('Migration transaction rollback changed function definitions or ACLs');
  console.log('repair transaction rollback preserves function definitions/ACLs');
- for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql']) {
+ for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql','reconcile_daily_turn_sources.sql']) {
   const result=await db.exec(await fs.readFile(new URL(file,import.meta.url),'utf8'));
   const shared=result.flatMap(r=>r.rows??[]).find(r=>r.sql_reader_contract)?.sql_reader_contract;
   if(shared) {

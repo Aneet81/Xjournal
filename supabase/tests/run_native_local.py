@@ -36,10 +36,14 @@ import atexit
 import concurrent.futures
 import datetime as dt
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import secrets
+import signal
+import sys
+import threading
 import socket
 import subprocess
 import tempfile
@@ -72,8 +76,15 @@ def main():
     parser.add_argument('--rest-url', help='Optional already-running direct loopback PostgREST URL')
     parser.add_argument('--rest-binary', type=Path, help='Optional checksummed native PostgREST binary under /tmp; owned child stops automatically')
     parser.add_argument('--rest-port', type=int, default=54350, help='Unused loopback port for --rest-binary')
+    parser.add_argument('--serve-sdk', action='store_true', help='Keep an owned loopback Auth/REST gateway alive for a separate SDK test')
+    parser.add_argument('--sdk-port', type=int, default=54351)
+    parser.add_argument('--sdk-fixture-out', type=Path, help='Private /tmp credentials and native-shaped synthetic fixture for SDK integration')
     args = parser.parse_args()
     require(args.disposable, 'Explicit --disposable is required')
+    if args.serve_sdk:
+        require(args.rest_binary is not None, 'SDK serving must own its direct REST child')
+        require(args.sdk_fixture_out is not None and args.sdk_fixture_out.resolve().is_relative_to(Path('/tmp').resolve()), 'SDK fixture must be private under /tmp')
+        require(1024 <= args.sdk_port <= 65535 and args.sdk_port != args.rest_port, 'SDK gateway requires a distinct unprivileged port')
     require(args.status.resolve().is_relative_to(Path('/tmp').resolve()), 'Status must remain under /tmp')
     status = json.loads(args.status.read_text())
     project = Path(status['identity']['project_root']).resolve()
@@ -200,9 +211,11 @@ def main():
     other_token = users[1][2]
     sql('insert into journal_private.owner_emails(email) values (' + literal(owner_email) + ')')
 
+    day_base = (dt.datetime(2000, 2, 1, 12, tzinfo=dt.timezone.utc) - dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)).total_seconds()
     def session(sid=None, started=100, pieces=None, revision=1, state='capturing', played=0):
+        started = day_base + started
         sid = sid or str(uuid.uuid4()).upper()
-        pieces = pieces if pieces is not None else [dict(id='a', speaker='user', text='Exact synthetic words. ', sequence=0, receivedAt=100.125, startMS=0, endMS=10)]
+        pieces = pieces if pieces is not None else [dict(id='a', speaker='user', text='Exact synthetic words. ', sequence=0, receivedAt=started+0.125, startMS=0, endMS=10)]
         ordered = sorted(pieces, key=lambda p: (float(p.get('startMS', p['sequence'])), p['sequence']))
         groups = []
         for piece in ordered:
@@ -282,6 +295,10 @@ def main():
     code, response = http('/rest/v1/rpc/checkpoint_daily_conversation', request, token)
     assert code == 200 and response == {'revision': 1}, 'Lost HTTP receipt replay failed'
     assert sql('select revision from public.daily_conversations where user_id=' + literal(owner) + '::uuid') == before
+    code, rows = http('/rest/v1/daily_conversations?select=payload&day_key=eq.' + value['dayKey'], token=token)
+    assert code == 200 and len(rows) == 1 and rows[0]['payload']['sessions'] == [value], 'Owner REST readback differs from exact submitted checkpoint'
+    print('PASS: positive owner REST read returns exact payload, source proof bytes and hashes')
+
     code, _ = http('/rest/v1/rpc/checkpoint_daily_conversation', request, other_token)
     assert code == 403, f'Nonowner RPC was not denied ({code})'
     code, _ = http('/rest/v1/rpc/checkpoint_daily_conversation', request)
@@ -328,24 +345,31 @@ def main():
     assert count == '1'
     print('PASS: concurrent identical checkpoint replay remains one session')
 
+    def conversation_payload(value):
+        data = dict(id=value['conversationID'], date=day_base, startedAt=value['startedAt'],
+                    state='captured' if value['state']=='ended' else 'capturing', closeConfirmed=value['state']=='ended',
+                    applied=False, isJournalSession=True, nextSequence=len(value['sourcePieces']), durationSeconds=10)
+        if value['state']=='ended': data['endedAt']=value['startedAt']+10
+        return data
+
     def legacy_records(value, two=False):
         sid = value['conversationID']
         pieces = [json.loads(raw) for raw in value['sourcePieces'].values()]
-        meta = dict(startedAt=value['startedAt'], nextSequence=len(pieces), closeConfirmed=False)
+        meta = conversation_payload(value)
         records = [dict(table='conversations', record_key=sid, day_key=value['dayKey'], expected_revision=1 if two else 0, payload=meta)]
         for piece in pieces:
             if two and piece['sequence'] == 0:
                 continue
             records.append(dict(table='transcript_fragments', record_key=sid + ':' + piece['id'], conversation_key=sid,
-                                expected_revision=0, payload={k: v for k, v in piece.items() if k != 'id'}))
+                                expected_revision=0, payload=dict(piece, id=sid+':'+piece['id'], conversationID=sid)))
         return 'select public.sync_journal_records(' + literal(json.dumps(records)) + '::jsonb);'
 
     for legacy_first in [True, False]:
         initial = session(started=600 if legacy_first else 700)
         sql(transaction(legacy_records(initial)))
         first_piece = json.loads(initial['sourcePieces']['a'])
-        second_piece = dict(id='b', speaker='assistant', text='New legacy evidence.', sequence=1, receivedAt=101.125, startMS=20, endMS=30)
-        complete = session(sid=initial['conversationID'], started=initial['startedAt'], pieces=[first_piece, second_piece])
+        second_piece = dict(id='b', speaker='assistant', text='New legacy evidence.', sequence=1, receivedAt=initial['startedAt']+1.125, startMS=20, endMS=30)
+        complete = session(sid=initial['conversationID'], started=initial['startedAt']-day_base, pieces=[first_piece, second_piece])
         if legacy_first:
             overlap(legacy_records(complete, two=True), checkpoint(complete, 0))
             expected = complete
@@ -358,6 +382,81 @@ def main():
     print('PASS: both real legacy-refresh/checkpoint lock orders preserve v2 and original fragments')
     print('LIMIT: checkpoint-first later legacy-only evidence remains separate; catch-up is required before cutover')
     print('PASS: native local Auth/REST + genuine separate-connection contention gate; no hosted acceptance claimed')
+    if args.serve_sdk:
+        def private_json(path, value):
+            fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+            with os.fdopen(fd,'w') as out:
+                os.fchmod(out.fileno(),0o600);json.dump(value,out)
+        # Separate owner: only complete native-shaped records, never unrelated test sessions.
+        email='journal-owner-'+uuid.uuid4().hex[:12]+'@example.invalid'
+        code, credentials=http('/auth/v1/signup',{'email':email,'password':secrets.token_urlsafe(28)})
+        assert code==200 and credentials.get('access_token'),'SDK fixture signup failed'
+        sdk_owner=credentials['user']['id'];sdk_token=credentials['access_token']
+        sql('insert into journal_private.owner_emails(email) values ('+literal(email)+')')
+        item=session(started=800,state='ended');piece=json.loads(item['sourcePieces']['a'])
+        second=dict(id='b',speaker='assistant',text='Exact synthetic agent response.',sequence=1,
+                    receivedAt=item['startedAt']+1.125,startMS=20,endMS=30)
+        item=session(sid=item['conversationID'],started=800,pieces=[piece,second],state='ended')
+        records=[dict(table='conversations',record_key=item['conversationID'],day_key=item['dayKey'],
+                      expected_revision=0,payload=conversation_payload(item))]
+        for fragment in [piece,second]:
+            identity=item['conversationID']+':'+fragment['id']
+            records.append(dict(table='transcript_fragments',record_key=identity,conversation_key=item['conversationID'],
+                expected_revision=0,payload=dict(fragment,id=identity,conversationID=item['conversationID'])))
+        code,_=http('/rest/v1/rpc/sync_journal_records',{'records':records},sdk_token)
+        assert code==200,'Full native-shaped legacy fixture write failed'
+        code,receipt=http('/rest/v1/rpc/checkpoint_daily_conversation',{'session_payload':item,'expected_revision':0},sdk_token)
+        assert code==200 and receipt=={'revision':1},'Full native-shaped staged fixture write failed'
+        stored=[]
+        for table in ['conversations','transcript_fragments','daily_conversations']:
+            code,rows=http('/rest/v1/'+table+'?select=record_key,day_key,conversation_key,payload,revision',token=sdk_token)
+            assert code==200,'Native fixture owner readback failed'
+            stored.extend(dict(table=table,record_key=row['record_key'],day_key=row['day_key'],conversation_key=row['conversation_key'],
+                payload=row['payload'],expected_revision=row['revision']) for row in rows)
+        assert len(stored)==4 and next(r['payload'] for r in stored if r['table']=='daily_conversations')['sessions']==[item]
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self,*unused): return None
+        forwarding=urllib.request.build_opener(NoRedirect)
+        hop={'connection','keep-alive','proxy-authenticate','proxy-authorization','te','trailer','transfer-encoding','upgrade','host','content-length'}
+        counts={};counts_lock=threading.Lock()
+        class Gateway(BaseHTTPRequestHandler):
+            def log_message(self,*unused): pass
+            def forward(self):
+                path=urllib.parse.urlsplit(self.path).path
+                if path=='/_journal_test_metrics' and self.command=='GET':
+                    with counts_lock: data=json.dumps({'requests':dict(counts)}).encode()
+                    self.send_response(200);self.send_header('Content-Type','application/json')
+                    self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
+                if self.path.startswith('/auth/v1/'): target=api+self.path
+                elif self.path.startswith('/rest/v1/'): target=rest_api+self.path.removeprefix('/rest/v1')
+                else: self.send_error(404);return
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<=length<=8*1024*1024: self.send_error(413);return
+                body=self.rfile.read(length) if length else None
+                with counts_lock:counts[path]=counts.get(path,0)+1
+                request=urllib.request.Request(target,data=body,method=self.command,
+                    headers={k:v for k,v in self.headers.items() if k.lower() not in hop})
+                try:response=forwarding.open(request,timeout=30)
+                except urllib.error.HTTPError as error:response=error
+                except (OSError,TimeoutError):self.send_error(502);return
+                with response:
+                    data=response.read();self.send_response(response.status)
+                    for k,v in response.headers.items():
+                        if k.lower() not in hop:self.send_header(k,v)
+                    self.send_header('Content-Length',str(len(data)));self.end_headers()
+                    if self.command!='HEAD':self.wfile.write(data)
+            do_GET=do_POST=do_PATCH=do_PUT=do_DELETE=do_HEAD=do_OPTIONS=forward
+        server=ThreadingHTTPServer(('127.0.0.1',args.sdk_port),Gateway)
+        atexit.register(server.server_close);signal.signal(signal.SIGTERM,lambda *_:sys.exit(0))
+        restore_path='/tmp/journal-native-sdk-restore-records.json'
+        private_json(restore_path,stored)
+        fixture=dict(baseURL='http://127.0.0.1:'+str(args.sdk_port),anonKey=config['ANON_KEY'],ownerID=sdk_owner,
+            accessToken=sdk_token,refreshToken=credentials['refresh_token'],records=stored,restoreRecordsPath=restore_path,
+            outputPath='/tmp/journal-native-sdk-result.json',dayKey=item['dayKey'],sessionID=item['conversationID'],serverPID=os.getpid())
+        private_json(args.sdk_fixture_out,fixture)
+        print('READY: private SDK fixture written; owned loopback gateway serving until explicit shutdown',flush=True)
+        server.serve_forever()
+
 
 
 if __name__ == '__main__':
