@@ -6,7 +6,7 @@ Start with [AGENTS.md](AGENTS.md) for workflow and the document map. [Requiremen
 
 ## Open and run
 
-- Open the root `MirrorJournal.xcodeproj`; scheme `MirrorJournal`. The ignored `outputs/MirrorJournal-iOS` export is obsolete.
+- Open the root `MirrorJournal.xcodeproj`; scheme `MirrorJournal`. The obsolete `outputs/MirrorJournal-iOS` export was moved to Trash; do not recreate it.
 - iOS deployment target: 17.0; native Apple frameworks plus the pinned official supabase-swift client. Local speech recovery uses iOS 26 APIs; live conversation does not require Apple Intelligence.
 - Physical installation needs an active Xcode Apple account and valid profiles for both app and Live Activity extension. This is development distribution, not an App Store release.
 - Configure the existing OpenAI key and Sheets URL/token through Let’s Talk → Settings. Credentials belong in Keychain; never paste secrets into tracked files.
