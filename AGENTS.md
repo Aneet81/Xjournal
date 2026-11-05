@@ -38,3 +38,10 @@
 - Code establishes implemented behavior, not automatic completion of every requirement. Record a mismatch in Status rather than silently changing an owner constraint.
 - Use the latest explicit owner decision for intent. Keep superseded decisions in History; mark unverified claims and proposals clearly. Never turn a proposed integration into an implemented feature in prose.
 - After compaction, read this file and Status first, then the relevant document/file-map row. Work with one agent unless the owner authorizes delegation.
+
+## Storage upkeep
+
+- Keep Xjournal as the active build focus. Avoid retaining obsolete generated exports, duplicate build products, temporary dependency installs and disposable caches after their task is complete.
+- During active work, review storage on the first work session when five days have elapsed since the last review (last reviewed November 5, 2026; next due November 10); record each completed review date here. This is an agent-work instruction, not a background scheduler.
+- Before cleanup, verify exact paths are rebuildable artifacts and have no active build or open files. Move eligible inactive artifacts to macOS Trash; do not empty Trash automatically. Preserve the current Xjournal build and required dependencies.
+- Never treat source projects, documents, journal data, recordings, databases, backups, simulator data or ambiguous files as disposable caches. Leave them intact and report uncertainty. Keep scans targeted and lightweight; avoid builds or large copies for storage review.
