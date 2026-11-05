@@ -58,3 +58,9 @@ Owner requests verified daily synthesis, default activation and in-place install
 Existing AIView/JournalSentencePlacement edits and the separate project-file rewrite remain preserved and excluded from the cleanup commit. The local safety stage is verified separately from production activation. No production data/schema mutation, new default activation, source deletion or GitHub change was made by this activation work.
 
 The local-only journalDayKey field is an additive nullable SwiftData schema change, not a cloud payload change. No actual phone store was upgraded. Legacy caption capture remains the default and still lacks staged exact-source replay after a save rollback; do not conflate the staged tests with installed behavior.
+
+### Current legacy-day evidence and physical prerequisites
+
+The retained phone snapshot's 17 real sessions all resolve without a timezone guess (14 receipt keys, three unique exact-date journal keys); live UUID/day metadata matches and receipt days do not conflict. This is a read-only dated-snapshot finding, not a fresh-device reconciliation or applied backfill. Missing/conflicting future identities remain visible holds; matching explicit cloud restore can resolve an unpinned identical payload, while differing payloads require review. [Acceptance evidence](VERIFICATION.md#saving-stage-acceptance-checks-november-5).
+
+Before any phone cutover, obtain and verify fresh store/WAL, LiveVoiceAudio, legacy JournalRecordings and checkpoint/recovery ledgers; confirm capture stopped and preserve stale unfinished recovery; check app/widget signing and actual connection/unlock state. Then verify the repaired hosted backend and legacy catch-up before in-place installation and physical acceptance. Current device-list readiness is unknown after an eight-second timeout. The default remains off; no data is eligible for deletion.

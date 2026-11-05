@@ -132,6 +132,31 @@ final class DayIdentityTests: XCTestCase {
         XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<VoiceConversation>()), 1)
         XCTAssertEqual(try SupabaseSnapshots.capture(fresh).first { $0.table == "conversations" }?.payload, source.payload)
     }
+    func testReviewedCloudRestoreResolvesHeldDayWithoutReplacingCaptionsOrSourceTimestamp() throws {
+        let db = try database(), c = db.mainContext
+        let talk = VoiceConversation(date: try date(), calendar: try calendar("America/New_York"))
+        talk.journalDayKey = nil; talk.isJournalSession = true; c.insert(talk)
+        try VoiceConversationStore.receive(.init(conversation: talk, eventID: "original-user", speaker: "user", text: "Again. Again."), conversation: talk, context: c)
+        try VoiceConversationStore.receive(.init(conversation: talk, eventID: "original-agent", speaker: "assistant", text: "I hear you."), conversation: talk, context: c)
+        let originalDate = talk.date
+        XCTAssertEqual(try SupabaseSnapshots.captureWithDayHolds(c).heldConversationIDs, [talk.id])
+        let cloud = try SupabaseRecord.make("conversations", talk.id.uuidString, day: "2026-11-05", value: ConversationBackup(talk))
+        // Settings' explicit missing-only Restore uses this path; no cloud write or manual date guess.
+        for _ in 0..<2 {
+            try SupabaseSnapshots.restore([cloud], container: db, calendar: try calendar("America/Los_Angeles"))
+            let fresh = ModelContext(db)
+            let report = try SupabaseSnapshots.captureWithDayHolds(fresh)
+            XCTAssertTrue(report.heldConversationIDs.isEmpty)
+            XCTAssertEqual(report.records.first { $0.table == "conversations" }?.payload, cloud.payload)
+            let restored = try XCTUnwrap(fresh.fetch(FetchDescriptor<VoiceConversation>()).first)
+            XCTAssertEqual(restored.date, originalDate)
+            XCTAssertEqual(restored.journalDayKey, "2026-11-05")
+            let fragments = try VoiceConversationStore.fragments(for: restored, context: fresh)
+            XCTAssertEqual(fragments.map(\.text), ["Again. Again.", "I hear you."])
+            XCTAssertEqual(fragments.map(\.speaker), ["user", "assistant"])
+            XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<VoiceConversation>()), 1)
+        }
+    }
     func testRestoreCannotOverwriteContradictoryPinOrPartiallyInsertOtherRows() throws {
         let db = try database(), c = db.mainContext, ny = try calendar("America/New_York")
         let talk = VoiceConversation(date: try date(), calendar: ny); talk.isJournalSession = true; c.insert(talk); try c.save()

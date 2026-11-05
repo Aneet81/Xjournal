@@ -516,4 +516,145 @@ import SwiftData
         XCTAssertFalse(reopened.hasPending)
     }
 
+    private func diskRecord(_ folder: URL, id: UUID) throws -> [String: Any] {
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: folder.appending(path: "outbox.json"))) as? [String: Any])
+        let records = try XCTUnwrap(object["records"] as? [[String: Any]])
+        return try XCTUnwrap(records.first { ($0["session"] as? [String: Any])?["conversationID"] as? String == id.uuidString })
+    }
+    func testSuccessfulClosedReceiptPersistsAndRelaunchDoesNotResend() async throws {
+        let folder = directory(), id = UUID()
+        var store: ConversationTurnCapture? = ConversationTurnCapture(enabled: true, directory: folder)
+        store!.begin(id: id, startedAt: date, dayKey: day)
+        store!.receive(try event("persisted-success", "Saved once, exact words."), sessionID: id)
+        store!.finish(id: id, confirmed: true, at: date.addingTimeInterval(5))
+        var acknowledged: TurnCheckpoint?
+        await store!.sync(owner: "owner", drainClosed: true) { request in
+            acknowledged = request; return request.session_payload.revision
+        }
+        let request = try XCTUnwrap(acknowledged)
+        let disk = try diskRecord(folder, id: id)
+        XCTAssertEqual(disk["acknowledgedRevision"] as? Int, request.session_payload.revision)
+        XCTAssertEqual(Set(try XCTUnwrap(disk["acknowledgedSourceIDs"] as? [String])), ["persisted-success"])
+        XCTAssertNil(disk["inFlight"])
+        XCTAssertFalse(store!.hasPending)
+        store = nil
+        let reopened = ConversationTurnCapture(enabled: true, directory: folder)
+        XCTAssertNil(reopened.localError); XCTAssertFalse(reopened.hasPending)
+        XCTAssertEqual(reopened.pendingSourceEventCount, 0)
+        XCTAssertEqual(reopened.snapshots[0], request.session_payload)
+        await reopened.sync(owner: "owner", drainClosed: true) { _ in
+            XCTFail("A durable closed receipt must not upload again after relaunch"); return -1
+        }
+        XCTAssertEqual(reopened.rows[0].status, "Synced")
+    }
+    func testServerAcceptedLostReceiptAndNewerSpeechSurviveTwoRelaunches() async throws {
+        let folder = directory(), id = UUID()
+        var store: ConversationTurnCapture? = ConversationTurnCapture(enabled: true, directory: folder)
+        store!.begin(id: id, startedAt: date, dayKey: day)
+        store!.receive(try event("accepted-first", "I tried. "), sessionID: id)
+        var server: TurnCheckpoint?, lost: TurnCheckpoint?
+        await store!.sync(owner: "owner") { request in
+            server = request; lost = request // Synthetic server commits, but the response never reaches this client.
+            throw URLError(.networkConnectionLost)
+        }
+        store!.receive(try event("unsent-final", "I tried.", "user", 200, 300), sessionID: id)
+        store!.finish(id: id, confirmed: true, at: date.addingTimeInterval(5))
+        XCTAssertEqual(store!.pendingSourceEventCount, 2)
+        store = nil
+        var reopened: ConversationTurnCapture? = ConversationTurnCapture(enabled: true, directory: folder)
+        var requests: [TurnCheckpoint] = []
+        await reopened!.sync(owner: "owner", drainClosed: true) { request in
+            requests.append(request)
+            if request.session_payload.revision == server?.session_payload.revision {
+                XCTAssertEqual(request, server, "Lost receipt must replay the exact committed request")
+            } else {
+                XCTAssertEqual(request.expected_revision, server?.session_payload.revision)
+                XCTAssertEqual(reopened!.pendingSourceEventCount, 1, "The replay receipt only retires the first caption")
+                server = request
+            }
+            return request.session_payload.revision
+        }
+        XCTAssertEqual(requests.count, 2); XCTAssertEqual(requests.first, lost)
+        XCTAssertEqual(requests.last?.session_payload.turns.map(\.text).joined(), "I tried. I tried.")
+        XCTAssertFalse(reopened!.hasPending); XCTAssertEqual(reopened!.pendingSourceEventCount, 0)
+        let disk = try diskRecord(folder, id: id)
+        XCTAssertEqual(disk["acknowledgedRevision"] as? Int, server?.session_payload.revision)
+        XCTAssertEqual(Set(try XCTUnwrap(disk["acknowledgedSourceIDs"] as? [String])), ["accepted-first", "unsent-final"])
+        XCTAssertNil(disk["inFlight"])
+        reopened = nil
+        let secondLaunch = ConversationTurnCapture(enabled: true, directory: folder)
+        XCTAssertFalse(secondLaunch.hasPending)
+        XCTAssertEqual(secondLaunch.snapshots.first, server?.session_payload)
+        await secondLaunch.sync(owner: "owner", drainClosed: true) { _ in XCTFail("Final acknowledged state must remain acknowledged"); return -1 }
+    }
+    func testAcknowledgedOpenRelaunchUploadsOnlyNewInterruptionRevisionUsingPersistedReceipt() async throws {
+        let folder = directory(), id = UUID()
+        var store: ConversationTurnCapture? = ConversationTurnCapture(enabled: true, directory: folder)
+        store!.begin(id: id, startedAt: date, dayKey: day)
+        store!.receive(try event("open-acked", "Already acknowledged caption."), sessionID: id)
+        var first: TurnCheckpoint?
+        await store!.sync(owner: "owner") { request in first = request; return request.session_payload.revision }
+        XCTAssertFalse(store!.hasPending)
+        store = nil
+        var reopened: ConversationTurnCapture? = ConversationTurnCapture(enabled: true, directory: folder)
+        XCTAssertEqual(reopened!.pendingSourceEventCount, 0, "No caption was made unsent by reopening")
+        XCTAssertTrue(reopened!.hasPending, "The newly observed interrupted state needs its own receipt")
+        var sent: [TurnCheckpoint] = []
+        await reopened!.sync(owner: "owner", drainClosed: true) { request in
+            sent.append(request)
+            XCTAssertEqual(request.expected_revision, first?.session_payload.revision)
+            XCTAssertEqual(request.session_payload.revision, (first?.session_payload.revision ?? 0) + 1)
+            XCTAssertEqual(request.session_payload.state, "interrupted")
+            XCTAssertNotNil(request.session_payload.recoveryObservedAt)
+            XCTAssertEqual(request.session_payload.sourcePieces, first?.session_payload.sourcePieces)
+            return request.session_payload.revision
+        }
+        XCTAssertEqual(sent.count, 1)
+        reopened = nil
+        let secondLaunch = ConversationTurnCapture(enabled: true, directory: folder)
+        XCTAssertFalse(secondLaunch.hasPending)
+        await secondLaunch.sync(owner: "owner", drainClosed: true) { _ in XCTFail("Recovery receipt must persist too"); return -1 }
+    }
+    func testReceiptDiskFailureRetainsFrozenRequestAndRelaunchReplaysSafely() async throws {
+        let folder = directory(), id = UUID(), url = folder.appending(path: "outbox.json")
+        var failReceiptWrites = false
+        var store: ConversationTurnCapture? = ConversationTurnCapture(enabled: true, directory: folder) { data, path in
+            if failReceiptWrites { throw CocoaError(.fileWriteOutOfSpace) }
+            try data.write(to: path, options: .atomic)
+        }
+        store!.begin(id: id, startedAt: date, dayKey: day)
+        store!.receive(try event("receipt-disk-failure", "Keep exact durable words."), sessionID: id)
+        store!.finish(id: id, confirmed: true, at: date.addingTimeInterval(5))
+        var committed: TurnCheckpoint?, frozenBytes: Data?
+        await store!.sync(owner: "owner", drainClosed: true) { request in
+            committed = request; frozenBytes = try Data(contentsOf: url)
+            failReceiptWrites = true
+            return request.session_payload.revision
+        }
+        XCTAssertNotNil(store!.localError)
+        XCTAssertEqual(store!.rows[0].status, "Not saved · retry")
+        XCTAssertEqual(try Data(contentsOf: url), frozenBytes)
+        let disk = try diskRecord(folder, id: id)
+        XCTAssertEqual(disk["acknowledgedRevision"] as? Int, 0)
+        let frozen = try XCTUnwrap(disk["inFlight"] as? [String: Any])
+        XCTAssertEqual(try JSONDecoder().decode(TurnCheckpoint.self, from: JSONSerialization.data(withJSONObject: frozen)), committed)
+        await store!.sync(owner: "owner") { _ in XCTFail("Do not upload while receipt persistence is failing"); return -1 }
+        store = nil
+        var reopened: ConversationTurnCapture? = ConversationTurnCapture(enabled: true, directory: folder)
+        XCTAssertTrue(reopened!.hasPending)
+        var replayCount = 0
+        await reopened!.sync(owner: "owner", drainClosed: true) { request in
+            replayCount += 1; XCTAssertEqual(request, committed)
+            return request.session_payload.revision
+        }
+        XCTAssertEqual(replayCount, 1); XCTAssertFalse(reopened!.hasPending)
+        let durable = try diskRecord(folder, id: id)
+        XCTAssertEqual(durable["acknowledgedRevision"] as? Int, committed?.session_payload.revision)
+        XCTAssertNil(durable["inFlight"])
+        reopened = nil
+        let secondLaunch = ConversationTurnCapture(enabled: true, directory: folder)
+        XCTAssertFalse(secondLaunch.hasPending)
+        await secondLaunch.sync(owner: "owner", drainClosed: true) { _ in XCTFail("The retried durable receipt must suppress resend"); return -1 }
+    }
+
 }

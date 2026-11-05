@@ -13,6 +13,43 @@ final class CaptionProjectionRecoveryTests: XCTestCase {
     private func event(_ id: String, _ text: String, at date: Date, start: Double) throws -> LiveVoiceEvent {
         try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type":"session.input_transcript.delta","event_id":id,"delta":text,"start_ms":start,"end_ms":start + 100]), receivedAt: date)
     }
+    func testCoordinatorEndPersistsClosedReceiptAndRelaunchDoesNotResend() async throws {
+        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = db.mainContext
+        let talk = VoiceConversation(date: oldDate); talk.isJournalSession = true
+        context.insert(talk); try context.save()
+        let directory = folder()
+        let capture = ConversationTurnCapture(enabled: true, directory: directory)
+        capture.begin(id: talk.id, startedAt: talk.startedAt, dayKey: try VoiceConversationStore.resolveDayKey(for: talk, context: context))
+        let voice = VoiceJournalCoordinator(recoveryDirectory: folder(), turnCapture: capture)
+        let uploaded = expectation(description: "End drains a closed checkpoint through configured backup")
+        var requests: [TurnCheckpoint] = []
+        voice.configure(context: context, cloud: CloudSyncCoordinator(), persistence: JournalPersistence(), syncTurns: { drainClosed in
+            XCTAssertTrue(drainClosed)
+            await capture.sync(owner: "synthetic-owner", drainClosed: drainClosed) { checkpoint in
+                requests.append(checkpoint)
+                return checkpoint.session_payload.revision
+            }
+            uploaded.fulfill()
+        })
+        try voice.captureCaption(event("end-receipt", "Keep the original words.", at: oldDate, start: 0), conversation: talk)
+        await voice.closed(confirmed: true, conversation: talk)
+        await fulfillment(of: [uploaded], timeout: 5)
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.session_payload.state, "ended")
+        XCTAssertEqual(requests.first?.session_payload.turns.map(\.text).joined(), "Keep the original words.")
+        XCTAssertFalse(capture.hasPending)
+        let relaunched = ConversationTurnCapture(enabled: true, directory: directory)
+        XCTAssertFalse(relaunched.hasPending)
+        XCTAssertEqual(relaunched.snapshots.first, requests.first?.session_payload)
+        await relaunched.sync(owner: "synthetic-owner", drainClosed: true) { _ in
+            XCTFail("Coordinator's acknowledged End must not upload again after relaunch")
+            return -1
+        }
+        // The historical lock prevents organization/API calls; checkpoint backup is independent.
+        XCTAssertEqual(try VoiceConversationStore.userWords(for: talk, context: context), "Keep the original words.")
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 0)
+    }
     func testFailedLegacySaveThenAnotherCaptionMustKeepBothCanonicalSequences() throws {
         let container = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext; context.autosaveEnabled = false
