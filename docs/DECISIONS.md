@@ -65,3 +65,7 @@ The owner selected the existing `daily_conversations` table as the eventual perm
 ## Interrupted microphone recovery and two-day fallback (November 5)
 
 Owner authorized prompt on-device recovery once interrupted capture stops, durable resumption after suspension, conservative comparison with Live captions, explicit retry and two-day audio fallback. Reuse the existing transcriber; never promise complete acoustic recovery. Preserve caption speaker identity and repetitions; differing whole-file recovery requires review instead of an inferred exact merge. Existing recordings remain protected pending exact deletion approval. Newly enrolled recordings expire after 48 hours only when recovery and journaling are resolved; report holds rather than destroying unresolved evidence. This supersedes indefinite retention for eligible new recordings only.
+
+## Daily-caption authority during the bridge stage
+
+Use validated v2 daily rows for caption evidence while retaining original conversations/receipts for mutable organization and recovered-text metadata. Embedding those mutable fields in an immutable closed turn snapshot would freeze later recovery/organization changes. Reader and upload allowlists remain separate; source disagreement blocks rather than overwrites. Missing/open metadata remains an explicit hold. Old fragments stay until hosted catch-up/reader/restore and device acceptance prove the transition safe.

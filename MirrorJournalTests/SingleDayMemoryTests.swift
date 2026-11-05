@@ -29,6 +29,7 @@ import Supabase
         var calls:[String]=[]
         let memory=try await DayMemoryReader.read(day:"2026-04-12") { table,field,value,offset in
             calls.append("\(table):\(field):\(value):\(offset)")
+            if table=="daily_conversations" { return [] }
             if table=="conversations" { return [self.row(table,"session")] }
             if table=="transcript_fragments" {
                 let count=offset==0 ? 500 : 7
@@ -39,6 +40,7 @@ import Supabase
         XCTAssertEqual(Set(memory.records.map(\.table)),Set(SupabaseRecord.tables))
         XCTAssertEqual(memory.records.filter {$0.table=="transcript_fragments"}.count,507)
         XCTAssertTrue(calls.contains("transcript_fragments:conversation_key:session:500"))
+        XCTAssertTrue(calls.contains("daily_conversations:day_key:2026-04-12:0"))
         XCTAssertFalse(calls.contains(where:{$0.contains("journal_entries:record_key")}))
     }
     func testFailureIsNotEmptyAndWrongDateRowsAreRejected() async throws {

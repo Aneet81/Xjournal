@@ -26,13 +26,13 @@ The existing AIView and JournalSentencePlacement edits remain byte-identical. A 
 
 Earlier dated evidence is retained from prior work/owner confirmations; the audit-repair row identifies newly run checks. Private artifact locations and older counts/test results remain in [History](history/README.md); artifacts may be absent on a fresh clone. The October 27 profile was reported to expire November 3. Signing succeeded for this repair; the current profile expiration was not rechecked. The initial locked-phone launch blocker is resolved: owner opened the app and fresh startup diagnostics were read successfully.
 
-## Turn capture staging — November 4
+## Turn capture — current activation work
 
-Owner-approved target: canonical daily dialogue with timed user/GPT turns, original journal/findings separate. New capture/outbox, interruption uncertainty and staged status/retry are implemented behind `JOURNAL_TURN_CAPTURE_STAGE=1` (off by default). No historical conversion, deletion, reader/restore cutover or stopping fragment uploads. [Contract and next gate](TURN_CAPTURE_STAGE.md).
+November 5 read-only inspection confirms the original staged RPC/trigger and migration are installed; the stronger repair remains local. Last metadata snapshot: 17 conversations, 4,412 fragments, six daily rows and zero v2 sessions. Default remains off. The Mac reconnected and the owner resumed local safety work; no installation, production mutation, historical rewrite or deletion occurred.
 
-56 focused Simulator tests passed, followed by all 14 final staged tests (11 overlap; 59 distinct cases across the two runs). All three SQL suites passed in isolated PGlite PostgreSQL, including the pending migration and legacy compatibility. This is not hosted REST/Auth or physical audio/background acceptance. Test runner/fixtures contain only synthetic data; the temporary PGlite runtime is not an app dependency.
+Local reader/restore now validates and consumes daily v2 captions without duplicating legacy speech, while preserving separate conversation/recovery/receipt metadata. It rejects changed/extra legacy evidence, unsupported/duplicate inputs and local-only identity collisions. Capture keeps exact proofs, 30-second/End best-effort checkpoints, matching receipts and retry isolation; ordinary playback no longer rewrites the archive per buffer. [Verification](VERIFICATION.md#daily-checkpoint-readerrestore-safety-november-5), [scope](CHECKPOINT_SAFETY_STAGE.md).
 
-Automatic approval review rejected production deployment as outside this staged/test-first step. The new RPC/trigger are confirmed absent from production. Before/after counts and payload fingerprints are unchanged for all six active tables: 389 journals, two findings, nine sessions, 3,309 fragments, five contribution receipts and five assembled days. No phone installation or staging activation was performed. A separately approved hosted staging deployment, actual iPhone capture/offline/lock tests and original-versus-turn review remain required; not ready for historical migration/cutover.
+Previously verified private phone/cloud exports remain retained: raw dialogue reconciled across 339 turns, and two structured journal-field differences preserve both versions. They are dated backups, not a fresh pre-install phone snapshot. Hosted Auth/concurrency, legacy catch-up, historical conversion and real-device acceptance remain gates. [Evidence and remaining gates](TURN_CAPTURE_STAGE.md#activation-safeguards-and-remaining-gates).
 
 ## Google Sheets paused by owner
 

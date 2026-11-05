@@ -36,7 +36,7 @@ This is **not end-to-end encryption**: project administrators retain database ac
 
 ## Historical voice retrieval
 
-[Single-day memory](DAY_MEMORY.md) reuses the signed-in owner client to SELECT only one requested day across all five active sources, including linked transcript pages. It does not use sync/restore, write records or fall back to SwiftData. No schema or RLS change.
+[Single-day memory](DAY_MEMORY.md) reuses the signed-in owner client to SELECT one requested day across the original sources plus daily dialogue. Local reader code validates v2 proofs and uses their captions once, alongside original conversation/receipt metadata. Legacy sessions retain linked fragment pages; disagreements are explicit failures/coverage limits. No sync/restore call, historical write, local fallback, schema or RLS change. Installation acceptance is separate.
 
 ## First upload and restoration
 
@@ -60,9 +60,9 @@ Owner email sign-in is confirmed. Automatic approval review initially blocked di
 
 After enrollment the Auth advisor reports [leaked-password protection disabled](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection). This app uses email links/codes, not password login; no password was provisioned by this work. Password-based protection/plan availability has not been changed. Do not claim the latest advisor run has zero findings.
 
-## Staged turn-based capture — not deployed
+## Turn-based capture — client activation unfinished
 
-The owner approved `daily_conversations` as the target permanent source. The implementation and pending migration are behind a staging flag; the production table remains derived and fragment uploads/readers remain active. The new migration must not be applied to production without explicit approval after automatic approval review rejected deployment during this test-first step. No source records were migrated or deleted. See [staging contract, isolated tests and next gate](TURN_CAPTURE_STAGE.md).
+The owner approved `daily_conversations` as the target permanent source. November 5 inspection confirms the original staged migration/RPC/compatibility trigger are installed, superseding the earlier absence record. The client remains behind an off-by-default flag; the production table is still derived and fragment uploads/readers remain active. A further local integrity repair is not deployed. Owner-approved activation work has verified private backups and an offline daily synthesis, and the resumed local safety stage adds validated daily readers/restoration. Hosted repair, historical reconciliation and device cutover remain pending. No source records were migrated or deleted. See [staging contract, isolated tests and next gate](TURN_CAPTURE_STAGE.md).
 
 ## Daily conversation records
 
@@ -70,7 +70,9 @@ The owner approved `daily_conversations` as the target permanent source. The imp
 
 `sync_journal_records` serializes an owner's bounded upload transaction, checks revisions and stable date/session metadata, saves source rows, then refreshes each touched daily record before committing. Identical retries do not change source/daily revisions. Partial uploads are explicitly marked by received/expected counts and `captureComplete`; this is not a claim that an entire multi-batch session uploaded atomically. A failed batch rolls back its source and daily updates together. Direct table edits bypass the derived refresh; app writes must use the RPC. The owner may explicitly refresh their own date through the invoker function. No privileged client key or RLS bypass was added.
 
-Original fragments and contribution payloads are immutable, and a session's identity/date/start and captured sequence cannot be replaced or reduced. New dialogue uses new stable event/session IDs. The new table is derived, so snapshot restore continues to restore original records; the daily record is rebuilt server-side during sync rather than uploaded as a second competing copy. Voice retrieval continues using the originals, with matching turn ordering.
+The local read/restore bridge requires exact proof validation and matching original conversation metadata; it never invents applied/close/recovered state. Unknown or duplicate restore records and local-only identity collisions fail before writes. Writer and reader allowlists are separate: daily rows are read, never uploaded as competing legacy snapshots.
+
+Original fragments and contribution payloads are immutable, and a session's identity/date/start and captured sequence cannot be replaced or reduced. New dialogue uses new stable event/session IDs. The new table is derived, so snapshot restore retains original metadata and can reconstruct fragments from verified v2 daily proofs. Legacy daily projections still require their originals. Voice retrieval selects one validated caption source per session; original fragments are not deleted. Dynamic recovery/organization metadata remains in original conversation/receipt rows during this bridge stage.
 
 Journal data remains **one `journal_entries` row per date**: reflective sections accumulate, scalars keep the latest clear chronological report/correction. Local receipt checkpoints protect manual edits/clears and intentional repeated statements. Findings remain one four-pillar result per completed date, based on the combined committed journal; pending sessions block analysis. A later edit makes an existing finding stale and requires the existing explicit refresh, not an automatic paid run after each session.
 

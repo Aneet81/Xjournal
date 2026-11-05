@@ -13,6 +13,7 @@ struct SupabaseRecord: Codable, Equatable {
     var identity: String { table + ":" + record_key }
 
     static let tables = ["journal_entries", "daily_findings", "conversations", "transcript_fragments", "journal_contributions"]
+    static let readTables = tables + ["daily_conversations"]
     static func make<T: Encodable>(_ table: String, _ key: String, day: String? = nil, conversation: String? = nil, value: T) throws -> Self {
         let data = try JSONEncoder().encode(value)
         return Self(table: table, record_key: key, day_key: day, conversation_key: conversation,
@@ -70,7 +71,7 @@ struct ContributionBackup: Codable {
 }
 
 @MainActor enum SupabaseSnapshots {
-    static func capture(_ context: ModelContext) throws -> [SupabaseRecord] {
+    static func capture(_ context: ModelContext, includeLocalOnly: Bool = false) throws -> [SupabaseRecord] {
         var records: [SupabaseRecord] = []
         for e in try context.fetch(FetchDescriptor<DailyEntry>(sortBy: [SortDescriptor(\.date)])) {
             records.append(try .make("journal_entries", e.dayKey, day: e.dayKey, value: JournalBackup(e)))
@@ -79,13 +80,13 @@ struct ContributionBackup: Codable {
             records.append(try .make("daily_findings", f.dayKey, day: f.dayKey, value: FindingBackup(f)))
         }
         // Old development conversations remain local; only real journaling is backed up.
-        let conversations = try context.fetch(FetchDescriptor<VoiceConversation>()).filter(\.isJournalSession)
+        let conversations = try context.fetch(FetchDescriptor<VoiceConversation>()).filter { includeLocalOnly || $0.isJournalSession }
         let ids = Set(conversations.map(\.id))
         for s in conversations { records.append(try .make("conversations", s.id.uuidString, day: DateKeys.dayKey(for:s.date), value: ConversationBackup(s))) }
-        for f in try context.fetch(FetchDescriptor<VoiceTranscriptFragment>(sortBy: [SortDescriptor(\.sequence)])) where ids.contains(f.conversationID) {
+        for f in try context.fetch(FetchDescriptor<VoiceTranscriptFragment>(sortBy: [SortDescriptor(\.sequence)])) where includeLocalOnly || ids.contains(f.conversationID) {
             records.append(try .make("transcript_fragments", f.id, conversation:f.conversationID.uuidString, value: FragmentBackup(f)))
         }
-        for r in try context.fetch(FetchDescriptor<VoiceJournalContribution>()) where ids.contains(r.conversationID) {
+        for r in try context.fetch(FetchDescriptor<VoiceJournalContribution>()) where includeLocalOnly || ids.contains(r.conversationID) {
             records.append(try .make("journal_contributions", r.conversationID.uuidString, day:r.dayKey, conversation:r.conversationID.uuidString, value: ContributionBackup(r)))
         }
         return records
@@ -93,8 +94,10 @@ struct ContributionBackup: Codable {
 
     /// Missing-only restoration, all-or-nothing. Never merges across accounts or overwrites an existing local record.
     static func restore(_ records: [SupabaseRecord], container: ModelContainer) throws {
+        let records = try DailyConversationBridge.normalize(records, requireComplete: true).records
         let c=ModelContext(container); c.autosaveEnabled=false
-        let existing=Dictionary(uniqueKeysWithValues: try capture(c).map { ($0.identity,$0.payload) })
+        // Local-only development/held records are protected too; @unique must never silently upsert them.
+        let existing=Dictionary(uniqueKeysWithValues: try capture(c, includeLocalOnly: true).map { ($0.identity,$0.payload) })
         for r in records {
             if let prior=existing[r.identity], prior != r.payload { throw SupabaseBackupError.conflict }
         }

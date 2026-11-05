@@ -13,8 +13,27 @@ try {
   grant usage on schema auth,public to authenticated,anon;`);
  const root=new URL('../migrations/',import.meta.url);
  for(const file of (await fs.readdir(root)).filter(x=>x.endsWith('.sql')).sort()) {
+  if(file==='20261105142541_harden_daily_turn_integrity.sql') {
+   const snapshot=async()=>JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
+   const original=await snapshot();
+   await db.exec('begin');
+   await db.exec(await fs.readFile(new URL(file,root),'utf8'));
+   await db.exec('rollback');
+   if(original!==await snapshot()) throw new Error('Rollback failed to restore pre-repair functions/ACLs');
+   console.log('pre-repair -> draft -> rollback restores original definitions/ACLs');
+  }
   await db.exec(await fs.readFile(new URL(file,root),'utf8')); console.log('migration OK:',file);
  }
+ const repair=await fs.readFile(new URL('20261105142541_harden_daily_turn_integrity.sql',root),'utf8');
+ await db.exec(repair);
+ console.log('repair full-file replay OK');
+ const before=JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
+ await db.exec('begin');
+ await db.exec(repair);
+ await db.exec('rollback');
+ const after=JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
+ if(before!==after) throw new Error('Migration transaction rollback changed function definitions or ACLs');
+ console.log('repair transaction rollback preserves function definitions/ACLs');
  for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql']) {
   const result=await db.exec(await fs.readFile(new URL(file,import.meta.url),'utf8'));
   console.log(file,JSON.stringify(result.at(-1).rows));

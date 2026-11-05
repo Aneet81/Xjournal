@@ -38,7 +38,7 @@ final class VoiceTranscriptFragment {
 
     init(
         conversation: VoiceConversation, eventID: String, speaker: String, text: String, startMS: Double? = nil,
-        endMS: Double? = nil
+        endMS: Double? = nil, receivedAt: Date = .now
     ) {
         id = conversation.id.uuidString + ":" + eventID
         conversationID = conversation.id
@@ -47,7 +47,7 @@ final class VoiceTranscriptFragment {
         self.text = text
         self.startMS = startMS
         self.endMS = endMS
-        receivedAt = .now
+        self.receivedAt = receivedAt
     }
 }
 

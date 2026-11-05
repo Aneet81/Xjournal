@@ -152,10 +152,10 @@ import CryptoKit
             self.status=waiting ? "New changes waiting to back up" : "Backed up to Supabase"
         }
     }
-    func syncTurnCheckpoints() async {
+    func syncTurnCheckpoints(drainClosed: Bool = true) async {
         guard enabled, let client, let owner = userID, let turnCapture else { return }
         let token = generation
-        await turnCapture.sync(owner: owner.uuidString) { checkpoint in
+        await turnCapture.sync(owner: owner.uuidString, drainClosed: drainClosed) { checkpoint in
             guard self.userID == owner, self.generation == token, self.enabled,
                   try await client.auth.session.user.id == owner else { throw SupabaseBackupError.differentOwner }
             struct Receipt: Decodable { let revision: Int }
@@ -174,7 +174,7 @@ import CryptoKit
         }
         let token=generation
         let result=try await DayMemoryReader.read(day:day) { table,field,value,offset in
-            guard SupabaseRecord.tables.contains(table), ["day_key","conversation_key"].contains(field),
+            guard SupabaseRecord.readTables.contains(table), ["day_key","conversation_key"].contains(field),
                   self.userID==owner,self.generation==token else { throw SupabaseBackupError.differentOwner }
             let current=try await client.auth.session
             guard current.user.id==owner else { throw SupabaseBackupError.differentOwner }
@@ -190,16 +190,25 @@ import CryptoKit
     }
 
     private func fetchRemote() async throws -> [SupabaseRecord] {
-        guard let client else { throw SupabaseBackupError.configuration }
+        guard let client, let owner = userID else { throw SupabaseBackupError.configuration }
+        let token = generation
         var result:[SupabaseRecord]=[]
-        for table in SupabaseRecord.tables {
+        for table in SupabaseRecord.readTables {
             var offset=0
             while true {
-                let page:[RemoteRow]=try await client.from(table).select("record_key,day_key,conversation_key,payload,revision").order("record_key").range(from:offset,to:offset+499).execute().value
+                guard self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
+                let session = try await client.auth.session
+                guard session.user.id == owner, self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
+                let page:[RemoteRow]=try await client.from(table).select("record_key,day_key,conversation_key,payload,revision")
+                    .eq("user_id", value: owner.uuidString).order("record_key").range(from:offset,to:offset+499).execute().value
+                guard self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
                 result += page.map { SupabaseRecord(table:table,record_key:$0.record_key,day_key:$0.day_key,conversation_key:$0.conversation_key,payload:$0.payload,expected_revision:$0.revision) }
                 if page.count < 500 { break }; offset += page.count
             }
         }
+        // Concurrent inserts during offset pagination may repeat a record. Fail for a fresh read;
+        // never feed duplicate identities into a uniqueness constructor or claim a complete restore.
+        guard Set(result.map(\.identity)).count == result.count else { throw SupabaseBackupError.invalidRecord }
         return result
     }
     func prepareRestore() async {
@@ -210,7 +219,7 @@ import CryptoKit
         await perform {
             try SupabaseSnapshots.restore(self.restorePreview,container:container)
             var receipts=try self.receipts()
-            for r in self.restorePreview { receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:r.expected_revision) }
+            for r in self.restorePreview where SupabaseRecord.tables.contains(r.table) { receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:r.expected_revision) }
             self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
             self.defaults.set(userID.uuidString,forKey:"supabase.localOwner")
             self.restorePreview=[]; self.status="Restored · local audio was not backed up"

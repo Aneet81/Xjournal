@@ -167,4 +167,25 @@ final class InterruptionRecoveryTests: XCTestCase {
         XCTAssertThrowsError(try ledger.register(id: UUID(), audioName: "live-test.caf"))
         XCTAssertEqual(try Data(contentsOf: url), original)
     }
+    func testRestoredCaptionsCanBeExplicitlyChosenWhenAudioWasNeverBackedUp() async throws {
+        let (db, talk) = try fixture()
+        talk.audioName = "" // Cloud restoration deliberately has no local audio file.
+        let voice = coordinator(db, directory: folder()) { _, _ in throw JournalRecordingError.message("No local recording") }
+        await voice.recoverPending()
+        XCTAssertEqual(voice.audioRecovery.record(talk.id)?.phase, "failed")
+        XCTAssertFalse(talk.applied)
+        await voice.chooseRecovery(talk.id, useRecovered: false)
+        XCTAssertEqual(voice.audioRecovery.record(talk.id)?.phase, "resolved")
+        XCTAssertEqual(try VoiceConversationStore.userWords(for: talk, context: db.mainContext), "I tried. I tried.")
+        XCTAssertNil(talk.recoveredUserWords)
+    }
+    func testFailedRecoveryWithoutSavedUserWordsCannotBeMarkedResolved() async throws {
+        let (db, talk) = try fixture("")
+        let voice = coordinator(db, directory: folder()) { _, _ in throw JournalRecordingError.message("No local recording") }
+        await voice.recoverPending()
+        await voice.chooseRecovery(talk.id, useRecovered: false)
+        XCTAssertEqual(voice.audioRecovery.record(talk.id)?.phase, "failed")
+        XCTAssertNotNil(voice.error)
+    }
+
 }

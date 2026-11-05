@@ -78,8 +78,8 @@ struct AppRootView: View {
                 if !voice.isActive {
                     if voice.hasQueuedAudioRecovery { await voice.recoverPending() }
                     voice.maintainRecoveryAudio()
+                    await supabase.syncTurnCheckpoints()
                 }
-                await supabase.syncTurnCheckpoints()
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
             }
         }
@@ -102,7 +102,7 @@ struct AppRootView: View {
             voice.configure(context: modelContext, cloud: cloud, persistence: persistence,
                             memoryRead: { day in try await supabase.readDayMemory(day) },
                             memoryScope: { supabase.memoryScope },
-                            syncTurns: { await supabase.syncTurnCheckpoints() })
+                            syncTurns: { drainClosed in await supabase.syncTurnCheckpoints(drainClosed: drainClosed) })
         }
         .safeAreaInset(edge: .top) {
             #if DEBUG

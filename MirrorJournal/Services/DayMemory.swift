@@ -13,6 +13,15 @@ struct DayMemory {
     /// Every available field, both speakers' ordered dialogue, and receipt evidence are considered.
     func sources() -> ([DayMemorySource],[String]) {
         var result:[DayMemorySource]=[], issues=issues
+        var records = self.records
+        do {
+            let normalized = try DailyConversationBridge.normalize(records)
+            records = normalized.records; issues += normalized.issues
+        } catch {
+            // A corrupt/conflicting daily proof cannot become historical speech evidence.
+            records.removeAll { $0.table == "daily_conversations" || $0.table == "transcript_fragments" }
+            issues.append("Daily dialogue failed source validation; no unverified caption text was used")
+        }
         func add(_ id:String,_ kind:String,_ text:String) {
             if !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { result.append(.init(id:id,kind:kind,text:text)) }
         }
@@ -100,7 +109,7 @@ struct DayMemory {
             return rows
         }
         // Auth/network failures are failures, never interpreted as an empty diary.
-        for table in ["journal_entries","daily_findings","conversations","journal_contributions"] {
+        for table in ["journal_entries","daily_findings","conversations","journal_contributions","daily_conversations"] {
             records += try await all(table,"day_key",day)
         }
         if !records.contains(where:{$0.table=="journal_entries"}) { issues.append("No structured journal entry is stored for this date") }
@@ -112,7 +121,8 @@ struct DayMemory {
         for r in records where r.table=="journal_contributions" && !ids.contains(r.conversation_key ?? "") {
             issues.append("Contribution has no matching session for this date; no other day's dialogue was included")
         }
-        return DayMemory(day:day,records:records,issues:issues)
+        let normalized = try DailyConversationBridge.normalize(records)
+        return DayMemory(day:day,records:normalized.records,issues:issues + normalized.issues)
     }
 }
 

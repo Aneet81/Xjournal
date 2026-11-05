@@ -40,6 +40,8 @@ struct TurnSession: Codable, Equatable {
     var revision = 1
     var turns: [CapturedTurn] = []
     var sourceHashes: [String: String] = [:]
+    // Exact encoded pieces let the server verify wording and speaker, including after late-caption regrouping.
+    var sourcePieces: [String: String]? = [:]
     var playback = TurnPlayback()
     var integrityWarning: String?
 }
@@ -59,6 +61,7 @@ private struct TurnOutbox: Codable {
     var pieces: [TurnPiece] = []
     var conflictingPieces: [TurnPiece] = []
     var acknowledgedRevision = 0
+    var acknowledgedSourceIDs: Set<String>? = []
     // Persist before sending. A lost acknowledgement must replay THIS snapshot before a newer one.
     var inFlight: TurnCheckpoint?
     var failure: String?
@@ -86,7 +89,16 @@ private struct TurnOutbox: Codable {
     private(set) var syncing = false
     var canRetryLocalSave: Bool { enabled && !loadFailed && !localConflict }
     var snapshots: [TurnSession] { archive.records.map(\.session) }
-    var hasPending: Bool { archive.records.contains { $0.acknowledgedRevision < $0.session.revision } }
+    var hasPending: Bool { pendingCheckpointCount > 0 }
+    var pendingCheckpointCount: Int {
+        archive.records.filter { $0.inFlight != nil || $0.acknowledgedRevision < $0.session.revision }.count
+    }
+    var pendingSourceEventCount: Int {
+        archive.records.reduce(0) { count, record in
+            guard record.acknowledgedRevision < record.session.revision else { return count }
+            return count + Set(record.pieces.map(\.id)).subtracting(record.acknowledgedSourceIDs ?? []).count
+        }
+    }
     var rows: [StatusRow] {
         archive.records.flatMap { r in r.session.turns.map { turn in
             StatusRow(id: turn.id, speaker: turn.speaker == "user" ? "You" : "GPT",
@@ -132,7 +144,7 @@ private struct TurnOutbox: Codable {
         if let old = archive.records[i].pieces.first(where: { $0.id == event.id }) {
             if old.text != text || old.speaker != speaker || old.startMS != event.startMS || old.endMS != event.endMS {
                 archive.records[i].conflictingPieces.append(.init(id: event.id, speaker: speaker, text: text,
-                    startMS: event.startMS, endMS: event.endMS, sequence: archive.records[i].pieces.count, receivedAt: .now))
+                    startMS: event.startMS, endMS: event.endMS, sequence: archive.records[i].pieces.count, receivedAt: event.receivedAt))
                 archive.records[i].session.integrityWarning = "Conflicting caption identity; both received versions are kept locally."
                 archive.records[i].session.revision += 1
                 save()
@@ -142,7 +154,7 @@ private struct TurnOutbox: Codable {
         if (event.object["event_id"] as? String)?.isEmpty != false {
             archive.records[i].session.integrityWarning = "Caption identity is missing; retries cannot be verified."
         }
-        archive.records[i].pieces.append(.init(id: event.id, speaker: speaker, text: text, startMS: event.startMS, endMS: event.endMS, sequence: archive.records[i].pieces.count, receivedAt: .now))
+        archive.records[i].pieces.append(.init(id: event.id, speaker: speaker, text: text, startMS: event.startMS, endMS: event.endMS, sequence: archive.records[i].pieces.count, receivedAt: event.receivedAt))
         archive.records[i].session.revision += 1
         rebuild(i); save()
     }
@@ -151,6 +163,9 @@ private struct TurnOutbox: Codable {
         guard enabled, !loadFailed, let i = archive.records.firstIndex(where: { $0.session.conversationID == sessionID.uuidString }),
               archive.records[i].session.state == "capturing", archive.records[i].session.playback != playback else { return }
         archive.records[i].session.playback = playback
+        // Ordinary per-buffer totals are best effort; captions/checkpoints persist the latest totals.
+        // Stops and interruptions must still be durable immediately.
+        guard playback.stopped || playback.interrupted else { return }
         archive.records[i].session.revision += 1
         rebuild(i); save()
     }
@@ -205,10 +220,16 @@ private struct TurnOutbox: Codable {
             }
         }
         archive.records[i].session.turns = turns
-        archive.records[i].session.sourceHashes = Dictionary(uniqueKeysWithValues: archive.records[i].pieces.map { p in
-            // Preserve event identity/content without keeping word-sized cloud records.
-            let bytes = try! JSONEncoder().encode([p.speaker, p.text, p.startMS.map(String.init(describing:)) ?? "", p.endMS.map(String.init(describing:)) ?? ""])
-            return (p.id, SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let encoded = archive.records[i].pieces.map { piece -> (String, Data) in
+            (piece.id, try! encoder.encode(piece))
+        }
+        archive.records[i].session.sourcePieces = Dictionary(uniqueKeysWithValues: encoded.map {
+            ($0.0, String(decoding: $0.1, as: UTF8.self))
+        })
+        archive.records[i].session.sourceHashes = Dictionary(uniqueKeysWithValues: encoded.map {
+            ($0.0, SHA256.hash(data: $0.1).map { String(format: "%02x", $0) }.joined())
         })
     }
 
@@ -233,38 +254,54 @@ private struct TurnOutbox: Codable {
         archive.generation = next.generation
     }
 
-    func sync(owner: String, upload: (TurnCheckpoint) async throws -> Int) async {
+    func sync(owner: String, drainClosed: Bool = false, upload: (TurnCheckpoint) async throws -> Int) async {
         guard enabled, !loadFailed, diskCurrent, !syncing else { return }
         syncing = true; defer { syncing = false }
         do {
             guard archive.owner == nil || archive.owner == owner else { throw CaptureError.owner }
             if archive.owner == nil { archive.owner = owner; try persist() }
-            // Preserve session order across offline recovery. Changes during upload remain queued for the next pass.
-            for id in archive.records.map({ $0.session.conversationID }) {
-                guard let i = archive.records.firstIndex(where: { $0.session.conversationID == id }),
-                      archive.records[i].inFlight != nil || archive.records[i].session.revision > archive.records[i].acknowledgedRevision else { continue }
+        } catch {
+            syncError = "Conversation backup could not bind this phone checkpoint to the signed-in owner."
+            save()
+            return
+        }
+        var failures: [String] = []
+        // A failed session retains its exact in-flight snapshot without starving independent later sessions.
+        for id in archive.records.map({ $0.session.conversationID }) {
+            guard diskCurrent else { break }
+            guard let i = archive.records.firstIndex(where: { $0.session.conversationID == id }),
+                  archive.records[i].inFlight != nil || archive.records[i].session.revision > archive.records[i].acknowledgedRevision else { continue }
+            do {
                 guard archive.records[i].session.integrityWarning == nil else { throw CaptureError.invalid }
-                if archive.records[i].inFlight == nil {
-                    archive.records[i].inFlight = .init(session_payload: archive.records[i].session, expected_revision: archive.records[i].acknowledgedRevision)
+                // At End, a lost-receipt replay may precede the final closed snapshot.
+                // The closed source cannot grow, so at most two requests are needed.
+                let attempts = drainClosed && archive.records[i].session.state != "capturing" ? 2 : 1
+                for _ in 0..<attempts {
+                    guard archive.records[i].inFlight != nil || archive.records[i].session.revision > archive.records[i].acknowledgedRevision else { break }
+                    if archive.records[i].inFlight == nil {
+                        archive.records[i].inFlight = .init(session_payload: archive.records[i].session, expected_revision: archive.records[i].acknowledgedRevision)
+                        try persist()
+                    }
+                    let request = archive.records[i].inFlight!
+                    let ack = try await upload(request)
+                    guard ack == request.session_payload.revision else { throw CaptureError.invalid }
+                    archive.records[i].acknowledgedRevision = ack
+                    archive.records[i].acknowledgedSourceIDs = Set(request.session_payload.sourceHashes.keys)
+                    // Retire only this acknowledged envelope; keep newer words and canonical local sources.
+                    archive.records[i].inFlight = nil; archive.records[i].failure = nil
                     try persist()
                 }
-                let request = archive.records[i].inFlight!
-                let ack = try await upload(request)
-                guard ack == request.session_payload.revision else { throw CaptureError.invalid }
-                archive.records[i].acknowledgedRevision = ack
-                archive.records[i].inFlight = nil; archive.records[i].failure = nil
-                try persist()
+            } catch {
+                let message = (error as? CaptureError) == .conflict
+                    ? "Cloud has a newer checkpoint. Your phone copy is kept; review is needed before replacing anything."
+                    : "Conversation backup failed. Your phone checkpoint is kept; retry backup."
+                failures.append(message)
+                archive.records[i].failure = "sync failed"
+                save()
             }
-            syncError = nil
-        } catch {
-            if let error = error as? CaptureError, error == .conflict {
-                syncError = "Cloud has a newer checkpoint. Your phone copy is kept; review is needed before replacing anything."
-            } else {
-                syncError = "Conversation backup failed. Your phone checkpoint is kept; retry backup."
-            }
-            for i in archive.records.indices where archive.records[i].session.revision > archive.records[i].acknowledgedRevision { archive.records[i].failure = "sync failed" }
-            save()
         }
+        syncError = failures.first
     }
+
     enum CaptureError: Error, Equatable { case invalid, conflict, owner }
 }

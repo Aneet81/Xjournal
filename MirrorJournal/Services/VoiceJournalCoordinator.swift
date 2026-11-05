@@ -9,7 +9,8 @@ final class VoiceJournalCoordinator {
     let live = LiveVoiceSession()
     let turnCapture = ConversationTurnCapture()
     private var turnCheckpointTask: Task<Void, Never>?
-    private var syncTurns: (() async -> Void)?
+    private var syncTurns: ((Bool) async -> Void)?
+    static let turnCheckpointIntervalSeconds: Double = 30
     // Explicit preview instances can opt out; normal app conversations capture a real journal.
     let savesTalks: Bool
     private(set) var status = ""
@@ -66,9 +67,17 @@ final class VoiceJournalCoordinator {
     func chooseRecovery(_ id: UUID, useRecovered: Bool) async {
         guard !isActive, !isProcessing, !recoveringAudio, let context else { return }
         do {
-            guard let record = audioRecovery.record(id), record.needsReview,
-                  let talk = try context.fetch(FetchDescriptor<VoiceConversation>()).first(where: { $0.id == id }),
-                  record.latestText != nil else { return }
+            guard let record = audioRecovery.record(id),
+                  record.needsReview || (!useRecovered && record.phase == "failed"),
+                  let talk = try context.fetch(FetchDescriptor<VoiceConversation>()).first(where: { $0.id == id }) else { return }
+            if useRecovered {
+                guard record.latestText != nil else { return }
+            } else {
+                let savedWords = try VoiceConversationStore.userWords(for: talk, context: context)
+                guard !savedWords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw JournalRecordingError.message("No saved user words are available. Keep the unresolved recovery for retry.")
+                }
+            }
             // Never replace a partially committed source: its stable organization ledger must remain valid.
             if useRecovered {
                 let checkpoint = try VoiceOrganizationRecovery.progress(for: talk, context: context)
@@ -99,7 +108,7 @@ final class VoiceJournalCoordinator {
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
-    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, syncTurns: (() async -> Void)? = nil) {
+    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, syncTurns: ((Bool) async -> Void)? = nil) {
         self.syncTurns = syncTurns
         self.memoryRead=memoryRead
         self.memoryScope=memoryScope
@@ -150,8 +159,9 @@ final class VoiceJournalCoordinator {
                     turnCheckpointTask?.cancel()
                     turnCheckpointTask = Task { [weak self] in
                         while !Task.isCancelled {
-                            await self?.syncTurns?()
-                            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                            do { try await Task.sleep(for: .seconds(Self.turnCheckpointIntervalSeconds)) } catch { return }
+                            guard !Task.isCancelled else { return }
+                            await self?.syncTurns?(false)
                         }
                     }
                 }
@@ -278,7 +288,7 @@ final class VoiceJournalCoordinator {
                 try VoiceConversationStore.receive(
                     .init(
                         conversation: current, eventID: event.id, speaker: speaker, text: text, startMS: event.startMS,
-                        endMS: event.endMS), conversation: current, context: context)
+                        endMS: event.endMS, receivedAt: event.receivedAt), conversation: current, context: context)
             } catch {
                 // Expose the existing persistent Retry saving control if the disk write still fails.
                 persistence?.save(context)
@@ -293,7 +303,7 @@ final class VoiceJournalCoordinator {
         if let conversation {
             turnCapture.finish(id: conversation.id, confirmed: confirmed)
             // Raw checkpoint backup must not depend on a successful AI organization.
-            Task { await syncTurns?() }
+            Task { await syncTurns?(true) }
         }
         guard savesTalks else {
             current = nil

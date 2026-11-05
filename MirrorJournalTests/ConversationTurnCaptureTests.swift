@@ -1,6 +1,8 @@
 import XCTest
 import Foundation
 import Supabase
+import CryptoKit
+import SwiftData
 @testable import MirrorJournal
 
 @MainActor final class ConversationTurnCaptureTests: XCTestCase {
@@ -246,4 +248,149 @@ import Supabase
         XCTAssertNotNil(turns[0]["receivedAt"] as? NSNumber)
         XCTAssertEqual(turns[0]["text"] as? String,"Exact received words.")
     }
+    func testFailedSessionDoesNotBlockLaterSessionAndRetainsItsRetry() async throws {
+        let folder = directory(), store = ConversationTurnCapture(enabled: true, directory: folder)
+        let first = UUID(), second = UUID()
+        store.begin(id: first, startedAt: date, dayKey: day)
+        store.receive(try event("first", "Keep the failed session."), sessionID: first)
+        store.finish(id: first, confirmed: true)
+        store.begin(id: second, startedAt: date.addingTimeInterval(60), dayKey: day)
+        store.receive(try event("second", "Save this independently."), sessionID: second)
+        var attempted: [String] = [], failedRequest: TurnCheckpoint?
+        await store.sync(owner: "owner") { request in
+            attempted.append(request.session_payload.conversationID)
+            if request.session_payload.conversationID == first.uuidString {
+                failedRequest = request
+                throw ConversationTurnCapture.CaptureError.conflict
+            }
+            return request.session_payload.revision
+        }
+        XCTAssertEqual(attempted, [first.uuidString, second.uuidString])
+        XCTAssertEqual(store.rows[0].status, "Saved on phone · sync failed")
+        XCTAssertEqual(store.rows[1].status, "Synced")
+        XCTAssertTrue(store.hasPending)
+        await store.sync(owner: "owner") { request in
+            XCTAssertEqual(request, failedRequest)
+            return request.session_payload.revision
+        }
+        XCTAssertFalse(store.hasPending)
+    }
+
+    func testSerializedSourceProofPreservesExactTextSpeakerAndHash() throws {
+        let store = ConversationTurnCapture(enabled: true, directory: directory()), id = UUID()
+        store.begin(id: id, startedAt: date, dayKey: day)
+        store.receive(try event("proof", "Exact / words — repeated repeated.", "assistant", 30, 60), sessionID: id)
+        let snapshot = store.snapshots[0]
+        let raw = try XCTUnwrap(snapshot.sourcePieces?["proof"])
+        let data = Data(raw.utf8)
+        let piece = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(piece["speaker"] as? String, "assistant")
+        XCTAssertEqual(piece["text"] as? String, snapshot.turns[0].text)
+        XCTAssertEqual(piece["id"] as? String, "proof")
+        XCTAssertEqual(snapshot.sourceHashes["proof"], SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+    }
+
+    func testAcknowledgementRetiresOnlySentSourcesAndPreservesNewerSpeechAfterRestart() async throws {
+        let folder = directory(), id = UUID()
+        var store: ConversationTurnCapture? = ConversationTurnCapture(enabled: true, directory: folder)
+        store!.begin(id: id, startedAt: date, dayKey: day)
+        store!.receive(try event("ack-first", "First "), sessionID: id)
+        await store!.sync(owner: "owner") { request in
+            store!.receive(try self.event("ack-newer", "newer.", "user", 200, 300), sessionID: id)
+            return request.session_payload.revision
+        }
+        XCTAssertEqual(store!.pendingSourceEventCount, 1)
+        XCTAssertEqual(store!.pendingCheckpointCount, 1)
+        store = nil
+        let reopened = ConversationTurnCapture(enabled: true, directory: folder)
+        XCTAssertEqual(reopened.pendingSourceEventCount, 1)
+        XCTAssertEqual(reopened.snapshots[0].turns.map(\.text).joined(), "First newer.")
+        await reopened.sync(owner: "owner", drainClosed: true) { $0.session_payload.revision }
+        XCTAssertEqual(reopened.pendingSourceEventCount, 0)
+        XCTAssertFalse(reopened.hasPending)
+        XCTAssertEqual(reopened.snapshots[0].turns.map(\.text).joined(), "First newer.")
+    }
+
+    func testEndDrainsLostAcknowledgementBeforeSendingFinalClosedSnapshot() async throws {
+        let store = ConversationTurnCapture(enabled: true, directory: directory()), id = UUID()
+        store.begin(id: id, startedAt: date, dayKey: day)
+        store.receive(try event("lost-first", "First "), sessionID: id)
+        var original: TurnCheckpoint?
+        await store.sync(owner: "owner") { request in original = request; throw URLError(.networkConnectionLost) }
+        store.receive(try event("lost-final", "final words.", "user", 400, 500), sessionID: id)
+        store.finish(id: id, confirmed: true)
+        var delivered: [TurnCheckpoint] = []
+        await store.sync(owner: "owner", drainClosed: true) { request in
+            delivered.append(request)
+            return request.session_payload.revision
+        }
+        XCTAssertEqual(delivered.count, 2)
+        XCTAssertEqual(delivered[0], original)
+        XCTAssertEqual(delivered[1].expected_revision, delivered[0].session_payload.revision)
+        XCTAssertEqual(delivered[1].session_payload.state, "ended")
+        XCTAssertEqual(delivered[1].session_payload.turns[0].text, "First final words.")
+        XCTAssertFalse(store.hasPending)
+        XCTAssertEqual(store.pendingSourceEventCount, 0)
+    }
+
+    func testWrongAcknowledgementDoesNotPrunePendingSourceOrFrozenEnvelope() async throws {
+        let store = ConversationTurnCapture(enabled: true, directory: directory()), id = UUID()
+        store.begin(id: id, startedAt: date, dayKey: day)
+        store.receive(try event("wrong-ack", "Keep this exact source."), sessionID: id)
+        var original: TurnCheckpoint?
+        await store.sync(owner: "owner") { request in original = request; return request.session_payload.revision + 1 }
+        XCTAssertEqual(store.pendingSourceEventCount, 1)
+        XCTAssertTrue(store.hasPending)
+        await store.sync(owner: "owner") { request in
+            XCTAssertEqual(request, original)
+            return request.session_payload.revision
+        }
+        XCTAssertEqual(store.pendingSourceEventCount, 0)
+        XCTAssertEqual(store.snapshots[0].turns[0].text, "Keep this exact source.")
+    }
+
+    func testDualCaptureUsesOneReceivedTimestampAndExactLegacyFields() throws {
+        let container = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let conversation = VoiceConversation(date: date)
+        context.insert(conversation)
+        let store = ConversationTurnCapture(enabled: true, directory: directory())
+        store.begin(id: conversation.id, startedAt: date, dayKey: day)
+        let received = date.addingTimeInterval(1.125)
+        let data = try JSONSerialization.data(withJSONObject: ["type":"session.input_transcript.delta", "event_id":"dual-proof", "delta":"Original / words.", "start_ms":10.5, "end_ms":25.5])
+        let item = try LiveVoiceEvent(data: data, receivedAt: received)
+        store.receive(item, sessionID: conversation.id)
+        let fragment = VoiceTranscriptFragment(conversation: conversation, eventID: item.id, speaker: "user", text: item.text!, startMS: item.startMS, endMS: item.endMS, receivedAt: item.receivedAt)
+        try VoiceConversationStore.receive(fragment, conversation: conversation, context: context)
+        let proof = try XCTUnwrap(store.snapshots[0].sourcePieces?[item.id])
+        let source = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(proof.utf8)) as? [String: Any])
+        let legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(FragmentBackup(fragment))) as? [String: Any])
+        for key in ["speaker", "text", "sequence", "startMS", "endMS", "receivedAt"] {
+            XCTAssertEqual(source[key] as? NSObject, legacy[key] as? NSObject, key)
+        }
+        XCTAssertEqual(fragment.receivedAt, received)
+    }
+
+    func testOrdinaryPlaybackDoesNotRewriteArchiveForEveryAudioBuffer() throws {
+        var writes = 0
+        let folder = directory(), id = UUID()
+        let store = ConversationTurnCapture(enabled: true, directory: folder) { data, url in
+            writes += 1; try data.write(to: url, options: .atomic)
+        }
+        store.begin(id: id, startedAt: date, dayKey: day)
+        store.receive(try event("playback-source", "Spoken reply.", "assistant"), sessionID: id)
+        let baseline = writes
+        for index in 1...1000 {
+            store.observePlayback(.init(playedFrames: Int64(index * 100), queuedFrames: 500), sessionID: id)
+        }
+        XCTAssertEqual(writes, baseline)
+        store.observePlayback(.init(playedFrames: 100000, queuedFrames: 500, stopped: true, interrupted: true), sessionID: id)
+        XCTAssertEqual(writes, baseline + 1)
+        XCTAssertEqual(store.snapshots[0].turns[0].interruptionStatus, "output_stopped_with_audio_queued")
+        let reopened = ConversationTurnCapture(enabled: true, directory: folder)
+        XCTAssertEqual(reopened.snapshots[0].playback.playedFrames, 100000)
+        XCTAssertEqual(reopened.snapshots[0].turns[0].text, "Spoken reply.")
+        XCTAssertEqual(VoiceJournalCoordinator.turnCheckpointIntervalSeconds, 30)
+    }
+
 }

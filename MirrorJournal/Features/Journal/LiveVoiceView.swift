@@ -39,11 +39,11 @@ struct LiveVoiceView: View {
                                         DisclosureGroup("Recovered microphone text (speaker uncertain)") { Text(text).textSelection(.enabled) }
                                         DisclosureGroup("Original live captions") { Text(voice.recoveryCaptions(record.id)).textSelection(.enabled) }
                                     }
-                                    if record.needsReview {
-                                        Button("Keep existing text") { Task { await voice.chooseRecovery(record.id, useRecovered: false) } }
-                                        if voice.canChooseRecovered(record.id) {
+                                    if record.needsReview || record.phase == "failed" {
+                                        Button(record.phase == "failed" ? "Use saved text · missing speech may remain" : "Keep existing text") { Task { await voice.chooseRecovery(record.id, useRecovered: false) } }
+                                        if record.needsReview && voice.canChooseRecovered(record.id) {
                                             Button("Use recovered text as my words for this journal") { Task { await voice.chooseRecovery(record.id, useRecovered: true) } }
-                                        } else {
+                                        } else if !voice.canChooseRecovered(record.id) {
                                             Text("Journal already saved. Rerun evidence is retained without changing it.").font(.caption)
                                         }
                                     }

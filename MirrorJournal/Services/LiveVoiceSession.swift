@@ -52,13 +52,15 @@ struct LiveVoiceEvent {
     let startMS: Double?
     let endMS: Double?
     let object: [String: Any]
+    let receivedAt: Date
 
-    init(data: Data) throws {
+    init(data: Data, receivedAt: Date = .now) throws {
         let value = try JSONSerialization.jsonObject(with: data)
         guard let object = value as? [String: Any], let type = object["type"] as? String else {
             throw VoiceInputError.message("Voice received an unreadable response. Try again.")
         }
         self.object = object
+        self.receivedAt = receivedAt
         self.type = type
         id = object["event_id"] as? String ?? UUID().uuidString
         text = object["delta"] as? String
