@@ -50,7 +50,7 @@ import XCTest
     func testLookupTimeoutReleasesSteeringAndRejectsNoncooperativeLateSuccess() async throws {
         let delivery=VoiceLookupDelivery();var continuation:CheckedContinuation<VoiceLookupReply,Never>?
         var results:[String]=[]
-        delivery.begin(timeout:.milliseconds(20),scope:{"owner"},isActive:{true},load:{await withCheckedContinuation {continuation=$0}},send:{reply,current in if current(){results.append(reply.text)}})
+        delivery.begin(timeout:.milliseconds(20),scope:{"owner"},isActive:{true},load:{ _ in await withCheckedContinuation {continuation=$0}},send:{reply,current in if current(){results.append(reply.text)}})
         await settle();try await Task.sleep(for:.milliseconds(70))
         XCTAssertFalse(delivery.isLoading);XCTAssertEqual(delivery.outcome,"timedOut")
         XCTAssertEqual(results,[VoiceLookupDelivery.timeoutMessage])
@@ -60,35 +60,35 @@ import XCTest
     func testInterruptionOrEndCancelsLookupWithoutAnyLateReply() async {
         let delivery=VoiceLookupDelivery();var continuation:CheckedContinuation<VoiceLookupReply,Never>?
         var replies=0
-        delivery.begin(scope:{"owner"},isActive:{true},load:{await withCheckedContinuation {continuation=$0}},send:{_,_ in replies += 1})
+        delivery.begin(scope:{"owner"},isActive:{true},load:{ _ in await withCheckedContinuation {continuation=$0}},send:{_,_ in replies += 1})
         await settle();delivery.cancel();continuation?.resume(returning:.init(text:"late"));await settle()
         XCTAssertFalse(delivery.isLoading);XCTAssertEqual(replies,0)
     }
     func testSupersedingLookupAndAccountChangeRejectOldResults() async {
         let delivery=VoiceLookupDelivery();var continuation:CheckedContinuation<VoiceLookupReply,Never>?
         var results:[String]=[],owner="a"
-        delivery.begin(scope:{owner},isActive:{true},load:{await withCheckedContinuation {continuation=$0}},send:{r,current in if current(){results.append(r.text)}})
+        delivery.begin(scope:{owner},isActive:{true},load:{ _ in await withCheckedContinuation {continuation=$0}},send:{r,current in if current(){results.append(r.text)}})
         await settle()
-        delivery.begin(scope:{owner},isActive:{true},load:{.init(text:"new")},send:{r,current in if current(){results.append(r.text)}})
+        delivery.begin(scope:{owner},isActive:{true},load:{ _ in .init(text:"new")},send:{r,current in if current(){results.append(r.text)}})
         await settle();continuation?.resume(returning:.init(text:"old"));await settle()
         XCTAssertEqual(results,["new"])
-        delivery.begin(scope:{owner},isActive:{true},load:{await withCheckedContinuation {continuation=$0}},send:{r,current in if current(){results.append(r.text)}})
+        delivery.begin(scope:{owner},isActive:{true},load:{ _ in await withCheckedContinuation {continuation=$0}},send:{r,current in if current(){results.append(r.text)}})
         await settle();owner="b";continuation?.resume(returning:.init(text:"wrong owner"));await settle()
         XCTAssertEqual(results,["new"]);delivery.cancel()
     }
     func testLookupFailureAndTransportFailureDoNotLeaveLoading() async {
         let delivery=VoiceLookupDelivery();var result=""
-        delivery.begin(scope:{"a"},isActive:{true},load:{throw URLError(.notConnectedToInternet)},send:{r,_ in result=r.text})
+        delivery.begin(scope:{"a"},isActive:{true},load:{ _ in throw URLError(.notConnectedToInternet)},send:{r,_ in result=r.text})
         await settle();XCTAssertFalse(delivery.isLoading);XCTAssertTrue(result.contains("failure does not mean no records"))
-        delivery.begin(scope:{"a"},isActive:{true},load:{.init(text:"result")},send:{_,_ in throw URLError(.networkConnectionLost)})
+        delivery.begin(scope:{"a"},isActive:{true},load:{ _ in .init(text:"result")},send:{_,_ in throw URLError(.networkConnectionLost)})
         await settle();XCTAssertFalse(delivery.isLoading);XCTAssertEqual(delivery.outcome,"unavailable")
     }
     func testLiveMemorySendFailureAndRejectionNeverGateGuideOrStopTalk() async throws {
-        let live=LiveVoiceSession()
-        do {try await live.sendMemoryContext(type:"session.thinking.append",delegation:"fixture",content:"") {_ in throw URLError(.networkConnectionLost)}} catch {}
+        let memory=VoiceLookupDelivery();let live=LiveVoiceSession(memoryDelivery:memory)
+        do {try await live.sendMemoryContext(requestID: memory.requestIdentity, type:"session.thinking.append",delegation:"fixture",content:"") {_ in throw URLError(.networkConnectionLost)}} catch {}
         XCTAssertTrue(live.pendingMemoryContext.isEmpty);XCTAssertFalse(live.isGuideWaitingForContext)
         var id=""
-        try await live.sendMemoryContext(type:"session.thinking.append",delegation:"fixture",content:"result") {id=$0["event_id"] as? String ?? ""}
+        try await live.sendMemoryContext(requestID: memory.requestIdentity, type:"session.thinking.append",delegation:"fixture",content:"result") {id=$0["event_id"] as? String ?? ""}
         XCTAssertEqual(live.pendingMemoryContext,[id]);XCTAssertFalse(live.isGuideWaitingForContext)
         live.handleVoiceError(["code":"invalid_value","client_event_id":id])
         XCTAssertTrue(live.pendingMemoryContext.isEmpty);XCTAssertEqual(live.state,.idle)
@@ -97,9 +97,9 @@ import XCTest
         let delivery=VoiceLookupDelivery()
         var a:CheckedContinuation<VoiceLookupReply,Never>?,b:CheckedContinuation<VoiceLookupReply,Never>?
         var results:[String]=[]
-        delivery.begin(scope:{"a"},isActive:{true},load:{await withCheckedContinuation {a=$0}},send:{r,current in if current(){results.append(r.text)}})
+        delivery.begin(scope:{"a"},isActive:{true},load:{ _ in await withCheckedContinuation {a=$0}},send:{r,current in if current(){results.append(r.text)}})
         await settle()
-        delivery.begin(scope:{"a"},isActive:{true},load:{await withCheckedContinuation {b=$0}},send:{r,current in if current(){results.append(r.text)}})
+        delivery.begin(scope:{"a"},isActive:{true},load:{ _ in await withCheckedContinuation {b=$0}},send:{r,current in if current(){results.append(r.text)}})
         await settle();a?.resume(returning:.init(text:"old"));await settle()
         XCTAssertTrue(delivery.isLoading);XCTAssertTrue(results.isEmpty)
         b?.resume(returning:.init(text:"new"));await settle()
@@ -109,15 +109,15 @@ import XCTest
         for changeOwner in [false,true] {
             let delivery=VoiceLookupDelivery();var owner="a",active=true,replies=0
             var continuation:CheckedContinuation<VoiceLookupReply,Never>?
-            delivery.begin(scope:{owner},isActive:{active},load:{await withCheckedContinuation {continuation=$0}},send:{_,_ in replies += 1})
+            delivery.begin(scope:{owner},isActive:{active},load:{ _ in await withCheckedContinuation {continuation=$0}},send:{_,_ in replies += 1})
             await settle();if changeOwner {owner="b"} else {active=false}
             continuation?.resume(returning:.init(text:"old"));await settle()
             XCTAssertFalse(delivery.isLoading);XCTAssertEqual(replies,0)
         }
     }
     func testMemoryRequestDoesNotHideFatalProviderErrors() async throws {
-        let live=LiveVoiceSession();var id=""
-        try await live.sendMemoryContext(type:"session.thinking.append",delegation:"fixture",content:"") {id=$0["event_id"] as? String ?? ""}
+        let memory=VoiceLookupDelivery();let live=LiveVoiceSession(memoryDelivery:memory);var id=""
+        try await live.sendMemoryContext(requestID: memory.requestIdentity, type:"session.thinking.append",delegation:"fixture",content:"") {id=$0["event_id"] as? String ?? ""}
         live.handleVoiceError(["code":"invalid_api_key","client_event_id":id])
         XCTAssertEqual(live.state,.failed)
     }
@@ -129,12 +129,12 @@ import XCTest
         var recentContinuation:CheckedContinuation<String,Never>?
         var id="",appended:[String]=[],recentSent=false
         recent.begin(scope:{"owner"},isActive:{true},load:{await withCheckedContinuation {recentContinuation=$0}},send:{_ in recentSent=true})
-        memory.begin(scope:{"owner"},isActive:{true},load:{
-            try await live.sendMemoryContext(type:"session.thinking.append",delegation:"fixture",content:"") {id=$0["event_id"] as? String ?? ""}
+        memory.begin(scope:{"owner"},isActive:{true},load:{ request in
+            try await live.sendMemoryContext(requestID: memory.requestIdentity, type:"session.thinking.append",delegation:"fixture",content:"") {id=$0["event_id"] as? String ?? ""}
             return await withCheckedContinuation {memoryContinuation=$0}
         },send:{reply,current in
             guard current() else {return}
-            try await live.sendMemoryContext(type:"session.thinking.append",delegation:"fixture",content:reply.text) {appended.append($0["content"] as? String ?? "")}
+            try await live.sendMemoryContext(requestID: memory.requestIdentity, type:"session.thinking.append",delegation:"fixture",content:reply.text) {appended.append($0["content"] as? String ?? "")}
         })
         await settle();XCTAssertTrue(memory.isLoading);XCTAssertEqual(recent.outcome,"loading")
         live.handleVoiceError(["code":"invalid_value","client_event_id":id])
@@ -150,7 +150,7 @@ import XCTest
         let memory=VoiceLookupDelivery(),recent=RecentJournalContextDelivery()
         let live=LiveVoiceSession(memoryDelivery:memory,recentDelivery:recent)
         var continuation:CheckedContinuation<VoiceLookupReply,Never>?,id="",results:[String]=[]
-        memory.begin(scope:{"owner"},isActive:{true},load:{await withCheckedContinuation {continuation=$0}},send:{r,current in if current(){results.append(r.text)}})
+        memory.begin(scope:{"owner"},isActive:{true},load:{ _ in await withCheckedContinuation {continuation=$0}},send:{r,current in if current(){results.append(r.text)}})
         await settle()
         try await live.sendRecentContext("optional recent") {id=$0["event_id"] as? String ?? ""}
         live.handleVoiceError(["code":"invalid_value","client_event_id":id])
@@ -162,13 +162,13 @@ import XCTest
         let memory=VoiceLookupDelivery();let live=LiveVoiceSession(memoryDelivery:memory)
         var a:CheckedContinuation<VoiceLookupReply,Never>?,b:CheckedContinuation<VoiceLookupReply,Never>?
         var oldID="",newID="",results:[String]=[]
-        memory.begin(scope:{"owner"},isActive:{true},load:{
-            try await live.sendMemoryContext(type:"session.thinking.append",delegation:"a",content:"") {oldID=$0["event_id"] as? String ?? ""}
+        memory.begin(scope:{"owner"},isActive:{true},load:{ request in
+            try await live.sendMemoryContext(requestID: request.id, type:"session.thinking.append",delegation:"a",content:"") {oldID=$0["event_id"] as? String ?? ""}
             return await withCheckedContinuation {a=$0}
         },send:{r,current in if current(){results.append(r.text)}})
         await settle()
-        memory.begin(scope:{"owner"},isActive:{true},load:{
-            try await live.sendMemoryContext(type:"session.thinking.append",delegation:"b",content:"") {newID=$0["event_id"] as? String ?? ""}
+        memory.begin(scope:{"owner"},isActive:{true},load:{ request in
+            try await live.sendMemoryContext(requestID: request.id, type:"session.thinking.append",delegation:"b",content:"") {newID=$0["event_id"] as? String ?? ""}
             return await withCheckedContinuation {b=$0}
         },send:{r,current in if current(){results.append(r.text)}})
         await settle();live.handleVoiceError(["code":"invalid_value","client_event_id":oldID])
@@ -176,6 +176,53 @@ import XCTest
         live.handleVoiceError(["code":"invalid_value","client_event_id":newID]);XCTAssertFalse(memory.isLoading)
         a?.resume(returning:.init(text:"old"));b?.resume(returning:.init(text:"new rejected"));await settle()
         XCTAssertTrue(results.isEmpty);XCTAssertEqual(live.state,.idle)
+    }
+
+    func testImmediateReplacementNeverStartsCancelledLoaderOrMisattributesProgress() async {
+        let memory=VoiceLookupDelivery();let live=LiveVoiceSession(memoryDelivery:memory)
+        var oldStarted=false,oldID="",delegations:[String]=[],results:[String]=[]
+        var b:CheckedContinuation<VoiceLookupReply,Never>?
+        memory.begin(scope:{"owner"},isActive:{true},load:{ request in
+            oldStarted=true
+            try await live.sendMemoryContext(requestID: request.id, type:"session.thinking.append",delegation:"a",content:"") {
+                oldID=$0["event_id"] as? String ?? "";delegations.append("a")
+            }
+            return .init(text:"old")
+        },send:{r,current in if current(){results.append(r.text)}})
+        // Deliberately no yield: A's cancelled task has not started yet.
+        memory.begin(scope:{"owner"},isActive:{true},load:{ request in
+            try await live.sendMemoryContext(requestID: request.id, type:"session.thinking.append",delegation:"b",content:"") {_ in delegations.append("b")}
+            return await withCheckedContinuation {b=$0}
+        },send:{r,current in if current(){results.append(r.text)}})
+        await settle()
+        XCTAssertFalse(oldStarted);XCTAssertEqual(delegations,["b"])
+        if !oldID.isEmpty {live.handleVoiceError(["code":"invalid_value","client_event_id":oldID])}
+        XCTAssertTrue(memory.isLoading)
+        b?.resume(returning:.init(text:"replacement"));await settle()
+        XCTAssertEqual(results,["replacement"])
+    }
+
+    func testCancelledLoaderCannotEmitFromUncancelledChildUnderReplacementIdentity() async {
+        let memory=VoiceLookupDelivery();let live=LiveVoiceSession(memoryDelivery:memory)
+        var a:CheckedContinuation<Void,Never>?,b:CheckedContinuation<VoiceLookupReply,Never>?
+        var emitted=false,rejected=false,results:[String]=[]
+        memory.begin(scope:{"owner"},isActive:{true},load:{ request in
+            await withCheckedContinuation {a=$0}
+            // Unstructured work need not inherit cancellation; the originating ID still must match.
+            let child=Task { @MainActor in
+                do {try await live.sendMemoryContext(requestID:request.id,type:"session.thinking.append",delegation:"a",content:"stale progress") {_ in emitted=true}}
+                catch is CancellationError {rejected=true}
+                catch {XCTFail("Unexpected error: \(error)")}
+            }
+            await child.value
+            return .init(text:"stale result")
+        },send:{r,current in if current(){results.append(r.text)}})
+        await settle()
+        memory.begin(scope:{"owner"},isActive:{true},load:{ _ in await withCheckedContinuation {b=$0}},send:{r,current in if current(){results.append(r.text)}})
+        await settle();a?.resume();await settle()
+        XCTAssertTrue(rejected);XCTAssertFalse(emitted);XCTAssertTrue(memory.isLoading)
+        b?.resume(returning:.init(text:"replacement"));await settle()
+        XCTAssertEqual(results,["replacement"])
     }
 
 }

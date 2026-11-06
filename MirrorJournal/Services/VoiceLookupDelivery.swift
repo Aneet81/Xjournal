@@ -5,6 +5,12 @@ struct VoiceLookupReply {
     var exactReading = false
 }
 
+@MainActor struct VoiceLookupRequest {
+    let id: UUID
+    let isCurrent: @MainActor () -> Bool
+    func callAsFunction() -> Bool { isCurrent() }
+}
+
 /// A deadline releases conversational steering without awaiting a cancellation-insensitive loader.
 @MainActor final class VoiceLookupDelivery {
     private var token = UUID()
@@ -21,12 +27,13 @@ struct VoiceLookupReply {
     }
     func begin(timeout: Duration = .seconds(15), scope: @escaping () -> String?,
                isActive: @escaping () -> Bool,
-               load: @escaping () async throws -> VoiceLookupReply,
-               send: @escaping (VoiceLookupReply, @escaping @MainActor () -> Bool) async throws -> Void) {
+               load: @escaping (VoiceLookupRequest) async throws -> VoiceLookupReply,
+               send: @escaping (VoiceLookupReply, VoiceLookupRequest) async throws -> Void) {
         cancel()
         let request = token, owner = scope()
         isLoading = true; outcome = "loading"
         @MainActor func valid() -> Bool { self.token == request && scope() == owner && isActive() && !Task.isCancelled }
+        let origin = VoiceLookupRequest(id: request, isCurrent: valid)
         work = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -36,14 +43,17 @@ struct VoiceLookupReply {
             }
             do {
                 let reply: VoiceLookupReply
-                do { reply = try await load() }
+                do {
+                    guard origin() else { throw CancellationError() }
+                    reply = try await load(origin)
+                }
                 catch is CancellationError {
                     if self.token == request { self.isLoading = false; self.outcome = "cancelled"; self.deadline?.cancel() }
                     return
                 }
                 catch { reply = .init(text: "Historical lookup failed. No verified answer is available; failure does not mean no records. Offer a retry only if still relevant; do not interrupt a new topic or goodbye.") }
                 guard valid() else { return }
-                try await send(reply, valid)
+                try await send(reply, origin)
                 guard valid() else { return }
                 self.outcome = "delivered"
             } catch {
@@ -60,7 +70,8 @@ struct VoiceLookupReply {
             self.token = UUID()
             let expired = self.token
             @MainActor func current() -> Bool { self.token == expired && scope() == owner && isActive() && !Task.isCancelled }
-            do { if current() { try await send(.init(text: Self.timeoutMessage), current) } } catch { }
+            let timeoutOrigin = VoiceLookupRequest(id: expired, isCurrent: current)
+            do { if current() { try await send(.init(text: Self.timeoutMessage), timeoutOrigin) } } catch { }
         }
     }
 }
