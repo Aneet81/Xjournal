@@ -472,7 +472,27 @@ final class VoiceJournalCoordinator {
             let entry = LegacyCaptionRecovery.Entry(sessionID: conversation.id,
                 dayKey: try VoiceConversationStore.resolveDayKey(for: conversation, context: context), startedAt: conversation.startedAt, piece: piece)
             if !retained.isEmpty {
-                try legacyCaptions.retain(entry) // Later words must be durable before retrying the projection.
+                let key = conversation.id.uuidString + ":" + event.id
+                let existing: VoiceTranscriptFragment?
+                do { existing = try context.fetch(FetchDescriptor<VoiceTranscriptFragment>(predicate: #Predicate { $0.id == key })).first }
+                catch {
+                    // Do not lose the incoming words if the saved-prefix lookup itself is unavailable.
+                    try legacyCaptions.retain(entry); markLegacyCaptionRetry(conversation.id); return
+                }
+                var queued = entry
+                if let existing {
+                    let prior = TurnPiece(id: event.id, speaker: existing.speaker, text: existing.text,
+                        startMS: existing.startMS, endMS: existing.endMS, sequence: existing.sequence, receivedAt: existing.receivedAt)
+                    if LegacyCaptionRecovery.sameEvent(prior, piece) {
+                        // A transport replay is already in the prefix. Preserve its first receipt/order;
+                        // it must not reserve a new slot ahead of the still-pending words.
+                        do { try replayLegacyCaptions(for: conversation) }
+                        catch { markLegacyCaptionRetry(conversation.id) }
+                        return
+                    }
+                    queued.piece.sequence = existing.sequence // Changed source, same identity: hold, never append it as a new event.
+                }
+                try legacyCaptions.retain(queued) // Genuinely later words remain durable before projection retry.
                 do { try replayLegacyCaptions(for: conversation) }
                 catch { markLegacyCaptionRetry(conversation.id) } // Capture can continue from the journal.
                 return

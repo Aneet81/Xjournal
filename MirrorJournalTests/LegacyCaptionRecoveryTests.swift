@@ -197,4 +197,60 @@ import XCTest
         XCTAssertEqual(restored.alternatives.map(\.text), ["First alternative.", "Second alternative."])
     }
 
+    func testSavedPrefixReplayWhileLaterCaptionIsQueuedSurvivesEndAndReopen() async throws {
+        let root = try folder(), store = root.appending(path: "voice.store"), retry = root.appending(path: "retry")
+        var id: UUID!
+        do {
+            let db = try database(store), c = db.mainContext; c.autosaveEnabled = false
+            let session = try talk(c); id = session.id
+            var blocked = false
+            let queue = LegacyCaptionRecovery(directory: retry)
+            let value = try voice(c, queue: queue, save: { context in
+                if blocked { throw CocoaError(.fileWriteOutOfSpace) }; try context.save()
+            })
+            try value.captureCaption(event("A", "Again. "), conversation: session)
+            blocked = true
+            try value.captureCaption(event("B", "Again. ", at: 200), conversation: session)
+            // Same transport A arrives later; its first receipt and sequence must stay canonical.
+            let replay = try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type":"session.input_transcript.delta", "event_id":"A", "delta":"Again. ", "start_ms":0, "end_ms":100]), receivedAt: date.addingTimeInterval(20))
+            try value.captureCaption(replay, conversation: session)
+            XCTAssertEqual(queue.pending(id).map { $0.piece.id }, ["B"])
+            XCTAssertEqual(queue.pending(id).map { $0.piece.sequence }, [1])
+            await value.closed(confirmed: true, conversation: session)
+            XCTAssertTrue(value.captionProjectionNeedsRetry)
+        }
+        let db = try database(store), c = db.mainContext
+        let session = try XCTUnwrap(c.fetch(FetchDescriptor<VoiceConversation>()).first { $0.id == id })
+        let queue = LegacyCaptionRecovery(directory: retry), value = try voice(c, queue: queue)
+        try value.reconcileStagedCaptions(for: session)
+        await value.closed(confirmed: true, conversation: session) // Historical date: no provider request.
+        try value.captureCaption(event("A", "Again. "), conversation: session)
+        let fragments = try VoiceConversationStore.fragments(for: session, context: c)
+        XCTAssertEqual(fragments.map(\.sequence), [0,1]); XCTAssertEqual(fragments.map(\.text), ["Again. ","Again. "])
+        XCTAssertEqual(fragments.first?.receivedAt, date)
+        XCTAssertEqual(session.nextSequence, 2); XCTAssertTrue(queue.pending(id).isEmpty)
+        XCTAssertFalse(value.captionProjectionNeedsRetry)
+        XCTAssertEqual(try ModelContext(db).fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), 2)
+    }
+
+    func testChangedSavedPrefixReplayKeepsConflictSeparateWithoutResequencingPendingSpeech() throws {
+        let db = try database(), c = db.mainContext, session = try talk(c)
+        var blocked = false
+        let queue = LegacyCaptionRecovery(directory: try folder())
+        let value = try voice(c, queue: queue, save: { context in
+            if blocked { throw CocoaError(.fileWriteOutOfSpace) }; try context.save()
+        })
+        try value.captureCaption(event("A", "Original. "), conversation: session)
+        blocked = true; try value.captureCaption(event("B", "Later. ", at: 200), conversation: session)
+        try value.captureCaption(event("A", "Changed. "), conversation: session)
+        try value.captureCaption(event("C", "Original. ", at: 400), conversation: session) // New ID, intentionally repeated speech.
+        XCTAssertEqual(queue.pending(session.id).first { $0.piece.id == "A" }?.piece.sequence, 0)
+        XCTAssertEqual(queue.pending(session.id).first { $0.piece.id == "B" }?.piece.sequence, 1)
+        XCTAssertEqual(queue.pending(session.id).first { $0.piece.id == "C" }?.piece.sequence, 2)
+        blocked = false; XCTAssertThrowsError(try value.reconcileStagedCaptions(for: session))
+        XCTAssertEqual(try VoiceConversationStore.fragments(for: session, context: c).map(\.text), ["Original. "])
+        XCTAssertTrue(value.captionProjectionNeedsRetry)
+        XCTAssertEqual(queue.pending(session.id).count, 3)
+    }
+
 }
