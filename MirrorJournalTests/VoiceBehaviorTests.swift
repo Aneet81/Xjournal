@@ -122,4 +122,60 @@ import XCTest
         XCTAssertEqual(live.state,.failed)
     }
 
+    func testActiveMemoryRejectionCancelsSuspendedLoaderWithoutCancellingRecentContext() async throws {
+        let memory=VoiceLookupDelivery(), recent=RecentJournalContextDelivery()
+        let live=LiveVoiceSession(memoryDelivery:memory,recentDelivery:recent)
+        var memoryContinuation:CheckedContinuation<VoiceLookupReply,Never>?
+        var recentContinuation:CheckedContinuation<String,Never>?
+        var id="",appended:[String]=[],recentSent=false
+        recent.begin(scope:{"owner"},isActive:{true},load:{await withCheckedContinuation {recentContinuation=$0}},send:{_ in recentSent=true})
+        memory.begin(scope:{"owner"},isActive:{true},load:{
+            try await live.sendMemoryContext(type:"session.thinking.append",delegation:"fixture",content:"") {id=$0["event_id"] as? String ?? ""}
+            return await withCheckedContinuation {memoryContinuation=$0}
+        },send:{reply,current in
+            guard current() else {return}
+            try await live.sendMemoryContext(type:"session.thinking.append",delegation:"fixture",content:reply.text) {appended.append($0["content"] as? String ?? "")}
+        })
+        await settle();XCTAssertTrue(memory.isLoading);XCTAssertEqual(recent.outcome,"loading")
+        live.handleVoiceError(["code":"invalid_value","client_event_id":id])
+        XCTAssertFalse(memory.isLoading);XCTAssertEqual(recent.outcome,"loading")
+        XCTAssertFalse(live.isGuideWaitingForContext);XCTAssertEqual(live.state,.idle)
+        memoryContinuation?.resume(returning:.init(text:"rejected late private result"))
+        recentContinuation?.resume(returning:"unrelated recent context");await settle()
+        XCTAssertTrue(appended.isEmpty);XCTAssertTrue(recentSent)
+        memory.cancel();recent.cancel()
+    }
+
+    func testRecentRejectionDoesNotCancelActiveMemoryLookup() async throws {
+        let memory=VoiceLookupDelivery(),recent=RecentJournalContextDelivery()
+        let live=LiveVoiceSession(memoryDelivery:memory,recentDelivery:recent)
+        var continuation:CheckedContinuation<VoiceLookupReply,Never>?,id="",results:[String]=[]
+        memory.begin(scope:{"owner"},isActive:{true},load:{await withCheckedContinuation {continuation=$0}},send:{r,current in if current(){results.append(r.text)}})
+        await settle()
+        try await live.sendRecentContext("optional recent") {id=$0["event_id"] as? String ?? ""}
+        live.handleVoiceError(["code":"invalid_value","client_event_id":id])
+        XCTAssertTrue(memory.isLoading);XCTAssertEqual(recent.outcome,"cancelled")
+        continuation?.resume(returning:.init(text:"valid memory"));await settle()
+        XCTAssertEqual(results,["valid memory"]);XCTAssertEqual(live.state,.idle)
+    }
+    func testOldMemoryRejectionCannotCancelReplacementButCurrentRejectionDoes() async {
+        let memory=VoiceLookupDelivery();let live=LiveVoiceSession(memoryDelivery:memory)
+        var a:CheckedContinuation<VoiceLookupReply,Never>?,b:CheckedContinuation<VoiceLookupReply,Never>?
+        var oldID="",newID="",results:[String]=[]
+        memory.begin(scope:{"owner"},isActive:{true},load:{
+            try await live.sendMemoryContext(type:"session.thinking.append",delegation:"a",content:"") {oldID=$0["event_id"] as? String ?? ""}
+            return await withCheckedContinuation {a=$0}
+        },send:{r,current in if current(){results.append(r.text)}})
+        await settle()
+        memory.begin(scope:{"owner"},isActive:{true},load:{
+            try await live.sendMemoryContext(type:"session.thinking.append",delegation:"b",content:"") {newID=$0["event_id"] as? String ?? ""}
+            return await withCheckedContinuation {b=$0}
+        },send:{r,current in if current(){results.append(r.text)}})
+        await settle();live.handleVoiceError(["code":"invalid_value","client_event_id":oldID])
+        XCTAssertTrue(memory.isLoading)
+        live.handleVoiceError(["code":"invalid_value","client_event_id":newID]);XCTAssertFalse(memory.isLoading)
+        a?.resume(returning:.init(text:"old"));b?.resume(returning:.init(text:"new rejected"));await settle()
+        XCTAssertTrue(results.isEmpty);XCTAssertEqual(live.state,.idle)
+    }
+
 }

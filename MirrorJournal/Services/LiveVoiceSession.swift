@@ -87,10 +87,11 @@ final class LiveVoiceSession {
     private(set) var seconds: Double = 0
     var memory: SingleDayMemory?
     private var memoryDialogue = MemoryDialogue()
-    private let memoryDelivery = VoiceLookupDelivery()
+    private let memoryDelivery: VoiceLookupDelivery
     private var opening = JournalVoicePrompt.greeting
     private(set) var pendingMemoryContext = Set<String>()
-    private let recentDelivery = RecentJournalContextDelivery()
+    private var pendingMemoryRequests: [String: UUID] = [:]
+    private let recentDelivery: RecentJournalContextDelivery
     private var recentContext: (() async throws -> String)?
     private var contextScope: () -> String? = { nil }
     private var startingScope: String?
@@ -121,7 +122,12 @@ final class LiveVoiceSession {
     private let usageLedger: AIUsageLedger
     private var usageRecorder: VoiceUsageRecorder?
     private var usageStart: TimeInterval?
-    init(usageLedger: AIUsageLedger = .shared) { self.usageLedger = usageLedger }
+    init(usageLedger: AIUsageLedger = .shared, memoryDelivery: VoiceLookupDelivery? = nil,
+         recentDelivery: RecentJournalContextDelivery? = nil) {
+        self.usageLedger = usageLedger
+        self.memoryDelivery = memoryDelivery ?? VoiceLookupDelivery()
+        self.recentDelivery = recentDelivery ?? RecentJournalContextDelivery()
+    }
     private var usageElapsed: Double { usageStart.map { max(0, ProcessInfo.processInfo.systemUptime - $0) } ?? 0 }
     private func recordVoiceUsage(_ object: [String: Any], final: Bool = false) {
         guard let usageRecorder else { return }
@@ -147,7 +153,7 @@ final class LiveVoiceSession {
         greetingEventID = nil
         memoryDialogue = MemoryDialogue()
         memoryDelegations.removeAll()
-        memoryDelivery.cancel(); pendingMemoryContext.removeAll()
+        memoryDelivery.cancel(); pendingMemoryContext.removeAll(); pendingMemoryRequests.removeAll()
         guide = ConversationGuideController()
         pendingContext.removeAll()
         pendingRecentContext.removeAll()
@@ -379,8 +385,9 @@ final class LiveVoiceSession {
                            transport: ([String: Any]) async throws -> Void) async throws {
         let id = UUID().uuidString
         pendingMemoryContext.insert(id)
+        pendingMemoryRequests[id] = memoryDelivery.requestIdentity
         do { try await transport(["type": type, "event_id": id, "delegation_id": delegation, "content": content]) }
-        catch { pendingMemoryContext.remove(id); throw error }
+        catch { pendingMemoryContext.remove(id); pendingMemoryRequests.removeValue(forKey:id); throw error }
     }
 
     func receivedServerClose() {
@@ -415,18 +422,23 @@ final class LiveVoiceSession {
         pendingContext.remove(id)
         pendingRecentContext.remove(id)
         pendingMemoryContext.remove(id)
+        pendingMemoryRequests.removeValue(forKey:id)
     }
 
     func handleVoiceError(_ detail: [String: Any]) {
         let code = detail["code"] as? String ?? "voice_error"
-        if let id = detail["client_event_id"] as? String,
-           (pendingRecentContext.remove(id) != nil || pendingMemoryContext.remove(id) != nil) {
+        if let id = detail["client_event_id"] as? String {
+            let recent = pendingRecentContext.remove(id) != nil
+            let memory = pendingMemoryContext.remove(id) != nil
+            let memoryRequest = pendingMemoryRequests.removeValue(forKey:id)
             // Only known request validation/context rejection is optional. Never swallow unknown,
             // authentication, quota, session, server or moderation failures just because IDs match.
             let requestRejections: Set<String> = ["context_injection_incomplete", "invalid_request_error",
                 "invalid_event", "invalid_value", "invalid_parameter", "unsupported_parameter"]
-            if requestRejections.contains(code) {
-                recentDelivery.cancel()
+            if (recent || memory), requestRejections.contains(code) {
+                if recent { recentDelivery.cancel() }
+                if memory, memoryRequest == memoryDelivery.requestIdentity { memoryDelivery.cancel() }
+                // A delayed rejection of an older request cannot cancel its replacement.
                 return
             }
         }
@@ -497,7 +509,7 @@ final class LiveVoiceSession {
         usageStart = nil
         recentDelivery.cancel(); recentContext = nil
         pendingRecentContext.removeAll()
-        memoryDelivery.cancel(); pendingMemoryContext.removeAll(); memory=nil
+        memoryDelivery.cancel(); pendingMemoryContext.removeAll(); pendingMemoryRequests.removeAll(); memory=nil
         memoryDialogue=MemoryDialogue()
         lockScreen.end()
         deadline?.cancel()

@@ -8,6 +8,7 @@ struct VoiceLookupReply {
 /// A deadline releases conversational steering without awaiting a cancellation-insensitive loader.
 @MainActor final class VoiceLookupDelivery {
     private var token = UUID()
+    var requestIdentity: UUID { token }
     private var work: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
     private(set) var isLoading = false
