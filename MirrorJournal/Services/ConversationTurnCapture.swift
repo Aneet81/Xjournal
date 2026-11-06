@@ -52,9 +52,20 @@ struct TurnCheckpoint: Codable, Equatable {
 }
 
 /// Local event pieces are recovery evidence during staging, never new cloud rows in this protocol.
-struct TurnPiece: Codable {
+struct TurnPiece: Codable, Equatable {
     var id: String; var speaker: String; var text: String
     var startMS: Double?; var endMS: Double?; var sequence: Int; var receivedAt: Date
+}
+private struct ServerRecoveryCopy: Codable {
+    var digest: String
+    var baselineFingerprint: String
+    var session: TurnSession
+}
+private struct ServerRecoveryHold: Codable, Equatable {
+    var kind: String
+    var status: String
+    var candidateDigest: String?
+    var remoteRevision: Int?
 }
 private struct TurnOutbox: Codable {
     var session: TurnSession
@@ -65,11 +76,23 @@ private struct TurnOutbox: Codable {
     // Persist before sending. A lost acknowledgement must replay THIS snapshot before a newer one.
     var inFlight: TurnCheckpoint?
     var failure: String?
+    // Additive local-only fields: original session/pieces/inFlight/acknowledgements remain untouched.
+    var serverCopies: [ServerRecoveryCopy]?
+    var acceptedServerDigest: String?
+    var serverHold: ServerRecoveryHold?
+    var recoveryProjectionState: String?
+    var recoveryProjectionMessage: String?
 }
 
 @MainActor @Observable final class ConversationTurnCapture {
     struct StatusRow: Identifiable {
         var id: String; var speaker: String; var date: Date; var status: String
+    }
+    struct ServerCheckTarget: Equatable, Sendable { var sessionID: String; var dayKey: String }
+    struct ServerRecoveryRow: Identifiable {
+        var id: String; var sessionID: String; var dayKey: String
+        var canAccept: Bool; var accepted: Bool; var needsProjection: Bool; var status: String
+        var localRevision: Int; var remoteRevision: Int?; var newCaptionCount: Int
     }
     private struct Archive: Codable {
         var version = 1
@@ -89,24 +112,57 @@ private struct TurnOutbox: Codable {
     private(set) var syncing = false
     private var closedDrainRequested = false
     var canRetryLocalSave: Bool { enabled && !loadFailed && !localConflict }
-    var snapshots: [TurnSession] { archive.records.map(\.session) }
+    var snapshots: [TurnSession] { loadFailed ? [] : archive.records.map { effectiveSession($0) } }
     var hasPending: Bool { pendingCheckpointCount > 0 }
     var pendingCheckpointCount: Int {
-        archive.records.filter { $0.inFlight != nil || $0.acknowledgedRevision < $0.session.revision }.count
+        archive.records.filter { $0.acceptedServerDigest == nil && ($0.inFlight != nil || $0.acknowledgedRevision < $0.session.revision) }.count
     }
     var pendingSourceEventCount: Int {
         archive.records.reduce(0) { count, record in
-            guard record.acknowledgedRevision < record.session.revision else { return count }
+            guard record.acceptedServerDigest == nil, record.acknowledgedRevision < record.session.revision else { return count }
             return count + Set(record.pieces.map(\.id)).subtracting(record.acknowledgedSourceIDs ?? []).count
         }
     }
     var rows: [StatusRow] {
-        archive.records.flatMap { r in r.session.turns.map { turn in
-            StatusRow(id: turn.id, speaker: turn.speaker == "user" ? "You" : "GPT",
-                date: turn.startMS.map { r.session.startedAt.addingTimeInterval($0 / 1000) } ?? turn.receivedAt,
-                status: !diskCurrent ? "Not saved · retry" : r.session.integrityWarning != nil ? "Saved on phone · caption needs review" : turn.changedAtRevision <= r.acknowledgedRevision ? "Synced" : r.failure == nil ? "Saved on phone · waiting" : "Saved on phone · sync failed")
+        guard !loadFailed else { return [] }
+        return archive.records.flatMap { record in effectiveSession(record).turns.map { turn in
+            let status: String
+            if !diskCurrent { status = "Not saved · retry" }
+            else if let hold = record.serverHold { status = hold.status }
+            else if record.acceptedServerDigest != nil {
+                status = record.recoveryProjectionState == "saved" ? "Server recovery saved on phone" : "Server recovery saved · journal source review needed"
+            } else if record.session.integrityWarning != nil { status = "Saved on phone · caption needs review" }
+            else if turn.changedAtRevision <= record.acknowledgedRevision { status = "Synced" }
+            else { status = record.failure == nil ? "Saved on phone · waiting" : "Saved on phone · sync failed" }
+            return StatusRow(id: turn.id, speaker: turn.speaker == "user" ? "You" : "GPT",
+                date: turn.startMS.map { effectiveSession(record).startedAt.addingTimeInterval($0 / 1000) } ?? turn.receivedAt, status: status)
         } }
     }
+    var recoveryRows: [ServerRecoveryRow] {
+        guard !loadFailed else { return [] }
+        return archive.records.compactMap { record in
+            let digest = record.serverHold?.candidateDigest ?? record.acceptedServerDigest
+            let copy = record.serverCopies?.first { $0.digest == digest }
+            guard record.serverHold != nil || record.acceptedServerDigest != nil else { return nil }
+            let accepted = digest != nil && digest == record.acceptedServerDigest
+            let pendingProjection = record.acceptedServerDigest != nil && record.recoveryProjectionState != "saved"
+            return ServerRecoveryRow(id: digest ?? record.session.conversationID + ":server-check", sessionID: record.session.conversationID,
+                dayKey: record.session.dayKey, canAccept: record.serverHold?.candidateDigest != nil && !accepted && diskCurrent && !syncing,
+                accepted: accepted, needsProjection: pendingProjection,
+                status: record.serverHold?.status ?? record.recoveryProjectionMessage ?? (pendingProjection ? "Recovered raw copy saved; journal source review needed" : "Recovered source projected on phone"),
+                localRevision: record.session.revision, remoteRevision: copy?.session.revision ?? record.serverHold?.remoteRevision,
+                newCaptionCount: max(0, (copy?.session.sourceHashes.count ?? 0) - record.session.sourceHashes.count))
+        }
+    }
+    func hasServerRecoveryHold(sessionID: UUID) -> Bool {
+        if loadFailed { return true }
+        guard let hold = archive.records.first(where: { $0.session.conversationID == sessionID.uuidString })?.serverHold else { return false }
+        return hold.kind != "unavailable"
+    }
+    private func acceptedCopy(_ record: TurnOutbox) -> ServerRecoveryCopy? {
+        record.serverCopies?.first { $0.digest == record.acceptedServerDigest }
+    }
+    private func effectiveSession(_ record: TurnOutbox) -> TurnSession { acceptedCopy(record)?.session ?? record.session }
 
     init(enabled: Bool = ProcessInfo.processInfo.environment["JOURNAL_TURN_CAPTURE_STAGE"] == "1",
          directory: URL = URL.applicationSupportDirectory.appending(path: "TurnCaptureStage"),
@@ -117,6 +173,13 @@ private struct TurnOutbox: Codable {
             if FileManager.default.fileExists(atPath: url.path) {
                 archive = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: url))
                 guard archive.version == 1 else { throw CaptureError.invalid }
+                for record in archive.records {
+                    for copy in record.serverCopies ?? [] {
+                        guard copy.digest == (try serverDigest(copy.session)) else { throw CaptureError.invalid }
+                        try validateRecovery(copy.session, for: record, restoringCopy: true)
+                    }
+                    if record.acceptedServerDigest != nil, acceptedCopy(record) == nil { throw CaptureError.invalid }
+                }
                 for i in archive.records.indices where archive.records[i].session.state == "capturing" {
                     archive.records[i].session.state = "interrupted"
                     // The restart time is not the actual time speech stopped.
@@ -238,6 +301,7 @@ private struct TurnOutbox: Codable {
     func retainedPieces(for sessionID: UUID) -> [TurnPiece]? {
         guard enabled, !loadFailed, !localConflict,
               let record = archive.records.first(where: { $0.session.conversationID == sessionID.uuidString }) else { return nil }
+        if let accepted = acceptedCopy(record) { return try? DailyConversationSource.validatedClosedPieces(accepted.session) }
         return record.pieces
     }
 
@@ -262,13 +326,15 @@ private struct TurnOutbox: Codable {
         archive.generation = next.generation
     }
 
-    func sync(owner: String, drainClosed: Bool = false, upload: (TurnCheckpoint) async throws -> Int) async {
+    func sync(owner: String, drainClosed: Bool = false,
+              inspect: (([ServerCheckTarget]) async throws -> [TurnSession])? = nil,
+              inspectOnly: Bool = false, upload: (TurnCheckpoint) async throws -> Int) async {
         guard enabled, !loadFailed, diskCurrent else { return }
         if syncing {
-            closedDrainRequested = closedDrainRequested || drainClosed
+            if !inspectOnly, archive.owner == owner { closedDrainRequested = closedDrainRequested || drainClosed }
             return
         }
-        syncing = true; closedDrainRequested = drainClosed
+        syncing = true; closedDrainRequested = inspectOnly ? false : drainClosed
         defer { syncing = false; closedDrainRequested = false }
         do {
             guard archive.owner == nil || archive.owner == owner else { throw CaptureError.owner }
@@ -278,20 +344,25 @@ private struct TurnOutbox: Codable {
             save()
             return
         }
+        var inspected: [String: String] = [:]
         var failures: [String] = []
         // Start with this pass's snapshot, then discover closed sessions arriving during awaits.
         // A failed session is attempted once per pass, so it cannot starve an independently closed session.
         let initialIDs = Set(archive.records.map { $0.session.conversationID })
         var attemptedRevision: [String: Int] = [:]
         var failedIDs = Set<String>()
-        while let next = archive.records.first(where: { record in
+        while true {
+            if let inspect { await inspectClosed(owner: owner, fingerprints: &inspected, inspect: inspect) }
+            // Read-only discovery cannot authorize writes itself. A separate same-owner End request may.
+            guard !inspectOnly || closedDrainRequested else { break }
+            guard let next = archive.records.first(where: { record in
             let id = record.session.conversationID
-            guard !failedIDs.contains(id) else { return false }
+            guard !failedIDs.contains(id), record.acceptedServerDigest == nil, record.serverHold == nil else { return false }
             if initialIDs.contains(id), attemptedRevision[id] == nil { return true }
             let pending = record.inFlight != nil || record.session.revision > record.acknowledgedRevision
             return closedDrainRequested && record.session.state != "capturing" && pending
                 && attemptedRevision[id] != record.session.revision
-        }) {
+            }) else { break }
             guard diskCurrent else { break }
             let id = next.session.conversationID
             attemptedRevision[id] = next.session.revision
@@ -317,6 +388,7 @@ private struct TurnOutbox: Codable {
                     // Retire only this acknowledged envelope; keep newer words and canonical local sources.
                     archive.records[i].inFlight = nil; archive.records[i].failure = nil
                     try persist()
+                    inspected[id] = try baseFingerprint(archive.records[i])
                     // End may have requested a drain while this upload was suspended. Reuse this
                     // serialized uploader for the final closed snapshot; do not wait for another timer.
                     if closedDrainRequested, archive.records[i].session.state != "capturing",
@@ -334,7 +406,180 @@ private struct TurnOutbox: Codable {
                 save()
             }
         }
-        syncError = failures.first
+        syncError = failures.first ?? archive.records.compactMap { $0.serverHold?.status }.first
+    }
+
+    private struct RecoveryBaseline: Encodable {
+        var session: TurnSession; var pieces: [TurnPiece]; var conflicts: [TurnPiece]
+        var acknowledgedRevision: Int; var acknowledgedSourceIDs: [String]; var inFlight: TurnCheckpoint?
+        var acceptedServerDigest: String?
+    }
+    private func encodedDigest<T: Encodable>(_ value: T) throws -> String {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        return SHA256.hash(data: try encoder.encode(value)).map { String(format: "%02x", $0) }.joined()
+    }
+    private func serverDigest(_ session: TurnSession) throws -> String { try encodedDigest(session) }
+    private func baseFingerprint(_ record: TurnOutbox) throws -> String {
+        try encodedDigest(RecoveryBaseline(session: record.session, pieces: record.pieces, conflicts: record.conflictingPieces,
+            acknowledgedRevision: record.acknowledgedRevision, acknowledgedSourceIDs: (record.acknowledgedSourceIDs ?? []).sorted(),
+            inFlight: record.inFlight, acceptedServerDigest: record.acceptedServerDigest))
+    }
+    private func requireProofSubset(_ prior: TurnSession, of remote: TurnSession) throws {
+        guard prior.conversationID == remote.conversationID, prior.dayKey == remote.dayKey,
+              prior.startedAt == remote.startedAt, prior.timeZone == remote.timeZone else { throw CaptureError.conflict }
+        for (event, hash) in prior.sourceHashes {
+            guard let raw = prior.sourcePieces?[event], remote.sourceHashes[event] == hash,
+                  remote.sourcePieces?[event] == raw else { throw CaptureError.conflict }
+        }
+    }
+    private func validateRecovery(_ remote: TurnSession, for record: TurnOutbox, restoringCopy: Bool = false) throws {
+        let pieces = try DailyConversationSource.validatedClosedPieces(remote)
+        let current = restoringCopy ? record.session : effectiveSession(record)
+        guard current.state != "capturing", record.conflictingPieces.isEmpty,
+              remote.conversationID == current.conversationID, remote.dayKey == current.dayKey,
+              remote.timeZone == current.timeZone, remote.startedAt == current.startedAt,
+              remote.endedAt == current.endedAt, remote.state == current.state,
+              remote.recoveryObservedAt == current.recoveryObservedAt,
+              remote.playback == current.playback, remote.integrityWarning == current.integrityWarning else { throw CaptureError.conflict }
+        let pending = record.inFlight != nil || record.acknowledgedRevision < record.session.revision
+        guard remote.revision > current.revision || (pending && remote == current && (restoringCopy || record.acceptedServerDigest == nil)),
+              remote.revision >= record.acknowledgedRevision else { throw CaptureError.conflict }
+        let originalPieces = try DailyConversationSource.validatedClosedPieces(record.session)
+        guard originalPieces == record.pieces.sorted(by: { $0.sequence < $1.sequence }) else { throw CaptureError.conflict }
+        try requireProofSubset(record.session, of: remote)
+        if let frozen = record.inFlight { try requireProofSubset(frozen.session_payload, of: remote) }
+        if !restoringCopy, let accepted = acceptedCopy(record) { try requireProofSubset(accepted.session, of: remote) }
+        for observed in record.serverCopies ?? [] where !restoringCopy || observed.session.revision <= remote.revision {
+            guard observed.session.revision <= remote.revision else { throw CaptureError.conflict }
+            if observed.session.revision == remote.revision { guard observed.session == remote else { throw CaptureError.conflict } }
+            try requireProofSubset(observed.session, of: remote)
+        }
+        let byID = Dictionary(uniqueKeysWithValues: pieces.map { ($0.id, $0) })
+        guard record.pieces.allSatisfy({ byID[$0.id] == $0 }) else { throw CaptureError.conflict }
+    }
+
+    private func inspectClosed(owner: String, fingerprints: inout [String: String],
+                               inspect: ([ServerCheckTarget]) async throws -> [TurnSession]) async {
+        while diskCurrent && archive.owner == owner {
+            let targets = archive.records.compactMap { record -> (ServerCheckTarget, String)? in
+                guard record.session.state != "capturing", let fingerprint = try? baseFingerprint(record),
+                      fingerprints[record.session.conversationID] != fingerprint else { return nil }
+                return (ServerCheckTarget(sessionID: record.session.conversationID, dayKey: record.session.dayKey), fingerprint)
+            }
+            guard !targets.isEmpty else { return }
+            do {
+                let remote = try await inspect(targets.map { $0.0 })
+                guard archive.owner == owner else { throw CaptureError.owner }
+                let requested = Set(targets.map { $0.0.sessionID })
+                guard Set(remote.map { $0.conversationID.lowercased() }).count == remote.count,
+                      remote.allSatisfy({ requested.contains($0.conversationID) }) else { throw CaptureError.invalid }
+                var changed = false
+                for (target, baseline) in targets {
+                    guard let index = archive.records.firstIndex(where: { $0.session.conversationID == target.sessionID }),
+                          (try? baseFingerprint(archive.records[index])) == baseline else { continue }
+                    fingerprints[target.sessionID] = baseline
+                    let record = archive.records[index], previous = record.serverHold
+                    do {
+                        if let server = remote.first(where: { $0.conversationID == target.sessionID }) {
+                            let current = effectiveSession(record)
+                            let highestSeen = record.serverCopies?.map { $0.session.revision }.max() ?? 0
+                            guard server.revision >= highestSeen, server.revision >= record.acknowledgedRevision else { throw CaptureError.conflict }
+                            if server == current && (record.acceptedServerDigest != nil || (record.inFlight == nil && record.acknowledgedRevision >= record.session.revision) || record.inFlight?.session_payload == server) {
+                                _ = try DailyConversationSource.validatedClosedPieces(server)
+                                archive.records[index].serverHold = nil
+                            } else if server.state == "capturing", record.acceptedServerDigest == nil, server.revision < current.revision {
+                                _ = try DailyConversationSource.validatedPieces(server)
+                                try requireProofSubset(server, of: current)
+                                archive.records[index].serverHold = nil // Normal unfinished server checkpoint can receive its final snapshot.
+                            } else {
+                                try validateRecovery(server, for: record)
+                                let digest = try serverDigest(server)
+                                if !(record.serverCopies ?? []).contains(where: { $0.digest == digest && $0.baselineFingerprint == baseline }) {
+                                    if archive.records[index].serverCopies == nil { archive.records[index].serverCopies = [] }
+                                    archive.records[index].serverCopies!.append(ServerRecoveryCopy(digest: digest, baselineFingerprint: baseline, session: server))
+                                    changed = true
+                                }
+                                archive.records[index].serverHold = ServerRecoveryHold(kind: "candidate", status: "Server checkpoint available · review recovery before changing the phone's effective copy", candidateDigest: digest, remoteRevision: server.revision)
+                            }
+                        } else if record.acknowledgedRevision > 0 || record.acceptedServerDigest != nil
+                            || !(record.serverCopies ?? []).isEmpty
+                            || ["candidate", "blocked", "missing"].contains(record.serverHold?.kind ?? "") {
+                            archive.records[index].serverHold = ServerRecoveryHold(kind: "missing", status: "Previously saved server checkpoint is missing · phone copy kept for review", candidateDigest: nil, remoteRevision: nil)
+                        } else { archive.records[index].serverHold = nil }
+                    } catch {
+                        archive.records[index].serverHold = ServerRecoveryHold(kind: "blocked", status: "Server checkpoint cannot be reconciled safely · both sources need review", candidateDigest: nil, remoteRevision: remote.first { $0.conversationID == target.sessionID }?.revision)
+                    }
+                    changed = changed || previous != archive.records[index].serverHold
+                }
+                if changed { save() }
+            } catch {
+                var changed = false
+                for (target, baseline) in targets {
+                    guard let index = archive.records.firstIndex(where: { $0.session.conversationID == target.sessionID }),
+                          (try? baseFingerprint(archive.records[index])) == baseline else { continue }
+                    fingerprints[target.sessionID] = baseline
+                    // A failed read is not evidence of new speech; it blocks upload, not local organization.
+                    if archive.records[index].serverHold?.kind == "candidate" || archive.records[index].serverHold?.kind == "blocked" || archive.records[index].serverHold?.kind == "missing" { continue }
+                    let hold = ServerRecoveryHold(kind: "unavailable", status: "Server checkpoint check unavailable · phone copy kept; retry discovery", candidateDigest: nil, remoteRevision: nil)
+                    changed = changed || archive.records[index].serverHold != hold
+                    archive.records[index].serverHold = hold
+                }
+                if changed { save() }
+                return
+            }
+        }
+    }
+
+    /// Review only additional validated caption pieces; original phone pieces remain separately archived.
+    func recoveryPreviewPieces(id: String) -> [TurnPiece] {
+        for record in archive.records {
+            guard let copy = record.serverCopies?.first(where: { $0.digest == id }),
+                  (try? validateRecovery(copy.session, for: record, restoringCopy: true)) != nil,
+                  let pieces = try? DailyConversationSource.validatedClosedPieces(copy.session) else { continue }
+            let original = Set(record.pieces.map(\.id))
+            return pieces.filter { !original.contains($0.id) }
+        }
+        return []
+    }
+
+    @discardableResult
+    func acceptServerRecovery(id: String, owner: String, verifiedSession: TurnSession) throws -> UUID {
+        guard enabled, !loadFailed, !localConflict, diskCurrent, !syncing, archive.owner == owner,
+              let index = archive.records.firstIndex(where: { $0.serverHold?.candidateDigest == id }),
+              let copy = archive.records[index].serverCopies?.last(where: { $0.digest == id }),
+              copy.session == verifiedSession, (try serverDigest(verifiedSession)) == id,
+              (try baseFingerprint(archive.records[index])) == copy.baselineFingerprint,
+              let sessionID = UUID(uuidString: copy.session.conversationID) else { throw CaptureError.conflict }
+        try validateRecovery(verifiedSession, for: archive.records[index])
+        let previous = archive.records[index]
+        archive.records[index].acceptedServerDigest = id
+        archive.records[index].serverHold = nil
+        archive.records[index].recoveryProjectionState = "pending"
+        archive.records[index].recoveryProjectionMessage = nil
+        do { try persist(); diskCurrent = true; localError = nil }
+        catch {
+            archive.records[index] = previous
+            diskCurrent = false
+            localConflict = (error as? CaptureError) == .conflict
+            localError = "Server recovery choice could not be saved. Original checkpoint and copies were kept; reopen or retry local saving."
+            throw error
+        }
+        return sessionID
+    }
+
+    func markRecoveryProjection(sessionID: UUID, message: String?) throws {
+        guard let index = archive.records.firstIndex(where: { $0.session.conversationID == sessionID.uuidString }),
+              archive.records[index].acceptedServerDigest != nil else { throw CaptureError.invalid }
+        if message == nil, hasServerRecoveryHold(sessionID: sessionID) { throw CaptureError.conflict }
+        let previous = archive.records[index]
+        archive.records[index].recoveryProjectionState = message == nil ? "saved" : "held"
+        archive.records[index].recoveryProjectionMessage = message
+        do { try persist(); diskCurrent = true; localError = nil }
+        catch {
+            archive.records[index] = previous; diskCurrent = false
+            localError = "Server copy is retained, but its projection status could not be saved. Retry local saving."
+            throw error
+        }
     }
 
     enum CaptureError: Error, Equatable { case invalid, conflict, owner }

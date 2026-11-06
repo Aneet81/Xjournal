@@ -35,14 +35,8 @@ enum DailyConversationSource {
                 // Legacy daily projections still need their original fragments; they have no v2 source proofs.
                 guard raw["schemaVersion"] != nil else { continue }
                 let session = try decoder().decode(TurnSession.self, from: JSONSerialization.data(withJSONObject: raw))
-                guard session.schemaVersion == 2, session.conversationID == spelling, session.dayKey == day,
-                      session.revision > 0, ["capturing", "ended", "interrupted"].contains(session.state),
-                      !session.timeZone.isEmpty,
-                      session.timeZone == "legacy_unrecorded" || TimeZone(identifier: session.timeZone) != nil,
-                      finite(session.startedAt), session.endedAt.map(finite) ?? true,
-                      session.recoveryObservedAt.map(finite) ?? true,
-                      session.playback.playedFrames >= 0, session.playback.queuedFrames >= 0,
-                      session.integrityWarning == nil else { throw SupabaseBackupError.invalidRecord }
+                guard session.conversationID == spelling, session.dayKey == day else { throw SupabaseBackupError.invalidRecord }
+                try validateSessionShape(session)
                 // Validate all raw proofs even if original metadata is missing or lagging.
                 let pieces = try validate(session)
                 guard let row = metadata.first(where: { $0.record_key.lowercased() == spelling.lowercased() }) else {
@@ -77,6 +71,30 @@ enum DailyConversationSource {
             }
         }
         return result
+    }
+
+    /// Closed server-copy validation without inventing mutable original-conversation metadata.
+    static func validatedClosedPieces(_ session: TurnSession) throws -> [TurnPiece] {
+        guard session.state != "capturing" else { throw SupabaseBackupError.invalidRecord }
+        return try validatedPieces(session)
+    }
+    static func validatedPieces(_ session: TurnSession) throws -> [TurnPiece] {
+        try validateSessionShape(session)
+        return try validate(session).sorted { $0.sequence < $1.sequence }.map {
+            TurnPiece(id: $0.id, speaker: $0.speaker, text: $0.text, startMS: $0.startMS,
+                endMS: $0.endMS, sequence: $0.sequence, receivedAt: $0.receivedAt)
+        }
+    }
+
+    private static func validateSessionShape(_ session: TurnSession) throws {
+        guard session.schemaVersion == 2, UUID(uuidString: session.conversationID) != nil, validDay(session.dayKey),
+              session.revision > 0, ["capturing", "ended", "interrupted"].contains(session.state),
+              !session.timeZone.isEmpty,
+              session.timeZone == "legacy_unrecorded" || TimeZone(identifier: session.timeZone) != nil,
+              finite(session.startedAt), session.endedAt.map(finite) ?? true,
+              session.recoveryObservedAt.map(finite) ?? true,
+              session.playback.playedFrames >= 0, session.playback.queuedFrames >= 0,
+              session.integrityWarning == nil else { throw SupabaseBackupError.invalidRecord }
     }
 
     private static func validate(_ session: TurnSession) throws -> [Piece] {

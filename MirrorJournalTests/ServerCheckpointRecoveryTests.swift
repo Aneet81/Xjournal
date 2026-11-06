@@ -1,0 +1,333 @@
+import Foundation
+import CryptoKit
+import XCTest
+@testable import MirrorJournal
+
+@MainActor
+final class ServerCheckpointRecoveryTests: XCTestCase {
+    private var folders: [URL] = []
+    private let date = Date(timeIntervalSince1970: 1793797200), day = "2026-11-04"
+    override func tearDown() { folders.forEach { try? FileManager.default.removeItem(at: $0) }; folders = [] }
+    private func folder() -> URL { let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString); folders.append(url); return url }
+    private func event(_ id: String, _ text: String, start: Double = 0) throws -> LiveVoiceEvent {
+        try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type":"session.input_transcript.delta", "event_id":id,"delta":text,"start_ms":start,"end_ms":start+50]), receivedAt: date.addingTimeInterval(start / 1000 + 0.125))
+    }
+    private func store(_ directory: URL, id: UUID, events: [LiveVoiceEvent]) -> ConversationTurnCapture {
+        let capture = ConversationTurnCapture(enabled: true, directory: directory)
+        capture.begin(id: id, startedAt: date, dayKey: day, timeZone: TimeZone(secondsFromGMT: 0)!)
+        for event in events { capture.receive(event, sessionID: id) }
+        capture.finish(id: id, confirmed: true, at: date.addingTimeInterval(5))
+        return capture
+    }
+    private func server(_ id: UUID, events: [LiveVoiceEvent], revision: Int) -> TurnSession {
+        var session = store(folder(), id: id, events: events).snapshots[0]; session.revision = revision
+        return session
+    }
+    private func originalFields(_ directory: URL) throws -> NSDictionary {
+        let data = try Data(contentsOf: directory.appending(path: "outbox.json"))
+        let archive = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let record = try XCTUnwrap((archive["records"] as? [[String: Any]])?.first)
+        let keys = ["session","pieces","conflictingPieces","acknowledgedRevision","acknowledgedSourceIDs","inFlight","failure"]
+        return record.filter { keys.contains($0.key) } as NSDictionary
+    }
+    private func discover(_ capture: ConversationTurnCapture, _ remote: [TurnSession]) async {
+        await capture.sync(owner: "owner", inspect: { _ in remote }, inspectOnly: true) { _ in XCTFail("Discovery is read-only"); return -1 }
+    }
+    func testPendingRepairAcceptPreservesOriginalFrozenRequestAndEffectiveSourcesAcrossRelaunch() async throws {
+        let directory = folder(), id = UUID(), a = try event("a", "Original. "), b = try event("b", "Recovered.", start: 100)
+        var capture: ConversationTurnCapture? = store(directory, id: id, events: [a])
+        await capture!.sync(owner: "owner") { _ in throw URLError(.networkConnectionLost) }
+        let original = try originalFields(directory)
+        var remote = server(id, events: [a,b], revision: 20)
+        remote.turns[0].id = id.uuidString + ":regrouped-a" // Derived grouping IDs may change; raw source identities may not.
+        await discover(capture!, [remote])
+        let row = try XCTUnwrap(capture!.recoveryRows.first)
+        XCTAssertTrue(row.canAccept); XCTAssertFalse(row.accepted)
+        XCTAssertEqual(capture!.recoveryPreviewPieces(id: row.id).map(\.text), ["Recovered."])
+        XCTAssertEqual(capture!.snapshots[0].sourceHashes.count, 1)
+        XCTAssertTrue(capture!.hasServerRecoveryHold(sessionID: id))
+        await capture!.sync(owner: "owner", inspect: { _ in [remote] }) { _ in XCTFail("Quarantined stale request cannot upload"); return -1 }
+        XCTAssertEqual(try capture!.acceptServerRecovery(id: row.id, owner: "owner", verifiedSession: remote), id)
+        XCTAssertEqual(try originalFields(directory), original)
+        XCTAssertEqual(capture!.snapshots[0], remote)
+        XCTAssertEqual(capture!.retainedPieces(for: id)?.map(\.text), ["Original. ", "Recovered."])
+        XCTAssertFalse(capture!.hasPending)
+        XCTAssertTrue(capture!.recoveryRows[0].needsProjection)
+        try capture!.markRecoveryProjection(sessionID: id, message: "Already organized source needs review.")
+        capture = nil
+        let reopened = ConversationTurnCapture(enabled: true, directory: directory)
+        XCTAssertNil(reopened.localError); XCTAssertEqual(reopened.snapshots[0], remote)
+        XCTAssertTrue(reopened.recoveryRows[0].accepted); XCTAssertTrue(reopened.recoveryRows[0].needsProjection)
+        await reopened.sync(owner: "owner", inspect: { _ in [remote] }) { _ in XCTFail("Superseded original never replays after reopening"); return -1 }
+        XCTAssertEqual(try originalFields(directory), original)
+    }
+    func testAlreadyAcknowledgedClosedRecordIsInspectedEvenWithoutPendingUploads() async throws {
+        let directory = folder(), id = UUID(), a = try event("a", "Original."), capture = store(directory, id: id, events: [a])
+        await capture.sync(owner: "owner") { $0.session_payload.revision }
+        let original = try originalFields(directory), unchanged = capture.snapshots[0]
+        XCTAssertFalse(capture.hasPending)
+        var calls = 0
+        await capture.sync(owner: "owner", inspect: { targets in
+            calls += 1; XCTAssertEqual(targets, [.init(sessionID: id.uuidString, dayKey: self.day)])
+            return [unchanged]
+        }) { _ in XCTFail("Unchanged receipt must not resend"); return -1 }
+        XCTAssertEqual(calls, 1); XCTAssertTrue(capture.recoveryRows.isEmpty)
+        let remote = server(id, events: [a, try event("b", " Extra.", start: 100)], revision: 20)
+        await discover(capture, [remote])
+        XCTAssertTrue(capture.recoveryRows[0].canAccept)
+        _ = try capture.acceptServerRecovery(id: capture.recoveryRows[0].id, owner: "owner", verifiedSession: remote)
+        try capture.markRecoveryProjection(sessionID: id, message: nil)
+        XCTAssertEqual(try originalFields(directory), original)
+        XCTAssertFalse(capture.recoveryRows[0].needsProjection)
+        XCTAssertFalse(capture.rows[0].status == "Synced", "Recovered lineage is labelled separately")
+    }
+    func testExactFrozenClosedLostReceiptUsesAutomaticIdempotentRetryWithoutManualRecovery() async throws {
+        let id = UUID(), capture = store(folder(), id: id, events: [try event("a", "Exact request.")])
+        var frozen: TurnCheckpoint?
+        await capture.sync(owner: "owner") { request in frozen = request; throw URLError(.networkConnectionLost) }
+        var uploads = 0
+        await capture.sync(owner: "owner", inspect: { _ in [try XCTUnwrap(frozen).session_payload] }) { request in
+            uploads += 1; XCTAssertEqual(request, frozen); return request.session_payload.revision
+        }
+        XCTAssertEqual(uploads, 1); XCTAssertFalse(capture.hasPending); XCTAssertTrue(capture.recoveryRows.isEmpty)
+    }
+    func testEqualCurrentServerWithOlderFrozenRequestRequiresExplicitReview() async throws {
+        let directory = folder(), id = UUID(), capture = ConversationTurnCapture(enabled: true, directory: directory)
+        capture.begin(id: id, startedAt: date, dayKey: day, timeZone: TimeZone(secondsFromGMT: 0)!)
+        capture.receive(try event("a", "First. "), sessionID: id)
+        await capture.sync(owner: "owner") { _ in throw URLError(.networkConnectionLost) }
+        capture.receive(try event("b", "Final.", start: 100), sessionID: id)
+        capture.finish(id: id, confirmed: true, at: date.addingTimeInterval(5))
+        let current = capture.snapshots[0]
+        await discover(capture, [current])
+        XCTAssertTrue(capture.recoveryRows[0].canAccept)
+        _ = try capture.acceptServerRecovery(id: capture.recoveryRows[0].id, owner: "owner", verifiedSession: current)
+        XCTAssertFalse(capture.hasPending)
+        let reopened = ConversationTurnCapture(enabled: true, directory: directory)
+        XCTAssertNil(reopened.localError); XCTAssertEqual(reopened.snapshots[0], current); XCTAssertFalse(reopened.hasPending)
+    }
+    func testMissingLocalWordChangedMetadataAndSameVersionChangesAreBlocked() async throws {
+        let id = UUID(), a = try event("a", "Keep this."), capture = store(folder(), id: id, events: [a])
+        let original = capture.snapshots[0]
+        var wrong = server(id, events: [try event("other", "Replacement.")], revision: 20)
+        await discover(capture, [wrong]); XCTAssertFalse(capture.recoveryRows[0].canAccept)
+        wrong = server(id, events: [a, try event("b", " Extra.", start: 100)], revision: 20)
+        wrong.timeZone = "America/New_York"
+        await discover(capture, [wrong]); XCTAssertFalse(capture.recoveryRows[0].canAccept)
+        wrong = original; wrong.endedAt = date.addingTimeInterval(6)
+        await discover(capture, [wrong]); XCTAssertFalse(capture.recoveryRows[0].canAccept)
+        XCTAssertEqual(capture.snapshots[0], original)
+    }
+    func testObservedAndAcceptedRemoteProofsCannotBeDroppedByLaterVersion() async throws {
+        let id = UUID(), a = try event("a", "Original."), x = try event("x", " X.", start: 100), y = try event("y", " Y.", start: 200)
+        let capture = store(folder(), id: id, events: [a])
+        let first = server(id, events: [a,x], revision: 20)
+        await discover(capture, [first])
+        let firstID = capture.recoveryRows[0].id
+        let dropped = server(id, events: [a,y], revision: 21)
+        await discover(capture, [dropped])
+        XCTAssertFalse(capture.recoveryRows[0].canAccept, "Unaccepted but verified observed X cannot silently disappear")
+        await discover(capture, [first])
+        _ = try capture.acceptServerRecovery(id: firstID, owner: "owner", verifiedSession: first)
+        await discover(capture, [dropped])
+        XCTAssertEqual(capture.snapshots[0], first); XCTAssertTrue(capture.hasServerRecoveryHold(sessionID: id))
+        XCTAssertThrowsError(try capture.markRecoveryProjection(sessionID: id, message: nil))
+        let next = server(id, events: [a,x,y], revision: 22)
+        await discover(capture, [next])
+        _ = try capture.acceptServerRecovery(id: capture.recoveryRows[0].id, owner: "owner", verifiedSession: next)
+        XCTAssertEqual(capture.snapshots[0], next)
+    }
+    func testSameRevisionDifferentPreviouslyObservedValidCopyIsHeld() async throws {
+        let id = UUID(), a = try event("a", "Original."), capture = store(folder(), id: id, events: [a])
+        await discover(capture, [server(id, events: [a, try event("x", " X.", start: 100)], revision: 20)])
+        await discover(capture, [server(id, events: [a, try event("y", " Y.", start: 100)], revision: 20)])
+        XCTAssertFalse(capture.recoveryRows[0].canAccept)
+        XCTAssertTrue(capture.hasServerRecoveryHold(sessionID: id))
+    }
+    func testDiscoveryFailureHoldsClosedTargetButDoesNotStarveOtherActiveSession() async throws {
+        let directory = folder(), first = UUID(), second = UUID(), capture = store(directory, id: first, events: [try event("a", "Closed.")])
+        capture.begin(id: second, startedAt: date.addingTimeInterval(60), dayKey: day)
+        capture.receive(try event("b", "Active."), sessionID: second)
+        var uploaded: [String] = []
+        await capture.sync(owner: "owner", inspect: { _ in throw URLError(.notConnectedToInternet) }) { request in
+            uploaded.append(request.session_payload.conversationID); return request.session_payload.revision
+        }
+        XCTAssertEqual(uploaded, [second.uuidString])
+        XCTAssertFalse(capture.hasServerRecoveryHold(sessionID: first), "Unavailable read is not proof of different speech")
+        XCTAssertFalse(capture.recoveryRows[0].canAccept)
+    }
+    func testNewSessionSpeechAndEndDuringInspectionArePreservedAndDrained() async throws {
+        let first = UUID(), second = UUID(), a = try event("a", "First."), capture = store(folder(), id: first, events: [a])
+        let remote = server(first, events: [a, try event("remote", " Remote.", start: 100)], revision: 20)
+        var calls = 0, uploaded: [TurnCheckpoint] = []
+        await capture.sync(owner: "owner", inspect: { targets in
+            calls += 1
+            if calls == 1 {
+                capture.begin(id: second, startedAt: self.date.addingTimeInterval(60), dayKey: self.day)
+                capture.receive(try self.event("b", "New speech."), sessionID: second)
+                capture.finish(id: second, confirmed: true, at: self.date.addingTimeInterval(65))
+                await capture.sync(owner: "owner", drainClosed: true) { _ in XCTFail("No second uploader"); return -1 }
+            }
+            return targets.contains(where: { $0.sessionID == first.uuidString }) ? [remote] : []
+        }) { request in uploaded.append(request); return request.session_payload.revision }
+        XCTAssertGreaterThanOrEqual(calls, 2)
+        XCTAssertEqual(uploaded.map { $0.session_payload.conversationID }, [second.uuidString])
+        XCTAssertEqual(capture.retainedPieces(for: second)?.first?.text, "New speech.")
+        XCTAssertTrue(capture.recoveryRows.contains { $0.sessionID == first.uuidString && $0.canAccept })
+    }
+    func testFreshRemoteMismatchOwnerSwitchAndStaleDiskCannotAcceptRecovery() async throws {
+        let directory = folder(), id = UUID(), a = try event("a", "Original."), capture = store(directory, id: id, events: [a])
+        let remote = server(id, events: [a, try event("b", " Extra.", start: 100)], revision: 20)
+        await discover(capture, [remote]); let row = capture.recoveryRows[0]
+        var changed = remote; changed.revision += 1
+        XCTAssertThrowsError(try capture.acceptServerRecovery(id: row.id, owner: "owner", verifiedSession: changed))
+        XCTAssertThrowsError(try capture.acceptServerRecovery(id: row.id, owner: "another-owner", verifiedSession: remote))
+        _ = ConversationTurnCapture(enabled: true, directory: directory) // Separate writer advances disk generation.
+        XCTAssertThrowsError(try capture.acceptServerRecovery(id: row.id, owner: "owner", verifiedSession: remote))
+        XCTAssertNotNil(capture.localError)
+    }
+    func testAcceptanceWriteFailureDoesNotClaimAcceptedAndOriginalDiskIsRetained() async throws {
+        let directory = folder(), id = UUID(), a = try event("a", "Original.")
+        var fail = false
+        let capture = ConversationTurnCapture(enabled: true, directory: directory) { data, url in
+            if fail { throw CocoaError(.fileWriteOutOfSpace) }; try data.write(to: url, options: .atomic)
+        }
+        capture.begin(id: id, startedAt: date, dayKey: day, timeZone: TimeZone(secondsFromGMT: 0)!)
+        capture.receive(a, sessionID: id); capture.finish(id: id, confirmed: true, at: date.addingTimeInterval(5))
+        let remote = server(id, events: [a, try event("b", " Extra.", start: 100)], revision: 20)
+        await discover(capture, [remote]); let row = capture.recoveryRows[0]
+        let before = try Data(contentsOf: directory.appending(path: "outbox.json")); fail = true
+        XCTAssertThrowsError(try capture.acceptServerRecovery(id: row.id, owner: "owner", verifiedSession: remote))
+        XCTAssertEqual(try Data(contentsOf: directory.appending(path: "outbox.json")), before)
+        XCTAssertFalse(capture.recoveryRows[0].accepted); XCTAssertNotNil(capture.localError)
+        let reopened = ConversationTurnCapture(enabled: true, directory: directory)
+        XCTAssertFalse(reopened.recoveryRows[0].accepted)
+        XCTAssertEqual(reopened.snapshots[0].sourceHashes.count, 1)
+    }
+    func testAcceptedCopyForDifferentSessionCannotLoadAsTrustedEffectiveSource() async throws {
+        let directory = folder(), id = UUID(), a = try event("a", "Original."), capture = store(directory, id: id, events: [a])
+        let remote = server(id, events: [a, try event("b", " Extra.", start: 100)], revision: 20)
+        await discover(capture, [remote]); _ = try capture.acceptServerRecovery(id: capture.recoveryRows[0].id, owner: "owner", verifiedSession: remote)
+        let url = directory.appending(path: "outbox.json")
+        var document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var records = try XCTUnwrap(document["records"] as? [[String: Any]])
+        var copies = try XCTUnwrap(records[0]["serverCopies"] as? [[String: Any]])
+        let otherSession = server(UUID(), events: [a, try event("b", " Extra.", start: 100)], revision: 20)
+        XCTAssertNoThrow(try DailyConversationSource.validatedClosedPieces(otherSession), "The foreign copy is otherwise fully valid")
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let bytes = try encoder.encode(otherSession)
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        copies[0]["session"] = try JSONSerialization.jsonObject(with: bytes)
+        copies[0]["digest"] = digest
+        records[0]["acceptedServerDigest"] = digest
+        records[0]["serverCopies"] = copies; document["records"] = records
+        let corrupted = try JSONSerialization.data(withJSONObject: document); try corrupted.write(to: url)
+        let reopened = ConversationTurnCapture(enabled: true, directory: directory)
+        XCTAssertNotNil(reopened.localError); XCTAssertNil(reopened.retainedPieces(for: id))
+        XCTAssertTrue(reopened.snapshots.isEmpty); XCTAssertTrue(reopened.hasServerRecoveryHold(sessionID: id))
+        XCTAssertEqual(try Data(contentsOf: url), corrupted)
+    }
+    func testMissingServerAfterAcceptanceKeepsRecoveryCopyOfflineAndHoldsProjection() async throws {
+        let id = UUID(), a = try event("a", "Original."), capture = store(folder(), id: id, events: [a])
+        let remote = server(id, events: [a, try event("x", " Added.", start: 100)], revision: 20)
+        await discover(capture, [remote])
+        _ = try capture.acceptServerRecovery(id: capture.recoveryRows[0].id, owner: "owner", verifiedSession: remote)
+        await discover(capture, [])
+        XCTAssertEqual(capture.snapshots[0], remote)
+        XCTAssertEqual(capture.retainedPieces(for: id)?.count, 2)
+        XCTAssertTrue(capture.recoveryRows[0].accepted); XCTAssertFalse(capture.recoveryRows[0].canAccept)
+        XCTAssertTrue(capture.hasServerRecoveryHold(sessionID: id))
+        XCTAssertThrowsError(try capture.markRecoveryProjection(sessionID: id, message: nil))
+        await capture.sync(owner: "owner", inspect: { _ in [] }) { _ in XCTFail("Missing remote copy must not resurrect old request"); return -1 }
+    }
+    func testAcceptanceCannotRunDuringSerializedDiscoveryOrUpload() async throws {
+        let id = UUID(), a = try event("a", "Original."), capture = store(folder(), id: id, events: [a])
+        let remote = server(id, events: [a, try event("b", " Added.", start: 100)], revision: 20)
+        await discover(capture, [remote]); let row = capture.recoveryRows[0]
+        await capture.sync(owner: "owner", inspect: { _ in
+            XCTAssertThrowsError(try capture.acceptServerRecovery(id: row.id, owner: "owner", verifiedSession: remote))
+            return [remote]
+        }, inspectOnly: true) { _ in XCTFail("Discovery only"); return -1 }
+        XCTAssertFalse(capture.recoveryRows[0].accepted)
+        XCTAssertTrue(capture.recoveryRows[0].canAccept)
+    }
+    func testStaleProbeCannotOverwriteAnotherDiskWriterOrBecomeAnAcceptableCandidate() async throws {
+        let directory = folder(), id = UUID(), a = try event("a", "Original."), capture = store(directory, id: id, events: [a])
+        let remote = server(id, events: [a, try event("b", " Added.", start: 100)], revision: 20)
+        var otherBytes: Data?
+        await capture.sync(owner: "owner", inspect: { _ in
+            _ = ConversationTurnCapture(enabled: true, directory: directory)
+            otherBytes = try Data(contentsOf: directory.appending(path: "outbox.json"))
+            return [remote]
+        }, inspectOnly: true) { _ in XCTFail("Stale discovery cannot upload"); return -1 }
+        XCTAssertNotNil(capture.localError)
+        XCTAssertFalse(capture.recoveryRows[0].canAccept)
+        XCTAssertEqual(try Data(contentsOf: directory.appending(path: "outbox.json")), otherBytes)
+    }
+
+    func testEndDuringSuspendedInspectOnlyPassDrainsNewClosedSessionWithoutAnotherTimer() async throws {
+        let first = UUID(), second = UUID(), a = try event("a", "Original."), capture = store(folder(), id: first, events: [a])
+        let remote = server(first, events: [a, try event("extra", " Server addition.", start: 100)], revision: 20)
+        var release: CheckedContinuation<[TurnSession], Never>?, calls = 0, uploads: [TurnCheckpoint] = []
+        let inspecting = Task {
+            await capture.sync(owner: "owner", drainClosed: true, inspect: { targets in
+                calls += 1
+                if calls == 1 { return await withCheckedContinuation { release = $0 } }
+                return targets.contains(where: { $0.sessionID == first.uuidString }) ? [remote] : []
+            }, inspectOnly: true) { request in uploads.append(request); return request.session_payload.revision }
+        }
+        while release == nil { await Task.yield() }
+        capture.begin(id: second, startedAt: date.addingTimeInterval(60), dayKey: day)
+        capture.receive(try event("b", "Closed while discovery waited."), sessionID: second)
+        capture.finish(id: second, confirmed: true, at: date.addingTimeInterval(65))
+        await capture.sync(owner: "owner", drainClosed: true) { _ in XCTFail("The End caller must reuse the serialized uploader"); return -1 }
+        release!.resume(returning: [remote])
+        await inspecting.value
+        XCTAssertGreaterThanOrEqual(calls, 2)
+        XCTAssertEqual(uploads.map { $0.session_payload.conversationID }, [second.uuidString])
+        XCTAssertEqual(uploads[0].session_payload.state, "ended")
+        XCTAssertEqual(capture.retainedPieces(for: second)?.first?.text, "Closed while discovery waited.")
+        XCTAssertTrue(capture.recoveryRows.contains { $0.sessionID == first.uuidString && $0.canAccept })
+    }
+    func testInspectOnlyPassCannotAuthorizePendingUploadsOrAnotherOwnerDrain() async throws {
+        let id = UUID(), capture = store(folder(), id: id, events: [try event("a", "Pending closed words.")])
+        var uploads = 0
+        await capture.sync(owner: "owner", drainClosed: true, inspect: { _ in
+            await capture.sync(owner: "another-owner", drainClosed: true) { _ in XCTFail("Another owner cannot authorize this drain"); return -1 }
+            await capture.sync(owner: "owner", drainClosed: true, inspectOnly: true) { _ in XCTFail("Nested inspection cannot authorize writes"); return -1 }
+            return []
+        }, inspectOnly: true) { _ in uploads += 1; return -1 }
+        XCTAssertEqual(uploads, 0)
+        XCTAssertTrue(capture.hasPending)
+        XCTAssertTrue(capture.recoveryRows.isEmpty)
+    }
+
+    func testMissingPreviouslyObservedServerCopyCannotResurrectUnacknowledgedFrozenRequest() async throws {
+        let directory = folder(), id = UUID(), a = try event("a", "Original."), x = try event("x", " Server-only words.", start: 100)
+        var capture: ConversationTurnCapture? = store(directory, id: id, events: [a])
+        await capture!.sync(owner: "owner") { _ in throw URLError(.networkConnectionLost) }
+        let original = try originalFields(directory), remote = server(id, events: [a,x], revision: 5)
+        XCTAssertEqual(original["acknowledgedRevision"] as? Int, 0)
+        await discover(capture!, [remote])
+        let observedID = capture!.recoveryRows[0].id
+        XCTAssertTrue(capture!.recoveryRows[0].canAccept)
+        var uploads = 0
+        for _ in 0..<2 {
+            await capture!.sync(owner: "owner", inspect: { _ in [] }) { _ in uploads += 1; return -1 }
+            XCTAssertTrue(capture!.hasServerRecoveryHold(sessionID: id))
+            XCTAssertFalse(capture!.recoveryRows[0].canAccept)
+        }
+        XCTAssertEqual(uploads, 0)
+        XCTAssertEqual(capture!.recoveryPreviewPieces(id: observedID).map(\.text), [" Server-only words."])
+        XCTAssertEqual(try originalFields(directory), original)
+        capture = nil
+        let reopened = ConversationTurnCapture(enabled: true, directory: directory)
+        XCTAssertNil(reopened.localError)
+        await reopened.sync(owner: "owner", inspect: { _ in [] }) { _ in uploads += 1; return -1 }
+        XCTAssertEqual(uploads, 0, "A missing server copy is not permission to replay an older subset")
+        XCTAssertTrue(reopened.hasServerRecoveryHold(sessionID: id))
+        XCTAssertEqual(reopened.recoveryPreviewPieces(id: observedID).map(\.text), [" Server-only words."])
+        XCTAssertEqual(try originalFields(directory), original)
+    }
+
+}
