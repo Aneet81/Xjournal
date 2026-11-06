@@ -313,4 +313,32 @@ private final class UsageWriteGate: @unchecked Sendable {
         XCTAssertEqual(recorder.pendingObservationCount, 0); XCTAssertFalse(recorder.hasPendingFinish)
     }
 
+    func testSyntheticAppHostNamespacesPreserveReopenWithoutSharingUsage() async throws {
+        let a="usage-"+UUID().uuidString,b="usage-"+UUID().uuidString
+        let first=AIUsageLedger(testID:a),other=AIUsageLedger(testID:b)
+        let firstURL=await first.url,otherURL=await other.url
+        folders += [firstURL.deletingLastPathComponent(),otherURL.deletingLastPathComponent()]
+        XCTAssertNotEqual(firstURL,otherURL)
+        XCTAssertTrue(firstURL.path.contains("/AIUsage/UITests/"+a+"/usage.json"))
+        _ = await first.begin(.voice,model:.live)
+        let own=await first.snapshot(),unrelated=await other.snapshot()
+        XCTAssertEqual(own.records.count,1);XCTAssertTrue(unrelated.records.isEmpty)
+        let reopened=AIUsageLedger(testID:a);let restored=await reopened.snapshot()
+        XCTAssertEqual(restored.records.count,1);XCTAssertEqual(restored.records[0].outcome,.interrupted)
+    }
+    func testExplicitUsageFixtureDirectoryIsNotRewrittenByAppHostNamespace() async throws {
+        let directory=try folder(),ledger=AIUsageLedger(directory:directory,testID:UUID().uuidString)
+        let ledgerURL=await ledger.url
+        XCTAssertEqual(ledgerURL,directory.appending(path:"usage.json"))
+        _ = await ledger.begin(.organization,model:.mini)
+        let reopened=AIUsageLedger(directory:directory,testID:UUID().uuidString)
+        let restored=await reopened.snapshot();XCTAssertEqual(restored.records.count,1)
+    }
+
+    func testUnitSchemeActuallyIsolatesTheDefaultUsageLedger() async throws {
+        let id=try XCTUnwrap(ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"],"Unit app-host launches must be explicitly synthetic")
+        let ledger=AIUsageLedger();let url=await ledger.url
+        XCTAssertTrue(url.path.contains("/AIUsage/UITests/"+id+"/usage.json"))
+    }
+
 }

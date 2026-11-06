@@ -7,7 +7,7 @@ struct AIUsageSettingsView: View {
             if let snapshot {
                 if let warning = snapshot.warning { Text(warning).foregroundStyle(.red) }
                 Section("Recorded on this phone") {
-                    LabeledContent("Attempts", value: "\(snapshot.records.count)")
+                    LabeledContent("Attempts") { Text("\(snapshot.records.count)").accessibilityIdentifier("usage-attempt-count") }
                     LabeledContent("Reported voice minutes", value: String(format: "%.2f", snapshot.reportedVoiceSeconds / 60))
                     LabeledContent("Reported input tokens", value: "\(snapshot.inputTokens)")
                     LabeledContent("Reported output tokens", value: "\(snapshot.outputTokens)")

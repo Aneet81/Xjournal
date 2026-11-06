@@ -90,8 +90,16 @@ actor AIUsageLedger {
     private let beforeWrite: (@Sendable () -> Void)?
     private var lastVoiceCheckpoint: [UUID: Double] = [:]
 
-    init(directory: URL = URL.applicationSupportDirectory.appending(path: "AIUsage", directoryHint: .isDirectory), beforeWrite: (@Sendable () -> Void)? = nil) {
+    init(directory: URL = URL.applicationSupportDirectory.appending(path: "AIUsage", directoryHint: .isDirectory),
+         testID: String? = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"],
+         beforeWrite: (@Sendable () -> Void)? = nil) {
         self.beforeWrite = beforeWrite
+        #if DEBUG
+        // Match the synthetic app-host namespace; never mix mocked attempts with normal usage.
+        // Explicit fixture directories remain exactly as supplied.
+        let standard = URL.applicationSupportDirectory.appending(path: "AIUsage", directoryHint: .isDirectory)
+        let directory = directory == standard ? (testID.map { directory.appending(path: "UITests/" + $0) } ?? directory) : directory
+        #endif
         url = directory.appending(path: "usage.json")
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         do {
