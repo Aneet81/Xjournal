@@ -16,4 +16,4 @@ See [Verification](docs/VERIFICATION.md) for test commands, device checks and ba
 
 Supabase setup, privacy, migration and first-upload instructions: [docs/SUPABASE.md](docs/SUPABASE.md).
 
-Session-based dialogue saving is implemented locally: one raw cloud row per Talk, separate from the daily organized journal. Caption pieces stay on the phone; new cloud fragment rows are disabled in this build. Production schema approval and phone installation/acceptance remain pending. See [contract, rollout and limits](docs/TURN_CAPTURE_STAGE.md) and [current status](docs/STATUS.md).
+Session-based dialogue saving is implemented locally: one raw cloud row per Talk, separate from the daily organized journal. Caption pieces stay on the phone; new cloud fragment rows are disabled in this build. The session schema is verified on production, but a legacy receipt-parent dependency blocks end-to-end journal backup; phone installation/acceptance remain pending until it is fixed. See [contract, rollout and limits](docs/TURN_CAPTURE_STAGE.md) and [current status](docs/STATUS.md).

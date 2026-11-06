@@ -1,4 +1,11 @@
 begin;
+do $$ begin
+ if exists(select 1 from (values('DELETE'),('TRUNCATE'),('TRIGGER'),('REFERENCES')) p(priv)
+    where has_table_privilege('authenticated','public.session_conversations',p.priv)) or
+    has_table_privilege('anon','public.session_conversations','SELECT,INSERT,UPDATE,DELETE,TRUNCATE') then
+  raise exception 'Session client privileges exceed SELECT/INSERT/UPDATE';
+ end if;
+end $$;
 create function pg_temp.native_shape(s jsonb) returns jsonb language plpgsql as $$
 declare t jsonb; turns jsonb:='[]'; sid text:=s->>'conversationID';
 begin

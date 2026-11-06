@@ -23,6 +23,7 @@ try {
    if(file.endsWith('_session_conversation_checkpoints.sql') && (await db.query("select to_regclass('public.session_conversations') as present")).rows[0].present!==null) throw new Error('Rolled-back session table remains');
    console.log('pre-repair -> draft -> rollback restores original definitions/ACLs');
   }
+  if(file.endsWith('_restrict_session_table_privileges.sql')) await db.exec('grant all on public.session_conversations to public,anon,authenticated'); // Reproduce hosted default grants.
   await db.exec(await fs.readFile(new URL(file,root),'utf8')); console.log('migration OK:',file);
  }
  const repairs=await Promise.all(['20261106120749_harden_daily_turn_integrity.sql','20261106120805_reconcile_daily_conversation_sources.sql'].map(file=>fs.readFile(new URL(file,root),'utf8')));
