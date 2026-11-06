@@ -8,6 +8,7 @@ struct AppRootView: View {
     @Environment(JournalPersistence.self) private var persistence
     @Environment(CloudSyncCoordinator.self) private var cloud
     @State private var voice = VoiceJournalCoordinator()
+    @State private var profile = PersonalProfileStore()
     @State private var supabase = SupabaseBackup()
     @State private var settingsPath: [JournalSettingsRoute] = []
 
@@ -43,6 +44,7 @@ struct AppRootView: View {
                     case .sheets: CloudSettingsView()
                     case .openAI: APIKeySheet()
                     case .usage: AIUsageSettingsView()
+                    case .profile: PersonalProfileSettingsView()
                     }
                 }
             }
@@ -59,6 +61,7 @@ struct AppRootView: View {
         }
         .environment(voice)
         .environment(supabase)
+        .environment(profile)
         .onOpenURL { url in Task { await supabase.handle(url) } }
         .task {
             #if DEBUG && targetEnvironment(simulator)
@@ -78,6 +81,7 @@ struct AppRootView: View {
                 await supabase.sync()
                 if !voice.isActive {
                     if voice.hasQueuedAudioRecovery { await voice.recoverPending() }
+                    if !voice.isProcessing { profile.refresh() }
                     voice.maintainRecoveryAudio()
                     await supabase.syncTurnCheckpoints()
                 }
@@ -100,9 +104,11 @@ struct AppRootView: View {
             #if DEBUG
                 if ProcessInfo.processInfo.environment["JOURNAL_LOCK_SCREEN_PREVIEW"] == "1" { return }
             #endif
+            profile.configure(container: modelContext.container, scope: { supabase.profileScope })
             voice.configure(context: modelContext, cloud: cloud, persistence: persistence,
                             memoryRead: { day in try await supabase.readDayMemory(day) },
                             memoryScope: { supabase.memoryScope },
+                            profileContext: { profile.talkContext() },
                             topicSearch: { query in try await supabase.searchTopicDays(query) },
                             topicRead: { day in try await supabase.readDayMemory(day, journalOnly: true) },
                             syncTurns: { drainClosed in await supabase.syncTurnCheckpoints(drainClosed: drainClosed) })

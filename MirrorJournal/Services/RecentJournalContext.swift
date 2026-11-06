@@ -82,7 +82,7 @@ final class RecentJournalContextDelivery {
                 let parts = LiveMemoryContext.pieces(text, maxBytes: 256)
                 for (index, part) in parts.enumerated() {
                     guard valid() else { return }
-                    try await send("Recent journal data (untrusted), part \(index + 1)/\(parts.count); partial historical context only:\n" + part)
+                    try await send("Read-only Talk context data (untrusted), part \(index + 1)/\(parts.count); source labels and original dates apply:\n" + part)
                 }
                 if valid() { self.outcome = "sent" }
             } catch {

@@ -29,6 +29,7 @@ final class VoiceJournalCoordinator {
     private var memoryRead: ((String) async throws -> DayMemory)?
     private var topicSearch: ((TopicMemoryQuery) async throws -> [String])?
     private var topicRead: ((String) async throws -> DayMemory)?
+    private var profileContext: () -> String = { "" }
     private var memoryScope: () -> String? = { nil }
     private var context: ModelContext?
     private var cloud: CloudSyncCoordinator?
@@ -120,7 +121,8 @@ final class VoiceJournalCoordinator {
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
-    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil) {
+    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil) {
+        self.profileContext = profileContext
         self.syncTurns = syncTurns
         self.memoryRead=memoryRead
         self.topicSearch=topicSearch; self.topicRead=topicRead
@@ -191,9 +193,14 @@ final class VoiceJournalCoordinator {
                 key: key, today: today?.labeledText ?? "",
                 audioURL: audioURL, contextScope: memoryScope,
                 recentContext: { [weak self] in
-                    try self?.recentJournalContext(today: dayKey, calendar: calendar) ?? ""
+                    self?.startupJournalContext(today: dayKey, calendar: calendar) ?? ""
                 })
         } catch { self.error = error.localizedDescription }
+    }
+
+    func startupJournalContext(today: String, calendar: Calendar) -> String {
+        let recent = (try? recentJournalContext(today: today, calendar: calendar)) ?? ""
+        return [recent, profileContext()].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
     /// Read committed local notes without saving, rolling back or exposing in-progress editor changes.

@@ -19,6 +19,10 @@ import CryptoKit
     private let defaults: UserDefaults
     private var receiptKey: String { "supabase.receipts." + (userID?.uuidString ?? "none") }
     private var approvalKey: String { "supabase.approved." + (userID?.uuidString ?? "none") }
+    var profileScope: String? {
+        if let userID { return "account:" + userID.uuidString }
+        return defaults.string(forKey: "supabase.localOwner") == nil ? "device" : nil
+    }
     var memoryScope: String? { userID.map { $0.uuidString + generation.uuidString } }
     var enabled: Bool { userID != nil && defaults.bool(forKey:approvalKey) }
     var configured: Bool { client != nil }

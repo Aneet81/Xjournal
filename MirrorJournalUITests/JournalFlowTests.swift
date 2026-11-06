@@ -2,6 +2,17 @@ import XCTest
 
 final class JournalFlowTests: XCTestCase {
     @MainActor
+    func testPersonalProfileSettingsStartsPrivateAndNeedsReview() {
+        let app=launch(); app.buttons["Settings"].tap(); app.buttons["Personal profile"].tap()
+        XCTAssertTrue(app.navigationBars["Personal profile"].waitForExistence(timeout:5))
+        let toggle=app.switches["profile-use-in-talk"]
+        XCTAssertTrue(toggle.waitForExistence(timeout:5)); XCTAssertEqual(toggle.value as? String,"0")
+        XCTAssertTrue(app.buttons["Check next completed day"].exists)
+        XCTAssertEqual(app.sheets.count,0)
+        let image=XCTAttachment(screenshot:app.screenshot()); image.name="Personal profile review (synthetic Simulator)"; image.lifetime = .keepAlways; add(image)
+    }
+
+    @MainActor
     func testAIUsageSettingsShowsReportedTotalsAndRefreshWithoutRequestingAI() {
         let app = launch()
         app.buttons["Settings"].tap()

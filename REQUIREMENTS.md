@@ -16,7 +16,7 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 
 ## Single-day memory
 
-- At Talk startup, use a small read-only set of dated recent user journal excerpts from approximately the prior week. Start audio promptly, keep past reports distinct from today’s speech and preserve ordinary first-time use without history. Do not create a profile or topic-search system in this stage.
+- At Talk startup, use a small read-only set of dated recent user journal excerpts from approximately the prior week. Start audio promptly, keep past reports distinct from today’s speech and preserve ordinary first-time use without history. Recent excerpts remain distinct from the separately staged topic recall and reviewed personal-profile features.
 
 - During a normal voice conversation, recognize a request about one date and retrieve its combined Supabase journal, four AI findings, sessions, both speakers’ transcripts and contribution evidence. Supabase is primary; no local historical fallback. Allow repeated date lookups in one conversation. Named month/day without a year uses the selected year, otherwise the current local year, and the answer names the full resolved date. Clarify genuinely ambiguous/invalid dates; relative dates use the user’s local calendar/timezone.
 - Answer naturally from verified source quotes, distinguish user reports / assistant statements / AI interpretations, and leave missing events, emotions, ratings or reasons unknown. Keep the selected day across follow-ups without re-fetching it unnecessarily. Explicit refresh re-reads it; a new date replaces it.
@@ -57,5 +57,10 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 
 - Personal use, simple UI, one agent, targeted fixes and meaningful tests; preserve working features. No general productivity/goal-planning system, extra tabs, third-party dependency expansion or App Store deployment in current scope.
 - Supabase email sign-in and one pinned official Swift client dependency are explicitly approved. Only the confirmed owner accesses cloud records. No general multiuser sharing or admin dashboard. Initial import stays gated by preview approval; shipping schema/code does not establish a successful real-data upload.
-- Beyond the approved single-day recall, full-history contextual memory, per-user profile, spoken End, “Hey Journal” launch and a feedback/admin dashboard are requested/deferred. Do not claim ratings retrain model weights or that the app remembers unprovided history. Outside explicit single-day recall, existing journals remain placement/style examples, not evidence of today's facts.
+- Beyond the approved single-day recall, full-history semantic memory, spoken End, “Hey Journal” launch and a feedback/admin dashboard are requested/deferred. Do not claim ratings retrain model weights or that the app remembers unprovided history. Outside explicit single-day recall, existing journals remain placement/style examples, not evidence of today's facts.
 - Dashboard work was explicitly deferred to restore real journaling. Separate test feedback from real diary facts; proposed guide versioning/retesting/rollback is not implemented. See [Decisions](docs/DECISIONS.md).
+
+## Reviewed personal profile
+
+- Build a small, evolving, user-correctable understanding from completed saved journal evidence; keep suggestions, accepted statements and dismissals distinct. Retain source links and flag changed evidence/potential differences rather than rewriting accepted statements. No inferred diagnoses or personality labels.
+- Keep the foundation local-only with explicit backup limitations. Optional bounded accepted context may go to the existing GPT Talk agent only through the off-by-default sharing control. Historical/profile context is never automatically today’s journal evidence. [Contract](docs/PERSONAL_PROFILE.md); [verification and remaining gates](docs/STATUS.md).

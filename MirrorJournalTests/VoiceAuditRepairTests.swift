@@ -254,6 +254,19 @@ final class VoiceAuditRepairTests: XCTestCase {
         XCTAssertEqual(request["store"] as? Bool,false)
     }
 
+    func testProfileAndHistoricalFollowupAreNotInsertedAsTodaySentenceEvidence() async throws {
+        let client=session([["status":"completed","output":[["content":[["type":"output_text","text":#"{"journal":[0]}"#]]]]]])
+        defer { client.invalidateAndCancel() }
+        let source="I walked today. Yes, that was an old preference."
+        let context="Optional accepted profile: source 2026-11-01: I prefer quiet mornings. assistant: Do you still prefer quiet mornings?"
+        let result=try await VoiceJournalExtractor.reportChunk(userWords:source,fullSource:source,conversation:context,key:"synthetic",session:client,journalDay:"2026-11-06",chunk:0,requested:["journal"])
+        XCTAssertEqual(result.accepted["journal"]?.value,"I walked today.")
+        let input=try XCTUnwrap(VoiceExtractionStub.requests.first?["input"] as? String)
+        let sentences=try XCTUnwrap(input.components(separatedBy:"USER_SENTENCES:\n").last?.components(separatedBy:"CONVERSATION_FOR_CONTEXT_ONLY:").first)
+        XCTAssertTrue(sentences.contains("old preference")); XCTAssertFalse(sentences.contains("quiet mornings"))
+        XCTAssertTrue(input.contains(context)) // Selector receives separate context; this controlled stub cannot establish model judgment.
+    }
+
     func testIncompleteOrRefusedChunkNeverReturnsPartialJournal() async throws {
         for failure: [String: Any] in [
             ["status": "incomplete", "output": []],
