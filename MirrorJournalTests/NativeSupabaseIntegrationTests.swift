@@ -96,6 +96,68 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let value = try XCTUnwrap(document.sessions.first { $0["conversationID"] == .string(id) })
         return try JSONDecoder().decode(TurnSession.self, from: JSONEncoder().encode(value))
     }
+    func testAuthenticatedTopicFilterThroughPostgRESTReturnsAllKeywordEvidenceAndCaches() async throws {
+        let fixture = try fixture(), folder = try directory(), db = try database()
+        let authURL = folder.appending(path: "topic-auth.json")
+        let sdk = client(fixture, storageURL: authURL); try await authorize(sdk, fixture: fixture)
+        let backup = SupabaseBackup(defaults: try defaults(fixture.ownerID), client: sdk)
+        await backup.configure(db)
+        XCTAssertTrue(backup.signedIn)
+        struct Key: Decodable { let record_key: String }
+        let rows: [Key] = try await sdk.from("journal_entries").select("record_key")
+            .eq("user_id", value: fixture.ownerID.uuidString).execute().value
+        let occupied = Set(rows.map(\.record_key))
+        var date = try XCTUnwrap(ISO8601DateFormatter().date(from: "1992-01-01T16:00:00Z"))
+        var dates: [Date] = [], checked = 0
+        while dates.count < 2, checked < 1000 {
+            if !occupied.contains(DateKeys.dayKey(for: date)) { dates.append(date) }
+            date = date.addingTimeInterval(86400); checked += 1
+        }
+        guard dates.count == 2 else { throw SupabaseBackupError.configuration }
+        let token = "topic" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
+        let distant = DailyEntry(date: dates[0])
+        distant.journal = token + String(repeating: "🙂 unrelated notes. ", count: 100) + "guitar " + String(repeating: "你好 unrelated notes. ", count: 100) + "headache"
+        let separate = DailyEntry(date: dates[1])
+        separate.journal = token; separate.learned = "guitar"; separate.forTomorrow = "headache"
+        let records = try [distant, separate].map {
+            try SupabaseRecord.make("journal_entries", $0.dayKey, day: $0.dayKey, value: JournalBackup($0))
+        }
+        let receipts: [SupabaseBackup.Acknowledgement] = try await sdk.rpc("sync_journal_records", params: SupabaseBackup.Upload(records: records)).execute().value
+        XCTAssertEqual(receipts.count, 2)
+        guard case .query(let query) = TopicMemoryQuery.parse("find entries about " + token + " guitar headache") else { throw SupabaseBackupError.invalidRecord }
+        let days = try await backup.searchTopicDays(query)
+        XCTAssertEqual(days, [separate.dayKey, distant.dayKey]) // Real Auth JWT, PostgREST raw JSON filter/parser, RLS and ordering.
+        let memory = TopicMemory(candidates: { try await backup.searchTopicDays($0) },
+            read: { try await backup.readDayMemory($0, journalOnly: true) }, scope: { backup.memoryScope })
+        let result = try await memory.reply(query)
+        for day in days { XCTAssertTrue(result.contains(day)) }
+        for term in query.terms { XCTAssertTrue(result.contains(term)) }
+        XCTAssertTrue(result.contains("do not establish a relationship"))
+        XCTAssertTrue(result.contains("forTomorrow")); XCTAssertTrue(result.contains("learned"))
+        XCTAssertLessThanOrEqual(result.utf8.count, 6000)
+        let beforeRepeat = try await checkpointRequests(fixture, path: "/rest/v1/journal_entries")
+        let repeated = try await memory.reply(query)
+        let afterRepeat = try await checkpointRequests(fixture, path: "/rest/v1/journal_entries")
+        XCTAssertEqual(result, repeated); XCTAssertEqual(beforeRepeat, afterRepeat)
+        let reloadedSDK = client(fixture, storageURL: authURL)
+        let reloadedBackup = SupabaseBackup(defaults: try defaults(fixture.ownerID), client: reloadedSDK)
+        await reloadedBackup.configure(try database())
+        let reloadedDays = try await reloadedBackup.searchTopicDays(query)
+        XCTAssertEqual(reloadedDays, days)
+        let fullDay = try await reloadedBackup.readDayMemory(separate.dayKey)
+        XCTAssertTrue(fullDay.sources().0.contains { $0.text == "guitar" })
+        let anonymous = client(fixture, storageURL: folder.appending(path: "signed-out-auth.json"))
+        do {
+            _ = try await TopicMemoryCandidates.read(client: anonymous, owner: fixture.ownerID, query: query)
+            XCTFail("Anonymous candidate query must not read owner metadata")
+        } catch let error as PostgrestError {
+            XCTAssertTrue(["42501", "PGRST301", "PGRST302"].contains(error.code ?? ""), "Expected an explicit server authentication/permission denial")
+            print("Synthetic signed-out topic request denied by server code: " + (error.code ?? "missing"))
+        } catch {
+            XCTFail("A network/decoding failure does not establish signed-out access denial")
+        }
+    }
+
     func testCoordinatorEndThroughRealSDKPersistsReceiptAndRelaunchDoesNotResend() async throws {
         let fixture = try fixture(), folder = try directory()
         let storeURL = folder.appending(path: "sdk.store"), db = try database(storeURL)

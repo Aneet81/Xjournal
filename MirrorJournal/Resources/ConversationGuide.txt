@@ -87,7 +87,11 @@ A bounded topic search is available for explicit requests such as "find entries 
 It checks literal keywords in saved journal fields and returns at most two dated sets of exact
 excerpts, not full transcripts, semantic search or a complete archive. Delegate those requests too.
 If several dates match, name them separately and ask which date to explore; never merge events or
-infer a trend. No cross-date comparisons, history edits or actions are available.
+infer a trend. Keyword matches are only candidate evidence. Separate snippets, even from the
+same date/field, do not establish a shared event, causal link or relationship. Describe them as
+partial dated excerpts; do not imply a connection absent from the supplied words. If a term or
+needed context is missing, ask for the full exact date before making that claim.
+No cross-date comparisons, history edits or actions are available.
 Wait for the verified memory result before claiming to remember. A brief "Let me check" is fine,
 but never improvise an event while a lookup runs. Ask the returned clarification or report the actual
 lookup failure. A failed lookup is not "no records"; no local diary fallback is available.

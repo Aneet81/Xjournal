@@ -91,7 +91,7 @@ private final class TopicHTTP: URLProtocol {
     func testChangedCandidateAndUnreadableEvidenceCannotBecomeHistoricalFacts() async throws {
         let memory = TopicMemory(candidates: { _ in ["2026-04-12"] }, read: { self.day($0, "A changed row without the requested topic") }, scope: { "A" })
         let changed = try await memory.reply(try query("find entries about guitar"))
-        XCTAssertTrue(changed.contains("No matching readable notes"))
+        XCTAssertTrue(changed.contains("evidence changed or did not fit"))
         let wrongDay = TopicMemory(candidates: { _ in ["2026-04-12"] }, read: { _ in self.day("2026-04-13", "guitar") }, scope: { "A" })
         do { _ = try await wrongDay.reply(try query("find entries about guitar")); XCTFail("Wrong day") } catch { }
     }
@@ -153,4 +153,39 @@ private final class TopicHTTP: URLProtocol {
         XCTAssertEqual(result.records.count, 1)
         XCTAssertFalse(result.issues.contains { $0.contains("No recorded voice session") })
     }
+    func testDistantTermsEachAppearInDeliveredExactWindowsWithoutClaimingRelationship() async throws {
+        let q = try query("find entries about guitar headache")
+        let text = "Guitar practice. " + String(repeating: "Unrelated diary notes. ", count: 100) + "A headache on another occasion."
+        let original = DayMemorySource(id: "journal_entries:2026-04-12:journal", kind: "user journal field", text: text)
+        let selected = TopicMemory.excerpts(query: q, fields: [original], day: "2026-04-12")
+        XCTAssertTrue(selected.missing.isEmpty); XCTAssertEqual(selected.citations.count, 2)
+        for term in q.terms { XCTAssertTrue(selected.citations.contains { $0.quote.range(of: term, options: .caseInsensitive) != nil }) }
+        XCTAssertTrue(selected.citations.allSatisfy { text.contains($0.quote) && $0.quote.utf8.count <= 400 })
+        let memory = TopicMemory(candidates: { _ in ["2026-04-12"] }, read: { self.day($0, text) }, scope: { "A" })
+        let result = try await memory.reply(q)
+        XCTAssertTrue(result.contains("do not establish a relationship"))
+        XCTAssertTrue(result.contains("Partial source windows only"))
+    }
+    func testThreeFieldsRetainAllThreeTermsAndKeepFieldAttribution() throws {
+        let q = try query("find entries about guitar headache travel")
+        let fields = zip(["journal", "learned", "forTomorrow"], ["Guitar practice.", "Headache notes.", "Travel next week."]).map {
+            DayMemorySource(id: "journal_entries:2026-04-12:" + $0.0, kind: "user journal field", text: $0.1)
+        }
+        let selected = TopicMemory.excerpts(query: q, fields: fields, day: "2026-04-12")
+        XCTAssertTrue(selected.missing.isEmpty); XCTAssertEqual(selected.citations.count, 3)
+        XCTAssertEqual(Set(selected.citations.map(\.sourceID)), Set(fields.map { "2026-04-12:" + $0.id }))
+        XCTAssertNoThrow(try DayMemoryAnswerer.validate(.init(citations: selected.citations), sources: selected.sources))
+    }
+    func testMultibytePrefixCannotConsumeMatchedTermAndMissingCoverageIsExplicit() throws {
+        let q = try query("find entries about guitar headache travel")
+        let text = String(repeating: "🙂", count: 1000) + "guitar " + String(repeating: "你好", count: 1000) + "headache " + String(repeating: "🌍", count: 1000) + "travel"
+        let field = DayMemorySource(id: "journal_entries:2026-04-12:journal", kind: "user journal field", text: text)
+        let selected = TopicMemory.excerpts(query: q, fields: [field], day: "2026-04-12")
+        XCTAssertTrue(selected.missing.isEmpty); XCTAssertEqual(selected.citations.count, 3)
+        for term in q.terms { XCTAssertTrue(selected.citations.contains { $0.quote.contains(term) }) }
+        XCTAssertTrue(selected.citations.allSatisfy { text.contains($0.quote) && $0.quote.utf8.count <= 400 && !$0.quote.contains("�") })
+        let partial = TopicMemory.excerpts(query: q, fields: [.init(id: field.id, kind: field.kind, text: "guitar only")], day: "2026-04-12")
+        XCTAssertEqual(partial.missing, ["headache", "travel"])
+    }
+
 }

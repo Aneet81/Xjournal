@@ -64,6 +64,39 @@ enum TopicMemoryCandidates {
          read: @escaping (String) async throws -> DayMemory, scope: @escaping () -> String?) {
         self.candidates = candidates; self.read = read; self.scope = scope
     }
+    /// Greedy keyword coverage, not semantic relationship selection. Each window retains exact bytes.
+    static func excerpts(query: TopicMemoryQuery, fields: [DayMemorySource], day: String)
+        -> (sources: [DayMemorySource], citations: [DayMemoryAnswerer.Citation], missing: [String]) {
+        var sources: [DayMemorySource] = [], citations: [DayMemoryAnswerer.Citation] = []
+        for term in query.terms {
+            if citations.contains(where: { $0.quote.range(of: term, options: .caseInsensitive) != nil }) { continue }
+            guard let source = fields.first(where: { $0.text.range(of: term, options: .caseInsensitive) != nil }),
+                  let range = source.text.range(of: term, options: .caseInsensitive) else { continue }
+            let matched = String(source.text[range])
+            guard matched.utf8.count <= 400 else { continue }
+            let prefixBudget = min(100, 400 - matched.utf8.count)
+            var prefix = "", prefixBytes = 0
+            for character in source.text[..<range.lowerBound].reversed() {
+                let value = String(character)
+                guard prefixBytes + value.utf8.count <= prefixBudget else { break }
+                prefix = value + prefix; prefixBytes += value.utf8.count
+            }
+            var quote = prefix + matched, bytes = prefixBytes + matched.utf8.count
+            for character in source.text[range.upperBound...] {
+                let value = String(character)
+                guard bytes + value.utf8.count <= 400 else { break }
+                quote += value; bytes += value.utf8.count
+            }
+            let id = day + ":" + source.id
+            if !sources.contains(where: { $0.id == id }) {
+                sources.append(.init(id: id, kind: "user journal field dated " + day + " (partial keyword excerpt; no relationship inferred)", text: source.text))
+            }
+            citations.append(.init(sourceID: id, quote: quote))
+        }
+        let missing = query.terms.filter { term in !citations.contains { $0.quote.range(of: term, options: .caseInsensitive) != nil } }
+        return (sources, citations, missing)
+    }
+
     func cancel() { requestID = UUID() }
     func reply(_ query: TopicMemoryQuery) async throws -> String {
         let request = UUID(); requestID = request
@@ -81,7 +114,7 @@ enum TopicMemoryCandidates {
         try check()
         guard days.count <= 3, Set(days).count == days.count, days.allSatisfy(DateKeys.isValidDayKey) else { throw SupabaseBackupError.invalidRecord }
         var sources: [DayMemorySource] = [], citations: [DayMemoryAnswerer.Citation] = []
-        var selectedDays: [String] = []
+        var selectedDays: [String] = [], evidenceLimits: [String] = []
         for day in days.sorted(by: >).prefix(2) {
             try check()
             let memory = try await read(day)
@@ -91,32 +124,24 @@ enum TopicMemoryCandidates {
             let fields = all.filter { source in TopicMemoryQuery.fields.contains { source.id == "journal_entries:\(day):\($0)" } }
             // A row may change between candidate selection and read. Never manufacture its old match.
             guard query.matches(fields.map(\.text).joined(separator: "\n")) else { continue }
-            var count = 0
-            for source in fields {
-                guard let range = query.terms.compactMap({ source.text.range(of: $0, options: .caseInsensitive) }).first else { continue }
-                let start = source.text.index(range.lowerBound, offsetBy: -60, limitedBy: source.text.startIndex) ?? source.text.startIndex
-                var quote = "", bytes = 0
-                for scalar in source.text[start...].unicodeScalars {
-                    guard bytes + scalar.utf8.count <= 400 else { break }
-                    quote.unicodeScalars.append(scalar); bytes += scalar.utf8.count
-                }
-                guard !quote.isEmpty else { continue }
-                let attributed = DayMemorySource(id: day + ":" + source.id, kind: "user journal field dated " + day + " (partial excerpt)", text: source.text)
-                sources.append(attributed); citations.append(.init(sourceID: attributed.id, quote: quote))
-                count += 1
-                if count == 2 { break }
+            let selected = Self.excerpts(query: query, fields: fields, day: day)
+            sources += selected.sources; citations += selected.citations
+            if !selected.missing.isEmpty {
+                evidenceLimits.append("Partial keyword coverage for \(day): delivered excerpts do not contain \(selected.missing.joined(separator: ", ")). Do not answer as if these terms were connected; ask for the full exact date.")
             }
-            if count > 0 { selectedDays.append(day) }
+            if !selected.citations.isEmpty { selectedDays.append(day) }
         }
         try check()
         let coverage = "Limited keyword search of saved structured journal notes only; no transcript search, synonym matching, complete archive review, trend or comparison. At most two newest matching dates are inspected. Missing matches do not establish that an event never happened."
         let result: String
         if citations.isEmpty {
-            result = "No matching readable notes were found in this bounded search. " + coverage + " Ask for another keyword or an exact date."
+            result = (days.isEmpty ? "No matching readable notes were found in this bounded search. " : "Candidate dates were found, but their evidence changed or did not fit the excerpt budget. No verified topic answer is available. ")
+                + coverage + " " + evidenceLimits.joined(separator: " ") + " Ask for another keyword or an exact date."
         } else {
             // Reuse the exact quote/source validator and renderer; no additional model call.
             let evidence = try DayMemoryAnswerer.render(.init(citations: citations), sources: sources,
-                question: query.terms.joined(separator: " "), issues: [coverage])
+                question: query.terms.joined(separator: " "), issues: [coverage,
+                    "Partial source windows only. Literal keyword matches, even in one field or on one date, do not establish a relationship, shared event, cause or complete context. Quote/attribute separately; do not imply a connection not explicit in the delivered text. Ask for the full exact date before making a contextual claim."] + evidenceLimits)
             result = "Topic search dates: " + selectedDays.joined(separator: ", ") + ". Name dates when speaking; distinguish separate dated reports. Do not treat historical facts as today's new journal evidence. "
                 + (days.count > 2 ? "Additional matching dates were not inspected. " : "") + "For further detail ask which exact date, or a new explicit topic query.\n" + evidence
         }
