@@ -20,9 +20,9 @@ import XCTest
     private func event(_ id: String, _ text: String, assistant: Bool = false, at: Double = 0) throws -> LiveVoiceEvent {
         try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type": assistant ? "session.output_transcript.delta" : "session.input_transcript.delta", "event_id": id, "delta": text, "start_ms": at, "end_ms": at + 100]), receivedAt: date.addingTimeInterval(at / 1000))
     }
-    private func voice(_ context: ModelContext, queue: LegacyCaptionRecovery, save: @escaping (ModelContext) throws -> Void = { try $0.save() }) throws -> VoiceJournalCoordinator {
+    private func voice(_ context: ModelContext, queue: LegacyCaptionRecovery, save: @escaping (ModelContext) throws -> Void = { try $0.save() }, lookup: ((ModelContext, String) throws -> VoiceTranscriptFragment?)? = nil) throws -> VoiceJournalCoordinator {
         let value = VoiceJournalCoordinator(recoveryDirectory: try folder(), transcribeAudio: { _,_ in "Again. Again." },
-            turnCapture: ConversationTurnCapture(enabled: false, directory: try folder()), saveCaption: save, captionRecovery: queue)
+            turnCapture: ConversationTurnCapture(enabled: false, directory: try folder()), saveCaption: save, captionRecovery: queue, lookupCaption: lookup)
         value.configure(context: context, cloud: CloudSyncCoordinator(configuration: { nil }), persistence: JournalPersistence()); return value
     }
     func testPersistentFailureEndAndDiskReopenPreserveBothSpeakersRepeatsAndPinnedDay() async throws {
@@ -251,6 +251,75 @@ import XCTest
         XCTAssertEqual(try VoiceConversationStore.fragments(for: session, context: c).map(\.text), ["Original. "])
         XCTAssertTrue(value.captionProjectionNeedsRetry)
         XCTAssertEqual(queue.pending(session.id).count, 3)
+    }
+
+    func testTransientPrefixLookupFailureReconcilesAfterEndReopenWithoutInventingSequenceGap() async throws {
+        let root = try folder(), store = root.appending(path: "voice.store"), retry = root.appending(path: "retry")
+        var id: UUID!
+        do {
+            let db = try database(store), c = db.mainContext; c.autosaveEnabled = false
+            let session = try talk(c); id = session.id
+            var blocked = false, failLookup = false
+            let queue = LegacyCaptionRecovery(directory: retry)
+            let value = try voice(c, queue: queue, save: { context in
+                if blocked { throw CocoaError(.fileWriteOutOfSpace) }; try context.save()
+            }, lookup: { context,key in
+                if failLookup { failLookup = false; throw CocoaError(.fileReadUnknown) }
+                return try context.fetch(FetchDescriptor<VoiceTranscriptFragment>(predicate: #Predicate { $0.id == key })).first
+            })
+            try value.captureCaption(event("A", "Again. "), conversation: session)
+            blocked = true; try value.captureCaption(event("B", "Again. ", at: 200), conversation: session)
+            failLookup = true; try value.captureCaption(event("A", "Again. "), conversation: session)
+            try value.captureCaption(event("C", "Again. ", at: 400), conversation: session)
+            await value.closed(confirmed: true, conversation: session)
+            XCTAssertEqual(queue.pending(id).count, 3); XCTAssertTrue(value.captionProjectionNeedsRetry)
+            XCTAssertNotNil(queue.pending(id).first { $0.piece.id == "A" }?.unresolvedSequenceBase)
+            XCTAssertNotNil(queue.pending(id).first { $0.piece.id == "C" }?.unresolvedSequenceBase)
+        }
+        let db = try database(store), c = db.mainContext
+        let session = try XCTUnwrap(c.fetch(FetchDescriptor<VoiceConversation>()).first { $0.id == id })
+        let queue = LegacyCaptionRecovery(directory: retry), value = try voice(c, queue: queue)
+        XCTAssertNoThrow(try value.reconcileStagedCaptions(for: session))
+        let fragments = try VoiceConversationStore.fragments(for: session, context: c)
+        XCTAssertEqual(fragments.map(\.sequence), [0,1,2]); XCTAssertEqual(fragments.map(\.text), ["Again. ","Again. ","Again. "])
+        XCTAssertEqual(fragments.map(\.id), ["A","B","C"].map { session.id.uuidString + ":" + $0 })
+        XCTAssertTrue(queue.pending(id).isEmpty); XCTAssertFalse(value.captionProjectionNeedsRetry)
+        XCTAssertEqual(try ModelContext(db).fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), 3)
+    }
+
+    func testLookupUncertaintyCannotResolveChangedSavedContent() throws {
+        let db = try database(), c = db.mainContext, session = try talk(c)
+        let directory = try folder(), queue = LegacyCaptionRecovery(directory: directory)
+        var blocked = false, failLookup = false
+        let value = try voice(c, queue: queue, save: { context in
+            if blocked { throw CocoaError(.fileWriteOutOfSpace) }; try context.save()
+        }, lookup: { context,key in
+            if failLookup { failLookup = false; throw CocoaError(.fileReadUnknown) }
+            return try context.fetch(FetchDescriptor<VoiceTranscriptFragment>(predicate: #Predicate { $0.id == key })).first
+        })
+        try value.captureCaption(event("A", "Original. "), conversation: session)
+        blocked = true; try value.captureCaption(event("B", "Later. ", at: 200), conversation: session)
+        failLookup = true; try value.captureCaption(event("A", "Changed. "), conversation: session)
+        blocked = false; XCTAssertThrowsError(try value.reconcileStagedCaptions(for: session))
+        XCTAssertEqual(try VoiceConversationStore.fragments(for: session, context: c).map(\.text), ["Original. "])
+        let restored = LegacyCaptionRecovery(directory: directory)
+        XCTAssertEqual(restored.pending(session.id).first { $0.piece.id == "A" }?.piece.text, "Changed. ")
+        XCTAssertEqual(restored.pending(session.id).first { $0.piece.id == "B" }?.piece.text, "Later. ")
+        XCTAssertTrue(value.captionProjectionNeedsRetry)
+    }
+    func testOldUnmarkedOrderingGapDoesNotBecomeAnAutomaticallyRepairedSuffix() throws {
+        let db = try database(), c = db.mainContext, session = try talk(c)
+        let directory = try folder(), queue = LegacyCaptionRecovery(directory: directory)
+        let value = try voice(c, queue: queue)
+        try value.captureCaption(event("A", "Saved. "), conversation: session)
+        try queue.retain(.init(sessionID: session.id, dayKey: session.journalDayKey!, startedAt: session.startedAt,
+            piece: TurnPiece(id: "B", speaker: "user", text: "Gap.", sequence: 2, receivedAt: date)))
+        // Optional provenance is absent in older JSON and must not be invented on reopen.
+        let restored = LegacyCaptionRecovery(directory: directory), resumed = try voice(c, queue: restored)
+        XCTAssertNil(restored.pending(session.id).first?.unresolvedSequenceBase)
+        XCTAssertThrowsError(try resumed.reconcileStagedCaptions(for: session))
+        XCTAssertEqual(try ModelContext(db).fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), 1)
+        XCTAssertEqual(restored.pending(session.id).first?.piece.sequence, 2)
     }
 
 }

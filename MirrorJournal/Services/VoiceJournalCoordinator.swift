@@ -9,6 +9,7 @@ final class VoiceJournalCoordinator {
     let live = LiveVoiceSession()
     let turnCapture: ConversationTurnCapture
     private let saveCaption: (ModelContext) throws -> Void
+    private let lookupCaption: (ModelContext, String) throws -> VoiceTranscriptFragment?
     private var captionProjectionFailures = Set<UUID>()
     private let legacyCaptions: LegacyCaptionRecovery
     var captionProjectionNeedsRetry: Bool { savesTalks && (!captionProjectionFailures.isEmpty || legacyCaptions.needsRetry) }
@@ -55,12 +56,16 @@ final class VoiceJournalCoordinator {
          saveRecoveryChoice: @escaping (ModelContext) throws -> Void = { try $0.save() },
          organizeOverride: ((VoiceConversation) async throws -> Void)? = nil,
          saveCaption: @escaping (ModelContext) throws -> Void = { try $0.save() },
-         captionRecovery: LegacyCaptionRecovery? = nil) {
+         captionRecovery: LegacyCaptionRecovery? = nil,
+         lookupCaption: ((ModelContext, String) throws -> VoiceTranscriptFragment?)? = nil) {
         self.savesTalks = savesTalks
         self.saveRecoveryChoice = saveRecoveryChoice
         self.organizeOverride = organizeOverride
         self.turnCapture = turnCapture ?? ConversationTurnCapture()
         self.saveCaption = saveCaption
+        self.lookupCaption = lookupCaption ?? { context, key in
+            try context.fetch(FetchDescriptor<VoiceTranscriptFragment>(predicate: #Predicate { $0.id == key })).first
+        }
         legacyCaptions = captionRecovery ?? recoveryDirectory.map { LegacyCaptionRecovery(directory: $0.appending(path: "CaptionRetry")) } ?? LegacyCaptionRecovery()
         audioRecovery = recoveryLedger ?? recoveryDirectory.map { AudioRecoveryLedger(directory: $0) } ?? AudioRecoveryLedger()
         self.transcribeAudio = transcribeAudio ?? { name, directory in
@@ -474,12 +479,16 @@ final class VoiceJournalCoordinator {
             if !retained.isEmpty {
                 let key = conversation.id.uuidString + ":" + event.id
                 let existing: VoiceTranscriptFragment?
-                do { existing = try context.fetch(FetchDescriptor<VoiceTranscriptFragment>(predicate: #Predicate { $0.id == key })).first }
+                do { existing = try lookupCaption(context, key) }
                 catch {
                     // Do not lose the incoming words if the saved-prefix lookup itself is unavailable.
-                    try legacyCaptions.retain(entry); markLegacyCaptionRetry(conversation.id); return
+                    var uncertain = entry; uncertain.unresolvedSequenceBase = conversation.nextSequence
+                    try legacyCaptions.retain(uncertain); markLegacyCaptionRetry(conversation.id); return
                 }
                 var queued = entry
+                if retained.contains(where: { $0.unresolvedSequenceBase != nil }) {
+                    queued.unresolvedSequenceBase = conversation.nextSequence
+                }
                 if let existing {
                     let prior = TurnPiece(id: event.id, speaker: existing.speaker, text: existing.text,
                         startMS: existing.startMS, endMS: existing.endMS, sequence: existing.sequence, receivedAt: existing.receivedAt)
@@ -497,9 +506,12 @@ final class VoiceJournalCoordinator {
                 catch { markLegacyCaptionRetry(conversation.id) } // Capture can continue from the journal.
                 return
             }
+            var lookupCompleted = false
             do {
                 let key = conversation.id.uuidString + ":" + event.id
-                if let existing = try context.fetch(FetchDescriptor<VoiceTranscriptFragment>(predicate: #Predicate { $0.id == key })).first {
+                let existing = try lookupCaption(context, key)
+                lookupCompleted = true
+                if let existing {
                     let prior = TurnPiece(id: event.id, speaker: existing.speaker, text: existing.text, startMS: existing.startMS,
                                           endMS: existing.endMS, sequence: existing.sequence, receivedAt: existing.receivedAt)
                     guard LegacyCaptionRecovery.sameEvent(prior, piece) else {
@@ -514,7 +526,9 @@ final class VoiceJournalCoordinator {
                 if !captionProjectionNeedsRetry { error = nil }
             } catch {
                 // The immutable entry was built before rollback. Never retry an empty rolled-back context.
-                try legacyCaptions.retain(entry)
+                var failed = entry
+                if !lookupCompleted { failed.unresolvedSequenceBase = conversation.nextSequence }
+                try legacyCaptions.retain(failed)
                 markLegacyCaptionRetry(conversation.id)
             }
         } catch {
@@ -552,10 +566,26 @@ final class VoiceJournalCoordinator {
                 throw JournalRecordingError.message("An organized or selected source needs review before adding queued captions. Both sources are kept.")
             }
         }
-        for entry in pending {
+        guard pieces.map(\.sequence).sorted() == Array(0..<pieces.count) else {
+            throw JournalRecordingError.message("The saved caption prefix has a gap; retry sources need review.")
+        }
+        var next = pieces.count
+        for entry in pending.sorted(by: { $0.piece.sequence == $1.piece.sequence ? $0.key < $1.key : $0.piece.sequence < $1.piece.sequence }) {
             if let old = pieces.first(where: { $0.id == entry.piece.id }) {
-                guard old == entry.piece else { throw JournalRecordingError.message("Caption retry disagrees with saved words/order. Both sources are kept.") }
-            } else { pieces.append(entry.piece) }
+                guard LegacyCaptionRecovery.sameEvent(old, entry.piece) else {
+                    throw JournalRecordingError.message("Caption retry disagrees with saved words/timing/speaker. Both sources are kept.")
+                }
+                // A proved transport replay uses the immutable saved prefix's sequence and receipt.
+            } else {
+                var resolved = entry.piece
+                if let base = entry.unresolvedSequenceBase {
+                    guard base <= next else { throw JournalRecordingError.message("Uncertain caption ordering has an unexplained gap; all sources are kept.") }
+                    resolved.sequence = next // Only a flagged provisional suffix can close a duplicate-prefix slot.
+                } else {
+                    guard resolved.sequence == next else { throw JournalRecordingError.message("Recorded caption ordering needs review. All sources are kept.") }
+                }
+                pieces.append(resolved); next += 1
+            }
         }
         try VoiceConversationStore.materialize(pieces, conversation: conversation, context: context, save: saveCaption)
         if context.hasChanges { try saveCaption(context) }

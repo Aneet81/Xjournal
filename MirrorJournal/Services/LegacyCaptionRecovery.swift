@@ -8,6 +8,8 @@ import Foundation
         var startedAt: Date
         var piece: TurnPiece
         var alternatives: [TurnPiece] = []
+        // Nil for older/fixed-order entries. A read failure can make this slot provisional.
+        var unresolvedSequenceBase: Int? = nil
         var key: String { sessionID.uuidString + ":" + piece.id }
     }
     private struct Archive: Codable { var version = 1; var entries: [Entry] = [] }
@@ -36,7 +38,7 @@ import Foundation
                 guard try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeRegular else { throw failure() }
                 let data = try Data(contentsOf: url), saved = try JSONDecoder().decode(Archive.self, from: data)
                 guard saved.version == 1, Set(saved.entries.map(\.key)).count == saved.entries.count,
-                      saved.entries.allSatisfy({ entry in DateKeys.isValidDayKey(entry.dayKey) && entry.startedAt.timeIntervalSinceReferenceDate.isFinite && Self.valid(entry.piece) && entry.alternatives.allSatisfy { Self.valid($0) && $0.id == entry.piece.id } }) else { throw failure() }
+                      saved.entries.allSatisfy({ entry in DateKeys.isValidDayKey(entry.dayKey) && (entry.unresolvedSequenceBase.map { $0 >= 0 } ?? true) && entry.startedAt.timeIntervalSinceReferenceDate.isFinite && Self.valid(entry.piece) && entry.alternatives.allSatisfy { Self.valid($0) && $0.id == entry.piece.id } }) else { throw failure() }
                 archive = saved; diskBytes = data
             }
         } catch { loadFailed = true }
