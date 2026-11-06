@@ -20,6 +20,27 @@ final class JournalFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testPersonalProfileShowsSevenHeldScansWithoutBlockingRecentProgress() {
+        let app=XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"]=UUID().uuidString
+        app.launchEnvironment["JOURNAL_PROFILE_PARTIAL_PREVIEW"]="1"
+        app.launchEnvironment["JOURNAL_PROFILE_HELD_PREVIEW"]="1"
+        app.launch()
+        app.buttons["Settings"].tap(); app.buttons["Personal profile"].tap()
+        let held=app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@","Last checked: 7 unfinished scan(s) held")).firstMatch
+        XCTAssertTrue(held.waitForExistence(timeout:5))
+        let progress=app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@","Partial scan of ")).firstMatch
+        XCTAssertTrue(progress.exists)
+        let before=progress.label
+        let button=app.buttons["Check next completed day"]
+        reveal(button,in:app,upwards:true); button.tap()
+        XCTAssertNotEqual(progress.label,before)
+        XCTAssertTrue(held.exists)
+        reveal(held,in:app,upwards:false)
+        let image=XCTAttachment(screenshot:app.screenshot()); image.name="Held scans and healthy progress (synthetic Simulator)"; image.lifetime = .keepAlways; add(image)
+    }
+
+    @MainActor
     func testPersonalProfileSettingsStartsPrivateAndNeedsReview() {
         let app=launch(); app.buttons["Settings"].tap(); app.buttons["Personal profile"].tap()
         XCTAssertTrue(app.navigationBars["Personal profile"].waitForExistence(timeout:5))

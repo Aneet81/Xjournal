@@ -269,4 +269,80 @@ import XCTest
         XCTAssertEqual(reopened.items.first { $0.id == goal.id }?.status,.dismissed)
     }
 
+    func testSevenUnavailableScansDoNotStarveHealthyDayAndResumeAcrossReopen() throws {
+        for mode in ["missing","ineligible"] {
+            let (db,s,path)=try fixture()
+            let days=RecentJournalContext.window(today:"2026-11-06",calendar:calendar)
+            var originals:[String:String]=[:], blockers:[VoiceConversation]=[]
+            var correctedID="", dismissedID=""
+            for (index,day) in days.enumerated() {
+                let text="I prefer old item \(index). My goal is to learn lesson \(index). " + String(repeating:"An ordinary saved sentence. ",count:650)
+                let row=try entry(db,day:day,text:text); originals[day]=text
+                refresh(s)
+                if index == 0 {
+                    let preference=try XCTUnwrap(s.items.first { $0.original == "I prefer old item 0." })
+                    correctedID=preference.id; try accept(s,preference,text:"I prefer my corrected item.")
+                    let goal=try XCTUnwrap(s.items.first { $0.original == "My goal is to learn lesson 0." })
+                    dismissedID=goal.id; try s.dismiss(goal.id,expectedRevision:goal.revision)
+                }
+                if mode == "missing" { db.mainContext.delete(row) }
+                else { let talk=VoiceConversation(date:row.date,calendar:calendar); talk.isJournalSession=true; db.mainContext.insert(talk); blockers.append(talk) }
+                try db.mainContext.save()
+            }
+            let state=try JSONSerialization.jsonObject(with:Data(contentsOf:s.url)) as! [String:Any]
+            XCTAssertEqual((state["scans"] as? [String:Any])?.count,7)
+            try entry(db,day:"2026-11-06",text:"I enjoy a healthy new day. " + String(repeating:"A healthy ordinary sentence. ",count:650))
+            let later=now.addingTimeInterval(86400)
+            var current=PersonalProfileStore(directory:path); current.configure(container:db,scope:{"device"})
+            current.refresh(now:later,calendar:calendar)
+            XCTAssertTrue(current.items.contains { $0.original == "I enjoy a healthy new day." },mode)
+            let active=try JSONSerialization.jsonObject(with:Data(contentsOf:current.url)) as! [String:Any]
+            XCTAssertEqual((active["scans"] as? [String:Any])?.count,8,"Held cursors must be retained without blocking a new cursor")
+            for _ in 0..<6 { current=PersonalProfileStore(directory:path); current.configure(container:db,scope:{"device"}); current.refresh(now:later,calendar:calendar) }
+            XCTAssertEqual(current.reviewedDays,1,mode); XCTAssertTrue(current.heldScanSummary?.contains("7 unfinished scan(s) held") == true)
+            XCTAssertEqual(current.items.first { $0.id == correctedID }?.text,"I prefer my corrected item.")
+            XCTAssertEqual(current.items.first { $0.id == correctedID }?.status,.accepted)
+            XCTAssertEqual(current.items.first { $0.id == dismissedID }?.status,.dismissed)
+            if mode == "missing" { try entry(db,day:days[0],text:try XCTUnwrap(originals[days[0]])) }
+            else { blockers[0].state="empty"; try db.mainContext.save() }
+            for _ in 0..<12 { current=PersonalProfileStore(directory:path); current.configure(container:db,scope:{"device"}); current.refresh(now:later,calendar:calendar) }
+            XCTAssertEqual(current.reviewedDays,2,"An available old source must become recoverable again")
+            let resumed=try JSONSerialization.jsonObject(with:Data(contentsOf:current.url)) as! [String:Any]
+            XCTAssertNil((resumed["scans"] as? [String:Any])?[days[0]])
+            XCTAssertEqual((resumed["scans"] as? [String:Any])?.count,6)
+            XCTAssertEqual(current.items.first { $0.id == dismissedID }?.status,.dismissed)
+        }
+    }
+
+    func testLargeHeldBacklogIsProbedInBoundedDurableRotation() throws {
+        let (db,s,path)=try fixture(); try entry(db,day:"2026-11-04",text:"I prefer a saved anchor."); refresh(s)
+        var archive=try JSONSerialization.jsonObject(with:Data(contentsOf:s.url)) as! [String:Any]
+        var cursors:[String:Any]=[:], days:[String]=[]
+        let oldText="I enjoy a recovered older day."
+        for offset in 101...190 {
+            let day=DateKeys.dayKey(for:now.addingTimeInterval(-Double(offset) * 86400),calendar:calendar)
+            let evidence=ProfileDayEvidence(day:day,fields:[.journal:oldText,.learned:"",.didRight:""],receiptProofs:[:],quotesByReceipt:[:],eligible:true,imported:false)
+            cursors[day]=try JSONSerialization.jsonObject(with:JSONEncoder().encode(ProfileScanCursor(day:evidence))); days.append(day)
+        }
+        archive["scans"]=cursors; archive["scanProbeAfter"]=nil; archive["heldScans"]=nil
+        try JSONSerialization.data(withJSONObject:archive).write(to:s.url)
+        try entry(db,text:"I like a healthy recent day.")
+        var current=PersonalProfileStore(directory:path); current.configure(container:db,scope:{"device"}); refresh(current)
+        XCTAssertNil(current.warning,"Retained metadata must not expand the bounded source read")
+        XCTAssertTrue(current.items.contains { $0.original == "I like a healthy recent day." })
+        let restored=try XCTUnwrap(days.sorted().last)
+        try entry(db,day:restored,text:oldText)
+        var observations=0
+        for _ in 0..<16 {
+            current=PersonalProfileStore(directory:path); current.configure(container:db,scope:{"device"}); refresh(current); observations += 1
+            XCTAssertNil(current.warning)
+            if current.items.contains(where: { $0.original == oldText }) { break }
+        }
+        XCTAssertGreaterThan(observations,1,"This old source lies beyond the initial probe batch")
+        XCTAssertTrue(current.items.contains { $0.original == oldText },"Probe rotation must survive reopen and eventually reach an old restored source")
+        let state=try JSONSerialization.jsonObject(with:Data(contentsOf:current.url)) as! [String:Any]
+        XCTAssertEqual((state["scans"] as? [String:Any])?.count,89)
+        XCTAssertTrue(current.heldScanSummary?.contains("more retained") == true)
+    }
+
 }

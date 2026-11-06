@@ -49,6 +49,20 @@ struct MirrorJournalApp: App {
                     today.journal = String(repeating: "A synthetic day for testing journal storage and reflection. ", count: 8)
                     context.insert(today)
                     try context.save()
+                    if ProcessInfo.processInfo.environment["JOURNAL_PROFILE_HELD_PREVIEW"] == "1" {
+                        let profile = PersonalProfileStore()
+                        profile.configure(container: loaded, scope: { "device" })
+                        for offset in (8...14).reversed() {
+                            let date = Calendar.current.date(byAdding: .day, value: -offset, to: .now)!
+                            let source = DailyEntry(date: date)
+                            source.journal = "I prefer retained item \(offset). " + String(repeating: "An ordinary synthetic sentence. ", count: 650)
+                            context.insert(source); try context.save()
+                            profile.refresh(now: Calendar.current.date(byAdding: .day, value: 1, to: date)!)
+                            let unfinished = VoiceConversation(date: date)
+                            unfinished.isJournalSession = true
+                            context.insert(unfinished); try context.save()
+                        }
+                    }
                 }
                 _cloud = State(initialValue: CloudSyncCoordinator(configuration: { nil }))
                 return

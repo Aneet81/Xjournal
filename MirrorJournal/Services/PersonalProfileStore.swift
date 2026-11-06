@@ -53,6 +53,8 @@ enum PersonalProfileError: LocalizedError {
         // Optional for backwards-compatible decoding of the first local-only foundation.
         var scanRevision: Int?
         var scans: [String: ProfileScanCursor]?
+        var scanProbeAfter: String?
+        var heldScans: Set<String>?
     }
     private var archive = Archive()
     private var loadFailed = false
@@ -85,8 +87,24 @@ enum PersonalProfileError: LocalizedError {
     var items: [Item] { accessible ? archive.items : [] }
     var reviewedDays: Int { accessible ? archive.processedDays.count : 0 }
     var progressSummary: String? {
-        guard accessible, let scans = archive.scans, let day = scans.keys.sorted().first, let cursor = scans[day] else { return nil }
+        guard accessible, let scans = archive.scans else { return nil }
+        let held = archive.heldScans ?? []
+        guard let day = scans.keys.sorted().first(where: { !held.contains($0) }) ?? scans.keys.sorted().first,
+              let cursor = scans[day] else { return nil }
         return "Partial scan of \(day): \(cursor.bytesRead) of \(cursor.totalBytes) source bytes read. Unfinished sentences and later fields remain; \(scans.count) unfinished day(s). Held sources or the review limit can delay progress."
+    }
+    var heldScanSummary: String? {
+        guard accessible, let scans = archive.scans else { return nil }
+        let held = (archive.heldScans ?? []).filter { scans[$0] != nil }.sorted()
+        guard !held.isEmpty else { return nil }
+        return "Last checked: \(held.count) unfinished scan(s) held for missing or ineligible sources: " + held.prefix(7).joined(separator: ", ")
+            + (held.count > 7 ? "; \(held.count - 7) more retained." : ".")
+            + " Cursors are preserved and rechecked in rotating batches. These holds do not occupy a new day's slot."
+    }
+    private func probeDays() -> [String] {
+        let days = (archive.scans ?? [:]).keys.sorted()
+        guard let after = archive.scanProbeAfter else { return Array(days.prefix(7)) }
+        return Array((days.filter { $0 > after } + days.filter { $0 <= after }).prefix(7))
     }
     var useInTalk: Bool { accessible && archive.useInTalk }
     private func commit(adoptingDevice: Bool = false, _ body: (inout Archive) throws -> Void) throws {
@@ -180,7 +198,10 @@ enum PersonalProfileError: LocalizedError {
         do {
             let today = DateKeys.dayKey(for: now, calendar: calendar)
             let recent = RecentJournalContext.window(today: today, calendar: calendar)
-            let evidence = try ProfileEvidenceReader.read(container: container, days: recent + sourceDays(in: archive) + Array((archive.scans ?? [:]).keys), today: today)
+            let probes = probeDays()
+            let requested = recent + sourceDays(in: archive) + probes
+            let requestedDays = Set(requested)
+            let evidence = try ProfileEvidenceReader.read(container: container, days: requested, today: today)
             let held = recent.compactMap { evidence[$0] }.filter { !$0.eligible }.count
             processingNote = held == 0 ? nil : "\(held) recent saved day(s) held: imported-only notes, unfinished or unresolved talks, or missing valid completion receipts. Existing journal data is preserved."
             if archive.items.filter({ $0.status != .dismissed }).count >= 20 { processingNote = "The 20-item review limit is reached. Existing items are preserved; dismiss an item to allow more suggestions." }
@@ -189,13 +210,20 @@ enum PersonalProfileError: LocalizedError {
                 if state.scanRevision != 1 {
                     // Prefix-only completion from the original foundation is not reliable proof of a full scan.
                     state.processedDays = [:]; state.scans = [:]; state.scanRevision = 1
+                    state.scanProbeAfter = nil; state.heldScans = []
                 }
                 for day in evidence.values where state.processedDays[day.day] != day.fingerprint {
                     state.processedDays[day.day] = nil
                 }
                 var scans = state.scans ?? [:]
-                let pending = scans.keys.sorted().compactMap { evidence[$0] }.first { $0.eligible }
-                let fresh = scans.count < 7 ? recent.compactMap { evidence[$0] }.first { $0.eligible && state.processedDays[$0.day] != $0.fingerprint } : nil
+                var heldScans = state.heldScans ?? []
+                for day in scans.keys where requestedDays.contains(day) {
+                    if evidence[day]?.eligible == true { heldScans.remove(day) } else { heldScans.insert(day) }
+                }
+                state.heldScans = heldScans.intersection(Set(scans.keys))
+                state.scanProbeAfter = scans.isEmpty ? nil : probes.last
+                let pending = probes.compactMap { evidence[$0] }.first { $0.eligible }
+                let fresh = recent.compactMap { evidence[$0] }.first { $0.eligible && state.processedDays[$0.day] != $0.fingerprint }
                 guard let day = pending ?? fresh else { return }
                 var cursor = scans[day.day].flatMap { $0.fingerprint == day.fingerprint ? $0 : nil } ?? ProfileScanCursor(day: day)
                 var added = 0
@@ -223,6 +251,8 @@ enum PersonalProfileError: LocalizedError {
                 if cursor.complete { state.processedDays[day.day] = day.fingerprint; scans[day.day] = nil }
                 else { scans[day.day] = cursor }
                 state.scans = scans
+                state.heldScans = (state.heldScans ?? []).intersection(Set(scans.keys))
+                if scans.isEmpty { state.scanProbeAfter = nil }
             }
         } catch { warning = "Profile check is pending. " + error.localizedDescription }
     }
