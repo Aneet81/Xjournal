@@ -219,13 +219,15 @@ import CryptoKit
         await turnCapture.sync(owner: owner.uuidString, drainClosed: drainClosed, inspect: { targets in
             try await self.readClosedCheckpoints(targets, owner: owner, token: token)
         }, inspectOnly: inspectOnly) { checkpoint in
-            guard self.userID == owner, self.generation == token, self.enabled,
-                  try await client.auth.session.user.id == owner else { throw SupabaseBackupError.differentOwner }
+            guard self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
+            guard self.enabled, !turnCapture.uploadsPaused else { throw ConversationTurnCapture.CaptureError.paused }
+            let sdkOwner = try await client.auth.session.user.id
             struct Receipt: Decodable { let revision: Int }
             let receipt: Receipt
             do {
-                // Recheck after the async SDK owner lookup, immediately before dispatch.
-                guard !turnCapture.uploadsPaused else { throw ConversationTurnCapture.CaptureError.paused }
+                // No suspension between the complete scope/approval recheck and RPC invocation.
+                guard self.userID == owner, self.generation == token, sdkOwner == owner else { throw SupabaseBackupError.differentOwner }
+                guard self.enabled, !turnCapture.uploadsPaused else { throw ConversationTurnCapture.CaptureError.paused }
                 receipt = try await client.rpc("checkpoint_daily_conversation", params: TurnUpload(checkpoint)).execute().value
             }
             catch let error as PostgrestError where error.code == "40001" { throw ConversationTurnCapture.CaptureError.conflict }

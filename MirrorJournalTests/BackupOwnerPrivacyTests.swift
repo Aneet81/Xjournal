@@ -14,6 +14,22 @@ private final class PrivacyAuthStorage: AuthLocalStorage, @unchecked Sendable {
 private final class PrivacyHTTP: URLProtocol {
     private static let pendingLock=NSLock()
     private static var pending:PrivacyHTTP?
+    private static var pendingRefresh:PrivacyHTTP?
+    private static var pendingCheckpoint:PrivacyHTTP?
+    static var holdRefresh=false
+    static var holdCheckpoint=false
+    static var checkpointRevision=0
+    static var refreshPending:Bool { pendingLock.lock();defer { pendingLock.unlock() };return pendingRefresh != nil }
+    static var checkpointPending:Bool { pendingLock.lock();defer { pendingLock.unlock() };return pendingCheckpoint != nil }
+    static func releaseRefresh() {
+        pendingLock.lock();let held=pendingRefresh;pendingRefresh=nil;pendingLock.unlock()
+        held?.respond(refreshResponse)
+    }
+    static func releaseCheckpoint() {
+        pendingLock.lock();let held=pendingCheckpoint;pendingCheckpoint=nil;pendingLock.unlock()
+        held?.respond(["revision":checkpointRevision])
+    }
+    private static var refreshResponse:[String:Any]=[:]
     static var holdUpload=false
     static var uploadAck:[[String:Any]]=[]
     static var uploadPending:Bool { pendingLock.lock(); defer { pendingLock.unlock() }; return pending != nil }
@@ -32,6 +48,18 @@ private final class PrivacyHTTP: URLProtocol {
         if path.hasSuffix("sync_journal_records"), Self.holdUpload {
             Self.pendingLock.lock(); Self.pending=self; Self.pendingLock.unlock(); return
         }
+        if path.hasSuffix("/token"), Self.holdRefresh {
+            let user:[String:Any] = ["id":Self.owner.uuidString,"aud":"authenticated","role":"authenticated","email":"synthetic@example.invalid","app_metadata":[:],"user_metadata":[:],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"]
+            let jwt=try! JSONSerialization.data(withJSONObject:["sub":Self.owner.uuidString,"exp":Date.now.timeIntervalSince1970+3600])
+            let token="eyJhbGciOiJub25lIn0." + jwt.base64EncodedString().replacingOccurrences(of:"=",with:"").replacingOccurrences(of:"+",with:"-").replacingOccurrences(of:"/",with:"_") + ".synthetic"
+            Self.pendingLock.lock()
+            Self.refreshResponse=["access_token":token,"token_type":"bearer","expires_in":3600,"expires_at":Date.now.timeIntervalSince1970+3600,"refresh_token":"refreshed-synthetic","user":user]
+            Self.pendingRefresh=self;Self.pendingLock.unlock();return
+        }
+        if path.hasSuffix("checkpoint_daily_conversation") {
+            if Self.holdCheckpoint { Self.pendingLock.lock();Self.pendingCheckpoint=self;Self.pendingLock.unlock();return }
+            respond(["revision":Self.checkpointRevision]);return
+        }
         let value:Any
         if path.hasSuffix("/user") {
             value=["id":Self.owner.uuidString,"aud":"authenticated","role":"authenticated","email":"synthetic@example.invalid","app_metadata":[:],"user_metadata":[:],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"] as [String:Any]
@@ -48,18 +76,18 @@ private final class PrivacyHTTP: URLProtocol {
     override func stopLoading() { }
 }
 @MainActor final class BackupOwnerPrivacyTests:XCTestCase {
-    private func session(_ client:SupabaseClient,owner:UUID) async throws {
+    private func session(_ client:SupabaseClient,owner:UUID,expiresIn:Double = 3600) async throws {
         PrivacyHTTP.owner=owner
-        let body=try JSONSerialization.data(withJSONObject:["sub":owner.uuidString,"exp":Date.now.timeIntervalSince1970+3600])
+        let body=try JSONSerialization.data(withJSONObject:["sub":owner.uuidString,"exp":Date.now.timeIntervalSince1970+expiresIn])
         let token="eyJhbGciOiJub25lIn0." + body.base64EncodedString().replacingOccurrences(of:"=",with:"").replacingOccurrences(of:"+",with:"-").replacingOccurrences(of:"/",with:"_") + ".synthetic"
         _ = try await client.auth.setSession(accessToken:token,refreshToken:"synthetic")
     }
 
     private func fixture() async throws -> (SupabaseClient,SupabaseBackup,ModelContainer,UserDefaults,URLSession,UUID) {
-        PrivacyHTTP.calls=[]; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]
+        PrivacyHTTP.calls=[]; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]; PrivacyHTTP.holdRefresh=false;PrivacyHTTP.holdCheckpoint=false
         let config=URLSessionConfiguration.ephemeral; config.protocolClasses=[PrivacyHTTP.self]
         let transport=URLSession(configuration:config)
-        let client=SupabaseClient(supabaseURL:URL(string:"https://privacy-fixture.invalid")!,supabaseKey:"synthetic",options:.init(auth:.init(storage:PrivacyAuthStorage(),emitLocalSessionAsInitialSession:true),global:.init(session:transport)))
+        let client=SupabaseClient(supabaseURL:URL(string:"https://privacy-fixture.invalid")!,supabaseKey:"synthetic",options:.init(auth:.init(storage:PrivacyAuthStorage(),autoRefreshToken:false,emitLocalSessionAsInitialSession:true),global:.init(session:transport)))
         let defaults=try XCTUnwrap(UserDefaults(suiteName:"privacy-"+UUID().uuidString))
         let db=try ModelContainer(for:VoiceDatabase.schema,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
         let source=DailyEntry(date:.now); source.journal="Synthetic owner A cloud journal."
@@ -70,6 +98,71 @@ private final class PrivacyHTTP: URLProtocol {
         let backup=SupabaseBackup(defaults:defaults,client:client); await backup.configure(db)
         return (client,backup,db,defaults,transport,owner)
     }
+    private func checkpoint(_ backup:SupabaseBackup,defaults:UserDefaults,owner:UUID) throws -> (ConversationTurnCapture,URL) {
+        defaults.set(owner.uuidString,forKey:"supabase.localOwner");defaults.set(true,forKey:"supabase.approved."+owner.uuidString)
+        let folder=FileManager.default.temporaryDirectory.appending(path:"checkpoint-auth-"+UUID().uuidString)
+        let capture=ConversationTurnCapture(enabled:true,directory:folder), id=UUID(), date=Date.now
+        capture.begin(id:id,startedAt:date,dayKey:DateKeys.dayKey(for:date))
+        capture.receive(try LiveVoiceEvent(data:Data(#"{"type":"session.input_transcript.delta","event_id":"auth-held","delta":"Durable synthetic words.","start_ms":0,"end_ms":100}"#.utf8)),sessionID:id)
+        backup.turnCapture=capture;PrivacyHTTP.checkpointRevision=capture.snapshots[0].revision
+        return (capture,folder)
+    }
+    private func waitFor(_ ready:()->Bool) async throws {
+        let deadline=ContinuousClock.now.advanced(by:.seconds(3))
+        while !ready() && ContinuousClock.now < deadline { try await Task.sleep(for:.milliseconds(10)) }
+        XCTAssertTrue(ready())
+    }
+    func testCheckpointDispatchRechecksPauseAndScopeAfterSuspendedSDKAuth() async throws {
+        for change in ["global-pause","checkpoint-pause","sign-out","replace-owner","reverify-owner"] {
+            let (client,backup,db,defaults,transport,owner)=try await fixture()
+            let (capture,folder)=try checkpoint(backup,defaults:defaults,owner:owner)
+            defer { PrivacyHTTP.releaseRefresh();transport.invalidateAndCancel();try? FileManager.default.removeItem(at:folder) }
+            // Future exp passes setSession; within the SDK's 30-second margin forces the
+            // real auth.session getter to await a controllably held refresh response.
+            try await session(client,owner:owner,expiresIn:10)
+            PrivacyHTTP.holdRefresh=true
+            let upload=Task { await backup.syncTurnCheckpoints() }
+            try await waitFor { PrivacyHTTP.refreshPending }
+            XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("checkpoint_daily_conversation") })
+            if change == "global-pause" { backup.pause() }
+            else if change == "checkpoint-pause" { try capture.setUploadsPaused(true) }
+            else {
+                let priorScope=backup.memoryScope
+                await backup.signOut()
+                if change != "sign-out" {
+                    try await session(client,owner:change == "replace-owner" ? UUID() : owner)
+                    await backup.configure(db)
+                    XCTAssertNotEqual(backup.memoryScope,priorScope)
+                }
+            }
+            PrivacyHTTP.releaseRefresh();await upload.value
+            XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("checkpoint_daily_conversation") },change)
+            XCTAssertTrue(capture.hasPending,change)
+            if change == "reverify-owner" { XCTAssertTrue(backup.signedIn);XCTAssertTrue(backup.enabled) }
+            if change == "replace-owner" { XCTAssertFalse(backup.signedIn) }
+            XCTAssertEqual(defaults.string(forKey:"supabase.localOwner"),owner.uuidString)
+            XCTAssertEqual(capture.snapshots.first?.turns.first?.text,"Durable synthetic words.")
+            let reopened=ConversationTurnCapture(enabled:true,directory:folder)
+            XCTAssertTrue(reopened.hasPending);XCTAssertEqual(reopened.snapshots.first?.turns.first?.text,"Durable synthetic words.")
+        }
+    }
+    func testGlobalPauseAfterCheckpointDispatchStillRecordsVerifiedReceipt() async throws {
+        let (_,backup,_,defaults,transport,owner)=try await fixture()
+        let (capture,folder)=try checkpoint(backup,defaults:defaults,owner:owner)
+        defer { PrivacyHTTP.releaseCheckpoint();transport.invalidateAndCancel();try? FileManager.default.removeItem(at:folder) }
+        PrivacyHTTP.holdCheckpoint=true
+        let upload=Task { await backup.syncTurnCheckpoints() }
+        try await waitFor { PrivacyHTTP.checkpointPending }
+        backup.pause();PrivacyHTTP.releaseCheckpoint();await upload.value
+        XCTAssertFalse(backup.enabled);XCTAssertFalse(capture.hasPending)
+        XCTAssertEqual(capture.rows.first?.status,"Synced")
+        // Close locally only after receipt; its new revision is correctly pending, not discarded.
+        let id=try XCTUnwrap(capture.snapshots.first.flatMap { UUID(uuidString:$0.conversationID) })
+        capture.finish(id:id,confirmed:true)
+        let reopened=ConversationTurnCapture(enabled:true,directory:folder)
+        XCTAssertTrue(reopened.hasPending);XCTAssertEqual(reopened.snapshots.first?.turns.first?.text,"Durable synthetic words.")
+    }
+
     func testChangedSDKOwnerCannotApplyCachedRestoreOrBindLocalJournal() async throws {
         let (client,backup,db,defaults,transport,_)=try await fixture(); defer { transport.invalidateAndCancel() }
         await backup.prepareRestore(); XCTAssertEqual(backup.restorePreview.count,1,backup.status)
