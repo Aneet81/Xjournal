@@ -1,6 +1,78 @@
 import XCTest
 
 final class JournalFlowTests: XCTestCase {
+    /// Read-only physical owner check; never changes canary or backup controls.
+    @MainActor
+    func testPhysicalOwnerReadbackWithoutActivation() throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Physical acceptance is never run against Simulator fixtures.")
+        #else
+        guard ProcessInfo.processInfo.environment["JOURNAL_DEVICE_ACCEPTANCE"] == "1" else {
+            throw XCTSkip("Requires an explicitly authorized physical-device acceptance run.")
+        }
+        let app=XCUIApplication();app.activate()
+        let start=app.buttons["live-voice-toggle"]
+        guard start.waitForExistence(timeout:10),start.label == "Start conversation",start.isEnabled else {
+            XCTFail("Talk/processing is not idle; leaving the app running.");return
+        }
+        app.launchEnvironment=["JOURNAL_DAY_MEMORY_PROBE":dateKey(.now)]
+        app.terminate();app.launch()
+        guard start.waitForExistence(timeout:20),start.label == "Start conversation",start.isEnabled else {
+            XCTFail("Startup has not settled; leaving the app running.");return
+        }
+        app.buttons["Settings"].tap();app.buttons["Supabase"].tap()
+        XCTAssertTrue(app.buttons["Sign out"].waitForExistence(timeout:15))
+        XCTAssertTrue(app.buttons["Pause Supabase backup"].exists)
+        let capture=app.switches["turn-canary-enabled"],pause=app.switches["turn-uploads-paused"]
+        reveal(capture,in:app,upwards:true);XCTAssertEqual(capture.value as? String,"0")
+        reveal(pause,in:app,upwards:true);XCTAssertEqual(pause.value as? String,"1")
+        #endif
+    }
+
+    /// Opt-in real-device acceptance only. No fixtures, Talk, source edits or reset.
+    @MainActor
+    func testPhysicalOwnerCanaryActivationAndOrdinaryRelaunch() throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Physical acceptance is never run against Simulator fixtures.")
+        #else
+        guard ProcessInfo.processInfo.environment["JOURNAL_DEVICE_ACCEPTANCE"] == "1" else {
+            throw XCTSkip("Requires an explicitly authorized physical-device acceptance run.")
+        }
+        let app=XCUIApplication()
+        app.activate()
+        let start=app.buttons["live-voice-toggle"]
+        guard start.waitForExistence(timeout:10), start.label == "Start conversation", start.isEnabled else {
+            XCTFail("Talk/processing is not idle; leaving the app untouched.");return
+        }
+        // First launch performs only a content-free authenticated read probe. No AI call.
+        app.launchEnvironment=["JOURNAL_DAY_MEMORY_PROBE":dateKey(.now)]
+        app.terminate();app.launch()
+        guard start.waitForExistence(timeout:20), start.label == "Start conversation", start.isEnabled else {
+            XCTFail("Startup processing has not settled; leaving the app running.");return
+        }
+        app.buttons["Settings"].tap();app.buttons["Supabase"].tap()
+        XCTAssertTrue(app.buttons["Sign out"].waitForExistence(timeout:15))
+        XCTAssertTrue(app.buttons["Pause Supabase backup"].exists,"Existing owner approval must remain enabled; never approve a new owner here.")
+        let capture=app.switches["turn-canary-enabled"],pause=app.switches["turn-uploads-paused"]
+        reveal(capture,in:app,upwards:true)
+        guard capture.isEnabled else { XCTFail("New work appeared; capture setting left untouched.");return }
+        if capture.value as? String == "0" { capture.coordinate(withNormalizedOffset:CGVector(dx:0.93,dy:0.5)).tap() }
+        XCTAssertEqual(capture.value as? String,"1")
+        reveal(pause,in:app,upwards:true)
+        if pause.value as? String == "1" { pause.coordinate(withNormalizedOffset:CGVector(dx:0.93,dy:0.5)).tap() }
+        XCTAssertEqual(pause.value as? String,"0")
+        guard capture.isEnabled else { XCTFail("New work appeared; ordinary relaunch deferred.");return }
+        app.terminate();app.launchEnvironment=[:];app.launch()
+        guard start.waitForExistence(timeout:20),start.label == "Start conversation",start.isEnabled else {
+            XCTFail("Post-relaunch processing has not settled; leaving the app running.");return
+        }
+        app.buttons["Settings"].tap();app.buttons["Supabase"].tap()
+        XCTAssertTrue(app.buttons["Sign out"].waitForExistence(timeout:15))
+        reveal(capture,in:app,upwards:true);XCTAssertEqual(capture.value as? String,"1")
+        reveal(pause,in:app,upwards:true);XCTAssertEqual(pause.value as? String,"0")
+        #endif
+    }
+
     @MainActor
     func testCanaryOffKeepsPausedCheckpointVisibleAcrossRelaunch() {
         let app=XCUIApplication()
