@@ -19,6 +19,8 @@ final class VoiceConversation {
     var recoveredUserWords: String? = nil
     // Local-only durable civil day. Nil for pre-pin stores; never included in ConversationBackup JSON.
     var journalDayKey: String? = nil
+    // Original compact cloud IDs/revision retained for HWMT references after blank restore.
+    var hwmtRestoredSession: Data? = nil
 
     init(date: Date = .now, calendar: Calendar = .current) {
         id = UUID()

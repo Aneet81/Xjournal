@@ -47,12 +47,29 @@ struct JournalView: View {
                         Text(selectedDate.formatted(date: .abbreviated, time: .omitted)).font(.headline)
                         Text("No entry").foregroundStyle(.secondary)
                     }
-                    if let entry = selectedEntry, let finding = findings.first(where: { $0.dayKey == entry.dayKey }) {
+                    if let day = selectedDate.map({ DateKeys.dayKey(for: $0) }), let finding = findings.first(where: { $0.dayKey == day }) {
                         DisclosureGroup("Reflection") {
                             ForEach([("Health",finding.health),("Wealth",finding.wealth),("Mood",finding.mood),("Time",finding.time)],id: \.0) { label,value in
                                 VStack(alignment:.leading) { Text(label).font(.headline); Text(value).textSelection(.enabled) }
                             }
-                            if entry.dayKey < DateKeys.dayKey(for: .now), finding.sourceUpdatedAt != entry.updatedAt {
+                            if let data = finding.hwmtState, let state = try? JSONDecoder().decode(HWMT.State.self, from: data) {
+                                Text("\(state.batches.count) evidence-linked batches · AI interpretation, not the raw transcript")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if state.batches.contains(where: { !$0.contextComplete }) {
+                                    Text("Some analysis used linked context windows; the whole story was not available in every request.")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                if let warning = state.warning { Text(warning).font(.caption).foregroundStyle(.orange) }
+                                if state.reviewRequired {
+                                    Button("Reanalyze changed source · uses OpenAI") {
+                                        Task {
+                                            do { try voice.hwmt.reviewChangedSource(day: day); await voice.hwmt.pump() }
+                                            catch { reflectionError = error.localizedDescription }
+                                        }
+                                    }.disabled(voice.isActive || voice.hwmt.isRunning)
+                                }
+                            }
+                            if finding.hwmtState == nil, let entry = selectedEntry, entry.dayKey < DateKeys.dayKey(for: .now), finding.sourceUpdatedAt != entry.updatedAt {
                                 Button(voice.isReflecting ? "Reflecting…" : "Refresh · uses OpenAI") {
                                     Task {
                                         let result = await voice.refreshReflection(for: entry)

@@ -37,6 +37,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         var accessToken: String; var refreshToken: String; var restoreRecordsPath: String
         var reconciliationParamsPath: String?
         var raceFixturesPath: String?
+        var otherOwnerID: UUID?
     }
     private struct Metrics: Decodable { var requests: [String: Int] }
     private var directories: [URL] = []
@@ -215,6 +216,36 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
                 .eq("user_id", value: fixture.ownerID.uuidString).eq(table == "conversations" ? "record_key" : "conversation_key", value: talk.id.uuidString).execute().value
             XCTAssertTrue(missing.isEmpty)
         }
+        // HWMT uses the same captured source and daily row, with no paid AI in this integration gate.
+        let hwmtDefaults = try defaults(fixture.ownerID)
+        let analysisOwner = "account:" + fixture.ownerID.uuidString
+        hwmtDefaults.set(Date.distantPast, forKey: "hwmt-start." + analysisOwner)
+        let analysis = HWMTAnalysis(defaults: hwmtDefaults, analyze: { job in
+            let evidence = try XCTUnwrap(job.excerpts.first { $0.source.isNew && $0.source.speaker == "user" })
+            return .init(findings: [.init(pillar: .mood, text: "The user repeated their statement; no emotional cause is established.",
+                evidence: [.init(sourceID: evidence.source.id, quote: evidence.text)], replaces: [])])
+        })
+        analysis.configure(container: db, scope: { analysisOwner }, permit: { backup.memoryScope },
+            sources: { try capture.hwmtSnapshots(owner: fixture.ownerID.uuidString) })
+        await analysis.pump(now: date.addingTimeInterval(3*86400)) // Delayed below-threshold day-end remainder.
+        XCTAssertTrue(analysis.status.hasPrefix("HWMT checkpoint saved"), analysis.status)
+        await backup.sync()
+        let daily: [SupabaseBackup.RemoteRow] = try await sdk.from("daily_findings").select("record_key,day_key,conversation_key,payload,revision")
+            .eq("user_id", value: fixture.ownerID.uuidString).eq("record_key", value: day).execute().value
+        XCTAssertEqual(daily.count, 1)
+        if let other=fixture.otherOwnerID {
+            let foreign: [SupabaseBackup.RemoteRow] = try await sdk.from("daily_findings").select("record_key,day_key,conversation_key,payload,revision")
+                .eq("user_id", value: other.uuidString).execute().value
+            XCTAssertTrue(foreign.isEmpty, "A second authorized owner's existing findings must remain invisible")
+        }
+        let findingBackup = try SupabaseRecord(table: "daily_findings", record_key: day, payload: try XCTUnwrap(daily.first).payload).decode(FindingBackup.self)
+        XCTAssertEqual(findingBackup.hwmt?.batches.count, 1); XCTAssertNil(findingBackup.hwmt?.pending)
+        XCTAssertEqual(findingBackup.hwmt?.batches.first?.sourceRanges.first?.sessionID, talk.id.uuidString)
+        let receiptRevision = daily.first?.revision
+        await analysis.pump(now: date.addingTimeInterval(4*86400)); await backup.sync()
+        let repeatFinding: [SupabaseBackup.RemoteRow] = try await sdk.from("daily_findings").select("record_key,day_key,conversation_key,payload,revision")
+            .eq("user_id", value: fixture.ownerID.uuidString).eq("record_key", value: day).execute().value
+        XCTAssertEqual(repeatFinding.first?.revision, receiptRevision)
         let restoredDB = try database(), restoredSDK = client(fixture, storageURL: folder.appending(path: "restored-auth.json"))
         try await authorize(restoredSDK, fixture: fixture)
         let restoredBackup = SupabaseBackup(defaults: try defaults(fixture.ownerID), client: restoredSDK)
@@ -222,6 +253,10 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         await restoredBackup.restore(); XCTAssertTrue(restoredBackup.status.hasPrefix("Restored"))
         let restoredTalk = try XCTUnwrap(restoredDB.mainContext.fetch(FetchDescriptor<VoiceConversation>()).first { $0.id == talk.id })
         XCTAssertTrue(restoredTalk.applied)
+        XCTAssertNotNil(restoredTalk.hwmtRestoredSession)
+        let restoredFinding = try XCTUnwrap(restoredDB.mainContext.fetch(FetchDescriptor<AIFinding>()).first { $0.dayKey == day })
+        XCTAssertEqual(try JSONDecoder().decode(HWMT.State.self, from: XCTUnwrap(restoredFinding.hwmtState)).batches, findingBackup.hwmt?.batches)
+
         let restoreBefore = try await checkpointRequests(fixture, path: "/rest/v1/rpc/sync_journal_records")
         await restoredBackup.sync()
         let restoreAfter = try await checkpointRequests(fixture, path: "/rest/v1/rpc/sync_journal_records")

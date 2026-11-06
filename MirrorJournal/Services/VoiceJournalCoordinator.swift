@@ -8,6 +8,7 @@ import UIKit
 final class VoiceJournalCoordinator {
     let live = LiveVoiceSession()
     let turnCapture: ConversationTurnCapture
+    let hwmt = HWMTAnalysis()
     private let saveCaption: (ModelContext) throws -> Void
     private let lookupCaption: (ModelContext, String) throws -> VoiceTranscriptFragment?
     private var captionProjectionFailures = Set<UUID>()
@@ -199,7 +200,10 @@ final class VoiceJournalCoordinator {
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
-    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil) {
+    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil, reflectionScope: @escaping () -> String? = { nil }) {
+        hwmt.configure(container: context.container, scope: reflectionScope, permit: { [weak self] in self?.memoryScope() ?? reflectionScope() }, sources: { [weak self] in
+            guard let self else { throw HWMT.Failure.held }; return try self.hwmtSources(owner: reflectionScope())
+        }, activity: { [weak self] in self?.isActive ?? true })
         self.profileContext = profileContext
         self.startupContext = startupContext
         self.syncTurns = syncTurns
@@ -385,29 +389,55 @@ final class VoiceJournalCoordinator {
         } catch { self.error = error.localizedDescription }
     }
 
+    /// Foreground/day-rollover fallback; the persisted HWMT queue owns retries and coverage.
     func reflectCompletedDay() async {
-        guard savesTalks, !isActive, !isProcessing, !isReflecting, let context else { return }
-        #if DEBUG && targetEnvironment(simulator)
-            if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil { return }
-        #endif
-        isReflecting = true
-        defer { isReflecting = false }
-        do {
-            guard persistence?.save(context) == true else { return }
-            guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else { return }
-            let conversations = try context.fetch(FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.isJournalSession }))
-            for talk in conversations { _ = try? VoiceConversationStore.resolveDayKey(for: talk, context: context) }
-            try context.save()
-            let findings = try context.fetch(FetchDescriptor<AIFinding>())
-            let entries = try context.fetch(FetchDescriptor<DailyEntry>(sortBy: [SortDescriptor(\.date)]))
-            guard
-                let entry = VoiceReflectionPolicy.next(
-                    entries: entries, findings: findings, conversations: conversations)
-            else { return }
-            let sourceDate = entry.updatedAt
-            let payload = try await OpenAIClient.analyze(today: entry, history: entries, apiKey: key)
-            try VoiceReflectionPolicy.save(payload, entry: entry, sourceUpdatedAt: sourceDate, context: context)
-        } catch { self.error = "Daily reflection is pending. Your journal is saved. \(error.localizedDescription)" }
+        guard savesTalks else { return }
+        await hwmt.pump()
+    }
+
+    func hwmtSources(owner: String?) throws -> [TurnSession] {
+        guard let context else { throw HWMT.Failure.held }
+        let account = owner?.hasPrefix("account:") == true ? String(owner!.dropFirst(8)) : nil
+        var sessions = try turnCapture.hwmtSnapshots(owner: account)
+        let talks = try context.fetch(FetchDescriptor<VoiceConversation>()).filter { $0.isJournalSession }
+        for talk in talks where !sessions.contains(where: { $0.conversationID == talk.id.uuidString }) {
+            guard let data = talk.hwmtRestoredSession else { continue }
+            let stored = try JSONDecoder().decode(StoredConversation.self, from: data); try stored.validate()
+            sessions.append(TurnSession(conversationID: stored.conversationID, dayKey: stored.dayKey, timeZone: stored.timeZone,
+                startedAt: stored.startedAt, endedAt: stored.endedAt, state: stored.state, revision: stored.revision,
+                turns: stored.turns.map { .init(id: $0.id, sessionID: stored.conversationID, speaker: $0.speaker, startMS: $0.startMS,
+                    endMS: $0.endMS, receivedAt: $0.receivedAt, text: $0.text, sourceEventIDs: [], interrupted: $0.interrupted,
+                    interruptionStatus: $0.interruptionStatus, completion: $0.completion, boundary: $0.boundary, heard: $0.heard, changedAtRevision: stored.revision) }))
+        }
+        return sessions.map { original in
+            var session = original
+            guard let talk = talks.first(where: { $0.id.uuidString == session.conversationID }) else {
+                session.integrityWarning = "Local session metadata unavailable"; return session
+            }
+            do {
+                guard !legacyCaptions.loadFailed, legacyCaptions.pending(talk.id).isEmpty else { throw HWMT.Failure.held }
+                if talk.state == "capturing", isActive, talk.recoveredUserWords == nil, audioRecovery.record(talk.id)?.phase == "recording" {
+                    try requireNoPendingChoice(talk)
+                } else { try requireConfirmedRecovery(talk) }
+                // A completed recovered-audio contribution independently retains the selected source.
+                // Candidate/unconfirmed recovery never becomes analysis evidence.
+                let receipt = try context.fetch(FetchDescriptor<VoiceJournalContribution>()).first { $0.conversationID == talk.id }
+                let sections = try receipt.map { try JSONDecoder().decode(VoiceJournalSections.self,from:$0.sections) }
+                if talk.recoveredUserWords != nil || sections?.sourceKind == "recoveredAudio" {
+                    guard talk.applied, let receipt, sections?.sourceKind == "recoveredAudio",
+                          talk.recoveredUserWords == nil || talk.recoveredUserWords == receipt.userWords else { throw HWMT.Failure.held }
+                    try sections?.validate(userWords:receipt.userWords)
+                    session.turns = session.turns.map { turn in
+                        var alternative=turn;alternative.boundary="hwmt_alternative_caption_context";return alternative
+                    }
+                    session.turns.append(.init(id:"hwmt-confirmed-recovery:"+HWMT.hash(receipt.userWords),sessionID:session.conversationID,
+                        speaker:"user",receivedAt:session.endedAt ?? session.startedAt,text:receipt.userWords,sourceEventIDs:[],interrupted:true,
+                        interruptionStatus:"confirmed_recovery_not_time_aligned",completion:"session_closed",boundary:"hwmt_confirmed_recovery",changedAtRevision:session.revision))
+                    session.state="interrupted" // An alternative recovery is never presented as a complete acoustically aligned story.
+                }
+            } catch { session.integrityWarning = "Recovery/caption source review needed" }
+            return session
+        }
     }
 
     /// Explicit paid refresh only; late edits must not silently cause repeated reflection charges.
@@ -421,7 +451,7 @@ final class VoiceJournalCoordinator {
             let conversations = try context.fetch(FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.isJournalSession }))
             for talk in conversations { _ = try? VoiceConversationStore.resolveDayKey(for: talk, context: context) }
             try context.save()
-            guard let finding = findings.first(where: { $0.dayKey == entry.dayKey }),
+            guard let finding = findings.first(where: { $0.dayKey == entry.dayKey }), finding.hwmtState == nil,
                 VoiceReflectionPolicy.canRefresh(entry, finding: finding, conversations: conversations) else {
                 return "Reflection is up to date or waiting for a saved talk."
             }
@@ -669,7 +699,7 @@ final class VoiceJournalCoordinator {
     }
 
     func closed(confirmed: Bool, conversation: VoiceConversation?) async {
-        defer { isFinalizing = false }
+        defer { isFinalizing = false; Task { await hwmt.pump() } }
         turnCheckpointTask?.cancel(); turnCheckpointTask = nil
         if let conversation {
             turnCapture.finish(id: conversation.id, confirmed: confirmed)
@@ -856,6 +886,7 @@ enum VoiceReflectionPolicy {
         }
         let key = entry.dayKey
         let existing = try context.fetch(FetchDescriptor<AIFinding>(predicate: #Predicate { $0.dayKey == key })).first
+        guard existing?.hwmtState == nil else { throw HWMT.Failure.sourceChanged }
         let finding = existing ?? AIFinding(dayKey: key, date: entry.date, payload: payload)
         let old = (finding.health, finding.wealth, finding.mood, finding.time, finding.pattern,
                    finding.helped, finding.hurt, finding.nextAction, finding.sourceUpdatedAt, finding.createdAt)

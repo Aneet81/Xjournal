@@ -50,7 +50,15 @@ struct JournalBackup: Codable, Equatable {
 struct FindingBackup: Codable {
     var health: String; var wealth: String; var mood: String; var time: String
     var date: Date; var createdAt: Date; var sourceUpdatedAt: Date?
-    init(_ f: AIFinding) { health=f.health; wealth=f.wealth; mood=f.mood; time=f.time; date=f.date; createdAt=f.createdAt; sourceUpdatedAt=f.sourceUpdatedAt }
+    var hwmt: HWMT.State? = nil
+    init(_ f: AIFinding) throws {
+        health=f.health; wealth=f.wealth; mood=f.mood; time=f.time; date=f.date; createdAt=f.createdAt; sourceUpdatedAt=f.sourceUpdatedAt
+        if let data=f.hwmtState {
+            var value=try JSONDecoder().decode(HWMT.State.self,from:data)
+            value.pending=nil; value.heldJobs=[] // Private prompt snapshots are not uploaded.
+            hwmt=value
+        }
+    }
 }
 struct ConversationBackup: Codable {
     var id: UUID; var date: Date; var startedAt: Date; var endedAt: Date?
@@ -90,7 +98,7 @@ struct ContributionBackup: Codable {
             records.append(try .make("journal_entries", e.dayKey, day: e.dayKey, value: JournalBackup(e)))
         }
         for f in try context.fetch(FetchDescriptor<AIFinding>()) {
-            records.append(try .make("daily_findings", f.dayKey, day: f.dayKey, value: FindingBackup(f)))
+            records.append(try .make("daily_findings", f.dayKey, day: f.dayKey, value: try FindingBackup(f)))
         }
         // Old development conversations remain local; only real journaling is backed up.
         let conversations = try context.fetch(FetchDescriptor<VoiceConversation>()).filter { includeLocalOnly || $0.isJournalSession }
@@ -129,7 +137,8 @@ struct ContributionBackup: Codable {
             guard DateKeys.isValidDayKey(value.dayKey), record.record_key == value.dayKey,
                   record.day_key == value.dayKey, record.conversation_key == nil else { throw SupabaseBackupError.invalidRecord }
         case "daily_findings":
-            _ = try record.decode(FindingBackup.self)
+            let value = try record.decode(FindingBackup.self)
+            if let state=value.hwmt { try HWMT.validateBackup(state, day:record.record_key, payload:.init(health:value.health,wealth:value.wealth,mood:value.mood,time:value.time)) }
             guard DateKeys.isValidDayKey(record.record_key), record.day_key == record.record_key,
                   record.conversation_key == nil else { throw SupabaseBackupError.invalidRecord }
         case "conversations":
@@ -246,6 +255,7 @@ struct ContributionBackup: Codable {
 
     /// Missing-only restoration, all-or-nothing. Never merges across accounts or overwrites an existing local record.
     static func restore(_ records: [SupabaseRecord], container: ModelContainer, calendar: Calendar = .current) throws {
+        let hwmtOriginals = try records.filter { $0.table == "session_conversations" }.map { try $0.decode(StoredConversation.self) }
         let compact = try records.filter { $0.table == "session_conversations" }.map { try $0.decode(StoredConversation.self) }
         var records = try DailyConversationBridge.normalize(records, requireComplete: true).records
         if !compact.isEmpty {
@@ -301,7 +311,8 @@ struct ContributionBackup: Codable {
                 case "daily_findings":
                     let d=try r.decode(FindingBackup.self)
                     let f=AIFinding(dayKey:r.record_key,date:d.date,payload:FindingPayload(health:d.health,wealth:d.wealth,mood:d.mood,time:d.time))
-                    f.createdAt=d.createdAt; f.sourceUpdatedAt=d.sourceUpdatedAt; c.insert(f)
+                    f.createdAt=d.createdAt; f.sourceUpdatedAt=d.sourceUpdatedAt
+                    if let hwmt=d.hwmt { f.hwmtState=try JSONEncoder().encode(hwmt) }; c.insert(f)
                 case "conversations":
                     let d=try r.decode(ConversationBackup.self)
                     guard d.id.uuidString == r.record_key, let day = r.day_key, DateKeys.isValidDayKey(day) else { throw SupabaseBackupError.invalidRecord }
@@ -327,6 +338,11 @@ struct ContributionBackup: Codable {
                 default: throw SupabaseBackupError.invalidRecord
                 }
             }
+        }
+        for raw in hwmtOriginals {
+            try raw.validate()
+            guard let id=UUID(uuidString:raw.conversationID), let talk=conversations[id] else { throw SupabaseBackupError.invalidRecord }
+            talk.hwmtRestoredSession=try JSONEncoder().encode(raw)
         }
         try c.save()
     }

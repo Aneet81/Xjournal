@@ -15,6 +15,8 @@ final class AIFinding {
     var hurt: String
     var nextAction: String
     var sourceUpdatedAt: Date? = nil
+    // Pending job + completed receipts commit atomically with the displayed pillars.
+    var hwmtState: Data? = nil
 
     init(dayKey: String, date: Date, payload: FindingPayload) {
         self.dayKey = dayKey

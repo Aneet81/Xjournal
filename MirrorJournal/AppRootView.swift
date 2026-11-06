@@ -79,6 +79,7 @@ struct AppRootView: View {
             guard scenePhase == .active else { return }
             while !Task.isCancelled {
                 await supabase.sync()
+                await voice.hwmt.pump()
                 if !voice.isActive {
                     if voice.hasQueuedAudioRecovery { await voice.recoverPending() }
                     if !voice.isProcessing { profile.refresh() }
@@ -111,7 +112,8 @@ struct AppRootView: View {
                             startupContext: { day, calendar in profile.startupContext(today: day, calendar: calendar) },
                             topicSearch: { query in try await supabase.searchTopicDays(query) },
                             topicRead: { day in try await supabase.readDayMemory(day, journalOnly: true) },
-                            syncTurns: { drainClosed in await supabase.syncTurnCheckpoints(drainClosed: drainClosed) })
+                            syncTurns: { drainClosed in await supabase.syncTurnCheckpoints(drainClosed: drainClosed) },
+                            reflectionScope: { supabase.profileScope })
         }
         .safeAreaInset(edge: .top) {
             #if DEBUG
@@ -159,6 +161,8 @@ struct AppRootView: View {
                 do { try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow))) } catch { return }
                 guard !Task.isCancelled else { return }
                 await cloud.syncPending(modelContext, persistence: persistence)
+                await voice.hwmt.pump()
+                await supabase.sync()
             }
         }
         .task {

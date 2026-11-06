@@ -435,6 +435,22 @@ private struct TurnOutbox: Codable {
     }
 
     /// Immutable local sources can rebuild a failed derived SwiftData insert without changing the outbox.
+    func hwmtSnapshots(owner: String?) throws -> [TurnSession] {
+        guard !loadFailed, !localConflict, diskCurrent else { throw HWMT.Failure.held }
+        if let bound = archive.owner, bound != owner { throw HWMT.Failure.owner }
+        if FileManager.default.fileExists(atPath:url.path) {
+            struct Head: Decodable { var generation: Int }
+            guard try JSONDecoder().decode(Head.self,from:Data(contentsOf:url)).generation == archive.generation else { throw HWMT.Failure.held }
+        } else if !archive.records.isEmpty { throw HWMT.Failure.held }
+        return archive.records.map { record in
+            var session = effectiveSession(record)
+            if record.serverHold != nil || (record.acceptedServerDigest != nil && record.recoveryProjectionState != "saved") {
+                session.integrityWarning = "Server source needs review"
+            }
+            return session
+        }
+    }
+
     func retainedPieces(for sessionID: UUID) -> [TurnPiece]? {
         guard !loadFailed, !localConflict,
               let record = archive.records.first(where: { $0.session.conversationID == sessionID.uuidString }) else { return nil }

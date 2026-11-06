@@ -1,9 +1,21 @@
 import SwiftUI
 
 struct AIUsageSettingsView: View {
+    @Environment(VoiceJournalCoordinator.self) private var voice
+    @AppStorage(HWMTAnalysis.thresholdKey) private var hwmtThreshold = 1200
+    @AppStorage(HWMTAnalysis.enabledKey) private var hwmtEnabled = true
     @State private var snapshot: AIUsageLedger.Snapshot?
     var body: some View {
         Form {
+            Section("Conversation HWMT") {
+                Toggle("Analyze new conversation evidence", isOn: $hwmtEnabled)
+                Stepper("Minimum: \(hwmtThreshold) user words", value: $hwmtThreshold, in: 1200...20000, step: 100)
+                Text("Only new user speech counts. Analysis waits for the actual End, then uses both speakers’ complete dialogue when it fits the model. Small remainders wait for local day-end and the next available app run. Each batch uses OpenAI; retries can incur another charge.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(voice.hwmt.status).font(.caption)
+                Button("Retry pending HWMT · uses OpenAI") { Task { await voice.hwmt.pump(explicitRetry: true) } }
+                    .disabled(voice.hwmt.isRunning || !hwmtEnabled)
+            }
             if let snapshot {
                 if let warning = snapshot.warning { Text(warning).foregroundStyle(.red) }
                 Section("Recorded on this phone") {

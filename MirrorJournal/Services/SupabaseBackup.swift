@@ -145,6 +145,8 @@ import CryptoKit
         deferredReceiptCount = 0; legacyReceiptHoldCount = 0
         return try report.records.compactMap { row in
             if row.table == "transcript_fragments" || row.table == "conversations" { return nil }
+            if row.table == "daily_findings", let state = try row.decode(FindingBackup.self).hwmt,
+               state.owner != self.profileScope { throw HWMT.Failure.owner }
             guard row.table == "journal_contributions" else { return row }
             // An already-backed-up legacy receipt is retained in its original table, not migrated.
             if known[row.identity] != nil { return row }
@@ -239,13 +241,19 @@ import CryptoKit
                 snapshot = try self.captureAvailable(container.mainContext)
                 pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
             }
-            for start in stride(from:0,to:pending.count,by:50) {
+            // A conflicting HWMT day must not roll back an unrelated journal/receipt batch.
+            let hwmt = pending.filter { $0.table == "daily_findings" && $0.payload["hwmt"] != nil }
+            let ordinary = pending.filter { row in !hwmt.contains(where: { $0.identity == row.identity }) }
+            let groups = stride(from:0,to:ordinary.count,by:50).map { Array(ordinary[$0..<min($0+50,ordinary.count)]) } + hwmt.map { [$0] }
+            var completed = 0
+            for group in groups {
                 try Task.checkCancellation()
                 guard self.generation == token, self.userID == userID else { throw CancellationError() }
-                let batch=pending[start..<min(start+50,pending.count)].map { r -> SupabaseRecord in
+                let batch=group.map { r -> SupabaseRecord in
                     var r=r; r.expected_revision=receipts[r.identity]?.revision ?? 0; return r
                 }
-                self.status="Backing up \(min(start+batch.count,pending.count)) / \(pending.count)…"
+                self.status="Backing up \(completed+batch.count) / \(pending.count)…"
+                completed += batch.count
                 try await self.requireOwner(userID,token:token)
                 guard self.enabled else { self.status="Supabase backup paused · local journal kept"; return }
                 let ack:[Acknowledgement]=try await client.rpc("sync_journal_records",params:Upload(records:batch)).execute().value

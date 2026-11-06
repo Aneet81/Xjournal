@@ -133,5 +133,14 @@ struct MirrorJournalApp: App {
         guard let container else { return }
         NightlyBackup.schedule()
         _ = await cloud.syncPending(in: container, persistence: persistence)
+        // Best effort only: owner authentication, protected files or connectivity may be unavailable.
+        // The same durable queue is retried on foreground activation; no midnight guarantee.
+        let backup = SupabaseBackup()
+        await backup.configure(container)
+        let voice = VoiceJournalCoordinator()
+        voice.configure(context: ModelContext(container), cloud: cloud, persistence: persistence,
+                        memoryScope: { backup.memoryScope }, reflectionScope: { backup.profileScope })
+        await voice.hwmt.pump()
+        await backup.sync()
     }
 }
