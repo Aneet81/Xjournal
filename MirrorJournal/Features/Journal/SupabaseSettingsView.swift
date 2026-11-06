@@ -21,6 +21,45 @@ struct SupabaseSettingsView: View {
                     }
                     if let error = voice.turnCapture.syncError { Text(error).foregroundStyle(.red) }
                     if !backup.enabled { Text("Sign in and enable Supabase backup to sync.") }
+                    Button("Check cloud conversation copies") {
+                        Task { await backup.syncTurnCheckpoints(inspectOnly: true) }
+                    }.disabled(!backup.signedIn || voice.turnCapture.syncing)
+                    ForEach(voice.turnCapture.recoveryRows, id: \.id) { recovery in
+                        VStack(alignment: .leading, spacing: 6) {
+                            if let source = voice.turnCapture.snapshots.first(where: { $0.conversationID == recovery.sessionID }) {
+                                Text("Talk started \(source.startedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption)
+                            }
+                            Text("\(recovery.dayKey) · phone r\(recovery.localRevision) · cloud \(recovery.remoteRevision.map { "r\($0)" } ?? "unavailable")")
+                                .font(.caption)
+                            Text(recovery.status).foregroundStyle(.orange)
+                            let added = voice.turnCapture.recoveryPreviewPieces(id: recovery.id)
+                            if !added.isEmpty {
+                                DisclosureGroup("Cloud captions added to the original phone version") {
+                                    ForEach(Array(added.enumerated()), id: \.offset) { _, piece in
+                                        VStack(alignment: .leading) {
+                                            Text(piece.speaker == "assistant" ? "GPT · audio heard is unverified" : "You").font(.caption)
+                                            Text(piece.text).textSelection(.enabled)
+                                        }
+                                    }
+                                }
+                            }
+                            if recovery.canAccept {
+                                Text("\(recovery.newCaptionCount) additional caption(s) compared with the original phone version. Both versions stay on this phone; existing journal entries will not be rewritten.").font(.caption)
+                                Button("Keep reviewed cloud recovery copy") {
+                                    Task {
+                                        if let id = await backup.acceptCloudConversationRecovery(recovery.id) {
+                                            voice.saveAcceptedCloudRecovery(sessionID: id)
+                                        }
+                                    }
+                                }.disabled(voice.isActive || voice.isProcessing || voice.turnCapture.syncing)
+                            }
+                            if recovery.accepted && recovery.needsProjection {
+                                Button("Retry saving recovered captions on phone") {
+                                    if let id = UUID(uuidString: recovery.sessionID) { voice.saveAcceptedCloudRecovery(sessionID: id) }
+                                }.disabled(voice.isActive || voice.isProcessing || voice.turnCapture.syncing)
+                            }
+                        }
+                    }
                     ForEach(voice.turnCapture.rows) { row in
                         LabeledContent("\(row.speaker) · \(row.date.formatted(date: .abbreviated, time: .standard))", value: row.status)
                     }

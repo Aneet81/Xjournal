@@ -25,6 +25,10 @@ import CryptoKit
     var signedIn: Bool { userID != nil }
     private var generation = UUID()
     var turnCapture: ConversationTurnCapture?
+    // Only day revision heads are polled repeatedly; unchanged transcript bodies remain in this transient scope-bound cache.
+    private var closedCheckpointCache: [String: RemoteRow] = [:]
+    private var closedCheckpointCacheScope: String?
+
 
     struct Receipt: Codable { var digest: String; var revision: Int }
     struct RemoteRow: Decodable { var record_key: String; var day_key: String?; var conversation_key: String?; var payload: [String:AnyJSON]; var revision:Int }
@@ -95,7 +99,7 @@ import CryptoKit
         guard !isBusy else { return }
         await perform {
             try await self.client?.auth.signOut()
-            self.generation=UUID(); self.userID=nil; self.email=nil; self.preview=[]; self.restorePreview=[]; self.dayIdentityWarning=nil; self.dayReview=nil; self.dayReviewScope=nil; self.status="Signed out · local journal kept"
+            self.generation=UUID(); self.userID=nil; self.email=nil; self.preview=[]; self.restorePreview=[]; self.dayIdentityWarning=nil; self.dayReview=nil; self.dayReviewScope=nil; self.closedCheckpointCache=[:]; self.closedCheckpointCacheScope=nil; self.status="Signed out · local journal kept"
         }
     }
     private func captureAvailable(_ context: ModelContext) throws -> [SupabaseRecord] {
@@ -170,10 +174,13 @@ import CryptoKit
             self.status=waiting ? "New changes waiting to back up" : self.settledStatus
         }
     }
-    func syncTurnCheckpoints(drainClosed: Bool = true) async {
-        guard enabled, let client, let owner = userID, let turnCapture else { return }
+    func syncTurnCheckpoints(drainClosed: Bool = true, inspectOnly: Bool = false) async {
+        guard enabled || inspectOnly, let client, let owner = userID, let turnCapture else { return }
         let token = generation
-        await turnCapture.sync(owner: owner.uuidString, drainClosed: drainClosed) { checkpoint in
+        if inspectOnly { closedCheckpointCache = [:] }
+        await turnCapture.sync(owner: owner.uuidString, drainClosed: drainClosed, inspect: { targets in
+            try await self.readClosedCheckpoints(targets, owner: owner, token: token)
+        }, inspectOnly: inspectOnly) { checkpoint in
             guard self.userID == owner, self.generation == token, self.enabled,
                   try await client.auth.session.user.id == owner else { throw SupabaseBackupError.differentOwner }
             struct Receipt: Decodable { let revision: Int }
@@ -184,6 +191,81 @@ import CryptoKit
             return receipt.revision
         }
     }
+    /// Read-only discovery includes acknowledged closed sessions. A changed day watermark reloads its exact body.
+    private func readClosedCheckpoints(_ targets: [ConversationTurnCapture.ServerCheckTarget], owner: UUID,
+                                       token: UUID, forceFresh: Bool = false) async throws -> [TurnSession] {
+        guard let client, self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
+        if closedCheckpointCacheScope != memoryScope || forceFresh {
+            closedCheckpointCache = [:]; closedCheckpointCacheScope = memoryScope
+        }
+        struct Head: Decodable { var record_key: String; var day_key: String?; var revision: Int }
+        let days = Array(Set(targets.map(\.dayKey))).sorted()
+        var result: [TurnSession] = []
+        for start in stride(from: 0, to: days.count, by: 50) {
+            let batch = Array(days[start..<min(start + 50, days.count)])
+            guard self.userID == owner, self.generation == token,
+                  try await client.auth.session.user.id == owner else { throw SupabaseBackupError.differentOwner }
+            let heads: [Head] = try await client.from("daily_conversations").select("record_key,day_key,revision")
+                .eq("user_id", value: owner.uuidString).in("record_key", values: batch).execute().value
+            guard self.userID == owner, self.generation == token,
+                  Set(heads.map(\.record_key)).count == heads.count else { throw SupabaseBackupError.invalidRecord }
+            for head in heads {
+                guard head.record_key == head.day_key, DateKeys.isValidDayKey(head.record_key),
+                      batch.contains(head.record_key), head.revision > 0 else { throw SupabaseBackupError.invalidRecord }
+                if closedCheckpointCache[head.record_key]?.revision != head.revision {
+                    let rows: [RemoteRow] = try await client.from("daily_conversations")
+                        .select("record_key,day_key,conversation_key,payload,revision")
+                        .eq("user_id", value: owner.uuidString).eq("record_key", value: head.record_key).execute().value
+                    guard self.userID == owner, self.generation == token, rows.count == 1,
+                          let row = rows.first, row.record_key == head.record_key, row.day_key == head.day_key,
+                          row.conversation_key == nil, row.revision >= head.revision else { throw SupabaseBackupError.invalidRecord }
+                    closedCheckpointCache[head.record_key] = row
+                }
+            }
+            for day in batch where !heads.contains(where: { $0.record_key == day }) { closedCheckpointCache.removeValue(forKey: day) }
+            let wanted = Set(targets.filter { batch.contains($0.dayKey) }.map { $0.sessionID.lowercased() })
+            var seen = Set<String>()
+            for day in batch {
+                guard let row = closedCheckpointCache[day] else { continue }
+                struct Document: Decodable { var dayKey: String; var sessions: [[String: AnyJSON]] }
+                let document = try SupabaseRecord(table: "daily_conversations", record_key: day, day_key: day,
+                    payload: row.payload).decode(Document.self)
+                guard document.dayKey == day else { throw SupabaseBackupError.invalidRecord }
+                for raw in document.sessions {
+                    guard case let .string(id)? = raw["conversationID"], wanted.contains(id.lowercased()) else { continue }
+                    guard seen.insert(id.lowercased()).inserted else { throw SupabaseBackupError.invalidRecord }
+                    // An unacknowledged new session may still have only its legacy projection.
+                    guard raw["schemaVersion"] != nil else { continue }
+                    let session = try JSONDecoder().decode(TurnSession.self, from: JSONEncoder().encode(raw))
+                    guard session.dayKey == day else { throw SupabaseBackupError.invalidRecord }
+                    result.append(session)
+                }
+            }
+        }
+        guard self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
+        return result
+    }
+
+    /// Saving a reviewed server copy is local-only; a fresh authenticated read is required before acceptance.
+    func acceptCloudConversationRecovery(_ recoveryID: String) async -> UUID? {
+        guard !isBusy, let capture = turnCapture, !capture.syncing, let owner = userID,
+              let row = capture.recoveryRows.first(where: { $0.id == recoveryID && $0.canAccept }) else { return nil }
+        let token = generation
+        var accepted: UUID?
+        await perform {
+            let targets = [ConversationTurnCapture.ServerCheckTarget(sessionID: row.sessionID, dayKey: row.dayKey)]
+            let sessions = try await self.readClosedCheckpoints(targets, owner: owner, token: token, forceFresh: true)
+            guard self.userID == owner, self.generation == token,
+                  let verified = sessions.first(where: { $0.conversationID.lowercased() == row.sessionID.lowercased() }) else {
+                throw SupabaseBackupError.conflict
+            }
+            accepted = try capture.acceptServerRecovery(id: recoveryID, owner: owner.uuidString, verifiedSession: verified)
+            self.defaults.set(owner.uuidString, forKey: "supabase.localOwner")
+            self.status = "Reviewed cloud copy saved on phone · original version kept"
+        }
+        return accepted
+    }
+
     /// The memory feature can only SELECT this signed-in owner's requested date.
     /// It never calls restore, sync, or accesses SwiftData.
     func readDayMemory(_ day:String) async throws -> DayMemory {

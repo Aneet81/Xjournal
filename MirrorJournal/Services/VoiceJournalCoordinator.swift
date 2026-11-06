@@ -323,18 +323,53 @@ final class VoiceJournalCoordinator {
     }
 
     func reconcileStagedCaptions(for conversation: VoiceConversation) throws {
-        guard let context, let pieces = turnCapture.retainedPieces(for: conversation.id) else { return }
+        guard let context else { return }
         do {
+            guard !turnCapture.hasServerRecoveryHold(sessionID: conversation.id) else {
+                throw JournalRecordingError.message("A changed or unreadable cloud checkpoint needs review. Both source copies are kept.")
+            }
+            guard let pieces = turnCapture.retainedPieces(for: conversation.id) else { return }
+            let recovery = turnCapture.recoveryRows.first { $0.sessionID == conversation.id.uuidString && $0.accepted }
+            if recovery != nil {
+                let existing = try VoiceConversationStore.fragments(for: conversation, context: context)
+                let ids = Set(existing.map(\.id))
+                let addsCaptions = pieces.contains { !ids.contains(conversation.id.uuidString + ":" + $0.id) }
+                if addsCaptions {
+                    let progress = try VoiceOrganizationRecovery.progress(for: conversation, context: context)
+                    guard conversation.recoveredUserWords == nil, !conversation.applied,
+                          conversation.state != "partiallySaved", progress == nil else {
+                        throw JournalRecordingError.message("This talk already has a selected or organized source. Both copies need source review before adding captions.")
+                    }
+                }
+            }
             if let session = turnCapture.snapshots.first(where: { $0.conversationID == conversation.id.uuidString }) {
                 try VoiceConversationStore.pinDayKey(session.dayKey, for: conversation, context: context)
             }
             try VoiceConversationStore.materialize(pieces, conversation: conversation, context: context, save: saveCaption)
+            if recovery?.needsProjection == true {
+                try turnCapture.markRecoveryProjection(sessionID: conversation.id, message: nil)
+            }
             let repaired = captionProjectionFailures.remove(conversation.id) != nil
             if repaired && captionProjectionFailures.isEmpty { error = nil }
         } catch {
             captionProjectionFailures.insert(conversation.id)
             self.error = "Saved caption storage needs review or retry. The original text and phone checkpoint are kept."
             throw error
+        }
+    }
+
+    /// Explicit recovery imports only validated missing raw captions; it never reruns journal organization.
+    func saveAcceptedCloudRecovery(sessionID: UUID) {
+        guard !isActive, !isProcessing, !recoveringAudio, let context else { return }
+        do {
+            guard let conversation = try context.fetch(FetchDescriptor<VoiceConversation>()).first(where: { $0.id == sessionID }) else {
+                throw JournalRecordingError.message("Original phone session is missing. The verified cloud recovery copy is kept for review.")
+            }
+            try reconcileStagedCaptions(for: conversation)
+        } catch {
+            try? turnCapture.markRecoveryProjection(sessionID: sessionID,
+                message: "Cloud recovery is saved separately. This phone's selected or organized source needs review or storage retry.")
+            self.error = "Cloud recovery is kept. Original phone captions and journal are unchanged where source review is required."
         }
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import SwiftData
 import Supabase
 import XCTest
@@ -206,6 +207,119 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let checkpointAfterReview = try await checkpointRequests(fixture)
         let syncAfterReview = try await checkpointRequests(fixture, path: "/rest/v1/rpc/sync_journal_records")
         XCTAssertEqual(checkpointAfterReview, before); XCTAssertEqual(syncAfterReview, syncBefore)
+    }
+    func testPendingAndAcknowledgedPhoneCopiesDiscoverReviewedServerRepairWithoutStaleReplay() async throws {
+        let fixture = try fixture()
+        for mode in ["pending", "acknowledged", "recovered"] {
+            let loseReceipt = mode == "pending"
+            let folder = try directory(), db = try database()
+            let storageURL = folder.appending(path: "auth.json")
+            let sdk = client(fixture, storageURL: storageURL); try await authorize(sdk, fixture: fixture)
+            let defaults = try defaults(fixture.ownerID)
+            let captureURL = folder.appending(path: "capture")
+            let capture = ConversationTurnCapture(enabled: true, directory: captureURL)
+            let backup = SupabaseBackup(defaults: defaults, client: sdk); backup.turnCapture = capture; await backup.configure(db)
+            let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "1998-02-03T16:00:00Z"))
+            let talk = VoiceConversation(date: date); talk.isJournalSession = true; db.mainContext.insert(talk); try db.mainContext.save()
+            let day = try VoiceConversationStore.resolveDayKey(for: talk, context: db.mainContext)
+            capture.begin(id: talk.id, startedAt: date, dayKey: day)
+            let voice = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), turnCapture: capture)
+            voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+            for (index, id) in ["a", "c"].enumerated() {
+                let event = try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type": "session.input_transcript.delta",
+                    "event_id": id, "delta": "Again. ", "start_ms": index * 20, "end_ms": index * 20 + 5]), receivedAt: date.addingTimeInterval(Double(index) + 0.125))
+                try voice.captureCaption(event, conversation: talk)
+            }
+            capture.finish(id: talk.id, confirmed: true, at: date.addingTimeInterval(10))
+            talk.endedAt = date.addingTimeInterval(10); talk.closeConfirmed = true; talk.state = "readOnly"; talk.durationSeconds = 10
+            try db.mainContext.save()
+            struct Receipt: Decodable { var revision: Int }
+            await capture.sync(owner: fixture.ownerID.uuidString, drainClosed: true) { request in
+                let receipt: Receipt = try await sdk.rpc("checkpoint_daily_conversation", params: SupabaseBackup.TurnUpload(request)).execute().value
+                if loseReceipt { throw URLError(.networkConnectionLost) }
+                return receipt.revision
+            }
+            XCTAssertEqual(capture.hasPending, loseReceipt)
+            let original = try XCTUnwrap(capture.snapshots.first)
+            let originalArchive = try Data(contentsOf: captureURL.appending(path: "outbox.json"))
+            let originalRows = try SupabaseSnapshots.capture(db.mainContext)
+            let firstAcks: [SupabaseBackup.Acknowledgement] = try await sdk.rpc("sync_journal_records", params: SupabaseBackup.Upload(records: originalRows)).execute().value
+            let parentRevision = try XCTUnwrap(firstAcks.first { $0.table == "conversations" }?.revision)
+            let late = TurnPiece(id: "b", speaker: "assistant", text: "Okay.", startMS: 10, endMS: 15,
+                sequence: 2, receivedAt: date.addingTimeInterval(2.125))
+            let legacyFragment = VoiceTranscriptFragment(conversation: talk, eventID: late.id, speaker: late.speaker,
+                text: late.text, startMS: late.startMS, endMS: late.endMS, receivedAt: late.receivedAt)
+            var metadata = ConversationBackup(talk); metadata.nextSequence = 3
+            var parent = try SupabaseRecord.make("conversations", talk.id.uuidString, day: day, value: metadata)
+            parent.expected_revision = parentRevision
+            let fragment = try SupabaseRecord.make("transcript_fragments", legacyFragment.id,
+                conversation: talk.id.uuidString, value: FragmentBackup(legacyFragment))
+            let acks: [SupabaseBackup.Acknowledgement] = try await sdk.rpc("sync_journal_records", params: SupabaseBackup.Upload(records: [parent, fragment])).execute().value
+            var repaired = original; repaired.revision += 1
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+            let raw = try encoder.encode(late)
+            repaired.sourcePieces?[late.id] = String(decoding: raw, as: UTF8.self)
+            repaired.sourceHashes[late.id] = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+            let pieces = try XCTUnwrap(repaired.sourcePieces).values.map { try JSONDecoder().decode(TurnPiece.self, from: Data($0.utf8)) }
+                .sorted { ($0.startMS ?? Double($0.sequence)) < ($1.startMS ?? Double($1.sequence)) }
+            repaired.turns = pieces.map { piece in
+                CapturedTurn(id: talk.id.uuidString + ":" + piece.id, sessionID: talk.id.uuidString, speaker: piece.speaker,
+                    startMS: piece.startMS, endMS: piece.endMS, receivedAt: piece.receivedAt, text: piece.text,
+                    sourceEventIDs: [piece.id], interrupted: false, completion: "session_closed", changedAtRevision: repaired.revision)
+            }
+            struct Parameters: Encodable { var session_payload: [String: AnyJSON]; var expected_revision: Int; var expected_legacy_revision: Int }
+            let body = try SupabaseRecord.make("daily_conversations", day, value: repaired).payload
+            let repairReceipt: Receipt = try await sdk.rpc("reconcile_daily_conversation_sources", params: Parameters(session_payload: body,
+                expected_revision: original.revision, expected_legacy_revision: try XCTUnwrap(acks.first { $0.table == "conversations" }?.revision))).execute().value
+            XCTAssertEqual(repairReceipt.revision, repaired.revision)
+            let before = try await checkpointRequests(fixture)
+            await backup.syncTurnCheckpoints()
+            let inspectedCount = try await checkpointRequests(fixture)
+            XCTAssertEqual(inspectedCount, before)
+            let review = try XCTUnwrap(capture.recoveryRows.first)
+            XCTAssertTrue(review.canAccept); XCTAssertEqual(review.newCaptionCount, 1)
+            XCTAssertTrue(capture.hasServerRecoveryHold(sessionID: talk.id))
+            let headsBefore = try await checkpointRequests(fixture, path: "/rest/v1/daily_conversations")
+            await backup.syncTurnCheckpoints()
+            let headsAfter = try await checkpointRequests(fixture, path: "/rest/v1/daily_conversations")
+            XCTAssertEqual(headsAfter, headsBefore + 1, "An unchanged day only needs its lightweight revision head, not another transcript download")
+            if mode == "recovered" {
+                talk.recoveredUserWords = "Chosen recovered words stay."; try db.mainContext.save()
+            }
+            if mode == "acknowledged" {
+                talk.applied = true; talk.state = "saved"
+                let entry = DailyEntry(date: talk.date); entry.journal = "Already organized words stay."
+                db.mainContext.insert(entry); try db.mainContext.save()
+            }
+            let accepted = await backup.acceptCloudConversationRecovery(review.id)
+            XCTAssertEqual(accepted, talk.id)
+            voice.saveAcceptedCloudRecovery(sessionID: talk.id)
+            XCTAssertEqual(capture.snapshots.first, repaired)
+            XCTAssertEqual(capture.retainedPieces(for: talk.id)?.count, 3)
+            XCTAssertFalse(capture.hasPending)
+            XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), loseReceipt ? 3 : 2)
+            XCTAssertEqual(capture.recoveryRows.first?.needsProjection, !loseReceipt)
+            if mode == "acknowledged" { XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<DailyEntry>()).first?.journal, "Already organized words stay.") }
+            if mode == "recovered" { XCTAssertEqual(talk.recoveredUserWords, "Chosen recovered words stay.") }
+            let reopened = ConversationTurnCapture(enabled: true, directory: captureURL)
+            XCTAssertNil(reopened.localError); XCTAssertEqual(reopened.snapshots.first, repaired); XCTAssertFalse(reopened.hasPending)
+            let next = SupabaseBackup(defaults: defaults, client: client(fixture, storageURL: storageURL))
+            next.turnCapture = reopened; await next.configure(db); await next.syncTurnCheckpoints()
+            let after = try await checkpointRequests(fixture); XCTAssertEqual(after, before)
+            XCTAssertEqual(reopened.snapshots.first, repaired)
+            // Recovery references are additional lineage; original source and retry facts are never rewritten.
+            func record(_ data: Data) throws -> [String: Any] {
+                let archive = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                return try XCTUnwrap((archive["records"] as? [[String: Any]])?.first)
+            }
+            let old = try record(originalArchive), current = try record(Data(contentsOf: captureURL.appending(path: "outbox.json")))
+            for key in ["session", "pieces", "inFlight"] {
+                let a = try JSONSerialization.data(withJSONObject: old[key] ?? NSNull(), options: [.sortedKeys, .fragmentsAllowed])
+                let b = try JSONSerialization.data(withJSONObject: current[key] ?? NSNull(), options: [.sortedKeys, .fragmentsAllowed])
+                XCTAssertEqual(a, b, key)
+            }
+            XCTAssertEqual(old["acknowledgedRevision"] as? Int, current["acknowledgedRevision"] as? Int)
+        }
     }
     func testReviewedLegacyCatchupThroughRealSDKReplaysAndReadsExactRepairedSession() async throws {
         let fixture = try fixture(), folder = try directory()
