@@ -75,6 +75,7 @@ enum PersonalProfileError: LocalizedError {
         var heldScans: Set<String>?
         var automaticEnabled: Bool?
         var automaticOverrides: [String: AutomaticOverride]?
+        var timing: PersonalTiming.Archive?
     }
     private var archive = Archive()
     private var loadFailed = false
@@ -82,6 +83,7 @@ enum PersonalProfileError: LocalizedError {
     private var scope: () -> String? = { nil }
     private(set) var warning: String?
     private(set) var processingNote: String?
+    private(set) var timingWarning: String?
     let url: URL
     init(directory: URL = URL.applicationSupportDirectory.appending(path: "PersonalProfile", directoryHint: .isDirectory)) {
         #if DEBUG
@@ -220,6 +222,7 @@ enum PersonalProfileError: LocalizedError {
     }
     func refresh(now: Date = .now, calendar: Calendar = .current) {
         guard accessible, let container else { return }
+        refreshTiming(now:now,calendar:calendar)
         do {
             let today = DateKeys.dayKey(for: now, calendar: calendar)
             let recent = RecentJournalContext.window(today: today, calendar: calendar)
@@ -359,7 +362,67 @@ enum PersonalProfileError: LocalizedError {
             if !lines.isEmpty { automatic = header + lines.joined() }
         }
         let now = DateKeys.date(forDayKey: today, calendar: calendar) ?? .now
-        return [automatic, talkContext(now: now)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return [automatic, talkContext(now: now), timingContext(today:today)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+    var timingOverview: String {
+        guard accessible else { return "Timing context is held for its journal owner." }
+        guard let state=archive.timing else { return "Timing history has not been indexed yet." }
+        let count=state.current.values.filter{$0.held == nil}.count
+        let partial=state.current.values.reduce(0){$0+$1.limitedFields.count}
+        return "\(count) of \(state.knownDays) saved dates indexed; \(state.pendingDays) pending/held. \(partial) oversized field(s) excluded. Original times remain unchanged. Imported reports and missing AM/PM are qualified; no sleep duration or universal schedule is inferred."
+    }
+    var timingExamples: [PersonalTiming.Report] {
+        guard accessible else {return []}
+        return Array((shareableTiming()?.current.values.filter{$0.held == nil}.flatMap(\.reports) ?? []).sorted{$0.source.day == $1.source.day ? $0.id<$1.id : $0.source.day>$1.source.day}.prefix(8))
+    }
+    func refreshTiming(now: Date = .now, calendar: Calendar = .current) {
+        guard accessible, archive.owner == scope(), let container else {return}
+        do {
+            let today=DateKeys.dayKey(for:now,calendar:calendar)
+            let headers=try TimingEvidenceReader.headers(container:container,today:today)
+            var state=archive.timing ?? .init()
+            guard state.version==1 else {throw PersonalProfileError.storage}
+            let changed=headers.keys.filter{state.current[$0]?.header != headers[$0]?.digest}.sorted(by:>)
+            let existing=state.current.keys.filter{headers[$0] != nil}.sorted()
+            let probes=Array((existing.filter{$0>(state.recheckAfter ?? "")}+existing.filter{$0<=(state.recheckAfter ?? "")}).prefix(4))
+            let selected=Array(Set(Array(changed.prefix(16))+probes))
+            let inputs=try TimingEvidenceReader.read(container:container,headers:headers,days:selected)
+            for input in inputs {
+                let next=PersonalTiming.parse(input,now:now)
+                if let prior=state.current[input.day], prior.fingerprint != next.fingerprint || prior.held != next.held {
+                    if !prior.reports.isEmpty || !prior.contexts.isEmpty {state.superseded.append(prior)}
+                }
+                state.current[input.day]=next
+            }
+            for key in state.current.keys where headers[key] == nil {state.current[key]?.held="Source unavailable or outside the current local day; retained for review"}
+            state.recheckAfter=probes.last;state.checkedAt=now;state.knownDays=headers.count
+            state.pendingDays=headers.keys.filter{state.current[$0]?.header != headers[$0]?.digest || state.current[$0]?.held != nil}.count
+            try commit{$0.timing=state};timingWarning=nil
+        } catch {timingWarning="Timing context is pending; existing cache and original journals are preserved."}
+    }
+    // A derived timing view must never bypass an existing correction/dismissal.
+    // Keep the original cache for provenance; do not reinterpret corrected prose as clock evidence.
+    private func shareableTiming() -> PersonalTiming.Archive? {
+        guard var state=archive.timing else {return nil}
+        func allowed(_ source: PersonalTiming.Source) -> Bool {
+            if let control=archive.automaticOverrides?[source.day+":"+source.field.rawValue], control.dismissed || control.correction != nil {return false}
+            return !archive.items.contains { item in
+                (item.status == .dismissed || item.edited) && ProfileDigest.canonical(item.original) == ProfileDigest.canonical(source.quote)
+            }
+        }
+        for key in state.current.keys {
+            state.current[key]?.reports.removeAll{!allowed($0.source)}
+            state.current[key]?.contexts.removeAll{!allowed($0.source)}
+        }
+        return state
+    }
+    /// Only revision/clock/status headers are checked here; historical bodies are parsed by idle maintenance.
+    func timingContext(today: String) -> String {
+        guard automaticEnabled, accessible, archive.owner == scope(), let state=shareableTiming(),state.version==1,let container else {return ""}
+        do {
+            let headers=try TimingEvidenceReader.headers(container:container,today:today)
+            return PersonalTiming.context(state,headers:headers,today:today)
+        } catch {return ""}
     }
     func talkContext(now: Date = .now) -> String {
         guard accessible, archive.useInTalk, archive.items.contains(where: { $0.status == .accepted }), let container else { return "" }

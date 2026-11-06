@@ -26,6 +26,11 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 
 - During Talk, support explicit topic requests without a known date using a bounded literal-keyword baseline over saved cloud journal fields. Discover only candidate dates first, return small dated source-attributed excerpts, disclose limited coverage and ask for a date/topic clarification when needed. Preserve authenticated exact-date recall and keep historical discussion separate from today's evidence. Embeddings, trends/comparisons and full-transcript topic search are outside this stage.
 
+## Personal timing understanding
+
+- Interpret saved sleep/wake reports in the person's own stated work, day-off and life context; never assume a universal schedule. Use dates, original sources and imports where available. Keep missing AM/PM, invalid clocks, multiple sleeps, contradictions and unverified date pairings explicit; no default times or sleep-duration inference.
+- Distinguish recent and historical evidence and insufficient coverage. Make bounded source-linked context available to GPT voice without reparsing the full archive at every Talk; refresh from new/corrected saved evidence with owner isolation and respect context controls. Timing interpretation must not schedule HWMT or change journal day boundaries. [Implementation and limits](docs/PERSONAL_TIMING.md).
+
 ## Capture, extraction and reflection
 
 - Ten optional fields: wake-up time, study hours, work hours, things done well, learned, tomorrow, journal, things done poorly, bedtime, own day rating. Blank is valid; no inferred failure, lesson or rating.

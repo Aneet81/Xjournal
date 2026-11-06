@@ -18,6 +18,19 @@ struct PersonalProfileSettingsView: View {
                     if profile.canAdoptDeviceProfile { Button("Link local profile to this account") { perform { try profile.adoptDeviceProfile() } }.disabled(busy) }
                 }
             } else {
+                Section("Sleep and wake context") {
+                    Text(profile.timingOverview).font(.caption)
+                    if let warning=profile.timingWarning {Text(warning).font(.caption).foregroundStyle(.orange)}
+                    Text("Shared only when automatic journal context is enabled. This describes dated reports, not a rule for your life, a diagnosis or an end-of-day schedule. Cached only on this phone.").font(.caption)
+                    Button("Check next timing sources") {profile.refreshTiming()}.disabled(busy)
+                    ForEach(profile.timingExamples) { report in
+                        VStack(alignment:.leading) {
+                            Text("\(report.source.day) · \(report.kind.rawValue) · \(report.clock.status.rawValue)").font(.caption)
+                            Text(report.source.quote).font(.caption).lineLimit(3)
+                            Text(report.source.imported ? "Imported journal report; original zone may be unknown" : "Saved journal report; not acoustic proof").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 Section("Automatic past reports") {
                     Toggle("Use automatic journal context in Talk", isOn: Binding(get: { profile.automaticEnabled }, set: { value in perform { try profile.setAutomaticEnabled(value) } }))
                         .accessibilityIdentifier("profile-automatic-context")
