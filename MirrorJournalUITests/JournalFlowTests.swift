@@ -2,6 +2,23 @@ import XCTest
 
 final class JournalFlowTests: XCTestCase {
     @MainActor
+    func testAIUsageSettingsShowsReportedTotalsAndRefreshWithoutRequestingAI() {
+        let app = launch()
+        app.buttons["Settings"].tap()
+        app.buttons["AI usage"].tap()
+        XCTAssertTrue(app.navigationBars["AI usage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Reported voice minutes"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Reported input tokens"].exists)
+        XCTAssertTrue(app.staticTexts["Reported output tokens"].exists)
+        XCTAssertTrue(app.staticTexts["Incomplete usage"].exists)
+        app.buttons["Refresh"].tap()
+        XCTAssertTrue(app.staticTexts["Reported voice minutes"].exists)
+        XCTAssertEqual(app.sheets.count, 0)
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "AI usage summary (synthetic Simulator)"; image.lifetime = .keepAlways; add(image)
+    }
+
+    @MainActor
     func testSupabaseSettingsRequiresSignInBeforeImport() {
         let app = launch()
         app.buttons["Settings"].tap()

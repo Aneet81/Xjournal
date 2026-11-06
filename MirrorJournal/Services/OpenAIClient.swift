@@ -19,7 +19,8 @@ enum OpenAIClient {
     static func analyze(
         today: DailyEntry,
         history: [DailyEntry],
-        apiKey: String
+        apiKey: String,
+        session: URLSession = .shared
     ) async throws -> FindingPayload {
         var request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
         request.httpMethod = "POST"
@@ -70,7 +71,7 @@ enum OpenAIClient {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let data = try await send(request)
+        let data = try await send(request, session: session)
         let envelope = try JSONDecoder().decode(ResponsesEnvelope.self, from: data)
         guard let text = envelope.output
             .compactMap(\.content)
@@ -87,8 +88,8 @@ enum OpenAIClient {
         ["type": "string", "description": description]
     }
 
-    private static func send(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await URLSession.shared.data(for: request)
+    private static func send(_ request: URLRequest, session: URLSession) async throws -> Data {
+        let (data, response) = try await AIUsageTransport.data(for: request, operation: .reflection, model: .reflection, session: session)
         guard let http = response as? HTTPURLResponse else { throw OpenAIError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
             let message = (try? JSONDecoder().decode(APIErrorEnvelope.self, from: data).error.message)

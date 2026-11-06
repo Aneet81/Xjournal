@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum JournalSettingsRoute: Hashable { case settings, supabase, sheets, openAI }
+enum JournalSettingsRoute: Hashable { case settings, supabase, sheets, openAI, usage }
 
 struct ConnectionSettingsView: View {
     var body: some View {
@@ -8,6 +8,7 @@ struct ConnectionSettingsView: View {
             NavigationLink("Supabase", value: JournalSettingsRoute.supabase)
             NavigationLink("Google Sheets", value: JournalSettingsRoute.sheets)
             NavigationLink("OpenAI key", value: JournalSettingsRoute.openAI)
+            NavigationLink("AI usage", value: JournalSettingsRoute.usage)
         }
         .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
     }

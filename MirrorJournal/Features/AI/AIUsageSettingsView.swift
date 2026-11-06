@@ -1,0 +1,75 @@
+import SwiftUI
+
+struct AIUsageSettingsView: View {
+    @State private var snapshot: AIUsageLedger.Snapshot?
+    var body: some View {
+        Form {
+            if let snapshot {
+                if let warning = snapshot.warning { Text(warning).foregroundStyle(.red) }
+                Section("Recorded on this phone") {
+                    LabeledContent("Attempts", value: "\(snapshot.records.count)")
+                    LabeledContent("Reported voice minutes", value: String(format: "%.2f", snapshot.reportedVoiceSeconds / 60))
+                    LabeledContent("Reported input tokens", value: "\(snapshot.inputTokens)")
+                    LabeledContent("Reported output tokens", value: "\(snapshot.outputTokens)")
+                    LabeledContent("Cached input subset", value: "\(snapshot.cachedInputTokens)")
+                    LabeledContent("Reasoning output subset", value: "\(snapshot.reasoningOutputTokens)")
+                    if snapshot.conflictingReceipts > 0 {
+                        LabeledContent("Conflicting usage receipts", value: "\(snapshot.conflictingReceipts)")
+                        Text("Conflicting provider counts are excluded from token totals; inspect the provider dashboard.").foregroundStyle(.red)
+                    }
+                    LabeledContent("Incomplete usage", value: "\(snapshot.incompleteCount) attempts")
+                    Text("Only usage reported to this app is counted. Repeated provider receipts count once when their counts agree. Cached tokens are part of input; reasoning tokens are part of output. Missing usage is unknown, not zero.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("Recent attempts") {
+                    if snapshot.records.isEmpty { Text("No usage recorded yet.").foregroundStyle(.secondary) }
+                    ForEach(Array(snapshot.records.suffix(20).reversed())) { row in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(title(row.operation)).font(.headline)
+                            Text(row.model.rawValue + " · " + outcome(row)).font(.subheadline)
+                            Text(row.startedAt.formatted(date: .abbreviated, time: .shortened) + " · " + String(row.id.uuidString.prefix(8))).font(.caption)
+                            Text(String(format: "Observed elapsed: %.1f s", row.observedDuration) + (row.durationIsFinal ? "" : " (partial)"))
+                            if row.operation == .voice {
+                                Text(row.reportedVoiceSeconds.map { String(format: "Provider: %.1f s", $0) + (row.voiceUsageIsFinal ? " (final)" : " (partial)") } ?? "Provider voice usage unknown")
+                            } else {
+                                Text("Input: " + (row.tokens?.input.map(String.init) ?? "unknown") + " · Output: " + (row.tokens?.output.map(String.init) ?? "unknown"))
+                            }
+                        }.font(.caption).padding(.vertical, 3)
+                    }
+                }
+            } else { ProgressView() }
+            Section {
+                Text("Local elapsed time is not billable voice duration. API completion does not mean journal saving succeeded. This history starts with this build and does not include other devices, apps or unreported provider usage. It is not an invoice or spending limit.")
+                Link("OpenAI usage dashboard", destination: URL(string: "https://platform.openai.com/usage")!)
+                Link("Current OpenAI pricing", destination: URL(string: "https://developers.openai.com/api/docs/pricing")!)
+            }.font(.footnote)
+        }
+        .navigationTitle("AI usage").navigationBarTitleDisplayMode(.inline)
+        .task { await refresh() }
+        .toolbar { Button("Refresh") { Task { await refresh() } } }
+    }
+    private func refresh() async { snapshot = await AIUsageLedger.shared.snapshot() }
+    private func outcome(_ row: AIUsageLedger.Record) -> String {
+        switch row.outcome {
+        case .inFlight: "In progress"
+        case .completed: row.operation == .voice ? "Session ended" : "API completed"
+        case .incomplete: "Provider response incomplete"
+        case .refused: "Provider declined"
+        case .failed: "Request failed"
+        case .httpError: "Provider request error"
+        case .transportError: "Connection error"
+        case .invalidResponse: "Unreadable provider response"
+        case .cancelled: "Cancelled"
+        case .interrupted: "Interrupted; end unknown"
+        }
+    }
+    private func title(_ operation: AIUsageLedger.Operation) -> String {
+        switch operation {
+        case .voice: "Voice talk"
+        case .organization: "Journal organization"
+        case .reflection: "Daily reflection"
+        case .dayMemoryEvidence: "Day-memory evidence"
+        case .legacyOrganization: "Legacy organization"
+        }
+    }
+}

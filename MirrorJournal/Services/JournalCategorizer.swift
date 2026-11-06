@@ -39,7 +39,7 @@ enum JournalCategorizer {
             "instructions": instructions, "input": transcript,
             "text": ["format": ["type": "json_schema", "name": "journal_sections", "strict": true, "schema": schema]]
         ])
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await AIUsageTransport.data(for: request, operation: .legacyOrganization, model: .mini, session: session)
         guard let http = response as? HTTPURLResponse else { throw OpenAIError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
             // Don't expose raw response bodies, which may contain private content.

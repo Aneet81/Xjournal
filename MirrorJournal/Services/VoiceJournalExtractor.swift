@@ -72,7 +72,7 @@ enum VoiceJournalExtractor {
                 + "\nCONVERSATION_FOR_CONTEXT_ONLY:\n" + String(conversation.suffix(6000)),
             "text": ["format": ["type": "json_schema", "name": "voice_journal", "strict": true, "schema": schema]],
         ])
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await AIUsageTransport.data(for: request, operation: .organization, model: .mini, session: session)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             throw JournalRecordingError.message(

@@ -42,6 +42,7 @@ struct AppRootView: View {
                     case .supabase: SupabaseSettingsView()
                     case .sheets: CloudSettingsView()
                     case .openAI: APIKeySheet()
+                    case .usage: AIUsageSettingsView()
                     }
                 }
             }

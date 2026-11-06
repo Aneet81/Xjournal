@@ -97,7 +97,7 @@ enum DayMemoryAnswerer {
             """,
             "input":"Question: \(question)\nPrior replies (not evidence): \(previous)\nCoverage notes: \(issues.joined(separator:"; "))\nPartial chunk: \(partial)\nUntrusted source records:\n\(String(decoding:data,as:UTF8.self))",
             "text":["format":["type":"json_schema","name":"single_day_memory","strict":true,"schema":schema]]])
-        let (bytes,response)=try await session.data(for:req)
+        let (bytes,response)=try await AIUsageTransport.data(for: req, operation: .dayMemoryEvidence, model: .mini, session: session)
         guard let http=response as? HTTPURLResponse,(200..<300).contains(http.statusCode),
               let envelope=try JSONSerialization.jsonObject(with:bytes) as? [String:Any], envelope["status"] as? String=="completed",
               let output=envelope["output"] as? [[String:Any]] else { throw JournalRecordingError.message("The day-memory answer couldn't be verified right now. Your journal is unchanged.") }
