@@ -2,7 +2,7 @@
 
 ## Scope and reused implementation
 
-Keep GPT-Live captions as the normal source. Reuse `SavedAudioTranscriber`, `SavedAudioReader`, microphone CAF capture and the existing organization/checkpoint flow. Add only prompt scheduling, durable recovery attempts, explicit source review/retry and scoped audio expiry. No SwiftData schema, backend, provider or voice change. The seven-feature plan remains paused.
+Keep GPT-Live captions as the normal source. Reuse `SavedAudioTranscriber`, `SavedAudioReader`, microphone CAF capture and the existing organization/checkpoint flow. Add only prompt scheduling, durable recovery attempts, explicit source review/retry and scoped audio expiry. No SwiftData schema, backend, provider or voice change. Later improvements proceed at separate local review boundaries.
 
 ## Runtime contract
 
@@ -23,3 +23,5 @@ Cleanup runs during eligible foreground work, not at a guaranteed background clo
 See [verification results](VERIFICATION.md#interrupted-call-recovery-november-5). Tests use isolated synthetic stores, recognizers and disposable audio fixtures. Physical microphone accuracy, echo, recognition asset availability, actual suspension/termination and time-to-recovery still need phone acceptance. No paid upgrade, cloud deployment, historical rewrite, existing-recording deletion or GitHub push is included.
 
 Apple guidance: [SpeechAnalyzer](https://developer.apple.com/documentation/speech/speechanalyzer), [bounded background execution](https://developer.apple.com/documentation/uikit/extending-your-app-s-background-execution-time). Neither API guarantees all missing acoustic speech can be reconstructed or unlimited background runtime.
+
+Privacy follow-up: recovery ledger mutations now commit atomically before memory changes, so a failed saved choice cannot make audio expiry eligible. New audio explicitly requests a protection class and refuses occupied/symlink paths; existing files are preserved. [Retention, coverage and physical-proof limits](PRIVACY_BACKUP.md).

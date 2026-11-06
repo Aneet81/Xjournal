@@ -120,6 +120,12 @@ struct SupabaseSettingsView: View {
                     Button("Verify code") { Task { await backup.verifyCode(code,email:email) } }.disabled(code.isEmpty)
                 }
             }
+            Section("Backup coverage and retention") {
+                Text("Approved Supabase backup includes dated journals, four AI findings, real conversations, both speakers' text and saved journal contribution records. Audio stays on this phone.")
+                Text("The personal profile, audio-recovery attempts, unfinished organization checkpoints and usage history are not included in this cloud restore.").font(.caption)
+                Text("New audio may expire after 48 hours only when recovery and journaling are resolved. Legacy and unresolved recordings are held. Transcripts currently stay on this phone; 30-day cleanup is not active.").font(.caption)
+                Text("Signing out stops cloud access; it does not hide or erase this phone's journal. A cloud text acknowledgement does not prove audio recovery is complete.").font(.caption)
+            }
         }
         .disabled(backup.isBusy)
         .navigationTitle("Supabase").navigationBarTitleDisplayMode(.inline)

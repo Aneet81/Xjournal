@@ -66,3 +66,8 @@ The intended outcome is an automatically evolving understanding of the person fr
 
 - Build a small, evolving, user-correctable understanding from completed saved journal evidence; keep suggestions, accepted statements and dismissals distinct. Retain source links and flag changed evidence/potential differences rather than rewriting accepted statements. No inferred diagnoses or personality labels.
 - The current foundation is local-only with explicit backup limitations. Optional bounded accepted context may go to the existing GPT Talk agent only through the off-by-default sharing control. Historical/profile context is never automatically today’s journal evidence. [Contract](docs/PERSONAL_PROFILE.md); [verification and remaining gates](docs/STATUS.md).
+
+## Retention and backup privacy
+
+- Intended audio fallback is two days after capture stops, with unresolved recovery/journaling held visibly. Intended recent local transcript window is 30 days; older text must not be removed without verified complete cloud recovery and scoped deletion approval. Current code does not prune transcripts.
+- Preserve existing recordings and local journals during this staged privacy work. Disclose app-managed backup coverage and local-only state without promising device-loss recovery, complete acoustic capture, end-to-end encryption or secure flash erasure. [Implemented behavior and gaps](docs/PRIVACY_BACKUP.md).

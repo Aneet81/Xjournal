@@ -67,8 +67,7 @@ final class NativeJournalRecorder {
                   let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module], considering: hardware) else {
                 throw JournalRecordingError.message("The microphone audio format isn't available. Check the audio route and retry.")
             }
-            try FileManager.default.createDirectory(at: Self.audioDirectory, withIntermediateDirectories: true)
-            let file = try AVAudioFile(forWriting: Self.audioDirectory.appending(path: audioName), settings: hardware.settings)
+            let file = try ProtectedAudioFile.create(at: Self.audioDirectory.appending(path: audioName), settings: hardware.settings)
             let pipe = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(200))
             let writer = try JournalAudioWriter(file: file, input: hardware, output: format, continuation: pipe.continuation)
             let analyzer = SpeechAnalyzer(modules: [module])

@@ -188,4 +188,36 @@ final class InterruptionRecoveryTests: XCTestCase {
         XCTAssertNotNil(voice.error)
     }
 
+    func testFailedRecoveryMutationDoesNotAppearSavedOrBecomeExpiryEligible() throws {
+        let directory=folder(), ledger=AudioRecoveryLedger(directory:directory)
+        let id=UUID(); try ledger.register(id:id,audioName:"live-test.caf")
+        try ledger.stopped(id:id,audioName:"live-test.caf",at:Date(timeIntervalSince1970:0),interrupted:true)
+        let saved=try Data(contentsOf:ledger.url)
+        // Replace only this disposable test directory with a file to force a write failure.
+        try FileManager.default.removeItem(at:directory); try Data().write(to:directory)
+        XCTAssertThrowsError(try ledger.update(id) { $0.phase="resolved"; $0.choice="captions" })
+        let record=try XCTUnwrap(ledger.record(id)); XCTAssertEqual(record.phase,"queued"); XCTAssertNil(record.choice)
+        XCTAssertFalse(ledger.eligibleForExpiry(record,applied:true,now:.now))
+        XCTAssertThrowsError(try ledger.register(id:UUID(),audioName:"live-new.caf")); XCTAssertEqual(ledger.records.count,1)
+        try FileManager.default.removeItem(at:directory); try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        try saved.write(to:ledger.url)
+        let reopened=AudioRecoveryLedger(directory:directory); XCTAssertEqual(reopened.record(id)?.phase,"queued")
+    }
+
+    func testExpiryRejectsUnexpectedSymlinkAndPreservesRecoveryRecord() throws {
+        let directory=folder(), ledger=AudioRecoveryLedger(directory:folder())
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        let target=directory.appending(path:"original.caf"), link=directory.appending(path:"live-link.caf")
+        let saved=Data("synthetic original".utf8); try saved.write(to:target)
+        try FileManager.default.createSymbolicLink(at:link,withDestinationURL:target)
+        let id=UUID(); try ledger.register(id:id,audioName:link.lastPathComponent)
+        try ledger.stopped(id:id,audioName:link.lastPathComponent,at:Date(timeIntervalSince1970:0),interrupted:false)
+        XCTAssertThrowsError(try ledger.expire(appliedIDs:[id],directory:directory))
+        XCTAssertEqual(try Data(contentsOf:target),saved); XCTAssertEqual(ledger.record(id)?.phase,"resolved")
+        try FileManager.default.removeItem(at:link); try saved.write(to:link)
+        let alias=folder(); try FileManager.default.createSymbolicLink(at:alias,withDestinationURL:directory)
+        XCTAssertThrowsError(try ledger.expire(appliedIDs:[id],directory:alias))
+        XCTAssertEqual(try Data(contentsOf:link),saved); XCTAssertEqual(ledger.record(id)?.phase,"resolved")
+    }
+
 }

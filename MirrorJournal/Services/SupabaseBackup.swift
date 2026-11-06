@@ -13,6 +13,7 @@ import CryptoKit
     private(set) var restorePreview: [SupabaseRecord] = []
     private(set) var dayReview: SupabaseSnapshots.DayIdentityReview?
     private var dayReviewScope: String?
+    private var restorePreviewScope: String?
     private var client: SupabaseClient?
     private var userID: UUID?
     private var container: ModelContainer?
@@ -69,11 +70,37 @@ import CryptoKit
         do { let session=try await client.auth.session; try await accept(session.user.id, email:session.user.email) }
         catch { if userID == nil { status="Sign in to Supabase" } }
     }
+    private func invalidateOwnerView() {
+        generation=UUID(); userID=nil; email=nil; preview=[]; restorePreview=[]; restorePreviewScope=nil
+        dayIdentityWarning=nil; dayReview=nil; dayReviewScope=nil; closedCheckpointCache=[:]; closedCheckpointCacheScope=nil
+    }
+    private func requireOwner(_ owner: UUID, token: UUID) async throws {
+        guard let client else { throw SupabaseBackupError.configuration }
+        guard userID == owner, generation == token else { throw SupabaseBackupError.differentOwner }
+        let session: Session
+        do { session=try await client.auth.session }
+        catch {
+            if userID == owner, generation == token { invalidateOwnerView() }
+            throw error
+        }
+        // A stale callback must not invalidate a newer, independently verified owner view.
+        guard userID == owner, generation == token else { throw SupabaseBackupError.differentOwner }
+        guard session.user.id == owner else { invalidateOwnerView(); throw SupabaseBackupError.differentOwner }
+    }
     private func accept(_ id:UUID,email:String?) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
+        if userID != id { invalidateOwnerView() }
+        let token=generation
+        let session=try await client.auth.session
+        guard generation == token else { throw SupabaseBackupError.differentOwner }
+        guard session.user.id == id else { invalidateOwnerView(); throw SupabaseBackupError.differentOwner }
         let owner:Bool=try await client.rpc("is_journal_owner").execute().value
-        guard owner else { throw SupabaseBackupError.differentOwner }
-        if let prior=defaults.string(forKey:"supabase.localOwner"), prior != id.uuidString { throw SupabaseBackupError.differentOwner }
+        let current=try await client.auth.session
+        guard generation == token else { throw SupabaseBackupError.differentOwner }
+        guard owner, current.user.id == id,
+              defaults.string(forKey:"supabase.localOwner").map({ $0 == id.uuidString }) ?? true else {
+            invalidateOwnerView(); throw SupabaseBackupError.differentOwner
+        }
         self.userID=id; self.email=email; status=enabled ? "Ready" : "Review existing records before backup"
     }
     func sendCode(_ address:String) async {
@@ -103,7 +130,7 @@ import CryptoKit
         guard !isBusy else { return }
         await perform {
             try await self.client?.auth.signOut()
-            self.generation=UUID(); self.userID=nil; self.email=nil; self.preview=[]; self.restorePreview=[]; self.dayIdentityWarning=nil; self.dayReview=nil; self.dayReviewScope=nil; self.closedCheckpointCache=[:]; self.closedCheckpointCacheScope=nil; self.status="Signed out · local journal kept"
+            self.invalidateOwnerView(); self.status="Signed out · local journal kept"
         }
     }
     private func captureAvailable(_ context: ModelContext) throws -> [SupabaseRecord] {
@@ -123,6 +150,10 @@ import CryptoKit
     }
     func approveAndUpload() async {
         guard !isBusy, !preview.isEmpty, let userID else { return }
+        let token=generation
+        do { try await requireOwner(userID, token:token) }
+        catch { status="Supabase: \(error.localizedDescription)"; return }
+        guard self.userID == userID, generation == token else { return }
         defaults.set(userID.uuidString,forKey:"supabase.localOwner")
         defaults.set(true,forKey:approvalKey)
         preview=[]
@@ -141,6 +172,7 @@ import CryptoKit
         guard enabled, !isBusy, let client, let container, let userID else { return }
         let token=generation
         await perform {
+            try await self.requireOwner(userID,token:token)
             try container.mainContext.save()
             let snapshot=try self.captureAvailable(container.mainContext)
             var receipts=try self.receipts()
@@ -165,7 +197,9 @@ import CryptoKit
                     var r=r; r.expected_revision=receipts[r.identity]?.revision ?? 0; return r
                 }
                 self.status="Backing up \(min(start+batch.count,pending.count)) / \(pending.count)…"
+                try await self.requireOwner(userID,token:token)
                 let ack:[Acknowledgement]=try await client.rpc("sync_journal_records",params:Upload(records:batch)).execute().value
+                try await self.requireOwner(userID,token:token)
                 guard ack.count == batch.count, Set(ack.map {$0.table+":"+$0.record_key}) == Set(batch.map(\.identity)) else { throw SupabaseBackupError.invalidRecord }
                 for r in batch {
                     guard let receipt=ack.first(where:{$0.table==r.table && $0.record_key==r.record_key}),receipt.revision>0 else { throw SupabaseBackupError.invalidRecord }
@@ -191,7 +225,7 @@ import CryptoKit
             let receipt: Receipt
             do { receipt = try await client.rpc("checkpoint_daily_conversation", params: TurnUpload(checkpoint)).execute().value }
             catch let error as PostgrestError where error.code == "40001" { throw ConversationTurnCapture.CaptureError.conflict }
-            guard self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
+            try await self.requireOwner(owner,token:token)
             return receipt.revision
         }
     }
@@ -381,7 +415,11 @@ import CryptoKit
     }
     func prepareRestore() async {
         await perform {
-            self.restorePreview = try await self.fetchRemote()
+            let scope=self.memoryScope
+            self.restorePreview=[]; self.restorePreviewScope=nil
+            let records=try await self.fetchRemote()
+            guard self.memoryScope == scope else { throw SupabaseBackupError.differentOwner }
+            self.restorePreview=records; self.restorePreviewScope=scope
             if let container = self.container {
                 let held = try SupabaseSnapshots.previewDayIdentities([], container: container).heldConversationIDs
                 self.dayIdentityWarning = held.isEmpty ? nil
@@ -392,13 +430,16 @@ import CryptoKit
     }
     func restore() async {
         guard !restorePreview.isEmpty, let container, let userID else { return }
+        let token=generation
         await perform {
+            try await self.requireOwner(userID,token:token)
+            guard self.restorePreviewScope == self.memoryScope else { throw SupabaseBackupError.differentOwner }
             try SupabaseSnapshots.restore(self.restorePreview,container:container)
             var receipts=try self.receipts()
             for r in self.restorePreview where SupabaseRecord.tables.contains(r.table) { receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:r.expected_revision) }
             self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
             self.defaults.set(userID.uuidString,forKey:"supabase.localOwner")
-            self.restorePreview=[]; self.status="Restored · local audio was not backed up"
+            self.restorePreview=[]; self.restorePreviewScope=nil; self.status="Restored · local audio was not backed up"
         }
     }
     private func perform(_ action:() async throws -> Void) async {

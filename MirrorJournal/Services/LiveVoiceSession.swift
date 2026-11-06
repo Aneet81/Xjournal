@@ -614,9 +614,7 @@ private final class LiveVoiceAudio {
         let converter = try VoicePCMConverter(format: hardware)
         var file: AVAudioFile?
         if let audioURL {
-            try FileManager.default.createDirectory(
-                at: audioURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            file = try AVAudioFile(forWriting: audioURL, settings: hardware.settings)
+            file = try ProtectedAudioFile.create(at: audioURL, settings: hardware.settings)
         }
         let writer = VoiceAudioCapture(
             file: file, converter: converter)

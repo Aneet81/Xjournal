@@ -69,6 +69,17 @@ final class JournalFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testBackupCoverageExplainsLocalOnlyStateAndInactiveTranscriptCleanup() {
+        let app=launch(); app.buttons["Settings"].tap(); app.buttons["Supabase"].tap()
+        let audio=app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@","30-day cleanup is not active")).firstMatch
+        reveal(audio,in:app,upwards:true)
+        XCTAssertTrue(audio.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@","unfinished organization checkpoints")).firstMatch.exists)
+        app.swipeUp()
+        let image=XCTAttachment(screenshot:app.screenshot()); image.name="Backup coverage (synthetic Simulator)"; image.lifetime = .keepAlways; add(image)
+    }
+
+    @MainActor
     func testSupabaseSettingsRequiresSignInBeforeImport() {
         let app = launch()
         app.buttons["Settings"].tap()

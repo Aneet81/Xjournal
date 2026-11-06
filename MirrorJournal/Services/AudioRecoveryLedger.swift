@@ -9,7 +9,7 @@ final class AudioRecoveryLedger {
         var text: String?
         var outcome: String
     }
-    struct Record: Codable, Identifiable {
+    struct Record: Codable, Identifiable, Equatable {
         var id: UUID
         var audioName: String
         var managed: Bool
@@ -36,28 +36,29 @@ final class AudioRecoveryLedger {
             for i in records.indices where records[i].phase == "running" { records[i].phase = "queued" }
         } catch { loadFailed = true }
     }
-    func save() throws {
+    private func commit(_ body: (inout [Record]) -> Void) throws {
         guard !loadFailed else { throw JournalRecordingError.message("Recovery records couldn't be opened. Existing files are kept.") }
+        var next = records
+        body(&next)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(records).write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+        try JSONEncoder().encode(next).write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+        records = next
     }
     func register(id: UUID, audioName: String) throws {
         guard !records.contains(where: { $0.id == id }) else { return }
-        records.append(.init(id: id, audioName: audioName, managed: true))
-        try save()
+        try commit { $0.append(.init(id: id, audioName: audioName, managed: true)) }
     }
     func stopped(id: UUID, audioName: String, at: Date, interrupted: Bool) throws {
-        if !records.contains(where: { $0.id == id }) {
-            records.append(.init(id: id, audioName: audioName, managed: false))
-        }
-        try update(id) {
-            $0.stoppedAt = $0.stoppedAt ?? at
-            if $0.phase == "recording" { $0.phase = interrupted ? "queued" : "resolved" }
+        try commit { next in
+            if !next.contains(where: { $0.id == id }) { next.append(.init(id: id, audioName: audioName, managed: false)) }
+            guard let i = next.firstIndex(where: { $0.id == id }) else { return }
+            next[i].stoppedAt = next[i].stoppedAt ?? at
+            if next[i].phase == "recording" { next[i].phase = interrupted ? "queued" : "resolved" }
         }
     }
     func update(_ id: UUID, _ body: (inout Record) -> Void) throws {
         guard let i = records.firstIndex(where: { $0.id == id }) else { return }
-        body(&records[i]); try save()
+        try commit { body(&$0[i]) }
     }
     func record(_ id: UUID) -> Record? { records.first { $0.id == id } }
     /// Exact equality only. No fuzzy matching, sentence removal or inferred speaker identity.
@@ -71,8 +72,18 @@ final class AudioRecoveryLedger {
             // Refuse path traversal or any directory-wide deletion.
             guard record.audioName == URL(fileURLWithPath: record.audioName).lastPathComponent,
                   record.audioName.hasPrefix("live-"), record.audioName.hasSuffix(".caf") else { continue }
+            if FileManager.default.fileExists(atPath: directory.path) {
+                guard try FileManager.default.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
+                    throw JournalRecordingError.message("Audio cleanup directory needs review. Existing files are kept.")
+                }
+            }
             let file = directory.appending(path: record.audioName)
-            if FileManager.default.fileExists(atPath: file.path) { try remove(file) }
+            if FileManager.default.fileExists(atPath: file.path) {
+                guard try FileManager.default.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType == .typeRegular else {
+                    throw JournalRecordingError.message("Audio cleanup found an unexpected file type. It is kept for review.")
+                }
+                try remove(file)
+            }
             try update(record.id) { $0.phase = "expired" }
         }
     }
