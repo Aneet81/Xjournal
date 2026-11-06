@@ -2,10 +2,11 @@ import Foundation
 
 /// Civil clock reports, never inferred sleep instants or paired sleep durations.
 enum PersonalTiming {
+    static let parserRevision = 2
     enum Kind: String, Codable, CaseIterable { case wake, bedtime, sleepOnset, nap }
     enum Field: String, Codable, CaseIterable { case wakeUp, bedtime, journal, didRight, learned, didWrong }
     enum Status: String, Codable { case explicit, ambiguous, invalid, range, approximate }
-    enum Temporal: String, Codable { case structuredRecord, dayReport, explicitlyDated, routineReport, historicalUnplaced }
+    enum Temporal: String, Codable { case structuredRecord, dayReport, explicitlyDated, routineReport, historicalUnplaced, unresolvedDate }
     enum Context: String, Codable { case dayOff, worked, nightShiftWorked, scheduleReport, multipleEpisodes }
     struct Clock: Codable, Equatable {
         var raw: String; var status: Status; var minutes: Int?; var candidates: [Int] = []; var zone: String?
@@ -23,6 +24,7 @@ enum PersonalTiming {
         var day: String; var header: String; var fingerprint: String; var checkedAt: Date
         var reports: [Report]; var contexts: [ContextReport]; var held: String?
         var limitedFields: [Field] = []
+        var parserRevision: Int?
     }
     struct Archive: Codable, Equatable {
         var version = 1; var current: [String: Day] = [:]; var superseded: [Day] = []
@@ -43,6 +45,7 @@ enum PersonalTiming {
         var value=original.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
         let raw=value
         guard !value.isEmpty else { return .init(raw:original,status:.invalid) }
+        if has(#"\b(?:or|either)\b|/"#,value) {return .init(raw:original,status:.ambiguous)}
         let approximate=has(#"\b(about|around|roughly|maybe|approximately)\b|[?~]"#,value)
         value=value.replacingOccurrences(of:#"\b(about|around|roughly|maybe|approximately)\b|[?~]"#,with:"",options:.regularExpression).trimmingCharacters(in:.whitespaces)
         if has(#"^\d{1,2}(?::\d{1,2})?\s*(?:a\.?m\.?|p\.?m\.?)?\s*(?:-|–|to)\s*\d"#,value) { return .init(raw:original,status:.range) }
@@ -94,14 +97,15 @@ enum PersonalTiming {
     }
     static func parse(_ input: Input, now: Date) -> Day {
         var reports:[Report]=[],contexts:[ContextReport]=[],limited:[Field]=[]
-        func append(kind: Kind, raw: String, field: Field, quote: String, offset: Int, multiple: Bool = false, temporal: Temporal = .dayReport) {
+        func append(kind: Kind, raw: String, field: Field, quote: String, offset: Int, multiple: Bool = false, temporal: Temporal = .dayReport, unresolvedDate: Bool = false, alternative: Bool = false) {
             let ref=source(input,field:field,quote:quote,offset:offset)
             var parsed=clock(raw)
             if parsed.status == .explicit && has(#"\b(maybe|perhaps|I think|not sure|do not remember|don.t remember)\b"#,quote) {parsed.status = .approximate}
+            if alternative && parsed.status != .invalid {parsed.status = .ambiguous;parsed.minutes=nil;parsed.candidates=[]}
             let dates=matches(#"\b\d{4}-\d{2}-\d{2}\b"#,in:quote).map{(quote as NSString).substring(with:$0.range)}.filter(DateKeys.isValidDayKey)
-            let eventDay=dates.count==1 ? dates[0] : (has(#"\byesterday\b"#,quote) && !has(#"\bnot yesterday\b"#,quote)) ? shift(input.day,by:-1) : nil
+            let eventDay=unresolvedDate ? nil : dates.count==1 ? dates[0] : (has(#"\byesterday\b"#,quote) && !has(#"\bnot yesterday\b"#,quote)) ? shift(input.day,by:-1) : nil
             reports.append(.init(id:ProfileDigest.make([ref.id,kind.rawValue,raw,String(reports.count)]),kind:kind,clock:parsed,source:ref,eventDay:eventDay,
-                                 multipleHint:multiple || labels(quote).contains(.multipleEpisodes),context:labels(quote),temporal:dates.count>1 ? .historicalUnplaced : temporal == .dayReport && eventDay != nil ? .explicitlyDated:temporal))
+                                 multipleHint:multiple || labels(quote).contains(.multipleEpisodes),context:labels(quote),temporal:unresolvedDate || dates.count>1 ? .unresolvedDate : temporal == .dayReport && eventDay != nil ? .explicitlyDated:temporal))
         }
         for (field,kind) in [(Field.wakeUp,Kind.wake),(.bedtime,.bedtime)] {
             let raw=input.fields[field] ?? "",trim=raw.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -129,9 +133,28 @@ enum PersonalTiming {
                     let ls=sentence.utf8.count<=2000 ? labels(sentence) : []
                     if !ls.isEmpty { contexts.append(.init(source:source(input,field:field,quote:sentence,offset:offset),labels:ls)) }
                     let actions=matches(action,in:sentence),ns=sentence as NSString
+                    let dateMarkers=matches(#"\b(?:\d{4}-\d{2}-\d{2}|yesterday|today|last night|this morning|tonight|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2})\b"#,in:sentence)
+                    // Only a single date prefix immediately governing one explicit user action
+                    // is resolved. Multi-action/mixed-date prose stays unpaired, not guessed.
+                    let datePrefix=has(#"^\s*(?:(?:User|Me):\s*)?(?:(?:On\s+)?\d{4}-\d{2}-\d{2}|Yesterday|Today)\s+I\s+"#,sentence)
+                    let validISO=matches(#"\b\d{4}-\d{2}-\d{2}\b"#,in:sentence).allSatisfy{DateKeys.isValidDayKey(ns.substring(with:$0.range))}
+                    let unresolvedDate = !dateMarkers.isEmpty && (dateMarkers.count != 1 || actions.count != 1 || !datePrefix || !validISO)
+                    var previousAccepted: Int?
                     for (i,a) in actions.enumerated() {
                         let end=i+1<actions.count ? actions[i+1].range.location : ns.length
                         let start=a.range.location+a.range.length
+                        let matchedAction=ns.substring(with:a.range)
+                        if has(#"^\s*(?:and|then)\s+"#,matchedAction) {
+                            if i>0,previousAccepted==i-1 {
+                                let previous=actions[i-1].range,from=previous.location+previous.length
+                                let bridge=ns.substring(with:NSRange(location:from,length:a.range.location-from))
+                                guard has("^"+clockToken+#"\s*,?\s*(?:and\s*)?$"#,bridge) else {continue}
+                            } else {
+                                // A narrow explicit work clause can also retain the same subject.
+                                let prefix=ns.substring(to:a.range.location)
+                                guard i==0,has(#"^\s*I (?:worked|was working) (?:(?:the|a) )?night shift\s*(?:and\s*)?$"#,prefix) else {continue}
+                            }
+                        }
                         guard end>start else { continue }
                         let tail=ns.substring(with:NSRange(location:start,length:end-start))
                         if has(#"^\d+(?:\.\d+)?\s*(?:hours?|hrs?|minutes?|mins?|times|days|weeks|nights)\b"#,tail) {continue}
@@ -141,6 +164,7 @@ enum PersonalTiming {
                         let kind:Kind=verb.hasPrefix("woke") || verb.hasPrefix("got") || verb.hasPrefix("wake") || verb.hasPrefix("get") ? .wake : verb.contains("bed") ? .bedtime : (verb=="napped" || verb=="nap") ? .nap : .sleepOnset
                         var raw=text
                         let remainder=String(tail.dropFirst(text.count))
+                        if has(#"\bor\b|^\s*/"#,remainder) {raw=tail.trimmingCharacters(in:.whitespacesAndNewlines)}
                         if has(#"^\s*(?:to\s+|[-–]\s*)\d"#,remainder) { raw=tail.trimmingCharacters(in:.whitespacesAndNewlines) }
                         let joinedEpisodes=has(#"^\s*(?:and|then)\s+(?:again\s+)?(?:at\s+)?"#+clockToken,remainder)
                         let quoteRange=NSRange(location:a.range.location,length:min(ns.length-a.range.location,a.range.length+t.range.length))
@@ -152,12 +176,13 @@ enum PersonalTiming {
                         if temporal != .dayReport && sentence.utf8.count<=2000 {
                             contexts.append(.init(source:source(input,field:field,quote:sentence,offset:offset),labels:[.scheduleReport]))
                         }
-                        append(kind:kind,raw:raw,field:field,quote:quote,offset:quoteOffset,multiple:joinedEpisodes || ls.contains(.multipleEpisodes),temporal:temporal)
+                        append(kind:kind,raw:raw,field:field,quote:quote,offset:quoteOffset,multiple:joinedEpisodes || ls.contains(.multipleEpisodes),temporal:temporal,unresolvedDate:unresolvedDate,alternative:has(#"\b(?:or|either)\b"#,sentence))
+                        previousAccepted=i
                     }
                 }
             }
         }
-        return .init(day:input.day,header:input.header,fingerprint:input.fingerprint,checkedAt:now,reports:reports,contexts:contexts,held:input.held,limitedFields:limited)
+        return .init(day:input.day,header:input.header,fingerprint:input.fingerprint,checkedAt:now,reports:reports,contexts:contexts,held:input.held,limitedFields:limited,parserRevision:parserRevision)
     }
     struct Distribution: Equatable {
         var days: Int; var median: Int?; var start: Int?; var end: Int?; var span: Int?; var mixedZones: Bool
@@ -165,7 +190,7 @@ enum PersonalTiming {
     }
     static func distribution(_ data: [Day], kind: Kind) -> Distribution {
         let reports=data.flatMap(\.reports).filter{$0.kind==kind}
-        let dated=reports.filter{![Temporal.routineReport,.historicalUnplaced].contains($0.temporal)}
+        let dated=reports.filter{![Temporal.routineReport,.historicalUnplaced,.unresolvedDate].contains($0.temporal)}
         let groups=Dictionary(grouping:dated,by:{$0.eventDay ?? $0.source.day})
         var values:[Int]=[],sources:[Source]=[],zones=Set<String>(),multi=0,conflicts=0
         for group in groups.values {

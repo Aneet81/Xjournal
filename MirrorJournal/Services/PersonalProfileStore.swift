@@ -367,13 +367,13 @@ enum PersonalProfileError: LocalizedError {
     var timingOverview: String {
         guard accessible else { return "Timing context is held for its journal owner." }
         guard let state=archive.timing else { return "Timing history has not been indexed yet." }
-        let count=state.current.values.filter{$0.held == nil}.count
+        let count=state.current.values.filter{$0.held == nil && $0.parserRevision == PersonalTiming.parserRevision}.count
         let partial=state.current.values.reduce(0){$0+$1.limitedFields.count}
         return "\(count) of \(state.knownDays) saved dates indexed; \(state.pendingDays) pending/held. \(partial) oversized field(s) excluded. Original times remain unchanged. Imported reports and missing AM/PM are qualified; no sleep duration or universal schedule is inferred."
     }
     var timingExamples: [PersonalTiming.Report] {
         guard accessible else {return []}
-        return Array((shareableTiming()?.current.values.filter{$0.held == nil}.flatMap(\.reports) ?? []).sorted{$0.source.day == $1.source.day ? $0.id<$1.id : $0.source.day>$1.source.day}.prefix(8))
+        return Array((shareableTiming()?.current.values.filter{$0.held == nil && $0.parserRevision == PersonalTiming.parserRevision}.flatMap(\.reports) ?? []).sorted{$0.source.day == $1.source.day ? $0.id<$1.id : $0.source.day>$1.source.day}.prefix(8))
     }
     func refreshTiming(now: Date = .now, calendar: Calendar = .current) {
         guard accessible, archive.owner == scope(), let container else {return}
@@ -382,21 +382,21 @@ enum PersonalProfileError: LocalizedError {
             let headers=try TimingEvidenceReader.headers(container:container,today:today)
             var state=archive.timing ?? .init()
             guard state.version==1 else {throw PersonalProfileError.storage}
-            let changed=headers.keys.filter{state.current[$0]?.header != headers[$0]?.digest}.sorted(by:>)
+            let changed=headers.keys.filter{state.current[$0]?.header != headers[$0]?.digest || state.current[$0]?.parserRevision != PersonalTiming.parserRevision}.sorted(by:>)
             let existing=state.current.keys.filter{headers[$0] != nil}.sorted()
             let probes=Array((existing.filter{$0>(state.recheckAfter ?? "")}+existing.filter{$0<=(state.recheckAfter ?? "")}).prefix(4))
             let selected=Array(Set(Array(changed.prefix(16))+probes))
             let inputs=try TimingEvidenceReader.read(container:container,headers:headers,days:selected)
             for input in inputs {
                 let next=PersonalTiming.parse(input,now:now)
-                if let prior=state.current[input.day], prior.fingerprint != next.fingerprint || prior.held != next.held {
+                if let prior=state.current[input.day], prior.fingerprint != next.fingerprint || prior.held != next.held || prior.parserRevision != next.parserRevision {
                     if !prior.reports.isEmpty || !prior.contexts.isEmpty {state.superseded.append(prior)}
                 }
                 state.current[input.day]=next
             }
             for key in state.current.keys where headers[key] == nil {state.current[key]?.held="Source unavailable or outside the current local day; retained for review"}
             state.recheckAfter=probes.last;state.checkedAt=now;state.knownDays=headers.count
-            state.pendingDays=headers.keys.filter{state.current[$0]?.header != headers[$0]?.digest || state.current[$0]?.held != nil}.count
+            state.pendingDays=headers.keys.filter{state.current[$0]?.header != headers[$0]?.digest || state.current[$0]?.parserRevision != PersonalTiming.parserRevision || state.current[$0]?.held != nil}.count
             try commit{$0.timing=state};timingWarning=nil
         } catch {timingWarning="Timing context is pending; existing cache and original journals are preserved."}
     }

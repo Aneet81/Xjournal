@@ -55,7 +55,7 @@ import SwiftData
 
 extension PersonalTiming {
     static func context(_ archive: Archive, headers: [String: TimingEvidenceReader.Header], today: String, maxBytes: Int = 3000) -> String {
-        let current=archive.current.values.filter{headers[$0.day]?.digest == $0.header && $0.held == nil}
+        let current=archive.current.values.filter{headers[$0.day]?.digest == $0.header && $0.held == nil && $0.parserRevision == parserRevision}
         guard current.contains(where:{!$0.reports.isEmpty || !$0.contexts.isEmpty}),let firstRecent=shift(today,by:-13) else{return ""}
         func period(_ recent: Bool) -> [Day] {
             current.map { value in

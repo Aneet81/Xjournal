@@ -66,13 +66,13 @@ import SwiftData
         let lines=context.split(separator:"\n").compactMap{try? JSONSerialization.jsonObject(with:Data($0.utf8)) as? [String:Any]}
         XCTAssertTrue(lines.contains{$0["kind"] as? String == "bedtime" && $0["period"] as? String == "recent" && $0["explicitDates"] as? Int == 0})
     }
-    func testWorkdayOffAndNightShiftAreOnlyDatedStatedContext() {
+    func testWorkdayOffAndNightShiftAreOnlyDatedStatedContext() throws {
         let off=PersonalTiming.parse(input(journal:"On my day off I woke up at 2 PM."),now:now)
-        XCTAssertTrue(off.reports[0].context.contains(.dayOff))
+        XCTAssertTrue(try XCTUnwrap(off.reports.first).context.contains(.dayOff))
         let night=PersonalTiming.parse(input(journal:"I worked the night shift and woke at 2 PM."),now:now)
-        XCTAssertTrue(night.reports[0].context.contains(.nightShiftWorked))
+        XCTAssertTrue(try XCTUnwrap(night.reports.first).context.contains(.nightShiftWorked))
         let unmarked=PersonalTiming.parse(input(journal:"I woke up at 2 PM."),now:now)
-        XCTAssertTrue(unmarked.reports[0].context.isEmpty)
+        XCTAssertTrue(try XCTUnwrap(unmarked.reports.first).context.isEmpty)
         XCTAssertTrue(PersonalTiming.labels("Tomorrow is my day off.").isEmpty)
         XCTAssertFalse(PersonalTiming.labels("I work night shifts.").contains(.nightShiftWorked))
     }
@@ -192,7 +192,7 @@ import SwiftData
         XCTAssertTrue(episodes.reports.first?.multipleHint == true)
         XCTAssertEqual(PersonalTiming.distribution([episodes],kind:.wake).days,0)
         let dates=PersonalTiming.parse(input(journal:"On 2025-01-01 or 2025-01-02 I woke at 2 PM."),now:now)
-        XCTAssertEqual(dates.reports.first?.temporal,.historicalUnplaced)
+        XCTAssertEqual(dates.reports.first?.temporal,.unresolvedDate)
         XCTAssertEqual(PersonalTiming.distribution([dates],kind:.wake).days,0)
     }
     func testFullTimingSummaryBudgetRetainsRecentAndHistoricalCoreEvidence() {
@@ -211,6 +211,83 @@ import SwiftData
             for kind in ["wake","bedtime","sleepOnset"] {
                 XCTAssertTrue(rows.contains{$0["period"] as? String == period && $0["kind"] as? String == kind},period+kind)
             }
+        }
+    }
+
+    func testOtherSubjectsCannotBecomeUserReportsThroughAndOrThen() {
+        for text in ["My brother went to bed and woke at 7 AM.", "My brother went to bed then woke at 7 AM.", "I went to bed at 11 PM but my brother went out and woke at 7 AM."] {
+            let day=PersonalTiming.parse(input(journal:text),now:now)
+            XCTAssertFalse(day.reports.contains{$0.kind == .wake},text)
+        }
+        let own=PersonalTiming.parse(input(journal:"I went to bed at 11 PM and woke at 7 AM."),now:now)
+        XCTAssertEqual(own.reports.filter{$0.kind == .wake}.map{$0.clock.minutes},[420])
+        let explicit=PersonalTiming.parse(input(journal:"My brother slept, and I woke at 7 AM."),now:now)
+        XCTAssertEqual(explicit.reports.filter{$0.kind == .wake}.map{$0.clock.minutes},[420])
+    }
+    func testAlternativeClocksStayUncertainInProseAndScalarFields() {
+        for text in ["I woke at 7 AM or 8 AM.", "I woke at 14:00 or maybe 15:00.", "I woke at 7 AM or was it 8 AM."] {
+            let day=PersonalTiming.parse(input(journal:text),now:now)
+            XCTAssertEqual(day.reports.count,1,text)
+            XCTAssertNotEqual(day.reports.first?.clock.status,.explicit,text)
+            XCTAssertEqual(PersonalTiming.distribution([day],kind:.wake).days,0,text)
+            XCTAssertEqual(day.reports.first?.source.quote,text)
+        }
+        XCTAssertNil(PersonalTiming.clock("7 AM or 8 AM").minutes)
+    }
+    func testDifferentDateAnchorsDoNotBindBothActionsToYesterday() {
+        for text in ["Yesterday I went to bed at 11 PM and today I woke at 7 AM.", "On 2025-01-01 I went to bed at 11 PM and today I woke at 7 AM.", "Yesterday I went to bed at 11 PM and on 2026-11-01 I woke at 7 AM."] {
+            let day=PersonalTiming.parse(input(journal:text),now:now)
+            XCTAssertEqual(day.reports.count,2,text)
+            XCTAssertTrue(day.reports.allSatisfy{$0.eventDay == nil},text)
+            XCTAssertEqual(PersonalTiming.distribution([day],kind:.wake).days,0,text)
+            XCTAssertEqual(PersonalTiming.distribution([day],kind:.bedtime).days,0,text)
+        }
+    }
+
+    func testDateScopeAndSubjectChangesAreConservativeAcrossMidnightAndClauses() {
+        for text in ["Yesterday my brother slept and I woke at 7 AM.", "On 2026-02-30 I woke at 7 AM.", "I woke at 7 AM yesterday.", "Last night I went to bed at 11 PM.", "On Monday I woke at 7 AM.", "On November 5 I woke at 7 AM."] {
+            let day=PersonalTiming.parse(input("2026-03-01",journal:text),now:now)
+            XCTAssertEqual(day.reports.first?.temporal,.unresolvedDate,text)
+            XCTAssertNil(day.reports.first?.eventDay,text)
+            XCTAssertEqual(PersonalTiming.distribution([day],kind:.wake).days,0,text)
+        }
+        let yesterday=PersonalTiming.parse(input("2026-03-01",journal:"Yesterday I woke at 7 AM."),now:now)
+        XCTAssertEqual(yesterday.reports.first?.eventDay,"2026-02-28")
+        let own=PersonalTiming.parse(input(journal:"I went to bed at 11 PM and then woke at 7 AM then napped at 3 PM."),now:now)
+        XCTAssertEqual(own.reports.count,3)
+        let switched=PersonalTiming.parse(input(journal:"I woke at 6 AM but she went to bed and then woke at 7 AM."),now:now)
+        XCTAssertEqual(switched.reports.map{$0.clock.minutes},[360])
+    }
+    func testPreviousParserCacheIsHeldAndReparsedWithoutSourceEditAcrossReopen() throws {
+        let db=try database(),folder=try directory()
+        let e=try entry(db,day:"2026-11-05",journal:"My brother went to bed and woke at 7 AM.")
+        let old=PersonalProfileStore(directory:folder);old.configure(container:db,scope:{"owner"});old.refreshTiming(now:now,calendar:calendar)
+        var json=try JSONSerialization.jsonObject(with:Data(contentsOf:old.url)) as! [String:Any]
+        var cache=json["timing"] as! [String:Any],current=cache["current"] as! [String:[String:Any]]
+        var day=current[e.dayKey]!
+        day.removeValue(forKey:"parserRevision")
+        let unsafe=PersonalTiming.parse(input("2026-11-05",wake:"7 AM"),now:now).reports.first!
+        day["reports"] = [try JSONSerialization.jsonObject(with:JSONEncoder().encode(unsafe))]
+        current[e.dayKey]=day;cache["current"]=current;json["timing"]=cache
+        try JSONSerialization.data(withJSONObject:json).write(to:old.url,options:.atomic)
+        let reopened=PersonalProfileStore(directory:folder);reopened.configure(container:db,scope:{"owner"})
+        XCTAssertTrue(reopened.timingExamples.isEmpty)
+        XCTAssertTrue(reopened.timingContext(today:"2026-11-06").isEmpty)
+        reopened.refreshTiming(now:now,calendar:calendar)
+        XCTAssertTrue(reopened.timingExamples.isEmpty)
+        let updated=try JSONSerialization.jsonObject(with:Data(contentsOf:reopened.url)) as! [String:Any]
+        let timing=updated["timing"] as! [String:Any]
+        XCTAssertEqual((timing["superseded"] as? [Any])?.count,1)
+        XCTAssertEqual(((timing["current"] as? [String:[String:Any]])?[e.dayKey])?["parserRevision"] as? Int,PersonalTiming.parserRevision)
+        XCTAssertEqual(e.journal,"My brother went to bed and woke at 7 AM.")
+    }
+
+    func testAlternativesAcrossExplicitUserActionsCannotLeaveOneCertainWinner() {
+        for text in ["I woke at 7 AM or I woke at 8 AM.", "Either I woke at 7 AM or I got up at 8 AM."] {
+            let day=PersonalTiming.parse(input(journal:text),now:now)
+            XCTAssertEqual(day.reports.count,2,text)
+            XCTAssertTrue(day.reports.allSatisfy{$0.clock.status == .ambiguous && $0.clock.minutes == nil},text)
+            XCTAssertEqual(PersonalTiming.distribution([day],kind:.wake).days,0,text)
         }
     }
 
