@@ -29,3 +29,7 @@ Already organized/partially checkpointed conversations and an explicitly selecte
 Discovery runs through existing foreground/active-talk/manual sync opportunities; iOS background timing is not guaranteed. There is no transaction spanning cloud repair and phone processing. An offline/unobserved repair may be discovered after a journal was already organized; that source stays held for review. General journal conflicts and human choices are not automatically merged.
 
 Hosted owner/SDK/concurrent-client checks, fresh phone backup, signing and physical interruption/offline/relaunch/restore checks remain gates. Before cutover, old writers still need a verified cutoff and historical reconciliation. Keep all source rows, local copies and backups. Pausing backup or leaving staging disabled preserves the evidence; clearing retries/acknowledgments to force an old upload is not a recovery path.
+
+## Acceptance racing a later repair
+
+A controlled real-SDK test holds an actual revision-N read response, commits N+1, then permits phone acceptance of N. A subsequent ordinary inspection discovers N+1 and preserves it as a new review candidate alongside the original phone copy and accepted N, including after relaunch. Existing organized/recovered-source choices stay held; no stale upload or implicit pointer advance occurs. This confirms eventual discovery after a fresh-read race, not atomic cloud/phone acceptance. [Evidence](VERIFICATION.md#controlled-acceptance-read-race-november-6).

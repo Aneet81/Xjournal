@@ -53,6 +53,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from local_sdk_test_gate import ResponseGate
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -418,10 +420,11 @@ def main():
             def redirect_request(self,*unused): return None
         forwarding=urllib.request.build_opener(NoRedirect)
         hop={'connection','keep-alive','proxy-authenticate','proxy-authorization','te','trailer','transfer-encoding','upgrade','host','content-length'}
-        counts={};counts_lock=threading.Lock()
+        counts={};counts_lock=threading.Lock();response_gate=ResponseGate()
         class Gateway(BaseHTTPRequestHandler):
             def log_message(self,*unused): pass
             def forward(self):
+                if response_gate.handle(self):return
                 path=urllib.parse.urlsplit(self.path).path
                 if path=='/_journal_test_metrics' and self.command=='GET':
                     with counts_lock: data=json.dumps({'requests':dict(counts)}).encode()
@@ -440,7 +443,7 @@ def main():
                 except urllib.error.HTTPError as error:response=error
                 except (OSError,TimeoutError):self.send_error(502);return
                 with response:
-                    data=response.read();self.send_response(response.status)
+                    data=response.read();response_gate.before_forward(self.command,self.path,data);self.send_response(response.status)
                     for k,v in response.headers.items():
                         if k.lower() not in hop:self.send_header(k,v)
                     self.send_header('Content-Length',str(len(data)));self.end_headers()
