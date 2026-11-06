@@ -104,6 +104,9 @@ final class LiveVoiceSession {
     private var guide = ConversationGuideController()
     private var interruptionObserver: NSObjectProtocol?
     private var pendingContext = Set<String>()
+    var isGuideWaitingForContext: Bool { !pendingContext.isEmpty }
+    // Optional facts never gate conversational steering, even if their acknowledgment is lost.
+    private(set) var pendingRecentContext = Set<String>()
     private var audio: LiveVoiceAudio?
     private let lockScreen = JournalVoiceActivity()
     private var captureURL: URL?
@@ -132,6 +135,7 @@ final class LiveVoiceSession {
         memoryTask?.cancel(); memoryTask=nil
         guide = ConversationGuideController()
         pendingContext.removeAll()
+        pendingRecentContext.removeAll()
         didClose = false
         let token = UUID()
         generation = token
@@ -290,7 +294,7 @@ final class LiveVoiceSession {
                 case "session.usage.updated":
                     seconds = (event.object["usage"] as? [String: Any])?["seconds"] as? Double ?? seconds
                 case "session.commentary.appended", "session.instructions.appended", "session.thinking.appended":
-                    if let id = event.object["client_event_id"] as? String { pendingContext.remove(id) }
+                    if let id = event.object["client_event_id"] as? String { acknowledgeContext(id) }
                 case "session.closed":
                     seconds = (event.object["usage"] as? [String: Any])?["seconds"] as? Double ?? seconds
                     receivedServerClose()
@@ -301,11 +305,7 @@ final class LiveVoiceSession {
                     }
                 case "error":
                     let detail = event.object["error"] as? [String: Any] ?? [:]
-                    let code = detail["code"] as? String ?? "voice_error"
-                    // Closing may reject a pending greeting injection; still drain the final session event.
-                    if state == .closing, code == "context_injection_incomplete",
-                       let id = detail["client_event_id"] as? String, pendingContext.contains(id) { continue }
-                    fail("Voice error (\(code)). Try again.")
+                    handleVoiceError(detail)
                 default: break
                 }
                 if didClose { return }
@@ -368,11 +368,48 @@ final class LiveVoiceSession {
             self?.generation == token && self?.state == .listening
         }, load: recentContext, send: { [weak self] content in
             guard let self, self.generation == token, self.state == .listening else { return }
-            let id = UUID().uuidString
-            self.pendingContext.insert(id)
-            try await self.send(["type": "session.thinking.append", "event_id": id,
-                                 "delegation_id": NSNull(), "content": content])
+            try await self.sendRecentContext(content) { try await self.send($0) }
         })
+    }
+
+    /// The injected transport is also used by deterministic tests of actual Live request accounting.
+    func sendRecentContext(_ content: String, transport: ([String: Any]) async throws -> Void) async throws {
+        let id = UUID().uuidString
+        pendingRecentContext.insert(id)
+        do {
+            try await transport(["type": "session.thinking.append", "event_id": id,
+                                 "delegation_id": NSNull(), "content": content])
+        } catch {
+            pendingRecentContext.remove(id)
+            throw error // Optional delivery records unavailable; audio/receive own connection health.
+        }
+    }
+
+    func acknowledgeContext(_ id: String) {
+        pendingContext.remove(id)
+        pendingRecentContext.remove(id)
+    }
+
+    func handleVoiceError(_ detail: [String: Any]) {
+        let code = detail["code"] as? String ?? "voice_error"
+        if let id = detail["client_event_id"] as? String,
+           pendingRecentContext.remove(id) != nil {
+            // Only known request validation/context rejection is optional. Never swallow unknown,
+            // authentication, quota, session, server or moderation failures just because IDs match.
+            let requestRejections: Set<String> = ["context_injection_incomplete", "invalid_request_error",
+                "invalid_event", "invalid_value", "invalid_parameter", "unsupported_parameter"]
+            if requestRejections.contains(code) {
+                recentDelivery.cancel()
+                return
+            }
+        }
+        // Existing close-drain exception for required greeting/guide events.
+        if state == .closing, code == "context_injection_incomplete",
+           let id = detail["client_event_id"] as? String, pendingContext.contains(id) {
+            pendingContext.remove(id)
+            return
+        }
+        fail("Voice error (\(code)). Try again.")
     }
 
     private func fail(_ message: String) {
@@ -393,7 +430,7 @@ final class LiveVoiceSession {
                     self.fail("The account changed. Start a new talk."); return
                 }
                 if self.memoryTask != nil { continue }
-                if self.pendingContext.isEmpty, let direction = self.guide.guidance(
+                if !self.isGuideWaitingForContext, let direction = self.guide.guidance(
                     now: ProcessInfo.processInfo.systemUptime,
                     microphoneActivity: audio.lastMicrophoneActivity, outputActive: audio.hasPendingPlayback) {
                     let id = UUID().uuidString
@@ -426,6 +463,7 @@ final class LiveVoiceSession {
         guard !didClose else { return }
         didClose = true
         recentDelivery.cancel(); recentContext = nil
+        pendingRecentContext.removeAll()
         memoryTask?.cancel(); memoryTask=nil; memory=nil
         memoryDialogue=MemoryDialogue()
         lockScreen.end()

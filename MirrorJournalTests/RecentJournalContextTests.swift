@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import XCTest
 @testable import MirrorJournal
 
@@ -101,4 +102,73 @@ final class RecentJournalContextTests: XCTestCase {
         delivery.begin(scope: { nil }, isActive: { true }, load: { throw URLError(.cannotLoadFromNetwork) }, send: { sent.append($0) })
         await settle(); XCTAssertTrue(sent.isEmpty); XCTAssertEqual(delivery.outcome, "unavailable")
     }
+    func testActualLiveSendFailureClearsOptionalIDAndDoesNotGateGuideOrEndTalk() async {
+        let live = LiveVoiceSession()
+        do {
+            try await live.sendRecentContext("optional historical data") { _ in throw NSError(domain: "SyntheticOptionalSend", code: 1) }
+            XCTFail("Expected a failed optional send")
+        } catch { }
+        XCTAssertTrue(live.pendingRecentContext.isEmpty)
+        XCTAssertFalse(live.isGuideWaitingForContext)
+        XCTAssertEqual(live.state, .idle)
+    }
+
+    func testActualLiveCorrelatedRequestRejectionAndAckClearOptionalStateWithoutEndingTalk() async throws {
+        for code in ["context_injection_incomplete", "invalid_request_error", "invalid_value"] {
+            let live = LiveVoiceSession()
+            var id = ""
+            try await live.sendRecentContext("optional") { id = $0["event_id"] as? String ?? "" }
+            XCTAssertEqual(live.pendingRecentContext, [id])
+            XCTAssertFalse(live.isGuideWaitingForContext) // An unacknowledged optional event cannot starve the guide.
+            live.handleVoiceError(["code": code, "client_event_id": id])
+            XCTAssertTrue(live.pendingRecentContext.isEmpty)
+            XCTAssertEqual(live.state, .idle)
+        }
+        let live = LiveVoiceSession()
+        var id = ""
+        try await live.sendRecentContext("optional") { id = $0["event_id"] as? String ?? "" }
+        live.acknowledgeContext(id)
+        XCTAssertTrue(live.pendingRecentContext.isEmpty)
+    }
+
+    func testActualLiveFatalUnknownAndUncorrelatedErrorsStillFail() async throws {
+        for code in ["invalid_api_key", "insufficient_quota", "server_error", "session_expired", "unrecognized_error"] {
+            let live = LiveVoiceSession()
+            var id = ""
+            try await live.sendRecentContext("optional") { id = $0["event_id"] as? String ?? "" }
+            live.handleVoiceError(["code": code, "client_event_id": id])
+            XCTAssertEqual(live.state, .failed)
+            XCTAssertTrue(live.pendingRecentContext.isEmpty)
+        }
+        let live = LiveVoiceSession()
+        live.handleVoiceError(["code": "invalid_request_error", "client_event_id": "not-an-optional-event"])
+        XCTAssertEqual(live.state, .failed)
+    }
+
+    func testCoordinatorReadsOnlySavedLocalNotesWithoutChangingEditorOrCreatingTranscripts() throws {
+        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = db.mainContext
+        context.autosaveEnabled = false
+        let coordinator = VoiceJournalCoordinator(savesTalks: false)
+        coordinator.configure(context: context, cloud: CloudSyncCoordinator(configuration: { nil }), persistence: JournalPersistence())
+        XCTAssertEqual(try coordinator.recentJournalContext(today: "2026-11-06", calendar: calendar), "")
+        let previous = DailyEntry(date: try XCTUnwrap(DateKeys.date(forDayKey: "2026-11-05", calendar: calendar)), calendar: calendar)
+        previous.journal = "Saved report. Saved report."
+        let today = DailyEntry(date: try XCTUnwrap(DateKeys.date(forDayKey: "2026-11-06", calendar: calendar)), calendar: calendar)
+        today.journal = "Today's separate report."
+        context.insert(previous); context.insert(today); try context.save()
+        previous.journal = "UNSAVED EDIT"
+        let unsaved = DailyEntry(date: try XCTUnwrap(DateKeys.date(forDayKey: "2026-11-04", calendar: calendar)), calendar: calendar)
+        unsaved.journal = "UNSAVED INSERT"; context.insert(unsaved)
+        let text = try coordinator.recentJournalContext(today: "2026-11-06", calendar: calendar)
+        XCTAssertTrue(text.contains("local DailyEntry/2026-11-05"))
+        XCTAssertTrue(text.contains("Saved report. Saved report."))
+        XCTAssertFalse(text.contains("UNSAVED")); XCTAssertFalse(text.contains("Today's separate report"))
+        XCTAssertEqual(previous.journal, "UNSAVED EDIT"); XCTAssertTrue(context.hasChanges)
+        let reader = ModelContext(db); reader.autosaveEnabled = false
+        XCTAssertEqual(try reader.fetchCount(FetchDescriptor<DailyEntry>()), 2)
+        XCTAssertEqual(try reader.fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), 0)
+        XCTAssertEqual(try reader.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 0)
+    }
+
 }

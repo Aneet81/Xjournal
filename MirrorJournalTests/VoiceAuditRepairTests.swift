@@ -107,6 +107,43 @@ final class VoiceAuditRepairTests: XCTestCase {
         XCTAssertTrue((request["instructions"] as? String ?? "").contains("questions about past entries"))
     }
 
+    func testRecentHistoryAndHistoricalFollowupStaySeparateFromTodaysSavedFactWithControlledExtraction() async throws {
+        let db = try container()
+        let now = Date.now
+        let today = DateKeys.dayKey(for: now)
+        let previous = DailyEntry(date: Calendar.current.date(byAdding: .day, value: -1, to: now)!)
+        previous.journal = "I learned patience."
+        db.mainContext.insert(previous); try db.mainContext.save()
+        let coordinator = VoiceJournalCoordinator(savesTalks: false)
+        coordinator.configure(context: db.mainContext, cloud: CloudSyncCoordinator(configuration: { nil }), persistence: JournalPersistence())
+        let recent = try coordinator.recentJournalContext(today: today, calendar: .current)
+        XCTAssertTrue(recent.contains("I learned patience."))
+        var contextEvents: [[String: Any]] = []
+        try await coordinator.live.sendRecentContext(recent) { contextEvents.append($0) }
+        XCTAssertEqual(contextEvents.first?["type"] as? String, "session.thinking.append")
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), 0)
+        let talk = VoiceConversation(date: now); talk.isJournalSession = true
+        db.mainContext.insert(talk)
+        let words = "What did I learn yesterday? Was that when I learned patience? I walked today."
+        try VoiceConversationStore.receive(.init(conversation: talk, eventID: "user", speaker: "user", text: words), conversation: talk, context: db.mainContext)
+        try VoiceConversationStore.receive(.init(conversation: talk, eventID: "agent", speaker: "assistant", text: "Yesterday you learned patience."), conversation: talk, context: db.mainContext)
+        let client = session([try response(sentenceIDs: [2])])
+        defer { client.invalidateAndCancel() }
+        let result = try await VoiceJournalExtractor.extract(userWords: VoiceConversationStore.userWords(for: talk, context: db.mainContext), conversation: "assistant: Yesterday you learned patience.", key: "fixture", session: client, journalDay: today)
+        talk.endedAt = now
+        let saved = try VoiceConversationStore.apply(result, conversation: talk, context: db.mainContext, now: now)
+        XCTAssertEqual(saved.dayKey, today)
+        XCTAssertEqual(saved.journal, "I walked today.")
+        XCTAssertEqual(previous.journal, "I learned patience.")
+        XCTAssertTrue(saved.learned.isEmpty)
+        let request = try XCTUnwrap(VoiceExtractionStub.requests.first)
+        let input = request["input"] as? String ?? ""
+        XCTAssertFalse(input.contains("Partial recent journal excerpts"))
+        XCTAssertFalse(input.contains("local DailyEntry/"))
+        XCTAssertTrue((request["instructions"] as? String ?? "").contains("questions about past entries"))
+        // This proves storage/request separation with a controlled selector, not real-model temporal judgment.
+    }
+
     private func event(_ speaker: String, _ text: String, id: String, start: Double = 0, end: Double = 1) throws -> LiveVoiceEvent {
         try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: [
             "type": speaker == "user" ? "session.input_transcript.delta" : "session.output_transcript.delta",
