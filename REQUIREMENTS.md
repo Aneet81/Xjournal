@@ -75,3 +75,9 @@ The intended outcome is an automatically evolving understanding of the person fr
 - Preserve existing recordings and local journals during this staged privacy work. Disclose app-managed backup coverage and local-only state without promising device-loss recovery, complete acoustic capture, end-to-end encryption or secure flash erasure. [Implemented behavior and gaps](docs/PRIVACY_BACKUP.md).
 
 - Recovery source choice must survive partial storage failure without silently organizing unconfirmed text or enabling audio expiry. Preserve both sources and the prior selection, expose incomplete decisions, and require explicit retry/Keep existing. Separate stores are not a single atomic backup; restored or mismatched decisions must be held.
+
+## Local saving canary controls
+
+- Keep new daily checkpoint capture off by default until intentionally enabled. Persist an explicit canary choice across ordinary launches, independently of developer launch hints.
+- Always retain access to existing outbox sources, receipts, pending requests and recovery when new capture is disabled. Disabling capture returns new sessions to legacy saving and pauses checkpoint uploads; it does not erase or hide old checkpoints.
+- Allow an independent durable pause/resume of checkpoint uploads. A dispatched request may finish and record its verified receipt; pause must prevent subsequent checkpoint requests without losing newer speech. Preserve existing owner/backup approval and separate legacy backup behavior. [Runtime contract and rollback limits](docs/TURN_CAPTURE_STAGE.md#durable-local-activation-and-upload-pause).

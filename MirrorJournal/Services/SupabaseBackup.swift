@@ -223,7 +223,11 @@ import CryptoKit
                   try await client.auth.session.user.id == owner else { throw SupabaseBackupError.differentOwner }
             struct Receipt: Decodable { let revision: Int }
             let receipt: Receipt
-            do { receipt = try await client.rpc("checkpoint_daily_conversation", params: TurnUpload(checkpoint)).execute().value }
+            do {
+                // Recheck after the async SDK owner lookup, immediately before dispatch.
+                guard !turnCapture.uploadsPaused else { throw ConversationTurnCapture.CaptureError.paused }
+                receipt = try await client.rpc("checkpoint_daily_conversation", params: TurnUpload(checkpoint)).execute().value
+            }
             catch let error as PostgrestError where error.code == "40001" { throw ConversationTurnCapture.CaptureError.conflict }
             try await self.requireOwner(owner,token:token)
             return receipt.revision

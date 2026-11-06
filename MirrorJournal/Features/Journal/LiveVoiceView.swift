@@ -14,7 +14,7 @@ struct LiveVoiceView: View {
             .accessibilityIdentifier("live-voice-toggle")
             Text(voice.isProcessing ? voice.status : voice.isActive ? voice.live.message : "Let’s talk")
                 .font(.subheadline).foregroundStyle(.secondary)
-            if voice.turnCapture.enabled, let error = voice.turnCapture.localError {
+            if voice.turnCapture.enabled || voice.turnCapture.hasRetainedData, let error = voice.turnCapture.localError {
                 Text(error).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
                 if voice.turnCapture.canRetryLocalSave {
                     Button("Retry saving on phone") { voice.turnCapture.retryLocalSave() }.font(.caption)

@@ -1,6 +1,6 @@
 # Reconciled server checkpoint recovery
 
-Local staged implementation only; `JOURNAL_TURN_CAPTURE_STAGE` remains off by default. No production deployment, installation, schema migration or deletion was performed. [Status](STATUS.md) records the current gate; [verification](VERIFICATION.md#server-checkpoint-recovery-november-6) separates local proof from hosted/physical acceptance.
+Local staged implementation only; new capture remains off by default under the durable local canary control; retained outboxes load even when it is off. No production deployment, installation, schema migration or deletion was performed. [Status](STATUS.md) records the current gate; [verification](VERIFICATION.md#server-checkpoint-recovery-november-6) separates local proof from hosted/physical acceptance.
 
 ## Discovery and quarantine
 
@@ -28,7 +28,7 @@ Already organized/partially checkpointed conversations and an explicitly selecte
 
 Discovery runs through existing foreground/active-talk/manual sync opportunities; iOS background timing is not guaranteed. There is no transaction spanning cloud repair and phone processing. An offline/unobserved repair may be discovered after a journal was already organized; that source stays held for review. General journal conflicts and human choices are not automatically merged.
 
-Hosted owner/SDK/concurrent-client checks, fresh phone backup, signing and physical interruption/offline/relaunch/restore checks remain gates. Before cutover, old writers still need a verified cutoff and historical reconciliation. Keep all source rows, local copies and backups. Pausing backup or leaving staging disabled preserves the evidence; clearing retries/acknowledgments to force an old upload is not a recovery path.
+Hosted owner/SDK/concurrent-client checks, fresh phone backup, signing and physical interruption/offline/relaunch/restore checks remain gates. Before cutover, old writers still need a verified cutoff and historical reconciliation. Keep all source rows, local copies and backups. Pausing checkpoint uploads or disabling new capture in this implementation preserves readable local evidence; clearing retries/acknowledgments to force an old upload is not a recovery path.
 
 ## Acceptance racing a later repair
 

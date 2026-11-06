@@ -25,6 +25,14 @@ struct MirrorJournalApp: App {
                     old.journal = "Historical journal fixture: every saved section can be read."
                     old.didRight = "Historical success fixture"
                     old.archiveImportVersion = 2
+                    if ProcessInfo.processInfo.environment["JOURNAL_CANARY_PAUSED_PREVIEW"] == "1" {
+                        let capture = ConversationTurnCapture(enabled: true)
+                        let id = UUID(), date = Date.now.addingTimeInterval(-300)
+                        capture.begin(id: id, startedAt: date, dayKey: DateKeys.dayKey(for: date))
+                        capture.receive(try LiveVoiceEvent(data: Data(#"{"type":"session.input_transcript.delta","event_id":"canary-preview","delta":"Synthetic retained source.","start_ms":0,"end_ms":100}"#.utf8)), sessionID: id)
+                        capture.finish(id: id, confirmed: true)
+                        try capture.setCanaryEnabled(false)
+                    }
                     if ProcessInfo.processInfo.environment["JOURNAL_PROFILE_PARTIAL_PREVIEW"] == "1" {
                         old.archiveImportVersion = 0
                         old.journal = String(repeating: "An ordinary synthetic saved sentence. ", count: 4000) + "I prefer quiet mornings."

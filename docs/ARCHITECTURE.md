@@ -112,3 +112,7 @@ Legacy caption failure recovery is separate from the disabled v2 cloud outbox. `
 ## Automatic past-report startup context — local stage
 
 `PersonalProfileStore.startupContext` now owns app startup history via `VoiceJournalCoordinator.configure(startupContext:)` in `AppRootView`. It freshly reuses `ProfileEvidenceReader` and `ProfileScanCursor`, selects up to five exact dated sentences after seven eligible days within 28, and combines separately enabled accepted profile items. The old coordinator recent-note selector remains for legacy/tests but is bypassed by the app's supplied provider. Atomic owner-bound profile JSON stores new optional enable/override fields without a SwiftData migration. Settings exposes automatic correction/dismissal/disable. [Selection, bounds and limits](PERSONAL_PROFILE.md).
+
+## Local canary activation
+
+`ConversationTurnCapture` always decodes retained outbox data and separately derives new-capture mode/upload pause from optional persisted controls, with old launch hints as fallback. `SupabaseSettingsView` exposes controls and retained-source status regardless of capture mode; `LiveVoiceView` also shows held local errors with capture off. The coordinator routes by session membership; legacy backup snapshots remain unchanged. `SupabaseBackup` rechecks pause after asynchronous owner validation before RPC dispatch. [Exact behavior and limits](TURN_CAPTURE_STAGE.md#durable-local-activation-and-upload-pause).

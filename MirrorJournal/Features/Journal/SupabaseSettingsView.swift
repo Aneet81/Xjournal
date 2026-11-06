@@ -5,68 +5,14 @@ struct SupabaseSettingsView: View {
     @Environment(VoiceJournalCoordinator.self) private var voice
     @State private var email=""
     @State private var code=""
+    @State private var controlError: String?
     var body: some View {
         Form {
             Section {
                 Text(backup.status).textSelection(.enabled)
                 if let warning = backup.dayIdentityWarning { Text(warning).foregroundStyle(.orange) }
             }
-            if voice.turnCapture.enabled {
-                Section("Conversation saving · staged") {
-                    if let error = voice.turnCapture.localError {
-                        Text(error).foregroundStyle(.red)
-                        if voice.turnCapture.canRetryLocalSave {
-                            Button("Retry saving on phone") { voice.turnCapture.retryLocalSave() }
-                        } else { Text("Checkpoint needs review.") }
-                    }
-                    if let error = voice.turnCapture.syncError { Text(error).foregroundStyle(.red) }
-                    if !backup.enabled { Text("Sign in and enable Supabase backup to sync.") }
-                    Button("Check cloud conversation copies") {
-                        Task { await backup.syncTurnCheckpoints(inspectOnly: true) }
-                    }.disabled(!backup.signedIn || voice.turnCapture.syncing)
-                    ForEach(voice.turnCapture.recoveryRows, id: \.id) { recovery in
-                        VStack(alignment: .leading, spacing: 6) {
-                            if let source = voice.turnCapture.snapshots.first(where: { $0.conversationID == recovery.sessionID }) {
-                                Text("Talk started \(source.startedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption)
-                            }
-                            Text("\(recovery.dayKey) · phone r\(recovery.localRevision) · cloud \(recovery.remoteRevision.map { "r\($0)" } ?? "unavailable")")
-                                .font(.caption)
-                            Text(recovery.status).foregroundStyle(.orange)
-                            let added = voice.turnCapture.recoveryPreviewPieces(id: recovery.id)
-                            if !added.isEmpty {
-                                DisclosureGroup("Cloud captions added to the original phone version") {
-                                    ForEach(Array(added.enumerated()), id: \.offset) { _, piece in
-                                        VStack(alignment: .leading) {
-                                            Text(piece.speaker == "assistant" ? "GPT · audio heard is unverified" : "You").font(.caption)
-                                            Text(piece.text).textSelection(.enabled)
-                                        }
-                                    }
-                                }
-                            }
-                            if recovery.canAccept {
-                                Text("\(recovery.newCaptionCount) additional caption(s) compared with the original phone version. Both versions stay on this phone; existing journal entries will not be rewritten.").font(.caption)
-                                Button("Keep reviewed cloud recovery copy") {
-                                    Task {
-                                        if let id = await backup.acceptCloudConversationRecovery(recovery.id) {
-                                            voice.saveAcceptedCloudRecovery(sessionID: id)
-                                        }
-                                    }
-                                }.disabled(voice.isActive || voice.isProcessing || voice.turnCapture.syncing)
-                            }
-                            if recovery.accepted && recovery.needsProjection {
-                                Button("Retry saving recovered captions on phone") {
-                                    if let id = UUID(uuidString: recovery.sessionID) { voice.saveAcceptedCloudRecovery(sessionID: id) }
-                                }.disabled(voice.isActive || voice.isProcessing || voice.turnCapture.syncing)
-                            }
-                        }
-                    }
-                    ForEach(voice.turnCapture.rows) { row in
-                        LabeledContent("\(row.speaker) · \(row.date.formatted(date: .abbreviated, time: .standard))", value: row.status)
-                    }
-                    Button("Retry conversation backup") { Task { await backup.syncTurnCheckpoints() } }
-                        .disabled(!backup.enabled || voice.turnCapture.syncing)
-                }
-            }
+            Group {
             if backup.signedIn {
                 Section {
                     Text(backup.email ?? "Owner")
@@ -120,6 +66,83 @@ struct SupabaseSettingsView: View {
                     Button("Verify code") { Task { await backup.verifyCode(code,email:email) } }.disabled(code.isEmpty)
                 }
             }
+            }.disabled(backup.isBusy)
+            Section("Conversation saving · canary controls") {
+                Toggle("Use daily checkpoint capture for new talks", isOn: Binding(get: { voice.turnCapture.enabled }, set: { value in
+                    do { try voice.turnCapture.setCanaryEnabled(value); controlError = nil }
+                    catch { controlError = "The capture setting could not be saved. Finish Talk/sync and retry; the previous setting remains active." }
+                })).accessibilityIdentifier("turn-canary-enabled")
+                    .disabled(backup.isBusy || voice.isActive || voice.isProcessing || !voice.turnCapture.canChangeCanary)
+                Toggle("Pause daily checkpoint uploads", isOn: Binding(get: { voice.turnCapture.uploadsPaused }, set: { value in
+                    do {
+                        try voice.turnCapture.setUploadsPaused(value); controlError = nil
+                        if !value { Task { await backup.syncTurnCheckpoints() } }
+                    } catch { controlError = "The upload setting could not be saved. The previous setting remains active." }
+                })).accessibilityIdentifier("turn-uploads-paused")
+                Text("Development canary: enable only for a reviewed rollout. Capture is off by default. Turning it off pauses checkpoint uploads and uses legacy saving for new talks; existing checkpoints remain available below. Resume uploads explicitly when ready. Settings survive ordinary launches on this phone.").font(.caption)
+                Text("Pausing stops new checkpoint requests; an already sent request may finish and save its receipt. Journal and legacy fragment backups continue under the separate Supabase backup control. Initial owner backup approval is still required.").font(.caption)
+                if let controlError { Text(controlError).foregroundStyle(.red) }
+            }
+            Group {
+            if voice.turnCapture.enabled || voice.turnCapture.hasRetainedData {
+                Section("Conversation saving · staged") {
+                    Text("\(voice.turnCapture.pendingCheckpointCount) checkpoint(s) waiting · \(voice.turnCapture.pendingSourceEventCount) caption(s) on phone")
+                        .accessibilityIdentifier("turn-pending-summary")
+                    if let error = voice.turnCapture.localError {
+                        Text(error).foregroundStyle(.red)
+                        if voice.turnCapture.canRetryLocalSave {
+                            Button("Retry saving on phone") { voice.turnCapture.retryLocalSave() }
+                        } else { Text("Checkpoint needs review.") }
+                    }
+                    if let error = voice.turnCapture.syncError { Text(error).foregroundStyle(.red) }
+                    if !backup.enabled { Text("Sign in and enable Supabase backup to sync.") }
+                    Button("Check cloud conversation copies") {
+                        Task { await backup.syncTurnCheckpoints(inspectOnly: true) }
+                    }.disabled(!backup.signedIn || voice.turnCapture.syncing)
+                    ForEach(voice.turnCapture.recoveryRows, id: \.id) { recovery in
+                        VStack(alignment: .leading, spacing: 6) {
+                            if let source = voice.turnCapture.snapshots.first(where: { $0.conversationID == recovery.sessionID }) {
+                                Text("Talk started \(source.startedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption)
+                            }
+                            Text("\(recovery.dayKey) · phone r\(recovery.localRevision) · cloud \(recovery.remoteRevision.map { "r\($0)" } ?? "unavailable")")
+                                .font(.caption)
+                            Text(recovery.status).foregroundStyle(.orange)
+                            let added = voice.turnCapture.recoveryPreviewPieces(id: recovery.id)
+                            if !added.isEmpty {
+                                DisclosureGroup("Cloud captions added to the original phone version") {
+                                    ForEach(Array(added.enumerated()), id: \.offset) { _, piece in
+                                        VStack(alignment: .leading) {
+                                            Text(piece.speaker == "assistant" ? "GPT · audio heard is unverified" : "You").font(.caption)
+                                            Text(piece.text).textSelection(.enabled)
+                                        }
+                                    }
+                                }
+                            }
+                            if recovery.canAccept {
+                                Text("\(recovery.newCaptionCount) additional caption(s) compared with the original phone version. Both versions stay on this phone; existing journal entries will not be rewritten.").font(.caption)
+                                Button("Keep reviewed cloud recovery copy") {
+                                    Task {
+                                        if let id = await backup.acceptCloudConversationRecovery(recovery.id) {
+                                            voice.saveAcceptedCloudRecovery(sessionID: id)
+                                        }
+                                    }
+                                }.disabled(voice.isActive || voice.isProcessing || voice.turnCapture.syncing)
+                            }
+                            if recovery.accepted && recovery.needsProjection {
+                                Button("Retry saving recovered captions on phone") {
+                                    if let id = UUID(uuidString: recovery.sessionID) { voice.saveAcceptedCloudRecovery(sessionID: id) }
+                                }.disabled(voice.isActive || voice.isProcessing || voice.turnCapture.syncing)
+                            }
+                        }
+                    }
+                    ForEach(voice.turnCapture.rows) { row in
+                        LabeledContent("\(row.speaker) · \(row.date.formatted(date: .abbreviated, time: .standard))", value: row.status)
+                    }
+                    Button("Retry conversation backup") { Task { await backup.syncTurnCheckpoints() } }
+                        .disabled(!backup.enabled || voice.turnCapture.syncing || voice.turnCapture.uploadsPaused)
+                }
+            }
+            }.disabled(backup.isBusy)
             Section("Backup coverage and retention") {
                 Text("Approved Supabase backup includes dated journals, four AI findings, real conversations, both speakers' text and saved journal contribution records. Audio stays on this phone.")
                 Text("The personal profile, audio-recovery attempts, pending caption retry storage, unfinished organization checkpoints and usage history are not included in this cloud restore.").font(.caption)
@@ -127,7 +150,6 @@ struct SupabaseSettingsView: View {
                 Text("Signing out stops cloud access; it does not hide or erase this phone's journal. A cloud text acknowledgement does not prove audio recovery is complete.").font(.caption)
             }
         }
-        .disabled(backup.isBusy)
         .navigationTitle("Supabase").navigationBarTitleDisplayMode(.inline)
     }
     @ViewBuilder private func preview(_ records:[SupabaseRecord]) -> some View {

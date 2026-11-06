@@ -445,7 +445,7 @@ final class VoiceJournalCoordinator {
 
     func captureCaption(_ event: LiveVoiceEvent, conversation: VoiceConversation) throws {
         guard savesTalks, let context, let speaker = event.speaker, let text = event.text else { return }
-        if !turnCapture.enabled {
+        if !turnCapture.hasSession(conversation.id) {
             try captureLegacyCaption(event, conversation: conversation, speaker: speaker, text: text)
             return
         }

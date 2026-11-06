@@ -99,8 +99,16 @@ private struct TurnOutbox: Codable {
         var generation = 0
         var owner: String?
         var records: [TurnOutbox] = []
+        // Optional so existing outboxes remain readable. Explicit saved choices outrank launch hints.
+        var canaryEnabled: Bool?
+        var uploadsPaused: Bool?
     }
-    let enabled: Bool
+    private let launchDefault: Bool
+    var enabled: Bool { archive.canaryEnabled ?? launchDefault }
+    var uploadsPaused: Bool { archive.uploadsPaused ?? !enabled }
+    var hasRetainedData: Bool { loadFailed || !archive.records.isEmpty }
+    func hasSession(_ id: UUID) -> Bool { !loadFailed && archive.records.contains { $0.session.conversationID == id.uuidString } }
+    var canChangeCanary: Bool { !loadFailed && diskCurrent && !localConflict && !syncing && !archive.records.contains { $0.session.state == "capturing" } }
     private let url: URL
     private let write: (Data, URL) throws -> Void
     private var archive = Archive()
@@ -111,7 +119,7 @@ private struct TurnOutbox: Codable {
     private(set) var syncError: String?
     private(set) var syncing = false
     private var closedDrainRequested = false
-    var canRetryLocalSave: Bool { enabled && !loadFailed && !localConflict }
+    var canRetryLocalSave: Bool { !loadFailed && !localConflict }
     var snapshots: [TurnSession] { loadFailed ? [] : archive.records.map { effectiveSession($0) } }
     var hasPending: Bool { pendingCheckpointCount > 0 }
     var pendingCheckpointCount: Int {
@@ -133,6 +141,7 @@ private struct TurnOutbox: Codable {
                 status = record.recoveryProjectionState == "saved" ? "Server recovery saved on phone" : "Server recovery saved · journal source review needed"
             } else if record.session.integrityWarning != nil { status = "Saved on phone · caption needs review" }
             else if turn.changedAtRevision <= record.acknowledgedRevision { status = "Synced" }
+            else if uploadsPaused { status = "Saved on phone · uploads paused" }
             else { status = record.failure == nil ? "Saved on phone · waiting" : "Saved on phone · sync failed" }
             return StatusRow(id: turn.id, speaker: turn.speaker == "user" ? "You" : "GPT",
                 date: turn.startMS.map { effectiveSession(record).startedAt.addingTimeInterval($0 / 1000) } ?? turn.receivedAt, status: status)
@@ -164,11 +173,15 @@ private struct TurnOutbox: Codable {
     }
     private func effectiveSession(_ record: TurnOutbox) -> TurnSession { acceptedCopy(record)?.session ?? record.session }
 
-    init(enabled: Bool = ProcessInfo.processInfo.environment["JOURNAL_TURN_CAPTURE_STAGE"] == "1",
+    init(enabled: Bool? = nil,
          directory: URL = URL.applicationSupportDirectory.appending(path: "TurnCaptureStage"),
          write: @escaping (Data, URL) throws -> Void = { try $0.write(to: $1, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }) {
-        self.enabled = enabled; self.url = directory.appending(path: "outbox.json"); self.write = write
-        guard enabled else { return }
+        #if DEBUG
+        let defaultDirectory = URL.applicationSupportDirectory.appending(path: "TurnCaptureStage")
+        let directory = directory == defaultDirectory ? ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"].map { directory.appending(path: "UITests/" + $0) } ?? directory : directory
+        #endif
+        self.launchDefault = enabled ?? (ProcessInfo.processInfo.environment["JOURNAL_TURN_CAPTURE_STAGE"] == "1")
+        self.url = directory.appending(path: "outbox.json"); self.write = write
         do {
             if FileManager.default.fileExists(atPath: url.path) {
                 archive = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: url))
@@ -195,6 +208,27 @@ private struct TurnOutbox: Codable {
         }
     }
 
+    /// Applies only to new sessions. Retained sources are always loaded, including after rollback.
+    func setCanaryEnabled(_ value: Bool) throws {
+        guard canChangeCanary else { throw CaptureError.busy }
+        try updateControls { state in
+            state.canaryEnabled = value
+            if !value { state.uploadsPaused = true }
+            else if state.uploadsPaused == nil { state.uploadsPaused = false }
+        }
+    }
+    /// Does not cancel an already dispatched request: its exact acknowledgement is still recorded.
+    func setUploadsPaused(_ value: Bool) throws {
+        guard !loadFailed, diskCurrent, !localConflict else { throw CaptureError.invalid }
+        try updateControls { $0.uploadsPaused = value }
+    }
+    private func updateControls(_ change: (inout Archive) -> Void) throws {
+        let previous = archive
+        change(&archive)
+        do { try persist() }
+        catch { archive = previous; throw error }
+    }
+
     func begin(id: UUID, startedAt: Date, dayKey: String, timeZone: TimeZone = .current) {
         guard enabled, !loadFailed, !archive.records.contains(where: { $0.session.conversationID == id.uuidString }) else { return }
         archive.records.append(.init(session: .init(conversationID: id.uuidString, dayKey: dayKey, timeZone: timeZone.identifier, startedAt: startedAt)))
@@ -202,7 +236,7 @@ private struct TurnOutbox: Codable {
     }
 
     func receive(_ event: LiveVoiceEvent, sessionID: UUID) {
-        guard enabled, !loadFailed, let speaker = event.speaker, let text = event.text,
+        guard !loadFailed, let speaker = event.speaker, let text = event.text,
               let i = archive.records.firstIndex(where: { $0.session.conversationID == sessionID.uuidString }),
               archive.records[i].session.state == "capturing" else { return }
         if let old = archive.records[i].pieces.first(where: { $0.id == event.id }) {
@@ -224,7 +258,7 @@ private struct TurnOutbox: Codable {
     }
 
     func observePlayback(_ playback: TurnPlayback, sessionID: UUID) {
-        guard enabled, !loadFailed, let i = archive.records.firstIndex(where: { $0.session.conversationID == sessionID.uuidString }),
+        guard !loadFailed, let i = archive.records.firstIndex(where: { $0.session.conversationID == sessionID.uuidString }),
               archive.records[i].session.state == "capturing", archive.records[i].session.playback != playback else { return }
         archive.records[i].session.playback = playback
         // Ordinary per-buffer totals are best effort; captions/checkpoints persist the latest totals.
@@ -235,7 +269,7 @@ private struct TurnOutbox: Codable {
     }
 
     func finish(id: UUID, confirmed: Bool, at: Date = .now) {
-        guard enabled, !loadFailed, let i = archive.records.firstIndex(where: { $0.session.conversationID == id.uuidString }),
+        guard !loadFailed, let i = archive.records.firstIndex(where: { $0.session.conversationID == id.uuidString }),
               archive.records[i].session.state == "capturing" else { return }
         archive.records[i].session.state = confirmed ? "ended" : "interrupted"
         archive.records[i].session.endedAt = at
@@ -299,7 +333,7 @@ private struct TurnOutbox: Codable {
 
     /// Immutable local sources can rebuild a failed derived SwiftData insert without changing the outbox.
     func retainedPieces(for sessionID: UUID) -> [TurnPiece]? {
-        guard enabled, !loadFailed, !localConflict,
+        guard !loadFailed, !localConflict,
               let record = archive.records.first(where: { $0.session.conversationID == sessionID.uuidString }) else { return nil }
         if let accepted = acceptedCopy(record) { return try? DailyConversationSource.validatedClosedPieces(accepted.session) }
         return record.pieces
@@ -329,7 +363,7 @@ private struct TurnOutbox: Codable {
     func sync(owner: String, drainClosed: Bool = false,
               inspect: (([ServerCheckTarget]) async throws -> [TurnSession])? = nil,
               inspectOnly: Bool = false, upload: (TurnCheckpoint) async throws -> Int) async {
-        guard enabled, !loadFailed, diskCurrent else { return }
+        guard !loadFailed, diskCurrent, inspectOnly || !uploadsPaused else { return }
         if syncing {
             if !inspectOnly, archive.owner == owner { closedDrainRequested = closedDrainRequested || drainClosed }
             return
@@ -354,7 +388,7 @@ private struct TurnOutbox: Codable {
         while true {
             if let inspect { await inspectClosed(owner: owner, fingerprints: &inspected, inspect: inspect) }
             // Read-only discovery cannot authorize writes itself. A separate same-owner End request may.
-            guard !inspectOnly || closedDrainRequested else { break }
+            guard !uploadsPaused, !inspectOnly || closedDrainRequested else { break }
             guard let next = archive.records.first(where: { record in
             let id = record.session.conversationID
             guard !failedIDs.contains(id), record.acceptedServerDigest == nil, record.serverHold == nil else { return false }
@@ -380,6 +414,7 @@ private struct TurnOutbox: Codable {
                         archive.records[i].inFlight = .init(session_payload: archive.records[i].session, expected_revision: archive.records[i].acknowledgedRevision)
                         try persist()
                     }
+                    guard !uploadsPaused else { break }
                     let request = archive.records[i].inFlight!
                     let ack = try await upload(request)
                     guard ack == request.session_payload.revision else { throw CaptureError.invalid }
@@ -397,6 +432,7 @@ private struct TurnOutbox: Codable {
                     }
                 }
             } catch {
+                if (error as? CaptureError) == .paused { break }
                 failedIDs.insert(id)
                 let message = (error as? CaptureError) == .conflict
                     ? "Cloud has a newer checkpoint. Your phone copy is kept; review is needed before replacing anything."
@@ -544,7 +580,7 @@ private struct TurnOutbox: Codable {
 
     @discardableResult
     func acceptServerRecovery(id: String, owner: String, verifiedSession: TurnSession) throws -> UUID {
-        guard enabled, !loadFailed, !localConflict, diskCurrent, !syncing, archive.owner == owner,
+        guard !loadFailed, !localConflict, diskCurrent, !syncing, archive.owner == owner,
               let index = archive.records.firstIndex(where: { $0.serverHold?.candidateDigest == id }),
               let copy = archive.records[index].serverCopies?.last(where: { $0.digest == id }),
               copy.session == verifiedSession, (try serverDigest(verifiedSession)) == id,
@@ -582,5 +618,5 @@ private struct TurnOutbox: Codable {
         }
     }
 
-    enum CaptureError: Error, Equatable { case invalid, conflict, owner }
+    enum CaptureError: Error, Equatable { case invalid, conflict, owner, busy, paused }
 }

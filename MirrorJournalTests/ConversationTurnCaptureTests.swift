@@ -18,6 +18,120 @@ import SwiftData
     private let day="2026-11-04"
     private let date=Date(timeIntervalSince1970:1793797200)
 
+    func testDurableCanaryDefaultsOffAndSurvivesOrdinaryLaunchWithoutHint() throws {
+        let folder=directory(), store=ConversationTurnCapture(directory:folder)
+        XCTAssertFalse(store.enabled); XCTAssertTrue(store.uploadsPaused)
+        try store.setCanaryEnabled(true)
+        let enabled=ConversationTurnCapture(directory:folder)
+        XCTAssertTrue(enabled.enabled); XCTAssertFalse(enabled.uploadsPaused)
+        try enabled.setCanaryEnabled(false)
+        let off=ConversationTurnCapture(enabled:true,directory:folder)
+        XCTAssertFalse(off.enabled); XCTAssertTrue(off.uploadsPaused) // durable off outranks even a launch hint
+        try off.setCanaryEnabled(true)
+        XCTAssertTrue(off.uploadsPaused) // switching capture back on does not silently resume uploads
+    }
+    func testDisabledCanaryLoadsPendingSourcesAllowsLocalRecoveryAndExplicitUploadResume() async throws {
+        let folder=directory(), store=ConversationTurnCapture(enabled:true,directory:folder), id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day); store.receive(try event("kept","Kept source."),sessionID:id)
+        store.finish(id:id,confirmed:true)
+        try store.setCanaryEnabled(false)
+        let off=ConversationTurnCapture(directory:folder)
+        XCTAssertFalse(off.enabled); XCTAssertTrue(off.hasRetainedData); XCTAssertTrue(off.canRetryLocalSave)
+        XCTAssertEqual(off.retainedPieces(for:id)?.first?.text,"Kept source.")
+        XCTAssertEqual(off.rows.first?.status,"Saved on phone · uploads paused")
+        let legacy=UUID(); off.begin(id:legacy,startedAt:date,dayKey:day); XCTAssertFalse(off.hasSession(legacy))
+        await off.sync(owner:"owner") { _ in XCTFail("Paused old sources must not upload"); return -1 }
+        try off.setUploadsPaused(false)
+        await off.sync(owner:"owner",drainClosed:true) { $0.session_payload.revision }
+        XCTAssertFalse(off.enabled); XCTAssertFalse(off.hasPending)
+        XCTAssertEqual(off.snapshots.first?.turns.first?.text,"Kept source.")
+    }
+    func testOffRestartRecoversCapturingSourceAndOwnerGateStillApplies() async throws {
+        let folder=directory(), store=ConversationTurnCapture(enabled:true,directory:folder), id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day); store.receive(try event("crash","Before restart."),sessionID:id)
+        await store.sync(owner:"first") { $0.session_payload.revision }
+        // Legacy archives have no durable control yet; missing launch hint defaults off, never hides them.
+        let off=ConversationTurnCapture(enabled:false,directory:folder)
+        XCTAssertFalse(off.enabled); XCTAssertEqual(off.snapshots.first?.state,"interrupted")
+        XCTAssertEqual(off.retainedPieces(for:id)?.first?.text,"Before restart.")
+        try off.setUploadsPaused(false)
+        await off.sync(owner:"second") { _ in XCTFail("Different owner must not upload retained sources"); return -1 }
+        XCTAssertNotNil(off.syncError); XCTAssertTrue(off.hasPending)
+    }
+    func testPauseDuringSuspendedUploadRecordsAckButDoesNotDrainLaterSpeechOrSession() async throws {
+        let folder=directory(), store=ConversationTurnCapture(enabled:true,directory:folder), a=UUID(),b=UUID()
+        store.begin(id:a,startedAt:date,dayKey:day); store.receive(try event("a","First "),sessionID:a)
+        var pending:CheckedContinuation<Int,Error>?, requests:[TurnCheckpoint]=[]
+        let task=Task { await store.sync(owner:"owner",drainClosed:true) { request in
+            requests.append(request)
+            return try await withCheckedThrowingContinuation { pending=$0 }
+        } }
+        for _ in 0..<100 where pending == nil { await Task.yield() }
+        let continuation=try XCTUnwrap(pending)
+        try store.setUploadsPaused(true)
+        XCTAssertThrowsError(try store.setCanaryEnabled(false)) // live source/sync cannot change routing
+        store.receive(try event("later","later."),sessionID:a); store.finish(id:a,confirmed:true)
+        store.begin(id:b,startedAt:date.addingTimeInterval(5),dayKey:day)
+        store.receive(try event("b","Second session."),sessionID:b); store.finish(id:b,confirmed:true)
+        continuation.resume(returning:requests[0].session_payload.revision); await task.value
+        XCTAssertEqual(requests.count,1); XCTAssertTrue(store.hasPending)
+        let reopened=ConversationTurnCapture(enabled:true,directory:folder)
+        XCTAssertTrue(reopened.uploadsPaused); XCTAssertEqual(reopened.pendingSourceEventCount,2)
+        await reopened.sync(owner:"owner",drainClosed:true) { _ in XCTFail("Pause survives reopen"); return -1 }
+        try reopened.setUploadsPaused(false)
+        var sent:[TurnCheckpoint]=[]
+        await reopened.sync(owner:"owner",drainClosed:true) { sent.append($0); return $0.session_payload.revision }
+        XCTAssertEqual(sent.count,2); XCTAssertEqual(sent.map { $0.session_payload.conversationID },[a.uuidString,b.uuidString])
+        XCTAssertEqual(sent[0].session_payload.turns.first?.text,"First later."); XCTAssertFalse(reopened.hasPending)
+    }
+    func testPauseLostReceiptRetainsExactFrozenRequestAcrossRelaunch() async throws {
+        let folder=directory(), store=ConversationTurnCapture(enabled:true,directory:folder), id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day); store.receive(try event("lost","Exact request."),sessionID:id)
+        store.finish(id:id,confirmed:true)
+        var frozen:TurnCheckpoint?
+        await store.sync(owner:"owner") { request in
+            frozen=request; try store.setUploadsPaused(true); throw URLError(.networkConnectionLost)
+        }
+        let reopened=ConversationTurnCapture(enabled:true,directory:folder)
+        XCTAssertTrue(reopened.uploadsPaused); XCTAssertTrue(reopened.hasPending)
+        try reopened.setUploadsPaused(false)
+        await reopened.sync(owner:"owner",drainClosed:true) { XCTAssertEqual($0,frozen); return $0.session_payload.revision }
+        XCTAssertFalse(reopened.hasPending)
+    }
+    func testFailedControlWritePreservesPreviousControlsAndCorruptOffArchiveIsVisible() throws {
+        let folder=directory(); var fail=false
+        let store=ConversationTurnCapture(enabled:false,directory:folder,write:{ data,url in
+            if fail { throw CocoaError(.fileWriteOutOfSpace) }; try data.write(to:url,options:.atomic)
+        })
+        try store.setCanaryEnabled(true); fail=true
+        XCTAssertThrowsError(try store.setCanaryEnabled(false)); XCTAssertTrue(store.enabled); XCTAssertFalse(store.uploadsPaused)
+        XCTAssertThrowsError(try store.setUploadsPaused(true)); XCTAssertFalse(store.uploadsPaused)
+        let url=folder.appending(path:"outbox.json");try Data("preserved corrupt source".utf8).write(to:url)
+        let off=ConversationTurnCapture(enabled:false,directory:folder)
+        XCTAssertTrue(off.hasRetainedData); XCTAssertNotNil(off.localError); XCTAssertFalse(off.canChangeCanary)
+        XCTAssertThrowsError(try off.setCanaryEnabled(true))
+        XCTAssertEqual(try Data(contentsOf:url),Data("preserved corrupt source".utf8))
+    }
+    func testDisabledCanaryCoordinatorUsesLegacyForNewSessionAndProjectsRetainedOldSource() throws {
+        let folder=directory(), store=ConversationTurnCapture(enabled:true,directory:folder)
+        let db=try ModelContainer(for:VoiceDatabase.schema,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let old=VoiceConversation(date:date), new=VoiceConversation(date:date)
+        old.isJournalSession=true;new.isJournalSession=true;db.mainContext.insert(old);db.mainContext.insert(new);try db.mainContext.save()
+        store.begin(id:old.id,startedAt:old.startedAt,dayKey:day)
+        store.receive(try event("old","Retained old words."),sessionID:old.id);store.finish(id:old.id,confirmed:true)
+        try store.setCanaryEnabled(false)
+        let voice=VoiceJournalCoordinator(recoveryDirectory:directory(),turnCapture:store)
+        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        try voice.captureCaption(event("legacy-new","New legacy words."),conversation:new)
+        XCTAssertEqual(try VoiceConversationStore.userWords(for:new,context:db.mainContext),"New legacy words.")
+        XCTAssertFalse(store.hasSession(new.id));XCTAssertEqual(store.snapshots.count,1)
+        // Organization/recovery sees the retained source even though new capture is disabled.
+        try VoiceConversationStore.materialize(try XCTUnwrap(store.retainedPieces(for:old.id)),conversation:old,context:db.mainContext)
+        XCTAssertEqual(try VoiceConversationStore.userWords(for:old,context:db.mainContext),"Retained old words.")
+        let records=try SupabaseSnapshots.capture(db.mainContext,includeLocalOnly:true)
+        XCTAssertEqual(records.filter { $0.table == "transcript_fragments" }.count,2) // independent legacy backup remains
+    }
+
     func testLongPauseDoesNotEraseOrFinalizeAndIntentionalRepeatsRemain() throws {
         let store=ConversationTurnCapture(enabled:true,directory:directory()), id=UUID()
         store.begin(id:id,startedAt:date,dayKey:day)

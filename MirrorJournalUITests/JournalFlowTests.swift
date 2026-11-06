@@ -2,6 +2,26 @@ import XCTest
 
 final class JournalFlowTests: XCTestCase {
     @MainActor
+    func testCanaryOffKeepsPausedCheckpointVisibleAcrossRelaunch() {
+        let app=XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"]=UUID().uuidString
+        app.launchEnvironment["JOURNAL_CANARY_PAUSED_PREVIEW"]="1"
+        app.launch()
+        app.buttons["Settings"].tap();app.buttons["Supabase"].tap()
+        let canary=app.switches["turn-canary-enabled"], paused=app.switches["turn-uploads-paused"]
+        reveal(canary,in:app,upwards:true);XCTAssertEqual(canary.value as? String,"0")
+        reveal(paused,in:app,upwards:true);XCTAssertEqual(paused.value as? String,"1")
+        let source=app.staticTexts["turn-pending-summary"]
+        reveal(source,in:app,upwards:true);XCTAssertTrue(source.label.contains("1 checkpoint(s) waiting"));XCTAssertTrue(source.label.contains("1 caption(s) on phone"))
+        let image=XCTAttachment(screenshot:app.screenshot());image.name="Retained checkpoint while canary off (synthetic)";image.lifetime = .keepAlways;add(image)
+        app.terminate();app.launch()
+        app.buttons["Settings"].tap();app.buttons["Supabase"].tap()
+        reveal(canary,in:app,upwards:true);XCTAssertEqual(canary.value as? String,"0")
+        reveal(paused,in:app,upwards:true);XCTAssertEqual(paused.value as? String,"1")
+        reveal(source,in:app,upwards:true);XCTAssertTrue(source.label.contains("1 checkpoint(s) waiting"));XCTAssertTrue(source.label.contains("1 caption(s) on phone"))
+    }
+
+    @MainActor
     func testPersonalProfileShowsPartialScanAndAdvancesWithoutClaimingDayComplete() {
         let app=XCUIApplication()
         app.launchEnvironment["JOURNAL_UI_TEST_ID"]=UUID().uuidString
