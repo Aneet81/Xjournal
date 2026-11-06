@@ -22,4 +22,4 @@ Settings shows coverage, partial/held state and up to eight sourced examples. Ca
 
 ## Rollout
 
-See [Status](STATUS.md) and [Verification](VERIFICATION.md#personal-timing-context). No production deployment is required for timing. Installation still requires a verified current backup, idle/settled phone and prior notice. Physical model behavior, real imported-history quality, locked-phone maintenance and perceptual voice latency remain acceptance checks. HWMT rollout and its pending production guard are separate.
+See [Status](STATUS.md) and [Verification](VERIFICATION.md#personal-timing-context). No production deployment is required for timing. Installation still requires a verified current backup, idle/settled phone and prior notice. Physical model behavior, real imported-history quality, locked-phone maintenance and perceptual voice latency remain acceptance checks. HWMT app rollout remains separate; its approved production guard is now verified.
