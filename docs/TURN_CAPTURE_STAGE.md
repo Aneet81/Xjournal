@@ -1,14 +1,32 @@
-# Turn capture: staged, not cut over
+# Conversation capture and session storage
 
-Owner-approved target: one `daily_conversations` owner/date row containing chronological sessions and original user/GPT turns. Original dialogue stays separate from the organized journal and Health/Wealth/Mood/Time findings. Interrupted assistant text is retained; heard words must not be inferred from received captions.
+Current owner target: one `session_conversations` owner/session row per Talk-to-End conversation. The daily organized journal remains separate. This supersedes the previous owner/day raw-dialogue design; retained daily-v2 engineering details below describe compatibility, not the new wire format.
 
 ## Current state
 
-- New capture remains **off by default**, with a durable local canary switch under Settings → Supabase. `JOURNAL_TURN_CAPTURE_STAGE=1` remains a launch hint only when no explicit saved canary choice exists. Existing outboxes load regardless of capture mode. No phone activation/installation or production cutover in this step. Installed production capture, extraction, legacy memory retrieval and fragment uploads remain active. Local reader/restore code now accepts validated v2 daily captions alongside original session metadata; it has not been installed. No historical migration or deletion.
-- `ConversationTurnCapture.swift` stores new staged sessions in a private, protected, atomically replaced local outbox. It never imports existing conversations. Stable session/event/turn IDs preserve deliberate repetitions and reject conflicting retries. Caption pieces stay as local staging/recovery evidence; they are not separate rows in the new cloud protocol. Matching acknowledgements retire only their pending envelope; full local caption evidence is retained.
-- November 5 live inspection verifies `checkpoint_daily_conversation`, `retain_staged_turn_sessions` and its enabled trigger are installed, and migration `20261104155944` is recorded. The earlier November 4 deployment rejection is historical evidence, not current absence. Do not reapply that migration. The client remains off by default. After explicit November 6 approval, integrity/reconciliation repairs are deployed as 20261106120749 and 20261106120805; hosted rollback-only SQL checks pass. Phone installation/activation is still pending.
+- The local session build uses compact schema 3: stable session/turn IDs, original assembled text and speaker, pinned day/timezone, timing where known, revision, capture status and playback uncertainty. No caption `sourcePieces`, `sourceHashes`, per-word event list or audio is sent in this document.
+- Existing `ConversationTurnCapture` retains its schema-2 exact caption outbox on the phone. It persists before projection, freezes requests for retry, acknowledges only matching revisions and retains newer speech. A cloud encoding adapter produces compact sessions; it does not change the original local proofs.
+- New raw snapshots no longer send `conversations` metadata rows or `transcript_fragments` rows. Journal/findings/contribution snapshots remain separate. The initial owner preview includes compact sessions so approval is possible before organization creates the first journal entry.
+- A 30-second best-effort timer, actual speaker changes and End request checkpoints. Speaker changes never prove completion. Signals during an upload are coalesced into another serial request. The existing close/drain and recovery workflow remains; iOS suspension/network loss can defer delivery.
+- New capture defaults on in this build, respecting saved disable/pause choices and existing owner approval. The production session migration was rejected by automatic approval review and is not deployed. This build is not installed; the previous physical build currently has its daily-v2 canary enabled and two acknowledged closed/interrupted sources. [Current evidence/blockers](STATUS.md#session-storage-rollout).
 
-## Durable local activation and upload pause
+## Compact cloud and restore contract
+
+The new security-invoker RPC serializes one logical owner/session, validates document shape and immutable identity, and applies expected-revision checks. Identical lost-acknowledgement replay returns the same revision. Closed rows are immutable; anonymous/nonowner access and client DELETE are disallowed. The server trusts the phone’s validated assembly when newer captions regroup provisional turns; it no longer holds word-to-event proofs or independently proves that old wording survived a regrouping. Exact local sources and CAS/retry tests provide that continuity.
+
+Read by session ID uses the session primary key; date retrieval uses the owner/day index. Reading/restore adapts cloud turns into explicitly derived local `restored-turn` identities, not fabricated original caption IDs. A matching same-phone restore keeps its original event pieces and recovery projection; differing evidence remains a conflict. A blank restore recovers assembled text, speakers, timing and capture status, not the original caption boundaries or local-only unfinished recovery decisions. A complete contribution receipt restores organization completion; an open session stays visibly provisional. The organizer continues consuming only user speech projected from retained local source or restored turns.
+
+Routine sync does not redownload every immutable acknowledged schema-3 transcript. Explicit inspection/restore can re-read it; old daily-v2 sources retain their discovery path. A single unreadable session is held independently and cannot block another session’s upload. A compact changed server copy is not assigned invented local proofs; it requires review/restore. Existing detailed server-copy acceptance below remains for exact-proof daily-v2 copies.
+
+## Rollout and rollback
+
+Apply only the reviewed additive session migration after explicit production approval, verify grants/RLS/trigger and synthetic hosted read/write, then refresh phone idleness/backup and stop for the pre-install notice. Install in place. Verify normal launch retains enabled capture/unpaused uploads, perform a short real Talk/End and check one session row/no new fragment rows. Phone offline/interruption/acoustics remain separate acceptance. No historical conversion or deletion is required.
+
+Pause uploads or disable new capture to stop new session requests without deleting the outbox. Disabling capture keeps new talks local; it does not resume cloud fragment uploads. Retain the additive backend schema during rollback. Older binaries may resume their old fragment writer if launched; do not claim a global server-enforced cutoff. Preserve a fresh phone backup and all session rows before any binary rollback; never drop a populated session table as cleanup.
+
+## Retained daily-v2 implementation notes
+
+### Durable local activation and upload pause
 
 Settings → Supabase has separate **Use daily checkpoint capture for new talks** and **Pause daily checkpoint uploads** controls. Optional `canaryEnabled`/`uploadsPaused` fields live in the existing protected atomic outbox JSON (same version, old archives decode). Explicit saved choices outrank launch hints and survive ordinary launch/restart. With no saved choice/hint, new sessions use legacy saving and checkpoint uploads are paused. This stage does not intentionally enable the canary on any real device.
 
@@ -22,13 +40,13 @@ Control writes use the same generation-checked atomic archive save, publishing s
 
 **Rollback scope:** switching this implementation back to legacy capture does not hide retained sources. An older binary predating always-load support may still hide them; this is not a general binary downgrade guarantee. Preserve a fresh complete phone backup and prefer pausing checkpoint uploads plus forward repair. Hosted hardening/reconciliation deployment is verified; real-device installation and acceptance remain separate gates. No historical conversion, fragment-write shutdown, cloud migration or deletion is implied.
 
-## Turn and playback limits
+### Turn and playback limits
 
 [GPT-Live](https://developers.openai.com/api/docs/guides/live-conversations#transcript-deltas) has timestamped caption deltas but no completed-turn event or stable server turn ID. The assembler groups consecutive speaker runs by session audio timing, preserves text/spaces, and keeps stable IDs as late captions split provisional runs. Long pauses alone do not finalize or erase a turn. Overlaps and speaker boundaries are labelled inferred; missing timestamps fall back to receipt sequence/time. This is not proof of complete grammatical utterances. Missing timing stays nil and produces an explicit nonblocking inferred-order warning in historical sources.
 
 Every active turn is provisional until the session closes. Player callbacks establish aggregate frames played/queued, not caption-to-word alignment or actual human hearing. Stopping with queued output marks the last assistant turn `output_stopped_with_audio_queued`; abrupt disconnect/crash without that evidence is marked `possible_session_interruption`. All assistant turns remain `heard: unverified`. Server-side barge-in without an explicit client stop cannot be conclusively identified from these caption/audio events. A recovered session records the recovery observation time without inventing an actual stop time. Conflicting/missing caption IDs retain local evidence, flag review, and block the staged upload rather than silently replacing words.
 
-## Save and retry contract
+### Save and retry contract
 
 - Each received caption updates the local checkpoint immediately. Retained immutable pieces rebuild a failed derived SwiftData insert/counter before later captions, End, recovery and organization; differing existing projections are held visibly. A 30-second task attempts cloud checkpoints during an active staged talk; End also requests backup independently of AI extraction. The uploader discovers sessions that start/close during an older upload instead of relying only on its initial ID snapshot; failures retain their request without starving new closed sessions. If a checkpoint upload is suspended, its serialized uploader remembers End and drains the final closed snapshot after the receipt; relaunch still replays any frozen lost receipt first. Foreground retry runs alongside the existing backup loop. iOS background/network execution is still best effort. Speech not yet transcribed is not magically recoverable from captions; existing microphone audio capture is unchanged.
 - An immutable in-flight snapshot is saved before sending. A lost receipt replays that exact snapshot first; later words remain queued. The server deduplicates identical requests and rejects stale revisions. Updates replace only the matching active session in the existing daily row; other sessions retain their payloads and relative order. Closed sessions are immutable.
@@ -36,13 +54,13 @@ Every active turn is provisional until the session closes. Player callbacks esta
 - The compatibility trigger prevents legacy fragment refreshes from erasing staged sessions. Original fragment/session/contribution tables are not modified by the new checkpoint RPC. No archive backfill occurs.
 - Account binding and existing owner Auth/backup approval are required. The RPC is security invoker and uses existing owner RLS; no secret/client credential change.
 
-## Status for the owner
+### Status for the owner
 
 Normal production currently offers overall Supabase status/Sync now, Sheets status and journal processing errors; it has no per-turn receipt display. “Retry saved conversation” retries organization, not raw dialogue backup.
 
 When capture is enabled **or retained outbox data/errors exist**, **Settings → Supabase → Conversation saving · staged** lists each turn's speaker/time and `Saved on phone · waiting`, `Synced`, `Saved on phone · sync failed`, or `Not saved · retry`. It includes local-save retry and conversation-backup retry. Source-identity issues show `caption needs review`; stale cloud copies explain that review is needed. A failed local checkpoint is also shown immediately on Talk, with retry when recoverable; a corrupt/stale checkpoint requires review rather than a nonfunctional retry. Staged captions do not appear on Talk; the separately implemented interruption-recovery disclosure can show saved/recovered evidence for review. A conflict editor/backup history/export UI and physical accessibility/usability acceptance still need separate work; no website was added.
 
-## Verification and next gate
+### Verification and next gate
 
 App and isolated SQL tests are recorded in [Verification](VERIFICATION.md) and [Status](STATUS.md). They use synthetic data only. PGlite 0.5.15 was downloaded to a temporary test directory; it is not an app dependency. To repeat with a separately installed test runtime:
 
@@ -54,7 +72,7 @@ The harness creates mock Auth roles/claims and applies migrations in an in-memor
 
 Before migration/cutover: explicitly approve hosted staging deployment; verify the native SDK/RPC round trip and a disposable staging conversation on the phone; test actual interruptions, locked/offline transitions and disk reopening; review original-versus-turn text/speaker/time and receipts. Only then separately approve historical conversion, reader/restore cutover and stopping new cloud fragment rows. Existing fragment evidence must remain until verification and an explicit retention/deletion decision. Broader memory and startup personal context remain outside this step.
 
-## Activation safeguards and remaining gates
+### Activation safeguards and remaining gates
 
 Owner requests verified daily synthesis, default activation and in-place installation. Old-row deletion remains a separate exact-scope confirmation; none has occurred. The earlier Mac responsiveness pause is resolved and the owner resumed this local safety stage. Latest targeted storage check found about 37 GiB available; no source/data/cache deletion was part of this stage. Production/default/device cutover remains pending the gates below.
 
@@ -73,18 +91,18 @@ Existing AIView/JournalSentencePlacement edits and the separate project-file rew
 
 The local-only journalDayKey field is an additive nullable SwiftData schema change, not a cloud payload change. No actual phone store was upgraded. Legacy caption capture remains the default and still lacks staged exact-source replay after a save rollback; do not conflate the staged tests with installed behavior.
 
-### Current legacy-day evidence and physical prerequisites
+#### Current legacy-day evidence and physical prerequisites
 
 The retained phone snapshot's 17 real sessions all resolve without a timezone guess (14 receipt keys, three unique exact-date journal keys); live UUID/day metadata matches and receipt days do not conflict. This is a read-only dated-snapshot finding, not a fresh-device reconciliation or applied backfill. Missing/conflicting future identities remain visible holds; matching explicit cloud restore can resolve an unpinned identical payload, while differing payloads require review. [Acceptance evidence](VERIFICATION.md#saving-stage-acceptance-checks-november-5).
 
 Before any phone cutover, obtain and verify fresh store/WAL, LiveVoiceAudio, legacy JournalRecordings and checkpoint/recovery ledgers; confirm capture stopped and preserve stale unfinished recovery; check app/widget signing and actual connection/unlock state. Then verify the repaired hosted backend and legacy catch-up before in-place installation and physical acceptance. After an initial timeout, read-only discovery completed with no connected phone reported. One valid local signing identity exists; target provisioning and unlock readiness remain unverified. The default remains off; no data is eligible for deletion.
 
-### Completed local integration and explicit recovery
+#### Completed local integration and explicit recovery
 
 The local gate now includes actual coordinator End → SupabaseBackup → Swift SDK → Auth/REST → durable acknowledgment/reopen, exact owner payload readback, and full native-shaped legacy/concurrency/reconciliation fixtures restored without duplication. The new additive reconciliation draft can explicitly add exact missing legacy evidence to an existing closed v2 snapshot while preserving prior raw proofs/metadata and keeping originals. It is an engineering API/harness, not automatic recovery or a rewrite of the old phone outbox. Normal closed capture stays immutable; old retries conflict after repair. Four isolated SQL suites and 176 native/SDK tests pass. [Evidence](VERIFICATION.md#sdk-source-reconciliation-and-narrow-day-recovery-november-5).
 
 Settings now offers a confirmed narrow original-date review when held conversations are detected during upload/restore review. It applies only exact matching day evidence and keeps unrelated journal conflicts intact. No historical record was changed by development. The migrations are now deployed with hosted SQL verification; source catch-up at a verified old-writer cutoff, fresh phone backup, signing and physical acceptance remain pending. No deletion/default activation/installation occurred.
 
-### Phone-side recovery after a server repair
+#### Phone-side recovery after a server repair
 
 Pending and already-acknowledged closed outboxes now participate in owner-scoped read-only discovery. A changed server snapshot quarantines stale retries; explicit fresh-read acceptance selects a separately preserved server lineage without changing original session/pieces/in-flight/ack facts. Matching missing raw pieces can then project to the phone, while applied/partial/recovered-source choices stay held. The 196-test local gate passes, including actual SDK and suspended-inspection/End races. [Workflow and remaining limits](SERVER_CHECKPOINT_RECOVERY.md). No deployment, installation, migration, deletion or default activation occurred in this step.

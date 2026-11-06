@@ -13,13 +13,14 @@ try {
   grant usage on schema auth,public to authenticated,anon;`);
  const root=new URL('../migrations/',import.meta.url);
  for(const file of (await fs.readdir(root)).filter(x=>x.endsWith('.sql')).sort()) {
-  if(['20261106120749_harden_daily_turn_integrity.sql','20261106120805_reconcile_daily_conversation_sources.sql'].includes(file)) {
+  if(['20261106120749_harden_daily_turn_integrity.sql','20261106120805_reconcile_daily_conversation_sources.sql','20261106143137_session_conversation_checkpoints.sql'].includes(file)) {
    const snapshot=async()=>JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
    const original=await snapshot();
    await db.exec('begin');
    await db.exec(await fs.readFile(new URL(file,root),'utf8'));
    await db.exec('rollback');
    if(original!==await snapshot()) throw new Error('Rollback failed to restore pre-repair functions/ACLs');
+   if(file.endsWith('_session_conversation_checkpoints.sql') && (await db.query("select to_regclass('public.session_conversations') as present")).rows[0].present!==null) throw new Error('Rolled-back session table remains');
    console.log('pre-repair -> draft -> rollback restores original definitions/ACLs');
   }
   await db.exec(await fs.readFile(new URL(file,root),'utf8')); console.log('migration OK:',file);
@@ -34,7 +35,7 @@ try {
  const after=JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
  if(before!==after) throw new Error('Migration transaction rollback changed function definitions or ACLs');
  console.log('repair transaction rollback preserves function definitions/ACLs');
- for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql','reconcile_daily_turn_sources.sql','topic_memory.sql']) {
+ for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql','reconcile_daily_turn_sources.sql','topic_memory.sql','session_conversations.sql']) {
   const result=await db.exec(await fs.readFile(new URL(file,import.meta.url),'utf8'));
   const shared=result.flatMap(r=>r.rows??[]).find(r=>r.sql_reader_contract)?.sql_reader_contract;
   if(shared) {

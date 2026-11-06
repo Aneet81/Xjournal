@@ -4,9 +4,13 @@ Core source audit: November 1, 2026; Supabase integration November 2 and single-
 
 ## Current flow
 
-`MirrorJournalApp` opens the additive SwiftData schema → `AppRootView` owns persistence/cloud/voice coordinator → Let’s Talk starts `LiveVoiceSession` → incoming speaker fragments/audio persist locally → End confirms close → `VoiceJournalExtractor` extracts user facts → `VoiceOrganizationRecovery` atomically checkpoints independently validated sections + dated entry, with one final contribution receipt on completion → journal tab selects completed saved day → shared Sheets queue uploads snapshot.
+`MirrorJournalApp` opens the additive SwiftData schema → `AppRootView` owns persistence/cloud/voice coordinator → Let’s Talk starts `LiveVoiceSession` → incoming speaker pieces/audio persist locally → compact session checkpoints use one cloud row → End confirms close → `VoiceJournalExtractor` extracts user facts → `VoiceOrganizationRecovery` atomically checkpoints independently validated sections + dated entry, with one final contribution receipt on completion → journal tab selects completed saved day → shared Sheets queue uploads snapshot.
 
 On activation, pending real sessions recover before eligible completed-day reflection. Initial live context includes the last 12,000 characters of today's notes. Requested historical days use the separate authenticated Supabase reader described below. Runtime conversation and post-End extraction use distinct instructions.
+
+## Session storage integration
+
+`ConversationTurnCapture.swift` keeps exact local pieces/proofs, serial outbox and acknowledgement recovery. `StoredConversation` is its compact schema-3 cloud adapter, with no duplicate caption collection. `SupabaseBackup.swift` routes raw writes through `checkpoint_session_conversation`; ordinary snapshots exclude legacy conversation/fragment rows. `DailyConversationBridge.swift` adapts compact turns for existing memory/SwiftData readers, and `SupabaseSnapshots.swift` preserves matching original local events during restore. `VoiceJournalCoordinator.swift` requests checkpoints on actual input/output speaker changes, without marking turns complete. Existing post-End user-only organization/recovery remains. [Contract and limitations](TURN_CAPTURE_STAGE.md).
 
 ## Active ownership
 

@@ -46,6 +46,53 @@ struct TurnSession: Codable, Equatable {
     var integrityWarning: String?
 }
 
+/// Compact cloud document. Exact caption pieces/hashes remain only in the phone outbox.
+struct StoredConversation: Codable, Equatable {
+    struct Turn: Codable, Equatable {
+        var id: String; var speaker: String; var text: String
+        var startMS: Double?; var endMS: Double?; var receivedAt: Date
+        var interrupted: Bool; var completion: String; var boundary: String
+        var interruptionStatus: String; var heard: String
+        init(_ turn: CapturedTurn) {
+            id = turn.id; speaker = turn.speaker; text = turn.text
+            startMS = turn.startMS; endMS = turn.endMS; receivedAt = turn.receivedAt
+            interrupted = turn.interrupted; completion = turn.completion; boundary = turn.boundary
+            interruptionStatus = turn.interruptionStatus; heard = turn.heard
+        }
+    }
+    var schemaVersion = 3
+    var conversationID: String; var dayKey: String; var timeZone: String
+    var startedAt: Date; var endedAt: Date?; var recoveryObservedAt: Date?
+    var state: String; var revision: Int; var turns: [Turn]; var playback: TurnPlayback
+    init(_ session: TurnSession) {
+        conversationID = session.conversationID; dayKey = session.dayKey; timeZone = session.timeZone
+        startedAt = session.startedAt; endedAt = session.endedAt; recoveryObservedAt = session.recoveryObservedAt
+        state = session.state; revision = session.revision; turns = session.turns.map(Turn.init); playback = session.playback
+    }
+    func validate() throws {
+        guard schemaVersion == 3, UUID(uuidString: conversationID) != nil, DateKeys.isValidDayKey(dayKey),
+              TimeZone(identifier: timeZone) != nil || timeZone == "legacy_unrecorded",
+              revision > 0, ["capturing", "ended", "interrupted"].contains(state), (state != "ended" || endedAt != nil), startedAt.timeIntervalSinceReferenceDate.isFinite,
+              endedAt.map({ $0.timeIntervalSinceReferenceDate.isFinite }) ?? true,
+              recoveryObservedAt.map({ $0.timeIntervalSinceReferenceDate.isFinite }) ?? true,
+              playback.playedFrames >= 0, playback.queuedFrames >= 0,
+              Set(turns.map(\.id)).count == turns.count else { throw SupabaseBackupError.invalidRecord }
+        for turn in turns {
+            guard turn.id.lowercased().hasPrefix(conversationID.lowercased() + ":"),
+                  ["user", "assistant"].contains(turn.speaker), turn.heard == "unverified",
+                  turn.receivedAt.timeIntervalSinceReferenceDate.isFinite,
+                  turn.startMS.map({ $0.isFinite && $0 >= 0 }) ?? true,
+                  turn.endMS.map({ $0.isFinite && $0 >= 0 }) ?? true,
+                  !(turn.startMS != nil && turn.endMS != nil && turn.startMS! > turn.endMS!),
+                  ["provisional", "session_closed", "interrupted", "uncertain_after_interruption"].contains(turn.completion),
+                  !(state == "ended" && turn.completion == "provisional"),
+                  ["speaker_change_inferred", "overlap_inferred"].contains(turn.boundary),
+                  ["none_observed", "output_stopped_with_audio_queued", "possible_session_interruption"].contains(turn.interruptionStatus)
+            else { throw SupabaseBackupError.invalidRecord }
+        }
+    }
+}
+
 struct TurnCheckpoint: Codable, Equatable {
     var session_payload: TurnSession
     var expected_revision: Int
@@ -72,6 +119,7 @@ private struct TurnOutbox: Codable {
     var pieces: [TurnPiece] = []
     var conflictingPieces: [TurnPiece] = []
     var acknowledgedRevision = 0
+    var acknowledgedStorageVersion: Int?
     var acknowledgedSourceIDs: Set<String>? = []
     // Persist before sending. A lost acknowledgement must replay THIS snapshot before a newer one.
     var inFlight: TurnCheckpoint?
@@ -119,6 +167,7 @@ private struct TurnOutbox: Codable {
     private(set) var syncError: String?
     private(set) var syncing = false
     private var closedDrainRequested = false
+    private var requestedRevisions: [String: Int] = [:]
     var canRetryLocalSave: Bool { !loadFailed && !localConflict }
     var snapshots: [TurnSession] { loadFailed ? [] : archive.records.map { effectiveSession($0) } }
     var hasPending: Bool { pendingCheckpointCount > 0 }
@@ -180,7 +229,7 @@ private struct TurnOutbox: Codable {
         let defaultDirectory = URL.applicationSupportDirectory.appending(path: "TurnCaptureStage")
         let directory = directory == defaultDirectory ? ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"].map { directory.appending(path: "UITests/" + $0) } ?? directory : directory
         #endif
-        self.launchDefault = enabled ?? (ProcessInfo.processInfo.environment["JOURNAL_TURN_CAPTURE_STAGE"] == "1")
+        self.launchDefault = enabled ?? (ProcessInfo.processInfo.environment["JOURNAL_TURN_CAPTURE_STAGE"] != "0")
         self.url = directory.appending(path: "outbox.json"); self.write = write
         do {
             if FileManager.default.fileExists(atPath: url.path) {
@@ -331,6 +380,41 @@ private struct TurnOutbox: Codable {
         })
     }
 
+    /// Reconstruct a compact server checkpoint only from independently retained local event proofs.
+    /// Unknown or changed server words are held, never assigned invented original event identities.
+    func locallyProvenSnapshot(_ stored: StoredConversation) throws -> TurnSession {
+        try stored.validate()
+        guard let record = archive.records.first(where: { $0.session.conversationID.lowercased() == stored.conversationID.lowercased() }) else { throw CaptureError.conflict }
+        for candidate in [effectiveSession(record), record.inFlight?.session_payload].compactMap({ $0 }) where StoredConversation(candidate) == stored { return candidate }
+        guard stored.revision == record.acknowledgedRevision, stored.state == "capturing" else { throw CaptureError.conflict }
+        let ids = record.acknowledgedSourceIDs ?? []
+        var proof = record.session
+        proof.state = stored.state; proof.revision = stored.revision; proof.endedAt = stored.endedAt
+        proof.recoveryObservedAt = stored.recoveryObservedAt; proof.playback = stored.playback
+        proof.sourcePieces = proof.sourcePieces?.filter { ids.contains($0.key) }
+        proof.sourceHashes = proof.sourceHashes.filter { ids.contains($0.key) }
+        let pieces = record.pieces.filter { ids.contains($0.id) }.sorted {
+            let a = $0.startMS ?? Double($0.sequence), b = $1.startMS ?? Double($1.sequence)
+            return a == b ? $0.sequence < $1.sequence : a < b
+        }
+        var groups: [[TurnPiece]] = []
+        for piece in pieces {
+            if groups.last?.last?.speaker == piece.speaker { groups[groups.count - 1].append(piece) }
+            else { groups.append([piece]) }
+        }
+        guard groups.count == stored.turns.count else { throw CaptureError.conflict }
+        proof.turns = zip(stored.turns, groups).map { turn, group in
+            CapturedTurn(id: turn.id, sessionID: stored.conversationID, speaker: turn.speaker,
+                startMS: turn.startMS, endMS: turn.endMS, receivedAt: turn.receivedAt, text: turn.text,
+                sourceEventIDs: group.map(\.id), interrupted: turn.interrupted,
+                interruptionStatus: turn.interruptionStatus, completion: turn.completion, boundary: turn.boundary,
+                heard: turn.heard, changedAtRevision: stored.revision)
+        }
+        _ = try DailyConversationSource.validatedPieces(proof)
+        guard StoredConversation(proof) == stored else { throw CaptureError.conflict }
+        return proof
+    }
+
     /// Immutable local sources can rebuild a failed derived SwiftData insert without changing the outbox.
     func retainedPieces(for sessionID: UUID) -> [TurnPiece]? {
         guard !loadFailed, !localConflict,
@@ -360,16 +444,19 @@ private struct TurnOutbox: Codable {
         archive.generation = next.generation
     }
 
-    func sync(owner: String, drainClosed: Bool = false,
+    func sync(owner: String, drainClosed: Bool = false, immutableSessionStorage: Bool = false,
               inspect: (([ServerCheckTarget]) async throws -> [TurnSession])? = nil,
               inspectOnly: Bool = false, upload: (TurnCheckpoint) async throws -> Int) async {
         guard !loadFailed, diskCurrent, inspectOnly || !uploadsPaused else { return }
         if syncing {
-            if !inspectOnly, archive.owner == owner { closedDrainRequested = closedDrainRequested || drainClosed }
+            if !inspectOnly, archive.owner == owner {
+                closedDrainRequested = closedDrainRequested || drainClosed
+                for record in archive.records { requestedRevisions[record.session.conversationID] = record.session.revision }
+            }
             return
         }
         syncing = true; closedDrainRequested = inspectOnly ? false : drainClosed
-        defer { syncing = false; closedDrainRequested = false }
+        defer { syncing = false; closedDrainRequested = false; requestedRevisions = [:] }
         do {
             guard archive.owner == nil || archive.owner == owner else { throw CaptureError.owner }
             if archive.owner == nil { archive.owner = owner; try persist() }
@@ -386,20 +473,22 @@ private struct TurnOutbox: Codable {
         var attemptedRevision: [String: Int] = [:]
         var failedIDs = Set<String>()
         while true {
-            if let inspect { await inspectClosed(owner: owner, fingerprints: &inspected, inspect: inspect) }
+            if let inspect { await inspectClosed(owner: owner, fingerprints: &inspected, skippingImmutable: immutableSessionStorage && !inspectOnly, inspect: inspect) }
             // Read-only discovery cannot authorize writes itself. A separate same-owner End request may.
-            guard !uploadsPaused, !inspectOnly || closedDrainRequested else { break }
+            guard !uploadsPaused, !inspectOnly || closedDrainRequested || !requestedRevisions.isEmpty else { break }
             guard let next = archive.records.first(where: { record in
             let id = record.session.conversationID
             guard !failedIDs.contains(id), record.acceptedServerDigest == nil, record.serverHold == nil else { return false }
             if initialIDs.contains(id), attemptedRevision[id] == nil { return true }
             let pending = record.inFlight != nil || record.session.revision > record.acknowledgedRevision
-            return closedDrainRequested && record.session.state != "capturing" && pending
+            let requested = (requestedRevisions[id] ?? 0) > (attemptedRevision[id] ?? 0)
+            return (requested || closedDrainRequested && record.session.state != "capturing") && pending
                 && attemptedRevision[id] != record.session.revision
             }) else { break }
             guard diskCurrent else { break }
             let id = next.session.conversationID
             attemptedRevision[id] = next.session.revision
+            requestedRevisions.removeValue(forKey: id)
             guard let i = archive.records.firstIndex(where: { $0.session.conversationID == id }),
                   archive.records[i].inFlight != nil || archive.records[i].session.revision > archive.records[i].acknowledgedRevision else { continue }
             do {
@@ -419,6 +508,7 @@ private struct TurnOutbox: Codable {
                     let ack = try await upload(request)
                     guard ack == request.session_payload.revision else { throw CaptureError.invalid }
                     archive.records[i].acknowledgedRevision = ack
+                    if immutableSessionStorage { archive.records[i].acknowledgedStorageVersion = 3 }
                     archive.records[i].acknowledgedSourceIDs = Set(request.session_payload.sourceHashes.keys)
                     // Retire only this acknowledged envelope; keep newer words and canonical local sources.
                     archive.records[i].inFlight = nil; archive.records[i].failure = nil
@@ -494,15 +584,20 @@ private struct TurnOutbox: Codable {
         guard record.pieces.allSatisfy({ byID[$0.id] == $0 }) else { throw CaptureError.conflict }
     }
 
-    private func inspectClosed(owner: String, fingerprints: inout [String: String],
+    private func inspectClosed(owner: String, fingerprints: inout [String: String], skippingImmutable: Bool,
                                inspect: ([ServerCheckTarget]) async throws -> [TurnSession]) async {
         while diskCurrent && archive.owner == owner {
             let targets = archive.records.compactMap { record -> (ServerCheckTarget, String)? in
-                guard record.session.state != "capturing", let fingerprint = try? baseFingerprint(record),
+                guard record.session.state != "capturing",
+                      !(skippingImmutable && record.acknowledgedStorageVersion == 3 && record.serverHold == nil && record.inFlight == nil && record.acknowledgedRevision >= record.session.revision),
+                      let fingerprint = try? baseFingerprint(record),
                       fingerprints[record.session.conversationID] != fingerprint else { return nil }
                 return (ServerCheckTarget(sessionID: record.session.conversationID, dayKey: record.session.dayKey), fingerprint)
             }
             guard !targets.isEmpty else { return }
+            for scopedTarget in targets {
+                guard archive.owner == owner else { return }
+                let targets = [scopedTarget]
             do {
                 let remote = try await inspect(targets.map { $0.0 })
                 guard archive.owner == owner else { throw CaptureError.owner }
@@ -561,7 +656,8 @@ private struct TurnOutbox: Codable {
                     archive.records[index].serverHold = hold
                 }
                 if changed { save() }
-                return
+                continue
+            }
             }
         }
     }

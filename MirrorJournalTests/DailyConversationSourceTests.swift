@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import Supabase
 import XCTest
+import SwiftData
 @testable import MirrorJournal
 
 @MainActor
@@ -60,6 +61,59 @@ final class DailyConversationSourceTests: XCTestCase {
             if rehash { hashes[id] = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
             session["sourcePieces"] = pieces; session["sourceHashes"] = hashes
         }
+    }
+
+    private func sessionRow(_ rows: [SupabaseRecord]) throws -> SupabaseRecord {
+        struct Document: Decodable { var sessions: [TurnSession] }
+        let session = try rows[1].decode(Document.self).sessions[0]
+        var row = try SupabaseRecord.make("session_conversations", session.conversationID.lowercased(),
+            day: session.dayKey, conversation: session.conversationID, value: StoredConversation(session))
+        row.expected_revision = session.revision
+        return row
+    }
+    func testSessionRowAloneRestoresExactCaptionSourcesWithoutMetadataUpload() throws {
+        let rows = try fixture(), row = try sessionRow(rows)
+        let normalized = try DailyConversationBridge.normalize([row], requireComplete: true)
+        XCTAssertEqual(normalized.records.filter { $0.table == "conversations" }.count, 1)
+        let pieces = try normalized.records.filter { $0.table == "transcript_fragments" }.map { try $0.decode(FragmentBackup.self) }
+        XCTAssertEqual(pieces.map(\.text), ["I tried. ", "Okay.", "I tried. 🪞"])
+        XCTAssertEqual(pieces.map(\.speaker), ["user", "assistant", "user"])
+        let db = try ModelContainer(for: DailyEntry.self, AIFinding.self, VoiceConversation.self, VoiceTranscriptFragment.self, VoiceJournalContribution.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        try SupabaseSnapshots.restore([row], container: db)
+        try SupabaseSnapshots.restore([row], container: db)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceConversation>()), 1)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), 3)
+    }
+    func testCompactRestoreKeepsOriginalLocalEventIDsAndRecoveryProjection() throws {
+        let rows = try fixture(), row = try sessionRow(rows)
+        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        try SupabaseSnapshots.restore(rows, container: db)
+        let before = try db.mainContext.fetch(FetchDescriptor<VoiceTranscriptFragment>()).map(\.id).sorted()
+        try SupabaseSnapshots.restore([row], container: db)
+        XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<VoiceTranscriptFragment>()).map(\.id).sorted(), before)
+        XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<VoiceConversation>()).first?.recoveredUserWords, "Separate, previously recovered user words.")
+    }
+
+    func testSessionAndIdenticalDailyReadOnceAndPreserveRecoveryMetadata() throws {
+        let rows = try fixture(), row = try sessionRow(rows)
+        let normalized = try DailyConversationBridge.normalize(rows + [row], requireComplete: true)
+        XCTAssertEqual(normalized.records.filter { $0.table == "transcript_fragments" }.count, 3)
+        XCTAssertEqual(try normalized.records.first { $0.table == "conversations" }?.decode(ConversationBackup.self).recoveredUserWords, "Separate, previously recovered user words.")
+    }
+    func testMalformedReceiptCannotMarkCompactSessionOrganizedOnRestore() throws {
+        let rows = try fixture(), row = try sessionRow(rows)
+        let talk = VoiceConversation(date: date); talk.id = try XCTUnwrap(UUID(uuidString: row.conversation_key!))
+        let receipt = VoiceJournalContribution(conversation: talk, sections: Data("invalid".utf8), userWords: "I tried.", dayKey: day)
+        let record = try SupabaseRecord.make("journal_contributions", talk.id.uuidString, day: day, conversation: talk.id.uuidString, value: ContributionBackup(receipt))
+        XCTAssertThrowsError(try DailyConversationBridge.normalize([row, record], requireComplete: true))
+    }
+
+    func testSessionEnvelopeMismatchIsRejected() throws {
+        let rows = try fixture(); var row = try sessionRow(rows)
+        row.expected_revision += 1
+        XCTAssertThrowsError(try DailyConversationBridge.normalize([row]))
+        row = try sessionRow(rows); row.day_key = "2000-01-02"
+        XCTAssertThrowsError(try DailyConversationBridge.normalize([row]))
     }
 
     func testNativeCaptureProofsExpandExactIdentitiesWordsSpeakersAndReceiptDates() throws {

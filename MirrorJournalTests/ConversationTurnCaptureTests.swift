@@ -18,9 +18,9 @@ import SwiftData
     private let day="2026-11-04"
     private let date=Date(timeIntervalSince1970:1793797200)
 
-    func testDurableCanaryDefaultsOffAndSurvivesOrdinaryLaunchWithoutHint() throws {
+    func testSessionCaptureDefaultsOnAndExplicitRollbackSurvivesOrdinaryLaunch() throws {
         let folder=directory(), store=ConversationTurnCapture(directory:folder)
-        XCTAssertFalse(store.enabled); XCTAssertTrue(store.uploadsPaused)
+        XCTAssertTrue(store.enabled); XCTAssertFalse(store.uploadsPaused)
         try store.setCanaryEnabled(true)
         let enabled=ConversationTurnCapture(directory:folder)
         XCTAssertTrue(enabled.enabled); XCTAssertFalse(enabled.uploadsPaused)
@@ -132,6 +132,66 @@ import SwiftData
         XCTAssertEqual(records.filter { $0.table == "transcript_fragments" }.count,2) // independent legacy backup remains
     }
 
+    func testSpeakerCheckpointRequestDuringSuspendedUploadDrainsNewOpenSpeech() async throws {
+        let store = ConversationTurnCapture(enabled: true, directory: directory()), id = UUID()
+        store.begin(id: id, startedAt: date, dayKey: day)
+        store.receive(try event("a", "User words."), sessionID: id)
+        var waiting: CheckedContinuation<Int, Error>?, requests: [TurnCheckpoint] = []
+        let task = Task { await store.sync(owner: "owner") { request in
+            requests.append(request)
+            if requests.count == 1 { return try await withCheckedThrowingContinuation { waiting = $0 } }
+            return request.session_payload.revision
+        } }
+        while waiting == nil { await Task.yield() }
+        store.receive(try event("b", "Agent words.", "assistant", 200, 300), sessionID: id)
+        await store.sync(owner: "owner") { _ in XCTFail("Second uploader must not dispatch"); return -1 }
+        waiting?.resume(returning: requests[0].session_payload.revision)
+        await task.value
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.last?.session_payload.turns.map(\.text), ["User words.", "Agent words."])
+        XCTAssertFalse(store.hasPending)
+        XCTAssertEqual(store.snapshots.first?.state, "capturing")
+    }
+
+    func testCompactCloudPayloadKeepsPiecesLocalAndCanProveEarlierAcknowledgedOpenSnapshot() async throws {
+        let store = ConversationTurnCapture(enabled: true, directory: directory()), id = UUID()
+        store.begin(id: id, startedAt: date, dayKey: day)
+        store.receive(try event("first", "Very "), sessionID: id)
+        store.receive(try event("second", "very good.", "user", 200, 300), sessionID: id)
+        let earlier = try XCTUnwrap(store.snapshots.first)
+        await store.sync(owner: "owner") { $0.session_payload.revision }
+        store.receive(try event("agent", "Okay.", "assistant", 400, 500), sessionID: id)
+        store.finish(id: id, confirmed: true)
+        let compact = StoredConversation(earlier)
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(compact)) as! [String: Any]
+        XCTAssertNil(encoded["sourcePieces"]); XCTAssertNil(encoded["sourceHashes"])
+        let turns = try XCTUnwrap(encoded["turns"] as? [[String: Any]])
+        XCTAssertEqual(turns.count, 1); XCTAssertEqual(turns[0]["text"] as? String, "Very very good.")
+        XCTAssertNil(turns[0]["sourceEventIDs"])
+        let proof = try store.locallyProvenSnapshot(compact)
+        XCTAssertEqual(proof.sourceHashes, earlier.sourceHashes)
+        XCTAssertEqual(StoredConversation(proof), compact)
+        var changed = compact; changed.turns[0].text += " Unproven."
+        XCTAssertThrowsError(try store.locallyProvenSnapshot(changed))
+    }
+
+    func testOneUnavailableClosedInspectionDoesNotBlockAnotherSessionUpload() async throws {
+        let store = ConversationTurnCapture(enabled: true, directory: directory()), a = UUID(), b = UUID()
+        for id in [a, b] {
+            store.begin(id: id, startedAt: date, dayKey: day)
+            store.receive(try event(id.uuidString, "Preserved."), sessionID: id)
+            store.finish(id: id, confirmed: true)
+        }
+        var uploaded: [String] = []
+        await store.sync(owner: "owner", drainClosed: true, inspect: { targets in
+            if targets.contains(where: { $0.sessionID == a.uuidString }) { throw URLError(.cannotDecodeContentData) }
+            return []
+        }) { request in uploaded.append(request.session_payload.conversationID); return request.session_payload.revision }
+        XCTAssertEqual(uploaded, [b.uuidString])
+        XCTAssertTrue(store.hasPending); XCTAssertNotNil(store.syncError)
+        XCTAssertEqual(store.snapshots.count, 2)
+    }
+
     func testLongPauseDoesNotEraseOrFinalizeAndIntentionalRepeatsRemain() throws {
         let store=ConversationTurnCapture(enabled:true,directory:directory()), id=UUID()
         store.begin(id:id,startedAt:date,dayKey:day)
@@ -235,7 +295,7 @@ import SwiftData
         XCTAssertEqual(store.rows[0].status,"Synced")
     }
 
-    func testSpeechDuringUploadAndOverlappingSyncAreNotFalselyAcknowledged() async throws {
+    func testSpeechDuringUploadAndOverlappingSyncReceivesSeparateMatchingAcknowledgements() async throws {
         let store=ConversationTurnCapture(enabled:true,directory:directory()), id=UUID()
         store.begin(id:id,startedAt:date,dayKey:day)
         store.receive(try event("a","One "),sessionID:id)
@@ -246,8 +306,8 @@ import SwiftData
             await store.sync(owner:"owner") { _ in XCTFail("Overlapping sync must wait"); return 0 }
             return request.session_payload.revision
         }
-        XCTAssertEqual(requests,1)
-        XCTAssertTrue(store.hasPending)
+        XCTAssertEqual(requests,2)
+        XCTAssertFalse(store.hasPending)
         XCTAssertEqual(store.snapshots[0].turns[0].text,"One two.")
     }
 
@@ -357,7 +417,8 @@ import SwiftData
         let session=try XCTUnwrap(body["session_payload"] as? [String:Any])
         XCTAssertEqual((session["startedAt"] as? NSNumber)?.doubleValue,date.timeIntervalSinceReferenceDate)
         XCTAssertEqual(body["expected_revision"] as? Int,0)
-        XCTAssertEqual(session["schemaVersion"] as? Int,2)
+        XCTAssertEqual(session["schemaVersion"] as? Int,3)
+        XCTAssertNil(session["sourcePieces"]); XCTAssertNil(session["sourceHashes"])
         let turns=try XCTUnwrap(session["turns"] as? [[String:Any]])
         XCTAssertNotNil(turns[0]["receivedAt"] as? NSNumber)
         XCTAssertEqual(turns[0]["text"] as? String,"Exact received words.")

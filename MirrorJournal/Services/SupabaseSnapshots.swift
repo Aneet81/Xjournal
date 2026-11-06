@@ -14,7 +14,7 @@ struct SupabaseRecord: Codable, Equatable {
     var identity: String { table + ":" + record_key }
 
     static let tables = ["journal_entries", "daily_findings", "conversations", "transcript_fragments", "journal_contributions"]
-    static let readTables = tables + ["daily_conversations"]
+    static let readTables = tables + ["daily_conversations", "session_conversations"]
     static func make<T: Encodable>(_ table: String, _ key: String, day: String? = nil, conversation: String? = nil, value: T) throws -> Self {
         let data = try JSONEncoder().encode(value)
         return Self(table: table, record_key: key, day_key: day, conversation_key: conversation,
@@ -246,7 +246,37 @@ struct ContributionBackup: Codable {
 
     /// Missing-only restoration, all-or-nothing. Never merges across accounts or overwrites an existing local record.
     static func restore(_ records: [SupabaseRecord], container: ModelContainer, calendar: Calendar = .current) throws {
-        let records = try DailyConversationBridge.normalize(records, requireComplete: true).records
+        let compact = try records.filter { $0.table == "session_conversations" }.map { try $0.decode(StoredConversation.self) }
+        var records = try DailyConversationBridge.normalize(records, requireComplete: true).records
+        if !compact.isEmpty {
+            // A same-phone restore must preserve original caption IDs, recovery choices and receipts.
+            // Compare assembled speaker/text/timing, then retain local evidence rather than inserting
+            // turn-sized cloud projections beside the original event-sized pieces.
+            let localContext = ModelContext(container); localContext.autosaveEnabled = false
+            let local = try capture(localContext, includeLocalOnly: true)
+            for session in compact {
+                guard let metadata = local.first(where: { $0.table == "conversations" && $0.record_key.lowercased() == session.conversationID.lowercased() }) else { continue }
+                let original = try metadata.decode(ConversationBackup.self)
+                guard metadata.day_key == session.dayKey, original.startedAt == session.startedAt else { throw SupabaseBackupError.conflict }
+                let fragments = try local.filter { $0.table == "transcript_fragments" && $0.conversation_key == metadata.record_key }.map { try $0.decode(FragmentBackup.self) }.sorted {
+                    let a = $0.startMS ?? Double($0.sequence), b = $1.startMS ?? Double($1.sequence)
+                    return a == b ? $0.sequence < $1.sequence : a < b
+                }
+                var groups: [[FragmentBackup]] = []
+                for piece in fragments {
+                    if groups.last?.last?.speaker == piece.speaker { groups[groups.count - 1].append(piece) }
+                    else { groups.append([piece]) }
+                }
+                guard groups.count == session.turns.count else { throw SupabaseBackupError.conflict }
+                for (group, turn) in zip(groups, session.turns) {
+                    guard group[0].speaker == turn.speaker, group.map(\.text).joined() == turn.text,
+                          group.compactMap(\.startMS).min() == turn.startMS, group.compactMap(\.endMS).max() == turn.endMS else { throw SupabaseBackupError.conflict }
+                }
+                records.removeAll { ($0.table == "conversations" && $0.record_key.lowercased() == session.conversationID.lowercased()) || ($0.table == "transcript_fragments" && $0.conversation_key?.lowercased() == session.conversationID.lowercased()) }
+                records.append(metadata)
+                records += local.filter { $0.table == "transcript_fragments" && $0.conversation_key == metadata.record_key }
+            }
+        }
         for record in records { try validateRestoreEnvelope(record) }
         let c=ModelContext(container); c.autosaveEnabled=false
         // Local-only development/held records are protected too; @unique must never silently upsert them.

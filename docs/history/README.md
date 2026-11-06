@@ -21,3 +21,5 @@ Original relative links resolve within this snapshot where their targets were Ma
 - [Readback diagnosis and pre-install status](2026-11-03-readback-diagnosis.md): superseded November 3 defect investigation and installation state.
 
 - [Superseded quote-based organization](2026-11-04-quote-organization.md): original exact-quote requirements, failures, diagnosis and section-recovery contract before sentence placement.
+
+- [Superseded owner/day dialogue source](2026-11-06-daily-source-superseded.md): preserved prior raw-dialogue decision before the compact per-session design.

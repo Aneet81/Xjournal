@@ -19,7 +19,7 @@ struct DayMemory {
             records = normalized.records; issues += normalized.issues
         } catch {
             // A corrupt/conflicting daily proof cannot become historical speech evidence.
-            records.removeAll { $0.table == "daily_conversations" || $0.table == "transcript_fragments" }
+            records.removeAll { $0.table == "session_conversations" || $0.table == "daily_conversations" || $0.table == "transcript_fragments" }
             issues.append("Daily dialogue failed source validation; no unverified caption text was used")
         }
         func add(_ id:String,_ kind:String,_ text:String) {
@@ -128,15 +128,16 @@ struct DayMemory {
             return rows
         }
         // Auth/network failures are failures, never interpreted as an empty diary.
-        for table in journalOnly ? ["journal_entries"] : ["journal_entries","daily_findings","conversations","journal_contributions","daily_conversations"] {
+        for table in journalOnly ? ["journal_entries"] : ["journal_entries","daily_findings","conversations","journal_contributions","daily_conversations","session_conversations"] {
             records += try await all(table,"day_key",day)
         }
         if !records.contains(where:{$0.table=="journal_entries"}) { issues.append("No structured journal entry is stored for this date") }
         if !journalOnly, !records.contains(where:{$0.table=="daily_findings"}) { issues.append("No AI reflection is stored for this date") }
         let sessions=records.filter {$0.table=="conversations"}
-        if !journalOnly, sessions.isEmpty { issues.append("No recorded voice session is stored for this date; journal notes are not proof of a conversation") }
-        for s in sessions { records += try await all("transcript_fragments","conversation_key",s.record_key) }
-        let ids=Set(sessions.map(\.record_key))
+        if !journalOnly, sessions.isEmpty, !records.contains(where: { $0.table == "session_conversations" }) { issues.append("No recorded voice session is stored for this date; journal notes are not proof of a conversation") }
+        let sessionIDs = Set(records.filter { $0.table == "session_conversations" }.compactMap(\.conversation_key))
+        for s in sessions where !sessionIDs.contains(s.record_key) { records += try await all("transcript_fragments","conversation_key",s.record_key) }
+        let ids=Set(sessions.map(\.record_key)).union(sessionIDs)
         for r in records where r.table=="journal_contributions" && !ids.contains(r.conversation_key ?? "") {
             issues.append("Contribution has no matching session for this date; no other day's dialogue was included")
         }

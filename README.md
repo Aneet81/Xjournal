@@ -16,4 +16,4 @@ See [Verification](docs/VERIFICATION.md) for test commands, device checks and ba
 
 Supabase setup, privacy, migration and first-upload instructions: [docs/SUPABASE.md](docs/SUPABASE.md).
 
-Turn-based dialogue capture is implemented as an opt-in stage, **not a production cutover**. The original staged migration is installed, but client activation and the new integrity repair remain unfinished; review [staging limits, tests and approval gate](docs/TURN_CAPTURE_STAGE.md) before enabling it or applying migrations.
+Session-based dialogue saving is implemented locally: one raw cloud row per Talk, separate from the daily organized journal. Caption pieces stay on the phone; new cloud fragment rows are disabled in this build. Production schema approval and phone installation/acceptance remain pending. See [contract, rollout and limits](docs/TURN_CAPTURE_STAGE.md) and [current status](docs/STATUS.md).

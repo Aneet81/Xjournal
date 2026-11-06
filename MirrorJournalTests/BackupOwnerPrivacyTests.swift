@@ -56,7 +56,7 @@ private final class PrivacyHTTP: URLProtocol {
             Self.refreshResponse=["access_token":token,"token_type":"bearer","expires_in":3600,"expires_at":Date.now.timeIntervalSince1970+3600,"refresh_token":"refreshed-synthetic","user":user]
             Self.pendingRefresh=self;Self.pendingLock.unlock();return
         }
-        if path.hasSuffix("checkpoint_daily_conversation") {
+        if path.hasSuffix("checkpoint_session_conversation") {
             if Self.holdCheckpoint { Self.pendingLock.lock();Self.pendingCheckpoint=self;Self.pendingLock.unlock();return }
             respond(["revision":Self.checkpointRevision]);return
         }
@@ -112,6 +112,15 @@ private final class PrivacyHTTP: URLProtocol {
         while !ready() && ContinuousClock.now < deadline { try await Task.sleep(for:.milliseconds(10)) }
         XCTAssertTrue(ready())
     }
+    func testFirstUploadPreviewIncludesRawSessionBeforeAnyOrganizedJournalExists() async throws {
+        let (_, backup, _, defaults, transport, owner) = try await fixture()
+        let (_, folder) = try checkpoint(backup, defaults: defaults, owner: owner)
+        defer { transport.invalidateAndCancel(); try? FileManager.default.removeItem(at: folder) }
+        backup.preparePreview()
+        XCTAssertEqual(backup.preview.filter { $0.table == "session_conversations" }.count, 1)
+        XCTAssertFalse(backup.preview.contains { $0.table == "transcript_fragments" || $0.table == "conversations" })
+    }
+
     func testCheckpointDispatchRechecksPauseAndScopeAfterSuspendedSDKAuth() async throws {
         for change in ["global-pause","checkpoint-pause","sign-out","replace-owner","reverify-owner"] {
             let (client,backup,db,defaults,transport,owner)=try await fixture()
@@ -123,7 +132,7 @@ private final class PrivacyHTTP: URLProtocol {
             PrivacyHTTP.holdRefresh=true
             let upload=Task { await backup.syncTurnCheckpoints() }
             try await waitFor { PrivacyHTTP.refreshPending }
-            XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("checkpoint_daily_conversation") })
+            XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("checkpoint_session_conversation") })
             if change == "global-pause" { backup.pause() }
             else if change == "checkpoint-pause" { try capture.setUploadsPaused(true) }
             else {
@@ -136,7 +145,7 @@ private final class PrivacyHTTP: URLProtocol {
                 }
             }
             PrivacyHTTP.releaseRefresh();await upload.value
-            XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("checkpoint_daily_conversation") },change)
+            XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("checkpoint_session_conversation") },change)
             XCTAssertTrue(capture.hasPending,change)
             if change == "reverify-owner" { XCTAssertTrue(backup.signedIn);XCTAssertTrue(backup.enabled) }
             if change == "replace-owner" { XCTAssertFalse(backup.signedIn) }

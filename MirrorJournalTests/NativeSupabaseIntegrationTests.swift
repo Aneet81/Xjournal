@@ -188,20 +188,29 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         try voice.captureCaption(first, conversation: talk)
         try voice.captureCaption(event("repeat-two", "Again. ", 200), conversation: talk)
         try voice.captureCaption(first, conversation: talk) // Same transport event retries; distinct repeated speech remains.
-        let before = try await checkpointRequests(fixture)
+        let before = try await checkpointRequests(fixture, path: "/rest/v1/rpc/checkpoint_session_conversation")
         await voice.closed(confirmed: true, conversation: talk)
         await fulfillment(of: [uploaded], timeout: 15)
         XCTAssertNil(capture.syncError); XCTAssertNil(capture.localError); XCTAssertFalse(capture.hasPending)
-        let uploadedCount = try await checkpointRequests(fixture)
+        let uploadedCount = try await checkpointRequests(fixture, path: "/rest/v1/rpc/checkpoint_session_conversation")
         XCTAssertEqual(uploadedCount, before + 1)
-        await backup.sync() // Real native-shaped metadata/fragments accompany the authoritative caption row.
+        await backup.sync() // Organized journal remains separate; no fragment/conversation rows are uploaded.
         XCTAssertEqual(backup.status, "Backed up to Supabase")
-        let rows: [SupabaseBackup.RemoteRow] = try await sdk.from("daily_conversations")
+        let rows: [SupabaseBackup.RemoteRow] = try await sdk.from("session_conversations")
             .select("record_key,day_key,conversation_key,payload,revision")
-            .eq("user_id", value: fixture.ownerID.uuidString).eq("record_key", value: day).execute().value
+            .eq("user_id", value: fixture.ownerID.uuidString).eq("record_key", value: talk.id.uuidString.lowercased()).execute().value
         let row = try XCTUnwrap(rows.first)
-        XCTAssertEqual(try session(in: row, day: day, id: talk.id.uuidString), capture.snapshots.first)
+        XCTAssertEqual(try SupabaseRecord(table: "session_conversations", record_key: row.record_key, payload: row.payload).decode(StoredConversation.self), capture.snapshots.first.map(StoredConversation.init))
         XCTAssertEqual(capture.snapshots.first?.turns.map(\.text).joined(), "Again. Again. ")
+        let savedDay = try await backup.readDayMemory(day)
+        XCTAssertTrue(savedDay.sources().0.contains { $0.text.contains("Again. Again.") })
+        for table in ["conversations", "transcript_fragments"] {
+            let missing: [SupabaseBackup.RemoteRow] = try await sdk.from(table)
+                .select("record_key,day_key,conversation_key,payload,revision")
+                .eq("user_id", value: fixture.ownerID.uuidString)
+                .eq(table == "conversations" ? "record_key" : "conversation_key", value: talk.id.uuidString).execute().value
+            XCTAssertTrue(missing.isEmpty, "Only the assembled session row should store this raw conversation")
+        }
         let disk = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: captureFolder.appending(path: "outbox.json"))) as? [String: Any])
         let record = try XCTUnwrap((disk["records"] as? [[String: Any]])?.first)
         XCTAssertEqual(record["acknowledgedRevision"] as? Int, capture.snapshots.first?.revision)
@@ -214,9 +223,9 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let reopenedBackup = SupabaseBackup(defaults: reopenedDefaults, client: reopenedSDK)
         reopenedBackup.turnCapture = reopenedCapture; await reopenedBackup.configure(reopenedDB)
         XCTAssertTrue(reopenedBackup.enabled); XCTAssertFalse(reopenedCapture.hasPending)
-        let acknowledgedCount = try await checkpointRequests(fixture)
+        let acknowledgedCount = try await checkpointRequests(fixture, path: "/rest/v1/rpc/checkpoint_session_conversation")
         await reopenedBackup.syncTurnCheckpoints()
-        let relaunchedCount = try await checkpointRequests(fixture)
+        let relaunchedCount = try await checkpointRequests(fixture, path: "/rest/v1/rpc/checkpoint_session_conversation")
         XCTAssertEqual(relaunchedCount, acknowledgedCount)
         let legacyBefore = try await checkpointRequests(fixture, path: "/rest/v1/rpc/sync_journal_records")
         await reopenedBackup.sync()

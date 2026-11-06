@@ -67,25 +67,25 @@ struct SupabaseSettingsView: View {
                 }
             }
             }.disabled(backup.isBusy)
-            Section("Conversation saving · canary controls") {
-                Toggle("Use daily checkpoint capture for new talks", isOn: Binding(get: { voice.turnCapture.enabled }, set: { value in
+            Section("Conversation saving") {
+                Toggle("Use session checkpoint capture for new talks", isOn: Binding(get: { voice.turnCapture.enabled }, set: { value in
                     do { try voice.turnCapture.setCanaryEnabled(value); controlError = nil }
                     catch { controlError = "The capture setting could not be saved. Finish Talk/sync and retry; the previous setting remains active." }
                 })).accessibilityIdentifier("turn-canary-enabled")
                     .disabled(backup.isBusy || voice.isActive || voice.isProcessing || !voice.turnCapture.canChangeCanary)
-                Toggle("Pause daily checkpoint uploads", isOn: Binding(get: { voice.turnCapture.uploadsPaused }, set: { value in
+                Toggle("Pause session checkpoint uploads", isOn: Binding(get: { voice.turnCapture.uploadsPaused }, set: { value in
                     do {
                         try voice.turnCapture.setUploadsPaused(value); controlError = nil
                         if !value { Task { await backup.syncTurnCheckpoints() } }
                     } catch { controlError = "The upload setting could not be saved. The previous setting remains active." }
                 })).accessibilityIdentifier("turn-uploads-paused")
-                Text("Development canary: enable only for a reviewed rollout. Capture is off by default. Turning it off pauses checkpoint uploads and uses legacy saving for new talks; existing checkpoints remain available below. Resume uploads explicitly when ready. Settings survive ordinary launches on this phone.").font(.caption)
-                Text("Pausing stops new checkpoint requests; an already sent request may finish and save its receipt. Journal and legacy fragment backups continue under the separate Supabase backup control. Initial owner backup approval is still required.").font(.caption)
+                Text("Each new Talk uses one cloud session row. Captions save on this phone first; uploads run on speaker changes, about every 30 seconds and at End. Turning capture off keeps new talks local without uploading caption fragments. Existing checkpoints remain available. Resume uploads explicitly after a pause.").font(.caption)
+                Text("Pausing stops new checkpoint requests; an already sent request may finish and save its receipt. Organized journal and contribution backups continue under the separate Supabase backup control. Caption fragments are not uploaded as separate rows. Initial owner backup approval is still required.").font(.caption)
                 if let controlError { Text(controlError).foregroundStyle(.red) }
             }
             Group {
             if voice.turnCapture.enabled || voice.turnCapture.hasRetainedData {
-                Section("Conversation saving · staged") {
+                Section("Session checkpoints") {
                     Text("\(voice.turnCapture.pendingCheckpointCount) checkpoint(s) waiting · \(voice.turnCapture.pendingSourceEventCount) caption(s) on phone")
                         .accessibilityIdentifier("turn-pending-summary")
                     if let error = voice.turnCapture.localError {
@@ -153,7 +153,7 @@ struct SupabaseSettingsView: View {
         .navigationTitle("Supabase").navigationBarTitleDisplayMode(.inline)
     }
     @ViewBuilder private func preview(_ records:[SupabaseRecord]) -> some View {
-        ForEach(SupabaseRecord.tables,id:\.self) { table in
+        ForEach(SupabaseRecord.tables + ["session_conversations"],id:\.self) { table in
             let count=records.filter {$0.table==table}.count
             if count>0 { LabeledContent(table.replacingOccurrences(of:"_",with:" "),value:String(count)) }
         }

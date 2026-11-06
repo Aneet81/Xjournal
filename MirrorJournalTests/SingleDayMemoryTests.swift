@@ -29,7 +29,7 @@ import Supabase
         var calls:[String]=[]
         let memory=try await DayMemoryReader.read(day:"2026-04-12") { table,field,value,offset in
             calls.append("\(table):\(field):\(value):\(offset)")
-            if table=="daily_conversations" { return [] }
+            if table=="daily_conversations" || table=="session_conversations" { return [] }
             if table=="conversations" { return [self.row(table,"session")] }
             if table=="transcript_fragments" {
                 let count=offset==0 ? 500 : 7

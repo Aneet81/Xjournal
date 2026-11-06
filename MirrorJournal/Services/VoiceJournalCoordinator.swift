@@ -449,7 +449,12 @@ final class VoiceJournalCoordinator {
             try captureLegacyCaption(event, conversation: conversation, speaker: speaker, text: text)
             return
         }
+        let priorSpeaker = turnCapture.retainedPieces(for: conversation.id)?.last?.speaker
         turnCapture.receive(event, sessionID: conversation.id)
+        if let priorSpeaker, priorSpeaker != speaker {
+            // A speaker transition requests a checkpoint, never proves turn completion.
+            Task { await syncTurns?(false) }
+        }
         do {
             if let pieces = turnCapture.retainedPieces(for: conversation.id) {
                 try VoiceConversationStore.materialize(pieces, conversation: conversation, context: context, save: saveCaption)
