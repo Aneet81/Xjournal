@@ -27,6 +27,8 @@ final class VoiceJournalCoordinator {
     private(set) var organizationNeedsRetry = false
     private var current: VoiceConversation?
     private var memoryRead: ((String) async throws -> DayMemory)?
+    private var topicSearch: ((TopicMemoryQuery) async throws -> [String])?
+    private var topicRead: ((String) async throws -> DayMemory)?
     private var memoryScope: () -> String? = { nil }
     private var context: ModelContext?
     private var cloud: CloudSyncCoordinator?
@@ -118,9 +120,10 @@ final class VoiceJournalCoordinator {
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
-    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, syncTurns: ((Bool) async -> Void)? = nil) {
+    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil) {
         self.syncTurns = syncTurns
         self.memoryRead=memoryRead
+        self.topicSearch=topicSearch; self.topicRead=topicRead
         self.memoryScope=memoryScope
         self.context = context
         self.cloud = cloud
@@ -152,6 +155,9 @@ final class VoiceJournalCoordinator {
             if let memoryRead {
                 live.memory=SingleDayMemory(read:memoryRead,scope:memoryScope) { question,sources,issues,previous in
                     try await DayMemoryAnswerer.answer(question:question,sources:sources,issues:issues,previous:previous,key:key)
+                }
+                if let topicSearch, let topicRead {
+                    live.memory?.topic = TopicMemory(candidates: topicSearch, read: topicRead, scope: memoryScope)
                 }
             } else { live.memory=nil }
             current = nil

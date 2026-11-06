@@ -93,7 +93,7 @@ struct DayMemory {
 /// Injected page reader permits contract tests without an admin key or a local diary fallback.
 @MainActor enum DayMemoryReader {
     typealias Page = (_ table:String,_ field:String,_ value:String,_ offset:Int) async throws -> [SupabaseRecord]
-    static func read(day:String,page:Page) async throws -> DayMemory {
+    static func read(day:String,journalOnly:Bool = false,page:Page) async throws -> DayMemory {
         guard case .day(let valid)=MemoryDateResolver.resolve(day,now:.now,timeZone:.current), valid==day else { throw SupabaseBackupError.invalidRecord }
         var records:[SupabaseRecord]=[], issues:[String]=[]
         func all(_ table:String,_ field:String,_ value:String) async throws -> [SupabaseRecord] {
@@ -109,13 +109,13 @@ struct DayMemory {
             return rows
         }
         // Auth/network failures are failures, never interpreted as an empty diary.
-        for table in ["journal_entries","daily_findings","conversations","journal_contributions","daily_conversations"] {
+        for table in journalOnly ? ["journal_entries"] : ["journal_entries","daily_findings","conversations","journal_contributions","daily_conversations"] {
             records += try await all(table,"day_key",day)
         }
         if !records.contains(where:{$0.table=="journal_entries"}) { issues.append("No structured journal entry is stored for this date") }
-        if !records.contains(where:{$0.table=="daily_findings"}) { issues.append("No AI reflection is stored for this date") }
+        if !journalOnly, !records.contains(where:{$0.table=="daily_findings"}) { issues.append("No AI reflection is stored for this date") }
         let sessions=records.filter {$0.table=="conversations"}
-        if sessions.isEmpty { issues.append("No recorded voice session is stored for this date; journal notes are not proof of a conversation") }
+        if !journalOnly, sessions.isEmpty { issues.append("No recorded voice session is stored for this date; journal notes are not proof of a conversation") }
         for s in sessions { records += try await all("transcript_fragments","conversation_key",s.record_key) }
         let ids=Set(sessions.map(\.record_key))
         for r in records where r.table=="journal_contributions" && !ids.contains(r.conversation_key ?? "") {
@@ -142,9 +142,12 @@ struct DayMemory {
     private var lastQuestion=""
     private var focusedSection="journal"
     private(set) var readout:DayMemoryReadout?
+    var topic: TopicMemory?
+    private var topicActive = false
     init(read:@escaping (String) async throws -> DayMemory,scope:@escaping ()->String? = { "fixture" },answer:@escaping Answer) { self.read=read; self.scope=scope; self.answer=answer }
     func reply(to question:String,now:Date = .now,timeZone:TimeZone = .current,priorRequests:[String] = []) async throws -> String {
         let request=UUID(); requestID=request
+        topic?.cancel()
         readout=nil
         guard let identity=scope() else {
             selected=nil;selectedDay=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
@@ -155,6 +158,24 @@ struct DayMemory {
             throw JournalRecordingError.message("Supabase sign-in changed. Restart this conversation before recalling a day.")
         }
         cacheScope=identity
+        if case .noDate = MemoryDateResolver.resolve(DayMemoryReadout.dateText(question), now: now, timeZone: timeZone) {
+            switch TopicMemoryQuery.parse(question) {
+            case .query(let query):
+                pending = nil; pendingQuestion = ""; topicActive = true
+                selected = nil; selectedDay = nil; priorAnswers = ""; focusedSection = "journal"
+                guard let topic else { return "Topic search is unavailable. Ask for an exact date." }
+                let response = try await topic.reply(query)
+                try Task.checkCancellation()
+                guard requestID == request, scope() == identity else { throw CancellationError() }
+                return response
+            case .clarify:
+                topicActive = true
+                selected = nil; selectedDay = nil; pending = nil
+                return "Ask for one specific topic using one to three keywords, phrased as search my journal for that topic. No topic evidence has been retrieved."
+            case .notTopic:
+                if topicActive { return "No single day is selected by topic search. Ask which exact date including year to explore, or request a new topic search." }
+            }
+        } else { topicActive = false }
         let dateQuestion=DayMemoryReadout.dateText(question)
         var resolution=MemoryDateResolver.resolve(dateQuestion,now:now,timeZone:timeZone,pending:pending,selected:selectedDay)
         // A live clarification can precede delegation on ANY lookup, not just the first.

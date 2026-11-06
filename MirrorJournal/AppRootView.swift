@@ -102,6 +102,8 @@ struct AppRootView: View {
             voice.configure(context: modelContext, cloud: cloud, persistence: persistence,
                             memoryRead: { day in try await supabase.readDayMemory(day) },
                             memoryScope: { supabase.memoryScope },
+                            topicSearch: { query in try await supabase.searchTopicDays(query) },
+                            topicRead: { day in try await supabase.readDayMemory(day, journalOnly: true) },
                             syncTurns: { drainClosed in await supabase.syncTurnCheckpoints(drainClosed: drainClosed) })
         }
         .safeAreaInset(edge: .top) {

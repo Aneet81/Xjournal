@@ -23,6 +23,8 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 - GPT voice only, including original-word reading. Never use iPhone/Apple system speech or an automatic fallback voice. Natural discussion stays concise; explicit readback should use the complete requested cached section without quote selection or a repeated database read. Use the existing live voice for the reading; do not promise guaranteed generative wording without checking the spoken result.
 - Historical retrieval is read-only, owner-authenticated, session-scoped and canceled on End. No extra UI, cross-date semantic search, trends, comparisons or history modifications. Preserve normal capture/extraction/backup; recalled facts are not today’s new events. See [implementation and limits](docs/DAY_MEMORY.md).
 
+- During Talk, support explicit topic requests without a known date using a bounded literal-keyword baseline over saved cloud journal fields. Discover only candidate dates first, return small dated source-attributed excerpts, disclose limited coverage and ask for a date/topic clarification when needed. Preserve authenticated exact-date recall and keep historical discussion separate from today's evidence. Embeddings, trends/comparisons and full-transcript topic search are outside this stage.
+
 ## Capture, extraction and reflection
 
 - Ten optional fields: wake-up time, study hours, work hours, things done well, learned, tomorrow, journal, things done poorly, bedtime, own day rating. Blank is valid; no inferred failure, lesson or rating.

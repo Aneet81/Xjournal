@@ -266,14 +266,26 @@ import CryptoKit
         return accepted
     }
 
+    func searchTopicDays(_ query: TopicMemoryQuery) async throws -> [String] {
+        guard let client, let owner = userID else { throw JournalRecordingError.message("Sign in to Supabase to search saved notes.") }
+        let token = generation
+        try Task.checkCancellation()
+        let session = try await client.auth.session
+        guard session.user.id == owner, userID == owner, generation == token else { throw SupabaseBackupError.differentOwner }
+        let days = try await TopicMemoryCandidates.read(client: client, owner: owner, query: query)
+        try Task.checkCancellation()
+        guard userID == owner, generation == token else { throw SupabaseBackupError.differentOwner }
+        return days
+    }
+
     /// The memory feature can only SELECT this signed-in owner's requested date.
     /// It never calls restore, sync, or accesses SwiftData.
-    func readDayMemory(_ day:String) async throws -> DayMemory {
+    func readDayMemory(_ day:String, journalOnly:Bool = false) async throws -> DayMemory {
         guard let client, let owner=userID else {
             throw JournalRecordingError.message("Sign in to Supabase in Settings to recall a saved day.")
         }
         let token=generation
-        let result=try await DayMemoryReader.read(day:day) { table,field,value,offset in
+        let result=try await DayMemoryReader.read(day:day,journalOnly:journalOnly) { table,field,value,offset in
             guard SupabaseRecord.readTables.contains(table), ["day_key","conversation_key"].contains(field),
                   self.userID==owner,self.generation==token else { throw SupabaseBackupError.differentOwner }
             let current=try await client.auth.session
