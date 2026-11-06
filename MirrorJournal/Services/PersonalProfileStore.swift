@@ -50,6 +50,9 @@ enum PersonalProfileError: LocalizedError {
         var items: [Item] = []
         var processedDays: [String: String] = [:]
         var reviewedPairs: Set<String> = []
+        // Optional for backwards-compatible decoding of the first local-only foundation.
+        var scanRevision: Int?
+        var scans: [String: ProfileScanCursor]?
     }
     private var archive = Archive()
     private var loadFailed = false
@@ -81,6 +84,10 @@ enum PersonalProfileError: LocalizedError {
     }
     var items: [Item] { accessible ? archive.items : [] }
     var reviewedDays: Int { accessible ? archive.processedDays.count : 0 }
+    var progressSummary: String? {
+        guard accessible, let scans = archive.scans, let day = scans.keys.sorted().first, let cursor = scans[day] else { return nil }
+        return "Partial scan of \(day): \(cursor.bytesRead) of \(cursor.totalBytes) source bytes read. Unfinished sentences and later fields remain; \(scans.count) unfinished day(s). Held sources or the review limit can delay progress."
+    }
     var useInTalk: Bool { accessible && archive.useInTalk }
     private func commit(adoptingDevice: Bool = false, _ body: (inout Archive) throws -> Void) throws {
         guard accessible || (adoptingDevice && canAdoptDeviceProfile), let owner = scope() else { throw PersonalProfileError.locked }
@@ -173,38 +180,49 @@ enum PersonalProfileError: LocalizedError {
         do {
             let today = DateKeys.dayKey(for: now, calendar: calendar)
             let recent = RecentJournalContext.window(today: today, calendar: calendar)
-            let evidence = try ProfileEvidenceReader.read(container: container, days: recent + sourceDays(in: archive), today: today)
+            let evidence = try ProfileEvidenceReader.read(container: container, days: recent + sourceDays(in: archive) + Array((archive.scans ?? [:]).keys), today: today)
             let held = recent.compactMap { evidence[$0] }.filter { !$0.eligible }.count
             processingNote = held == 0 ? nil : "\(held) recent saved day(s) held: imported-only notes, unfinished or unresolved talks, or missing valid completion receipts. Existing journal data is preserved."
             if archive.items.filter({ $0.status != .dismissed }).count >= 20 { processingNote = "The 20-item review limit is reached. Existing items are preserved; dismiss an item to allow more suggestions." }
             try commit { state in
                 Self.assess(&state, evidence: evidence)
-                guard let day = recent.compactMap({ evidence[$0] }).first(where: { $0.eligible && state.processedDays[$0.day] != $0.fingerprint }) else { return }
-                var budget = 8000, added = 0, capacityHeld = false
-                for field in ProfileField.allCases where budget > 0 {
-                    let original = day.fields[field] ?? ""
-                    let (sentences, used) = ProfileSuggestionRules.sentences(original, bytes: budget); budget -= used
-                    for quote in sentences {
-                        guard let kind = ProfileSuggestionRules.kind(quote), original.contains(quote) else { continue }
-                        let proof = day.receiptProofs.filter { id, _ in day.quotesByReceipt[id]?.contains(where: { $0.contains(quote) }) == true }
-                        if day.imported && proof.isEmpty { continue }
-                        let id = ProfileDigest.make([kind.rawValue, ProfileDigest.canonical(quote)])
-                        let source = Source(id: ProfileDigest.make([day.day, field.rawValue, quote]), day: day.day, field: field, quote: quote, fieldHash: ProfileDigest.make([original]), receiptProofs: proof, observedHash: ProfileDigest.make([original]))
-                        if let index = state.items.firstIndex(where: { $0.id == id }) {
-                            if !state.items[index].sources.contains(where: { $0.id == source.id }), state.items[index].status != .dismissed {
-                                state.items[index].sources.append(source)
-                                if state.items[index].edited && ProfileDigest.canonical(state.items[index].text) != ProfileDigest.canonical(quote) {
-                                    state.items[index].changedSources[source.id] = ProfileDigest.make([SourceStatus.current.rawValue, source.fieldHash, "true"] + source.receiptProofs.keys.sorted().map { source.receiptProofs[$0]! })
-                                }
-                                let active = state.items[index].sources.indices.filter { state.items[index].sources[$0].active }
-                                for old in active.sorted(by: { state.items[index].sources[$0].day > state.items[index].sources[$1].day }).dropFirst(3) { state.items[index].sources[old].active = false }
-                            }
-                        } else if added < 3 && state.items.filter({ $0.status != .dismissed }).count < 20 {
-                            state.items.append(.init(id: id, kind: kind, original: quote, text: quote, sources: [source])); added += 1
-                        } else { capacityHeld = true }
-                    }
+                if state.scanRevision != 1 {
+                    // Prefix-only completion from the original foundation is not reliable proof of a full scan.
+                    state.processedDays = [:]; state.scans = [:]; state.scanRevision = 1
                 }
-                if !capacityHeld { state.processedDays[day.day] = day.fingerprint }
+                for day in evidence.values where state.processedDays[day.day] != day.fingerprint {
+                    state.processedDays[day.day] = nil
+                }
+                var scans = state.scans ?? [:]
+                let pending = scans.keys.sorted().compactMap { evidence[$0] }.first { $0.eligible }
+                let fresh = scans.count < 7 ? recent.compactMap { evidence[$0] }.first { $0.eligible && state.processedDays[$0.day] != $0.fingerprint } : nil
+                guard let day = pending ?? fresh else { return }
+                var cursor = scans[day.day].flatMap { $0.fingerprint == day.fingerprint ? $0 : nil } ?? ProfileScanCursor(day: day)
+                var added = 0
+                try cursor.advance(fields: day.fields) { field, quote in
+                    let original = day.fields[field] ?? ""
+                    guard let kind = ProfileSuggestionRules.kind(quote), original.contains(quote) else { return true }
+                    let proof = day.receiptProofs.filter { id, _ in day.quotesByReceipt[id]?.contains(where: { $0.contains(quote) }) == true }
+                    if day.imported && proof.isEmpty { return true }
+                    let id = ProfileDigest.make([kind.rawValue, ProfileDigest.canonical(quote)])
+                    let source = Source(id: ProfileDigest.make([day.day, field.rawValue, quote]), day: day.day, field: field, quote: quote, fieldHash: ProfileDigest.make([original]), receiptProofs: proof, observedHash: ProfileDigest.make([original]))
+                    if let index = state.items.firstIndex(where: { $0.id == id }) {
+                        if !state.items[index].sources.contains(where: { $0.id == source.id }), state.items[index].status != .dismissed {
+                            state.items[index].sources.append(source)
+                            if state.items[index].edited && ProfileDigest.canonical(state.items[index].text) != ProfileDigest.canonical(quote) {
+                                state.items[index].changedSources[source.id] = ProfileDigest.make([SourceStatus.current.rawValue, source.fieldHash, "true"] + source.receiptProofs.keys.sorted().map { source.receiptProofs[$0]! })
+                            }
+                            let active = state.items[index].sources.indices.filter { state.items[index].sources[$0].active }
+                            for old in active.sorted(by: { state.items[index].sources[$0].day > state.items[index].sources[$1].day }).dropFirst(3) { state.items[index].sources[old].active = false }
+                        }
+                    } else if added < 3 && state.items.filter({ $0.status != .dismissed }).count < 20 {
+                        state.items.append(.init(id: id, kind: kind, original: quote, text: quote, sources: [source])); added += 1
+                    } else { return false }
+                    return true
+                }
+                if cursor.complete { state.processedDays[day.day] = day.fingerprint; scans[day.day] = nil }
+                else { scans[day.day] = cursor }
+                state.scans = scans
             }
         } catch { warning = "Profile check is pending. " + error.localizedDescription }
     }

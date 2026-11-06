@@ -25,12 +25,11 @@ import XCTest
         for day in ["2026-11-06","2026-11-07","2026-10-29"] { try entry(db,day:day,text:"I prefer quiet mornings.") }
         refresh(s); XCTAssertTrue(s.items.isEmpty); XCTAssertFalse(s.useInTalk); XCTAssertEqual(s.talkContext(now:now),"")
     }
-    func testDeterministicExplicitRulesNoInferredTraitsAndClippedSentence() {
+    func testDeterministicExplicitRulesNoInferredTraits() {
         XCTAssertEqual(ProfileSuggestionRules.kind("I prefer quiet mornings."), .preference)
         XCTAssertEqual(ProfileSuggestionRules.kind("I usually walk after lunch."), .routine)
         XCTAssertEqual(ProfileSuggestionRules.kind("My goal is to learn Swift."), .goal)
         for text in ["I feel low today.", "I like my ADHD diagnosis.", "I prefer quiet mornings?", "She said I like noise.", "I am an introvert."] { XCTAssertNil(ProfileSuggestionRules.kind(text)) }
-        XCTAssertTrue(ProfileSuggestionRules.sentences("I prefer " + String(repeating:"🙂",count:1000),bytes:40).0.isEmpty)
     }
     func testIncrementalBoundedDaysSourcesAndManualAttribution() throws {
         let (db,s,_) = try fixture()
@@ -181,6 +180,93 @@ import XCTest
         let dismissed=try XCTUnwrap(reopened.items.first); XCTAssertEqual(dismissed.status,.dismissed)
         try reopened.restoreSuggestion(dismissed.id,expectedRevision:dismissed.revision); refresh(reopened)
         XCTAssertEqual(reopened.items.first?.status,.suggested); XCTAssertFalse(reopened.useInTalk)
+    }
+
+    func testLongDayEventuallyScansLaterJournalAndFieldsAcrossReopen() throws {
+        let (db,s,path)=try fixture()
+        let row=try entry(db,text:String(repeating:"An ordinary saved sentence. ",count:650) + "I prefer quiet mornings.")
+        row.learned=String(repeating:"A saved learning sentence. ",count:600) + "My goal is to learn Swift."; row.didRight="I usually walk after lunch."; try db.mainContext.save()
+        refresh(s); XCTAssertEqual(s.reviewedDays,0,"An 8,000-byte prefix is not a completed day"); XCTAssertTrue(s.progressSummary?.contains("8000 of") == true)
+        var current=s, resumedLaterField=false
+        for _ in 0..<12 {
+            current=PersonalProfileStore(directory:path); current.configure(container:db,scope:{"device"}); refresh(current)
+            let state=try JSONSerialization.jsonObject(with:Data(contentsOf:current.url)) as! [String:Any]
+            if let cursor=(state["scans"] as? [String:[String:Any]])?["2026-11-05"], (cursor["fieldIndex"] as? Int ?? 0) > 0 { resumedLaterField=true }
+        }
+        XCTAssertTrue(resumedLaterField,"A later field must also resume from durable progress")
+        XCTAssertEqual(Set(current.items.map(\.original)),Set(["I prefer quiet mornings.","My goal is to learn Swift.","I usually walk after lunch."]))
+        XCTAssertEqual(current.reviewedDays,1); XCTAssertNil(current.progressSummary)
+        let saved=try Data(contentsOf:current.url); refresh(current); XCTAssertEqual(try Data(contentsOf:current.url),saved)
+    }
+    func testOversizedSentenceCannotInventTailStatementButLaterFieldIsScanned() throws {
+        let (db,s,path)=try fixture(); let row=try entry(db,text:String(repeating:"ordinary ",count:1800) + "I prefer a misleading tail.")
+        row.learned="I enjoy reading."; try db.mainContext.save(); refresh(s)
+        XCTAssertEqual(s.reviewedDays,0)
+        let reopened=PersonalProfileStore(directory:path); reopened.configure(container:db,scope:{"device"})
+        for _ in 0..<8 { refresh(reopened) }
+        XCTAssertEqual(reopened.items.map(\.original),["I enjoy reading."]); XCTAssertEqual(reopened.reviewedDays,1)
+    }
+
+    func testChangedSourceRestartsPartialScanWithoutReplacingEditsOrDismissals() throws {
+        let (db,s,path)=try fixture()
+        let row=try entry(db,text:"I prefer quiet mornings. My goal is to learn old material. " + String(repeating:"An ordinary saved sentence. ",count:650) + "I enjoy the old ending.")
+        refresh(s); XCTAssertEqual(s.reviewedDays,0)
+        let preference=try XCTUnwrap(s.items.first { $0.kind == .preference })
+        try accept(s,preference,text:"I prefer quiet afternoons.")
+        let goal=try XCTUnwrap(s.items.first { $0.kind == .goal }); try s.dismiss(goal.id,expectedRevision:goal.revision)
+        let before=try JSONSerialization.jsonObject(with:Data(contentsOf:s.url)) as! [String:Any]
+        row.journal="I enjoy a fresh beginning. I prefer quiet mornings. My goal is to learn old material. " + String(repeating:"A changed ordinary sentence. ",count:650) + "I like the new ending."
+        try db.mainContext.save()
+        let reopened=PersonalProfileStore(directory:path); reopened.configure(container:db,scope:{"device"}); refresh(reopened)
+        XCTAssertTrue(reopened.items.contains { $0.original == "I enjoy a fresh beginning." },"Source change must restart before the old cursor")
+        let after=try JSONSerialization.jsonObject(with:Data(contentsOf:reopened.url)) as! [String:Any]
+        let oldScan=(before["scans"] as? [String:[String:Any]])?["2026-11-05"], newScan=(after["scans"] as? [String:[String:Any]])?["2026-11-05"]
+        XCTAssertNotEqual(oldScan?["fingerprint"] as? String,newScan?["fingerprint"] as? String)
+        for _ in 0..<12 { refresh(reopened) }
+        let kept=try XCTUnwrap(reopened.items.first { $0.id == preference.id }); XCTAssertEqual(kept.text,"I prefer quiet afternoons."); XCTAssertEqual(kept.status,.accepted); XCTAssertTrue(reopened.needsReview(kept))
+        XCTAssertEqual(reopened.items.first { $0.id == goal.id }?.status,.dismissed)
+        XCTAssertTrue(reopened.items.contains { $0.original == "I like the new ending." }); XCTAssertFalse(reopened.items.contains { $0.original == "I enjoy the old ending." })
+        XCTAssertEqual(reopened.reviewedDays,1)
+    }
+    func testOversizedBoundaryWhitespaceAndUnicodeCarryNeverLoseLaterEligibleSentences() throws {
+        let (db,s,path)=try fixture()
+        let quote="I prefer café " + String(repeating:"你好",count:20) + "."
+        let row=try entry(db,text:String(repeating:"x",count:7999) + "." + String(repeating:" ",count:9000) + "I like the boundary. " + String(repeating:"Ordinary. ",count:790) + quote)
+        row.didRight="I usually walk after lunch."; try db.mainContext.save()
+        var current=s
+        for _ in 0..<15 { refresh(current); current=PersonalProfileStore(directory:path); current.configure(container:db,scope:{"device"}) }
+        XCTAssertEqual(Set(current.items.map(\.original)),Set(["I like the boundary.",quote,"I usually walk after lunch."]))
+        XCTAssertEqual(current.reviewedDays,1); XCTAssertNil(current.progressSummary)
+        XCTAssertFalse(current.items.contains { $0.original.contains("�") })
+    }
+    func testPartialDayContinuesOutsideNewWeekAndProposalCapSurvivesReopen() throws {
+        let (db,s,path)=try fixture()
+        try entry(db,text:"I prefer one. I prefer two. I prefer three. I prefer four. I prefer five.")
+        refresh(s); XCTAssertEqual(s.items.count,3); XCTAssertEqual(s.reviewedDays,0); XCTAssertNotNil(s.progressSummary)
+        let reopened=PersonalProfileStore(directory:path); reopened.configure(container:db,scope:{"device"})
+        reopened.refresh(now:now.addingTimeInterval(10 * 86400),calendar:calendar)
+        XCTAssertEqual(reopened.items.count,5); XCTAssertEqual(reopened.reviewedDays,1); XCTAssertNil(reopened.progressSummary)
+        let data=try Data(contentsOf:reopened.url)
+        reopened.refresh(now:now.addingTimeInterval(10 * 86400),calendar:calendar)
+        XCTAssertEqual(try Data(contentsOf:reopened.url),data)
+    }
+    func testOriginalArchivePrefixCompletionIsInvalidatedAndRescanned() throws {
+        let (db,s,path)=try fixture()
+        try entry(db,text:"I prefer quiet mornings. My goal is to learn Swift. " + String(repeating:"Ordinary. ",count:1000) + "I enjoy the later ending.")
+        refresh(s)
+        let preference=try XCTUnwrap(s.items.first { $0.kind == .preference }); try accept(s,preference,text:"I prefer quiet afternoons.")
+        let goal=try XCTUnwrap(s.items.first { $0.kind == .goal }); try s.dismiss(goal.id,expectedRevision:goal.revision)
+        let day=try XCTUnwrap(ProfileEvidenceReader.read(container:db,days:["2026-11-05"],today:"2026-11-06")["2026-11-05"])
+        var original=try JSONSerialization.jsonObject(with:Data(contentsOf:s.url)) as! [String:Any]
+        original["scanRevision"]=nil; original["scans"]=nil; original["processedDays"]=[day.day:day.fingerprint]
+        try JSONSerialization.data(withJSONObject:original).write(to:s.url)
+        let reopened=PersonalProfileStore(directory:path); reopened.configure(container:db,scope:{"device"})
+        refresh(reopened); XCTAssertEqual(reopened.reviewedDays,0); XCTAssertNotNil(reopened.progressSummary)
+        for _ in 0..<6 { refresh(reopened) }
+        XCTAssertTrue(reopened.items.contains { $0.original == "I enjoy the later ending." }); XCTAssertEqual(reopened.reviewedDays,1)
+        XCTAssertEqual(reopened.items.first { $0.id == preference.id }?.text,"I prefer quiet afternoons.")
+        XCTAssertEqual(reopened.items.first { $0.id == preference.id }?.status,.accepted)
+        XCTAssertEqual(reopened.items.first { $0.id == goal.id }?.status,.dismissed)
     }
 
 }

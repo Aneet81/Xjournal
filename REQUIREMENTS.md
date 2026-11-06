@@ -60,7 +60,9 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 - Beyond the approved single-day recall, full-history semantic memory, spoken End, “Hey Journal” launch and a feedback/admin dashboard are requested/deferred. Do not claim ratings retrain model weights or that the app remembers unprovided history. Outside explicit single-day recall, existing journals remain placement/style examples, not evidence of today's facts.
 - Dashboard work was explicitly deferred to restore real journaling. Separate test feedback from real diary facts; proposed guide versioning/retesting/rollback is not implemented. See [Decisions](docs/DECISIONS.md).
 
-## Reviewed personal profile
+## Personal understanding and reviewed profile foundation
+
+The intended outcome is an automatically evolving understanding of the person from accumulated journal evidence, available to Talk and correctable by the user. The current acceptance-required, default-off, local-only, narrow-English stage is a foundation, not completion of that intended outcome. Its controls remain unchanged pending review.
 
 - Build a small, evolving, user-correctable understanding from completed saved journal evidence; keep suggestions, accepted statements and dismissals distinct. Retain source links and flag changed evidence/potential differences rather than rewriting accepted statements. No inferred diagnoses or personality labels.
-- Keep the foundation local-only with explicit backup limitations. Optional bounded accepted context may go to the existing GPT Talk agent only through the off-by-default sharing control. Historical/profile context is never automatically today’s journal evidence. [Contract](docs/PERSONAL_PROFILE.md); [verification and remaining gates](docs/STATUS.md).
+- The current foundation is local-only with explicit backup limitations. Optional bounded accepted context may go to the existing GPT Talk agent only through the off-by-default sharing control. Historical/profile context is never automatically today’s journal evidence. [Contract](docs/PERSONAL_PROFILE.md); [verification and remaining gates](docs/STATUS.md).

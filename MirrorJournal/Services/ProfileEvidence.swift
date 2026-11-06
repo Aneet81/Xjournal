@@ -28,7 +28,7 @@ struct ProfileDayEvidence {
     static func read(container: ModelContainer, days: [String], today: String) throws -> [String: ProfileDayEvidence] {
         let db = ModelContext(container); db.autosaveEnabled = false
         let keys = Array(Set(days))
-        guard keys.count <= 67 else { throw PersonalProfileError.boundedRead }
+        guard keys.count <= 74 else { throw PersonalProfileError.boundedRead }
         let entries = try db.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { keys.contains($0.dayKey) }))
         guard !keys.isEmpty else { return [:] }
         var unknownRequest = FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.isJournalSession && $0.journalDayKey == nil })
@@ -76,16 +76,5 @@ enum ProfileSuggestionRules {
             (.routine, #"^I (?:usually|regularly|often) (?:walk|run|study|work|read|sleep|wake|exercise|practice|cook|meditate|write|cycle|swim)\b"#),
             (.goal, #"^(?:My goal is|I am trying to|I want to learn)\s+"#)]
         return patterns.first { sentence.range(of: $0.1, options: [.regularExpression, .caseInsensitive]) != nil }?.0
-    }
-    static func sentences(_ text: String, bytes: Int) -> ([String], Int) {
-        var prefix = "", count = 0
-        for character in text {
-            let value = String(character)
-            guard count + value.utf8.count <= bytes else { break }
-            prefix += value; count += value.utf8.count
-        }
-        var sentences = JournalSentencePlacement.sentences(prefix)
-        if prefix != text && !sentences.isEmpty { sentences.removeLast() } // A clipped suffix is never treated as a completed statement.
-        return (sentences, count)
     }
 }

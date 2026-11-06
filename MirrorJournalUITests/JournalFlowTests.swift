@@ -2,6 +2,24 @@ import XCTest
 
 final class JournalFlowTests: XCTestCase {
     @MainActor
+    func testPersonalProfileShowsPartialScanAndAdvancesWithoutClaimingDayComplete() {
+        let app=XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"]=UUID().uuidString
+        app.launchEnvironment["JOURNAL_PROFILE_PARTIAL_PREVIEW"]="1"
+        app.launch()
+        app.buttons["Settings"].tap(); app.buttons["Personal profile"].tap()
+        let progress=app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@","Partial scan of ")).firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout:5))
+        let before=progress.label
+        let button=app.buttons["Check next completed day"]
+        reveal(button,in:app,upwards:true); button.tap()
+        XCTAssertTrue(progress.exists)
+        XCTAssertNotEqual(progress.label,before)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@","0 day snapshots fully scanned.")).firstMatch.exists)
+        let image=XCTAttachment(screenshot:app.screenshot()); image.name="Partial profile scan (synthetic Simulator)"; image.lifetime = .keepAlways; add(image)
+    }
+
+    @MainActor
     func testPersonalProfileSettingsStartsPrivateAndNeedsReview() {
         let app=launch(); app.buttons["Settings"].tap(); app.buttons["Personal profile"].tap()
         XCTAssertTrue(app.navigationBars["Personal profile"].waitForExistence(timeout:5))

@@ -25,6 +25,11 @@ struct MirrorJournalApp: App {
                     old.journal = "Historical journal fixture: every saved section can be read."
                     old.didRight = "Historical success fixture"
                     old.archiveImportVersion = 2
+                    if ProcessInfo.processInfo.environment["JOURNAL_PROFILE_PARTIAL_PREVIEW"] == "1" {
+                        old.archiveImportVersion = 0
+                        old.journal = String(repeating: "An ordinary synthetic saved sentence. ", count: 4000) + "I prefer quiet mornings."
+                        old.learned = "My goal is to learn Swift."
+                    }
                     if ProcessInfo.processInfo.environment["JOURNAL_PINNED_DAY_PREVIEW"] == "1" {
                         // Synthetic travel fixture: source midnight belongs to another receiving-calendar day.
                         var sourceCalendar = Calendar(identifier: .gregorian)

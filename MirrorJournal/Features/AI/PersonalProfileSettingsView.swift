@@ -21,7 +21,8 @@ struct PersonalProfileSettingsView: View {
                     Toggle("Use accepted items in Talk", isOn: Binding(get: { profile.useInTalk }, set: { value in perform { try profile.setUseInTalk(value) } }))
                         .accessibilityIdentifier("profile-use-in-talk")
                     Text("When enabled, up to five accepted statements and their dates may be sent to OpenAI's GPT voice agent at the next Talk. Items needing review are held. Suggestions and dismissed items are never sent by this feature. Recent journal excerpts are separate and may include the same original words.").font(.caption)
-                    Text("\(profile.reviewedDays) saved days checked. A new journal grows gradually; a week is a starting window, not a complete understanding.").font(.caption)
+                    Text("\(profile.reviewedDays) day snapshots fully scanned. A new journal grows gradually; a week is a starting window, not a complete understanding.").font(.caption)
+                    if let progress = profile.progressSummary { Text(progress).font(.caption) }
                     if let note = profile.processingNote { Text(note).font(.caption).foregroundStyle(.secondary) }
                     Button("Check next completed day") { profile.refresh() }
                 }.disabled(busy)
