@@ -7,14 +7,28 @@ enum DailyConversationBridge {
     static func normalize(_ records: [SupabaseRecord], requireComplete: Bool = false) throws -> Result {
         guard Set(records.map(\.identity)).count == records.count,
               records.allSatisfy({ SupabaseRecord.readTables.contains($0.table) }) else { throw SupabaseBackupError.invalidRecord }
-        let sessionIssues = try records.filter { $0.table == "session_conversations" }.flatMap { row -> [String] in
+        // Normalize receipt storage only for local consumers; raw server identities/revisions
+        // remain intact in SupabaseBackup's receipt ledger.
+        var normalizedReceipts: [SupabaseRecord] = []
+        let sessionIDs = Set(records.filter { $0.table == "session_conversations" }.compactMap { $0.conversation_key?.lowercased() })
+        for var row in records {
+            if row.table == "session_contributions" {
+                guard let id = row.conversation_key, sessionIDs.contains(id.lowercased()) else { throw SupabaseBackupError.invalidRecord }
+                row.table = "journal_contributions"
+            }
+            if let prior = normalizedReceipts.first(where: { $0.identity == row.identity }) {
+                guard row.table == "journal_contributions", prior.payload == row.payload,
+                      prior.day_key == row.day_key, prior.conversation_key == row.conversation_key else { throw SupabaseBackupError.conflict }
+            } else { normalizedReceipts.append(row) }
+        }
+        let sessionIssues = try normalizedReceipts.filter { $0.table == "session_conversations" }.flatMap { row -> [String] in
             let session = try row.decode(StoredConversation.self)
             var issues: [String] = []
             if session.state == "capturing" { issues.append("Cloud session is still open; its saved turns are provisional, not a completed capture.") }
             if session.turns.contains(where: { $0.startMS == nil || $0.endMS == nil }) { issues.append("Some caption timing is unknown; turn boundaries and order remain inferred.") }
             return issues
         }
-        let records = try sessionDocuments(records)
+        let records = try sessionDocuments(normalizedReceipts)
         let expanded = try DailyConversationSource.expand(records)
         if requireComplete && !expanded.issues.isEmpty { throw SupabaseBackupError.invalidRecord }
         let proofs = Dictionary(uniqueKeysWithValues: expanded.fragmentRecords.map { ($0.identity, $0) })

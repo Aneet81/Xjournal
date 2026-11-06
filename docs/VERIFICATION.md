@@ -2,6 +2,17 @@
 
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
+## Direct session organization receipts — local verification
+
+The additive candidate `20261106161916_session_contribution_receipts.sql` is **not deployed**. It creates `session_contributions` with a canonical owner/session FK and journal-day FK, a closed-parent/source-revision trigger, explicit restricted grants and owner RLS. The only replacement to `sync_journal_records` is the added receipt table in its allowlist. Existing legacy receipt constraints and data remain intact. A production read-only check confirms the table/allowlist are absent, zero compact sessions and 18 legacy receipts still referencing `conversations`; no hosted mutation occurred in this stage.
+
+- Final offline run: **397 XCTest + 11 Swift Testing cases pass**, zero failures/skips. Paid Live and opt-in native network suites are excluded. An initial run exposed a stale memory pagination mock returning an invalid placeholder row for the new table; the mock now returns no new receipts and asserts that the new table was queried. No production validation was weakened.
+- Seven isolated SQL suites pass with current migrations, including broad default grants, atomic orphan/open-parent rejection, journal-only backup, exact parent revision, identical lost-ack replay, stale rejection and owner/anonymous isolation. The new rollback-only receipt suite also passes on native PostgreSQL 17 through the fresh disposable local stack.
+- **Two real local Auth/PostgREST/Swift SDK cases pass without skips.** Coordinator End/raw checkpoint receipt/relaunch remains green. The added organization case captures overlapping user/assistant captions, preserves natural repeated user speech, excludes assistant speech from organization, sends the journal while the raw outbox is paused, reopens the outbox, resumes raw backup, sends one direct receipt, retrieves it as evidence, then restores into a blank store without resending it. It confirms no new legacy conversation, fragment or legacy contribution row for this Talk. Organization uses synthetic deterministic output, not a paid AI call.
+- Focused tests cover failed local raw-ack persistence, wrong owner, old daily-v2 acknowledgement materialization, reopen, global pause during suspended SDK authentication, receipt deferral, orphan/conflicting receipts and repeat restore.
+
+Result bundles: `/tmp/journal-receipt-final-regression.xcresult`, `/tmp/journal-receipt-sdk.xcresult`; local SQL log: `/tmp/journal-receipt-final-sql.log`. These are local disposable proofs. New-table hosted JWT/REST/SDK acceptance, a refreshed signed build/provenance, idle-phone backup freshness and physical voice/offline/interruption/organization checks remain. The previous signed build is stale relative to this fix; nothing was installed. Rollback before activation is to leave the old phone build unchanged; after deployment pause uploads and retain the additive table/receipts for recovery rather than dropping it or pointing receipts at missing legacy parents.
+
 ## Focused checks
 
 - Documentation-only: check local Markdown links, archive preservation, changed-file scope and `git diff --check`; no app rebuild needed.

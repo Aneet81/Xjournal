@@ -108,6 +108,25 @@ final class DailyConversationSourceTests: XCTestCase {
         XCTAssertThrowsError(try DailyConversationBridge.normalize([row, record], requireComplete: true))
     }
 
+    func testSessionLinkedReceiptReadsAndRestoresWithoutLegacyReceiptTable() throws {
+        let rows = try fixture(), row = try sessionRow(rows)
+        let talk = VoiceConversation(date: date); talk.id = try XCTUnwrap(UUID(uuidString: row.conversation_key!))
+        let words = "I tried. I tried. 🪞"
+        let sections = VoiceJournalSections(organization: .empty, journal: .init(value: words, evidence: words))
+        let receipt = VoiceJournalContribution(conversation: talk, sections: try JSONEncoder().encode(sections), userWords: words, dayKey: day)
+        let record = try SupabaseRecord.make("session_contributions", talk.id.uuidString, day: day, conversation: talk.id.uuidString, value: ContributionBackup(receipt))
+        let normalized = try DailyConversationBridge.normalize([row, record], requireComplete: true)
+        XCTAssertEqual(normalized.records.filter { $0.table == "journal_contributions" }.count, 1)
+        XCTAssertTrue(try XCTUnwrap(normalized.records.first { $0.table == "conversations" }).decode(ConversationBackup.self).applied)
+        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        try SupabaseSnapshots.restore([row, record], container: db); try SupabaseSnapshots.restore([row, record], container: db)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
+        var orphan = record; orphan.conversation_key = UUID().uuidString
+        XCTAssertThrowsError(try DailyConversationBridge.normalize([row, orphan]))
+        var conflict = record; conflict.table = "journal_contributions"; conflict.payload["userWords"] = .string("Different.")
+        XCTAssertThrowsError(try DailyConversationBridge.normalize([row, record, conflict]))
+    }
+
     func testSessionEnvelopeMismatchIsRejected() throws {
         let rows = try fixture(); var row = try sessionRow(rows)
         row.expected_revision += 1

@@ -14,7 +14,7 @@ struct SupabaseRecord: Codable, Equatable {
     var identity: String { table + ":" + record_key }
 
     static let tables = ["journal_entries", "daily_findings", "conversations", "transcript_fragments", "journal_contributions"]
-    static let readTables = tables + ["daily_conversations", "session_conversations"]
+    static let readTables = tables + ["daily_conversations", "session_conversations", "session_contributions"]
     static func make<T: Encodable>(_ table: String, _ key: String, day: String? = nil, conversation: String? = nil, value: T) throws -> Self {
         let data = try JSONEncoder().encode(value)
         return Self(table: table, record_key: key, day_key: day, conversation_key: conversation,

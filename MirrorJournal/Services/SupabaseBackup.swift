@@ -8,6 +8,8 @@ import CryptoKit
     private(set) var email: String?
     private(set) var status = "Not signed in"
     private(set) var dayIdentityWarning: String?
+    private(set) var deferredReceiptCount = 0
+    private(set) var legacyReceiptHoldCount = 0
     private(set) var isBusy = false
     private(set) var preview: [SupabaseRecord] = []
     private(set) var restorePreview: [SupabaseRecord] = []
@@ -72,7 +74,7 @@ import CryptoKit
     }
     private func invalidateOwnerView() {
         generation=UUID(); userID=nil; email=nil; preview=[]; restorePreview=[]; restorePreviewScope=nil
-        dayIdentityWarning=nil; dayReview=nil; dayReviewScope=nil; closedCheckpointCache=[:]; closedCheckpointCacheScope=nil
+        dayIdentityWarning=nil; deferredReceiptCount=0; legacyReceiptHoldCount=0; dayReview=nil; dayReviewScope=nil; closedCheckpointCache=[:]; closedCheckpointCacheScope=nil
     }
     private func requireOwner(_ owner: UUID, token: UUID) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
@@ -139,10 +141,28 @@ import CryptoKit
         // A newly resolved local pin is durable before its envelope is sent; payload dates never change.
         try context.save()
         // New capture keeps exact pieces locally; cloud receives the assembled session only.
-        return report.records.filter { $0.table != "transcript_fragments" && $0.table != "conversations" }
+        let known = try receipts()
+        deferredReceiptCount = 0; legacyReceiptHoldCount = 0
+        return try report.records.compactMap { row in
+            if row.table == "transcript_fragments" || row.table == "conversations" { return nil }
+            guard row.table == "journal_contributions" else { return row }
+            // An already-backed-up legacy receipt is retained in its original table, not migrated.
+            if known[row.identity] != nil { return row }
+            var sessionReceipt = row; sessionReceipt.table = "session_contributions"
+            if known[sessionReceipt.identity] != nil { return sessionReceipt } // Restored acknowledged source.
+            guard let id = row.conversation_key.flatMap(UUID.init(uuidString:)), turnCapture?.hasSession(id) == true else {
+                legacyReceiptHoldCount += 1; return nil
+            }
+            guard try turnCapture?.prepareContributionUpload(sessionID: id, owner: userID?.uuidString ?? "") == true else {
+                deferredReceiptCount += 1; return nil
+            }
+            return sessionReceipt
+        }
     }
     private var settledStatus: String {
         if dayIdentityWarning != nil { return "Available records backed up · journal-day review needed" }
+        if deferredReceiptCount > 0 { return "Journal backed up · organization receipt waiting for conversation backup" }
+        if legacyReceiptHoldCount > 0 { return "Journal backed up · older conversation receipts need review" }
         if let turnCapture, !turnCapture.enabled { return "Journal backed up · new conversation capture is off" }
         if let turnCapture, turnCapture.hasPending || turnCapture.localError != nil || turnCapture.syncError != nil {
             return "Journal backed up · conversation checkpoints need attention"
@@ -188,8 +208,9 @@ import CryptoKit
         let token=generation
         await perform {
             try await self.requireOwner(userID,token:token)
+            guard self.enabled else { self.status="Supabase backup paused · local journal kept"; return }
             try container.mainContext.save()
-            let snapshot=try self.captureAvailable(container.mainContext)
+            var snapshot=try self.captureAvailable(container.mainContext)
             var receipts=try self.receipts()
             var pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
             guard !pending.isEmpty else { self.status=self.settledStatus; return }
@@ -203,6 +224,19 @@ import CryptoKit
                         receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:prior.expected_revision)
                     }
                 }
+                // Bootstrap only exact matching receipt copies; never adopt an unrelated cloud payload.
+                let local = try SupabaseSnapshots.captureWithDayHolds(container.mainContext).records
+                for original in local where original.table == "journal_contributions" {
+                    for table in ["journal_contributions", "session_contributions"] {
+                        var candidate = original; candidate.table = table
+                        if let prior = lookup[candidate.identity], prior.payload == candidate.payload,
+                           prior.day_key == candidate.day_key, prior.conversation_key == candidate.conversation_key {
+                            receipts[candidate.identity] = Receipt(digest: try Self.digest(candidate), revision: prior.expected_revision)
+                        }
+                    }
+                }
+                self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+                snapshot = try self.captureAvailable(container.mainContext)
                 pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
             }
             for start in stride(from:0,to:pending.count,by:50) {
@@ -213,6 +247,7 @@ import CryptoKit
                 }
                 self.status="Backing up \(min(start+batch.count,pending.count)) / \(pending.count)…"
                 try await self.requireOwner(userID,token:token)
+                guard self.enabled else { self.status="Supabase backup paused · local journal kept"; return }
                 let ack:[Acknowledgement]=try await client.rpc("sync_journal_records",params:Upload(records:batch)).execute().value
                 try await self.requireOwner(userID,token:token)
                 guard ack.count == batch.count, Set(ack.map {$0.table+":"+$0.record_key}) == Set(batch.map(\.identity)) else { throw SupabaseBackupError.invalidRecord }
@@ -224,7 +259,7 @@ import CryptoKit
             }
             let current=try self.captureAvailable(container.mainContext)
             let waiting=try current.contains { try receipts[$0.identity]?.digest != Self.digest($0) }
-            self.status=waiting ? "New changes waiting to back up" : self.settledStatus
+            self.status = !self.enabled ? "Supabase backup paused · local journal kept" : waiting ? "New changes waiting to back up" : self.settledStatus
         }
     }
     func syncTurnCheckpoints(drainClosed: Bool = true, inspectOnly: Bool = false) async {
@@ -459,7 +494,7 @@ import CryptoKit
             guard self.restorePreviewScope == self.memoryScope else { throw SupabaseBackupError.differentOwner }
             try SupabaseSnapshots.restore(self.restorePreview,container:container)
             var receipts=try self.receipts()
-            for r in self.restorePreview where SupabaseRecord.tables.contains(r.table) { receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:r.expected_revision) }
+            for r in self.restorePreview where SupabaseRecord.tables.contains(r.table) || r.table == "session_contributions" { receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:r.expected_revision) }
             self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
             self.defaults.set(userID.uuidString,forKey:"supabase.localOwner")
             self.restorePreview=[]; self.restorePreviewScope=nil; self.status="Restored · local audio was not backed up"

@@ -81,6 +81,8 @@ struct SupabaseSettingsView: View {
                 })).accessibilityIdentifier("turn-uploads-paused")
                 Text("Each new Talk uses one cloud session row. Captions save on this phone first; uploads run on speaker changes, about every 30 seconds and at End. Turning capture off keeps new talks local without uploading caption fragments. Existing checkpoints remain available. Resume uploads explicitly after a pause.").font(.caption)
                 Text("Pausing stops new checkpoint requests; an already sent request may finish and save its receipt. Organized journal and contribution backups continue under the separate Supabase backup control. Caption fragments are not uploaded as separate rows. Initial owner backup approval is still required.").font(.caption)
+                if backup.deferredReceiptCount > 0 { Text("Organization receipts stay on this phone until their closed conversation is backed up.").font(.caption) }
+                if backup.legacyReceiptHoldCount > 0 { Text("Older unverified conversation receipts stay on this phone for review.").font(.caption) }
                 if let controlError { Text(controlError).foregroundStyle(.red) }
             }
             Group {
@@ -153,7 +155,7 @@ struct SupabaseSettingsView: View {
         .navigationTitle("Supabase").navigationBarTitleDisplayMode(.inline)
     }
     @ViewBuilder private func preview(_ records:[SupabaseRecord]) -> some View {
-        ForEach(SupabaseRecord.tables + ["session_conversations"],id:\.self) { table in
+        ForEach(SupabaseRecord.tables + ["session_conversations", "session_contributions"],id:\.self) { table in
             let count=records.filter {$0.table==table}.count
             if count>0 { LabeledContent(table.replacingOccurrences(of:"_",with:" "),value:String(count)) }
         }

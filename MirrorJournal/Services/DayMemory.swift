@@ -128,7 +128,7 @@ struct DayMemory {
             return rows
         }
         // Auth/network failures are failures, never interpreted as an empty diary.
-        for table in journalOnly ? ["journal_entries"] : ["journal_entries","daily_findings","conversations","journal_contributions","daily_conversations","session_conversations"] {
+        for table in journalOnly ? ["journal_entries"] : ["journal_entries","daily_findings","conversations","journal_contributions","daily_conversations","session_conversations","session_contributions"] {
             records += try await all(table,"day_key",day)
         }
         if !records.contains(where:{$0.table=="journal_entries"}) { issues.append("No structured journal entry is stored for this date") }

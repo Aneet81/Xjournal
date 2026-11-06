@@ -112,6 +112,52 @@ private final class PrivacyHTTP: URLProtocol {
         while !ready() && ContinuousClock.now < deadline { try await Task.sleep(for:.milliseconds(10)) }
         XCTAssertTrue(ready())
     }
+    func testOrganizationReceiptWaitsForDurableClosedSessionAndSurvivesReopen() async throws {
+        let (_, backup, db, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        defaults.set(owner.uuidString, forKey: "supabase.localOwner")
+        defaults.set(true, forKey: "supabase.approved." + owner.uuidString)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "receipt-test-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var capture = ConversationTurnCapture(enabled: true, directory: folder); backup.turnCapture = capture
+        let talk = VoiceConversation(date: .now); talk.isJournalSession = true; talk.endedAt = .now; talk.closeConfirmed = true
+        db.mainContext.insert(talk); try db.mainContext.save()
+        let day = try VoiceConversationStore.resolveDayKey(for: talk, context: db.mainContext)
+        capture.begin(id: talk.id, startedAt: talk.startedAt, dayKey: day)
+        let event = try LiveVoiceEvent(data: Data(#"{"type":"session.input_transcript.delta","event_id":"user","delta":"User words.","start_ms":0,"end_ms":100}"#.utf8))
+        capture.receive(event, sessionID: talk.id)
+        try VoiceConversationStore.materialize(try XCTUnwrap(capture.retainedPieces(for: talk.id)), conversation: talk, context: db.mainContext)
+        _ = try VoiceConversationStore.apply(.init(organization: .empty, journal: .init(value: "User words.", evidence: "User words.")), conversation: talk, context: db.mainContext)
+        capture.finish(id: talk.id, confirmed: true); try capture.setUploadsPaused(true)
+        backup.preparePreview()
+        XCTAssertEqual(backup.deferredReceiptCount, 1)
+        XCTAssertTrue(backup.preview.contains { $0.table == "journal_entries" })
+        XCTAssertFalse(backup.preview.contains { $0.table == "journal_contributions" || $0.table == "session_contributions" })
+        capture = ConversationTurnCapture(enabled: true, directory: folder); backup.turnCapture = capture
+        backup.preparePreview(); XCTAssertEqual(backup.deferredReceiptCount, 1)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
+        try capture.setUploadsPaused(false)
+        await capture.sync(owner: owner.uuidString, drainClosed: true, immutableSessionStorage: true) { $0.session_payload.revision }
+        try capture.setUploadsPaused(true) // A later pause must not hide an already acknowledged source.
+        backup.preparePreview()
+        XCTAssertEqual(backup.deferredReceiptCount, 0)
+        XCTAssertEqual(backup.preview.filter { $0.table == "session_contributions" }.count, 1)
+        XCTAssertFalse(backup.preview.contains { $0.table == "conversations" || $0.table == "transcript_fragments" })
+    }
+
+    func testGlobalPauseDuringSDKAuthPreventsJournalAndReceiptDispatch() async throws {
+        let (client, backup, db, defaults, transport, owner) = try await fixture()
+        defer { PrivacyHTTP.releaseRefresh(); transport.invalidateAndCancel() }
+        defaults.set(owner.uuidString, forKey: "supabase.localOwner"); defaults.set(true, forKey: "supabase.approved." + owner.uuidString)
+        let entry = DailyEntry(date: .now); entry.journal = "Pending synthetic journal."; db.mainContext.insert(entry); try db.mainContext.save()
+        try await session(client, owner: owner, expiresIn: 10); PrivacyHTTP.holdRefresh = true
+        let pending = Task { await backup.sync() }
+        try await waitFor { PrivacyHTTP.refreshPending }
+        backup.pause(); PrivacyHTTP.releaseRefresh(); await pending.value
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("sync_journal_records") })
+        XCTAssertTrue(backup.status.contains("paused"))
+    }
+
     func testFirstUploadPreviewIncludesRawSessionBeforeAnyOrganizedJournalExists() async throws {
         let (_, backup, _, defaults, transport, owner) = try await fixture()
         let (_, folder) = try checkpoint(backup, defaults: defaults, owner: owner)

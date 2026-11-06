@@ -415,6 +415,25 @@ private struct TurnOutbox: Codable {
         return proof
     }
 
+    /// A receipt can reference only a durable acknowledged closed schema-3 parent.
+    /// Replays an older staged acknowledgement into the compact table only when a new receipt needs it.
+    func prepareContributionUpload(sessionID: UUID, owner: String) throws -> Bool {
+        guard !loadFailed, !localConflict, diskCurrent,
+              archive.owner == nil || archive.owner == owner,
+              let i = archive.records.firstIndex(where: { $0.session.conversationID == sessionID.uuidString }),
+              archive.records[i].session.state != "capturing", archive.records[i].session.integrityWarning == nil,
+              archive.records[i].serverHold == nil, archive.records[i].acceptedServerDigest == nil else { return false }
+        if archive.records[i].acknowledgedStorageVersion != 3,
+           archive.records[i].inFlight == nil, archive.records[i].acknowledgedRevision >= archive.records[i].session.revision {
+            let previous = archive
+            archive.records[i].inFlight = .init(session_payload: archive.records[i].session,
+                expected_revision: archive.records[i].acknowledgedRevision)
+            do { try persist() } catch { archive = previous; throw error }
+        }
+        return archive.records[i].acknowledgedStorageVersion == 3 && archive.records[i].inFlight == nil
+            && archive.records[i].acknowledgedRevision >= archive.records[i].session.revision
+    }
+
     /// Immutable local sources can rebuild a failed derived SwiftData insert without changing the outbox.
     func retainedPieces(for sessionID: UUID) -> [TurnPiece]? {
         guard !loadFailed, !localConflict,

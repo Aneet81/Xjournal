@@ -192,6 +192,40 @@ import SwiftData
         XCTAssertEqual(store.snapshots.count, 2)
     }
 
+    func testReceiptReadinessRequiresPersistedAcknowledgementAndCorrectOwner() async throws {
+        let folder = directory(); var fail = false
+        let capture = ConversationTurnCapture(enabled: true, directory: folder, write: { data, url in
+            if fail { throw CocoaError(.fileWriteOutOfSpace) }; try data.write(to: url, options: .atomic)
+        }), id = UUID()
+        capture.begin(id: id, startedAt: date, dayKey: day); capture.receive(try event("u", "Kept."), sessionID: id)
+        XCTAssertFalse(try capture.prepareContributionUpload(sessionID: id, owner: "owner"))
+        capture.finish(id: id, confirmed: true)
+        var requests = 0
+        await capture.sync(owner: "owner", immutableSessionStorage: true) { request in requests += 1; fail = true; return request.session_payload.revision }
+        XCTAssertEqual(requests, 1)
+        XCTAssertFalse(try capture.prepareContributionUpload(sessionID: id, owner: "owner"))
+        fail = false; capture.retryLocalSave()
+        XCTAssertTrue(try capture.prepareContributionUpload(sessionID: id, owner: "owner"))
+        XCTAssertFalse(try capture.prepareContributionUpload(sessionID: id, owner: "other"))
+        let reopened = ConversationTurnCapture(enabled: true, directory: folder)
+        XCTAssertTrue(try reopened.prepareContributionUpload(sessionID: id, owner: "owner"))
+    }
+
+    func testOlderDailyAcknowledgementQueuesIdempotentCompactParentBeforeReceipt() async throws {
+        let capture = ConversationTurnCapture(enabled: true, directory: directory()), id = UUID()
+        capture.begin(id: id, startedAt: date, dayKey: day); capture.receive(try event("old", "Original."), sessionID: id); capture.finish(id: id, confirmed: true)
+        await capture.sync(owner: "owner") { $0.session_payload.revision } // Existing v2 acknowledgement, no schema-3 marker.
+        XCTAssertFalse(capture.hasPending)
+        XCTAssertFalse(try capture.prepareContributionUpload(sessionID: id, owner: "owner"))
+        XCTAssertTrue(capture.hasPending)
+        await capture.sync(owner: "owner", drainClosed: true, immutableSessionStorage: true) { request in
+            XCTAssertEqual(request.expected_revision, request.session_payload.revision)
+            return request.session_payload.revision
+        }
+        XCTAssertTrue(try capture.prepareContributionUpload(sessionID: id, owner: "owner"))
+        XCTAssertEqual(capture.snapshots.first?.turns.first?.text, "Original.")
+    }
+
     func testLongPauseDoesNotEraseOrFinalizeAndIntentionalRepeatsRemain() throws {
         let store=ConversationTurnCapture(enabled:true,directory:directory()), id=UUID()
         store.begin(id:id,startedAt:date,dayKey:day)

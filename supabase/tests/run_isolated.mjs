@@ -24,7 +24,9 @@ try {
    console.log('pre-repair -> draft -> rollback restores original definitions/ACLs');
   }
   if(file.endsWith('_restrict_session_table_privileges.sql')) await db.exec('grant all on public.session_conversations to public,anon,authenticated'); // Reproduce hosted default grants.
+  if(file.endsWith('_session_contribution_receipts.sql')) await db.exec('alter default privileges in schema public grant all on tables to public,anon,authenticated');
   await db.exec(await fs.readFile(new URL(file,root),'utf8')); console.log('migration OK:',file);
+  if(file.endsWith('_session_contribution_receipts.sql')) await db.exec('alter default privileges in schema public revoke all on tables from public,anon,authenticated');
  }
  const repairs=await Promise.all(['20261106120749_harden_daily_turn_integrity.sql','20261106120805_reconcile_daily_conversation_sources.sql'].map(file=>fs.readFile(new URL(file,root),'utf8')));
  for(const repair of repairs) await db.exec(repair);
@@ -36,7 +38,7 @@ try {
  const after=JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
  if(before!==after) throw new Error('Migration transaction rollback changed function definitions or ACLs');
  console.log('repair transaction rollback preserves function definitions/ACLs');
- for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql','reconcile_daily_turn_sources.sql','topic_memory.sql','session_conversations.sql']) {
+ for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql','reconcile_daily_turn_sources.sql','topic_memory.sql','session_conversations.sql','session_contributions.sql']) {
   const result=await db.exec(await fs.readFile(new URL(file,import.meta.url),'utf8'));
   const shared=result.flatMap(r=>r.rows??[]).find(r=>r.sql_reader_contract)?.sql_reader_contract;
   if(shared) {
