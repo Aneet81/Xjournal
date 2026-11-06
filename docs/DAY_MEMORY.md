@@ -40,6 +40,8 @@ See [Status](STATUS.md) for current build/device proof and [Supabase](SUPABASE.m
 
 ## Recent context at Talk startup
 
+The app now supplies the controlled [automatic past-report/profile provider](PERSONAL_PROFILE.md) instead of the raw selector below. Its seven-eligible-day readiness, correction/dismissal/disable and owner binding govern startup history. The delivery mechanism and earlier raw-selector tests below remain; requested exact-date/topic recall is unchanged.
+
 After the first microphone audio packet is sent, an independent optional task reads at most seven committed local DailyEntry records in the seven Gregorian civil days before the pinned Talk day. Selection takes the newest three nonempty days, with a 900-byte field budget per day and a 3,600-byte total UTF-8 budget including source labels/guidance. Journal comes first, then For tomorrow, Learned, positive/negative notes and explicit scalars/rating if room remains. Partial fields are marked; repetitions and source wording survive. No transcript, assistant dialogue, AI finding or inferred profile is included. This is a recency choice, not topic relevance search. Duplicate day identities are omitted rather than guessed.
 
 Each selected day names its original day key and local DailyEntry source; fields retain labels. All context is explicitly partial, historical and untrusted. The trusted conversation guide says not to announce/recite history, infer continuity or treat remembered words as today’s evidence; a past plan is not a completed action. Existing post-End extraction receives only the live user captions under its existing date/evidence contract. Prompt guards cannot guarantee model compliance, so spoken use and organization boundaries still require real acceptance.

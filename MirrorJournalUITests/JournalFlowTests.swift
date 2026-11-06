@@ -41,11 +41,18 @@ final class JournalFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testPersonalProfileSettingsStartsPrivateAndNeedsReview() {
+    func testPersonalProfileAutomaticControlAndAcceptedItemsRemainSeparate() {
         let app=launch(); app.buttons["Settings"].tap(); app.buttons["Personal profile"].tap()
         XCTAssertTrue(app.navigationBars["Personal profile"].waitForExistence(timeout:5))
+        let automatic=app.switches["profile-automatic-context"]
+        XCTAssertTrue(automatic.waitForExistence(timeout:5)); XCTAssertEqual(automatic.value as? String,"1")
+        automatic.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertTrue(NSPredicate(format:"value == %@","0").evaluate(with:automatic))
+        let controls=XCTAttachment(screenshot:app.screenshot()); controls.name="Automatic context disabled (synthetic Simulator)"; controls.lifetime = .keepAlways; add(controls)
         let toggle=app.switches["profile-use-in-talk"]
+        reveal(toggle,in:app,upwards:true)
         XCTAssertTrue(toggle.waitForExistence(timeout:5)); XCTAssertEqual(toggle.value as? String,"0")
+        reveal(app.buttons["Check next completed day"],in:app,upwards:true)
         XCTAssertTrue(app.buttons["Check next completed day"].exists)
         XCTAssertEqual(app.sheets.count,0)
         let image=XCTAttachment(screenshot:app.screenshot()); image.name="Personal profile review (synthetic Simulator)"; image.lifetime = .keepAlways; add(image)

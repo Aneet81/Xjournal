@@ -35,6 +35,7 @@ final class VoiceJournalCoordinator {
     private var topicSearch: ((TopicMemoryQuery) async throws -> [String])?
     private var topicRead: ((String) async throws -> DayMemory)?
     private var profileContext: () -> String = { "" }
+    private var startupContext: ((String, Calendar) -> String)?
     private var memoryScope: () -> String? = { nil }
     private var context: ModelContext?
     private var cloud: CloudSyncCoordinator?
@@ -198,8 +199,9 @@ final class VoiceJournalCoordinator {
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
-    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil) {
+    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil) {
         self.profileContext = profileContext
+        self.startupContext = startupContext
         self.syncTurns = syncTurns
         if savesTalks && legacyCaptions.needsRetry {
             captionProjectionFailures.formUnion(legacyCaptions.sessionIDs)
@@ -301,6 +303,7 @@ final class VoiceJournalCoordinator {
     }
 
     func startupJournalContext(today: String, calendar: Calendar) -> String {
+        if let startupContext { return startupContext(today, calendar) }
         let recent = (try? recentJournalContext(today: today, calendar: calendar)) ?? ""
         return [recent, profileContext()].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }

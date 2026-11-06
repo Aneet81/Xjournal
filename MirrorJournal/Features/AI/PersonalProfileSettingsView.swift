@@ -4,12 +4,13 @@ struct PersonalProfileSettingsView: View {
     @Environment(PersonalProfileStore.self) private var profile
     @Environment(VoiceJournalCoordinator.self) private var voice
     @State private var error: String?
+    @State private var automatic: PersonalProfileStore.AutomaticSnapshot?
     private var busy: Bool { voice.isActive || voice.isProcessing }
     private func perform(_ action: () throws -> Void) { do { try action(); error = nil } catch { self.error = error.localizedDescription } }
     var body: some View {
         Form {
             Section {
-                Text("A small, incomplete collection of your preferences, routines and goals. Suggestions come from explicit saved journal statements, not a personality assessment. Review and correct them yourself.")
+                Text("A small sample of past journal reports for Talk, plus optional reviewed preferences, routines and goals. This is incomplete context, not a personality assessment. You can correct, dismiss or disable it.")
                 Text("Stored only on this phone. This profile is not included in Supabase or Google Sheets backup. Your original journal stays unchanged.").font(.caption)
             }
             if let message = profile.accessMessage {
@@ -17,15 +18,32 @@ struct PersonalProfileSettingsView: View {
                     if profile.canAdoptDeviceProfile { Button("Link local profile to this account") { perform { try profile.adoptDeviceProfile() } }.disabled(busy) }
                 }
             } else {
+                Section("Automatic past reports") {
+                    Toggle("Use automatic journal context in Talk", isOn: Binding(get: { profile.automaticEnabled }, set: { value in perform { try profile.setAutomaticEnabled(value) } }))
+                        .accessibilityIdentifier("profile-automatic-context")
+                    Text("After seven eligible saved days within the last 28 days, up to five short dated reports may be sent to OpenAI at the next Talk without approval. This samples journal sentences; it does not infer a personality or fully understand your history. Turning this off stops automatic past-report startup context; today's notes and explicitly requested recall remain separate.").font(.caption)
+                    if let automatic {
+                        Text("\(automatic.eligibleDays) of 7 eligible days available. " + (automatic.ready ? "Automatic context is ready." : "No automatic reports shared yet.")).font(.caption)
+                        ForEach(automatic.reports) { report in
+                            NavigationLink { AutomaticReportView(report: report) } label: {
+                                VStack(alignment: .leading) {
+                                    Text(report.statement)
+                                    Text(report.day + " · " + report.field.rawValue + (report.dismissed ? " · dismissed" : report.held ? " · source changed; held" : report.correction != nil ? " · corrected by you" : " · past report")).font(.caption)
+                                }
+                            }
+                        }
+                    }
+                    Text("Corrections and dismissals stay on this phone, with original source fingerprints. Changed sources hold corrected reports for review. Older or unavailable controls are retained; this list shows only the current five sampled reports. No extra AI request is made; context adds voice-session input tokens.").font(.caption)
+                }.disabled(busy)
                 Section {
                     Toggle("Use accepted items in Talk", isOn: Binding(get: { profile.useInTalk }, set: { value in perform { try profile.setUseInTalk(value) } }))
                         .accessibilityIdentifier("profile-use-in-talk")
-                    Text("When enabled, up to five accepted statements and their dates may be sent to OpenAI's GPT voice agent at the next Talk. Items needing review are held. Suggestions and dismissed items are never sent by this feature. Recent journal excerpts are separate and may include the same original words.").font(.caption)
+                    Text("When enabled, up to five accepted statements and their dates may be sent to OpenAI's GPT voice agent at the next Talk. Items needing review are held. Suggestions and dismissed items are excluded. Automatic past reports above use the same correction and dismissal safeguards for matching original sentences.").font(.caption)
                     Text("\(profile.reviewedDays) day snapshots fully scanned. A new journal grows gradually; a week is a starting window, not a complete understanding.").font(.caption)
                     if let progress = profile.progressSummary { Text(progress).font(.caption) }
                     if let held = profile.heldScanSummary { Text(held).font(.caption).foregroundStyle(.secondary) }
                     if let note = profile.processingNote { Text(note).font(.caption).foregroundStyle(.secondary) }
-                    Button("Check next completed day") { profile.refresh() }
+                    Button("Check next completed day") { profile.refresh(); automatic = try? profile.automaticSnapshot() }
                 }.disabled(busy)
                 ForEach([PersonalProfileStore.Status.suggested, .accepted, .dismissed], id: \.rawValue) { status in
                     Section(status == .suggested ? "Suggestions · review first" : status == .accepted ? "Accepted by you" : "Dismissed · retained for replay safety") {
@@ -46,7 +64,7 @@ struct PersonalProfileSettingsView: View {
             if let message = error ?? profile.warning { Text(message).foregroundStyle(.red) }
         }
         .navigationTitle("Personal profile").navigationBarTitleDisplayMode(.inline)
-        .onAppear { if !busy { profile.refresh() } }
+        .onAppear { if !busy { profile.refresh(); automatic = try? profile.automaticSnapshot() } }
     }
 }
 
@@ -98,5 +116,39 @@ private struct ProfileItemView: View {
             if !busy { do { try profile.revalidate() } catch { self.error = error.localizedDescription } }
             if revision == nil, let item { text = item.text; revision = item.revision }
         }
+    }
+}
+
+private struct AutomaticReportView: View {
+    @Environment(PersonalProfileStore.self) private var profile
+    @Environment(VoiceJournalCoordinator.self) private var voice
+    @State var report: PersonalProfileStore.AutomaticReport
+    @State private var text = ""
+    @State private var error: String?
+    private func update(correction: String? = nil, dismissed: Bool = false) {
+        do {
+            try profile.updateAutomatic(report, correction: correction, dismissed: dismissed)
+            if let latest = try profile.automaticSnapshot().reports.first(where: { $0.id == report.id }) { report = latest }
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+    var body: some View {
+        Form {
+            Section("Past report · not an established current fact") {
+                Text(report.day + " · " + report.field.rawValue)
+                Text(report.quote)
+                Text(report.matchedReceipt ? "Matched completed user-text receipt; not proof of acoustic accuracy." : "Saved journal text without a matched voice receipt.").font(.caption)
+                if report.held { Text("Source changed. This report is held from Talk until you review and explicitly keep or correct it.").foregroundStyle(.orange) }
+            }
+            Section("Correct or exclude from startup context") {
+                TextEditor(text: $text).frame(minHeight: 100)
+                Button("Use my correction") { update(correction: text) }
+                Button("Use the current original report") { update() }
+                Button("Dismiss this source", role: .destructive) { update(correction: report.correction, dismissed: true) }
+                Text("Changes never rewrite your journal. Dismissal applies to this date and field, including later sampled wording. Explicit recall of the journal remains available.").font(.caption)
+            }.disabled(voice.isActive || voice.isProcessing)
+            if let error { Text(error).foregroundStyle(.red) }
+        }.navigationTitle("Automatic context")
+        .onAppear { text = report.statement }
     }
 }

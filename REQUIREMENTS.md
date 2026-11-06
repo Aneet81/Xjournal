@@ -17,7 +17,7 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 
 ## Single-day memory
 
-- At Talk startup, use a small read-only set of dated recent user journal excerpts from approximately the prior week. Start audio promptly, keep past reports distinct from today’s speech and preserve ordinary first-time use without history. Recent excerpts remain distinct from the separately staged topic recall and reviewed personal-profile features.
+- At Talk startup, use a small read-only set of dated recent user journal reports. The automatic local stage starts after seven eligible saved days within 28 days and samples the newest eligible days. Start audio promptly, keep past reports distinct from today’s speech and preserve ordinary first-time use without history. In the current local stage, automatic past-report selection owns startup history so corrections, dismissals and disabling cannot be bypassed by the older raw recent-note route. Requested exact-date/topic recall remains separate.
 
 - During a normal voice conversation, recognize a request about one date and retrieve its combined Supabase journal, four AI findings, sessions, both speakers’ transcripts and contribution evidence. Supabase is primary; no local historical fallback. Allow repeated date lookups in one conversation. Named month/day without a year uses the selected year, otherwise the current local year, and the answer names the full resolved date. Clarify genuinely ambiguous/invalid dates; relative dates use the user’s local calendar/timezone.
 - Answer naturally from verified source quotes, distinguish user reports / assistant statements / AI interpretations, and leave missing events, emotions, ratings or reasons unknown. Keep the selected day across follow-ups without re-fetching it unnecessarily. Explicit refresh re-reads it; a new date replaces it.
@@ -64,10 +64,10 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 
 ## Personal understanding and reviewed profile foundation
 
-The intended outcome is an automatically evolving understanding of the person from accumulated journal evidence, available to Talk and correctable by the user. The current acceptance-required, default-off, local-only, narrow-English stage is a foundation, not completion of that intended outcome. Its controls remain unchanged pending review.
+The intended outcome is an automatically evolving understanding of the person from accumulated journal evidence, available to Talk and correctable by the user. The local stage now automatically supplies a bounded sample of eligible dated journal reports after seven eligible days within 28 days, without statement approval. This is source-linked context, not full semantic understanding. The older reviewed English-pattern suggestions remain a separate optional foundation.
 
 - Build a small, evolving, user-correctable understanding from completed saved journal evidence; keep suggestions, accepted statements and dismissals distinct. Retain source links and flag changed evidence/potential differences rather than rewriting accepted statements. No inferred diagnoses or personality labels.
-- The current foundation is local-only with explicit backup limitations. Optional bounded accepted context may go to the existing GPT Talk agent only through the off-by-default sharing control. Historical/profile context is never automatically today’s journal evidence. [Contract](docs/PERSONAL_PROFILE.md); [verification and remaining gates](docs/STATUS.md).
+- The current foundation is local-only with explicit backup limitations. Automatic reports have their own default-on disable control, corrections and dismissals. Separately accepted items retain the existing off-by-default sharing control. Both go only to the existing GPT Talk agent; no new model is introduced. Historical/profile context is never automatically today’s journal evidence. [Contract](docs/PERSONAL_PROFILE.md); [verification and remaining gates](docs/STATUS.md).
 
 ## Retention and backup privacy
 
