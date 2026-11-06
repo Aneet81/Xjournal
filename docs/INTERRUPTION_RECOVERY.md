@@ -43,3 +43,5 @@ See [verification results](VERIFICATION.md#interrupted-call-recovery-november-5)
 Apple guidance: [SpeechAnalyzer](https://developer.apple.com/documentation/speech/speechanalyzer), [bounded background execution](https://developer.apple.com/documentation/uikit/extending-your-app-s-background-execution-time). Neither API guarantees all missing acoustic speech can be reconstructed or unlimited background runtime.
 
 Privacy follow-up: recovery ledger mutations now commit atomically before memory changes, so a failed saved choice cannot make audio expiry eligible. New audio explicitly requests a protection class and refuses occupied/symlink paths; existing files are preserved. [Retention, coverage and physical-proof limits](PRIVACY_BACKUP.md).
+
+Historical readers do not treat the recovered projection as confirmation. See [the recovery evidence boundary](DAY_MEMORY.md#recovery-evidence-boundary): original captions remain available, validated prior contributions are retained where distinguishable, and held or unproved candidate text is omitted. The local choice ledger itself is not restored from Supabase; no local transcript fallback was added.

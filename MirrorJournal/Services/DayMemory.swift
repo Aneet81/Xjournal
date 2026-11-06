@@ -46,7 +46,11 @@ struct DayMemory {
                 let formatter=ISO8601DateFormatter(); formatter.timeZone = .current
                 add(r.identity+":timing","recorded session metadata","Started "+formatter.string(from:s.startedAt)+(s.endedAt.map {"; ended "+formatter.string(from:$0)} ?? "; no recorded end")+"; state "+s.state)
                 if !s.closeConfirmed || !s.applied { issues.append("Session \(r.record_key) is incomplete or not yet organized") }
-                if let words=s.recoveredUserWords { add(r.identity+":recovered","recovered user transcript",words) }
+                // The local decision ledger is not part of a cloud snapshot. A projected
+                // recovery field alone therefore cannot establish a confirmed source.
+                if s.recoveredUserWords != nil {
+                    issues.append("Recovery projection is not independent confirmation; only validated completed contribution evidence is available")
+                }
                 let rows=records.filter { $0.table == "transcript_fragments" && $0.conversation_key == r.record_key }
                 var fragments:[FragmentBackup]=[]
                 for row in rows {
@@ -75,8 +79,23 @@ struct DayMemory {
         for r in records where r.table == "journal_contributions" {
             do {
                 let receipt=try r.decode(ContributionBackup.self)
-                add(r.identity+":userWords","user contribution transcript",receipt.userWords)
+                guard receipt.dayKey == day, r.day_key == day,
+                      UUID(uuidString:r.record_key) == receipt.conversationID,
+                      UUID(uuidString:r.conversation_key ?? "") == receipt.conversationID,
+                      let parent=sessions.first(where:{ UUID(uuidString:$0.record_key) == receipt.conversationID }) else {
+                    issues.append("Contribution has no validated session identity; evidence held")
+                    continue
+                }
+                let session=try parent.decode(ConversationBackup.self)
+                let held=session.failure == AudioRecoveryLedger.choiceHoldMessage
+                guard session.applied,
+                      !(held && session.recoveredUserWords == receipt.userWords) else {
+                    issues.append("Recovery or incomplete contribution evidence is held pending source confirmation")
+                    continue
+                }
                 let sections=try JSONDecoder().decode(VoiceJournalSections.self,from:receipt.sections)
+                try sections.validate(userWords:receipt.userWords)
+                add(r.identity+":userWords",held ? "prior saved contribution transcript; newer recovery choice held" : "user contribution transcript",receipt.userWords)
                 for (field,item) in sections.items.sorted(by:{$0.key<$1.key}) {
                     add(r.identity+":"+field,"AI-extracted user contribution",item.value)
                     add(r.identity+":quote:"+field,"user supporting quote",item.evidence)

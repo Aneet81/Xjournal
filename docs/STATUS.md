@@ -127,3 +127,7 @@ Verification and remaining acceptance: [Recovery scope](INTERRUPTION_RECOVERY.md
 ## Remaining active-legacy durability limit
 
 The staged caption rollback repair is not enabled by default. Without retained staged pieces, the legacy SwiftData insert still rolls back on a failed save and cannot replay that exact caption; microphone recovery may offer a separate user-text candidate but cannot guarantee exact lost user/assistant text. No default switch or installation occurred. Hosted/device cutover must be proven before claiming the staged durability is active.
+
+## Historical recovery source boundary — local stage
+
+Independent review reproduced unconfirmed recovered text entering exact-day sources from both local capture and a restored backup. The reader now omits bare recovery projections and validates completed contribution identity/evidence; held candidate receipts are omitted while distinguishable prior completed receipts and original captions remain available. Topic excerpt selection rejects nonjournal sources. No production mutation, installation or data deletion; this conservative filter also omits confirmed-but-not-organized recovered speech until completed contribution evidence exists. Verification is recorded in [Verification](VERIFICATION.md#historical-recovery-source-boundary).

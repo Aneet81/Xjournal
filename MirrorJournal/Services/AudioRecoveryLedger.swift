@@ -9,7 +9,7 @@ final class AudioRecoveryLedger {
         var text: String?
         var outcome: String
     }
-    static let choiceHoldMessage = "Audio source choice is not confirmed; review recovery."
+    nonisolated static let choiceHoldMessage = "Audio source choice is not confirmed; review recovery."
     struct Choice: Codable, Equatable {
         var id = UUID()
         var previousRecovered: String?

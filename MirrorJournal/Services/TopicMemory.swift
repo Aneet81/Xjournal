@@ -67,6 +67,8 @@ enum TopicMemoryCandidates {
     /// Greedy keyword coverage, not semantic relationship selection. Each window retains exact bytes.
     static func excerpts(query: TopicMemoryQuery, fields: [DayMemorySource], day: String)
         -> (sources: [DayMemorySource], citations: [DayMemoryAnswerer.Citation], missing: [String]) {
+        let allowed = Set(["journal", "learned", "forTomorrow", "didRight", "didWrong"].map { "journal_entries:" + day + ":" + $0 })
+        let fields = fields.filter { allowed.contains($0.id) && $0.kind == "user journal field" }
         var sources: [DayMemorySource] = [], citations: [DayMemoryAnswerer.Citation] = []
         for term in query.terms {
             if citations.contains(where: { $0.quote.range(of: term, options: .caseInsensitive) != nil }) { continue }
