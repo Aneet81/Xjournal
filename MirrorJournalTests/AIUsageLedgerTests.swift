@@ -19,6 +19,24 @@ private final class UsageHTTP: URLProtocol {
     override func stopLoading() { }
 }
 
+private final class UsageWriteGate: @unchecked Sendable {
+    let entered: XCTestExpectation
+    private let lock = NSLock()
+    private let releaseSignal = DispatchSemaphore(value: 0)
+    private var armed = false
+    private var didTimeOut = false
+    init(entered: XCTestExpectation) { self.entered = entered }
+    func arm() { lock.lock(); armed = true; lock.unlock() }
+    func waitOnce() {
+        lock.lock(); let shouldWait = armed; armed = false; lock.unlock()
+        guard shouldWait else { return }
+        entered.fulfill()
+        if releaseSignal.wait(timeout: .now() + 5) == .timedOut { lock.lock(); didTimeOut = true; lock.unlock() }
+    }
+    func release() { releaseSignal.signal() }
+    var timedOut: Bool { lock.lock(); defer { lock.unlock() }; return didTimeOut }
+}
+
 @MainActor final class AIUsageLedgerTests: XCTestCase {
     private var folders: [URL] = []
     override func tearDown() { for url in folders { try? FileManager.default.removeItem(at: url) }; UsageHTTP.failure = nil }
@@ -201,6 +219,98 @@ private final class UsageHTTP: URLProtocol {
         let result = await ledger.snapshot()
         XCTAssertEqual(result.records.map(\.outcome), [.cancelled, .incomplete, .incomplete, .failed, .refused, .invalidResponse])
         XCTAssertEqual(result.incompleteCount, 6)
+    }
+
+    func testPartialThenFullReceiptAcrossReopenMergesKnownFieldsOnceWithoutRewritingAttempts() async throws {
+        let path = try folder(), first = AIUsageLedger(directory: path), hash = String(repeating: "a", count: 64)
+        let one = await first.begin(.organization, model: .mini)
+        await first.finish(one, outcome: .completed, elapsed: 1,
+            tokens: .init(input: 100, output: nil, total: nil, cachedInput: nil, reasoningOutput: nil), receiptHash: hash)
+        let second = AIUsageLedger(directory: path)
+        let two = await second.begin(.organization, model: .mini)
+        await second.finish(two, outcome: .completed, elapsed: 2,
+            tokens: .init(input: 100, output: 20, total: 120, cachedInput: 70, reasoningOutput: 5), receiptHash: hash)
+        let final = AIUsageLedger(directory: path), result = await final.snapshot()
+        XCTAssertEqual(result.conflictingReceipts, 0)
+        XCTAssertEqual(result.inputTokens, 100); XCTAssertEqual(result.outputTokens, 20)
+        XCTAssertEqual(result.cachedInputTokens, 70); XCTAssertEqual(result.reasoningOutputTokens, 5)
+        XCTAssertEqual(result.records.count, 2); XCTAssertNil(result.records[0].tokens?.output)
+        XCTAssertEqual(result.records[1].tokens?.output, 20)
+    }
+    func testComplementaryPartialReceiptsMergeAcrossReopenWithoutInventingMissingFields() async throws {
+        let path = try folder(), first = AIUsageLedger(directory: path), hash = String(repeating: "b", count: 64)
+        let reports: [AIUsageLedger.Tokens] = [
+            .init(input: 100, output: nil, total: nil, cachedInput: 70, reasoningOutput: nil),
+            .init(input: nil, output: 20, total: nil, cachedInput: nil, reasoningOutput: 5),
+            .init(input: nil, output: nil, total: 120, cachedInput: nil, reasoningOutput: nil)]
+        for report in reports {
+            let id = await first.begin(.organization, model: .mini)
+            await first.finish(id, outcome: .completed, elapsed: 1, tokens: report, receiptHash: hash)
+        }
+        let reopened = AIUsageLedger(directory: path), result = await reopened.snapshot()
+        XCTAssertEqual(result.conflictingReceipts, 0)
+        XCTAssertEqual(result.inputTokens, 100); XCTAssertEqual(result.outputTokens, 20)
+        XCTAssertEqual(result.cachedInputTokens, 70); XCTAssertEqual(result.reasoningOutputTokens, 5)
+        XCTAssertEqual(result.records.count, 3)
+        XCTAssertNil(result.records[0].tokens?.output); XCTAssertNil(result.records[1].tokens?.input)
+    }
+
+    func testMergedFieldsStillFlagRealValueAndCrossFieldContradictionsWithoutErasingReports() async throws {
+        let path = try folder(), ledger = AIUsageLedger(directory: path), hash = String(repeating: "c", count: 64)
+        let reports: [AIUsageLedger.Tokens] = [
+            .init(input: 50, output: nil, total: nil, cachedInput: nil, reasoningOutput: nil),
+            .init(input: nil, output: nil, total: nil, cachedInput: 70, reasoningOutput: nil)]
+        for report in reports {
+            let id = await ledger.begin(.organization, model: .mini)
+            await ledger.finish(id, outcome: .completed, elapsed: 1, tokens: report, receiptHash: hash)
+        }
+        let reopened = AIUsageLedger(directory: path), result = await reopened.snapshot()
+        XCTAssertEqual(result.conflictingReceipts, 1); XCTAssertEqual(result.inputTokens, 0)
+        XCTAssertEqual(result.records.map(\.tokens), reports.map(Optional.some))
+        let conflicting = AIUsageLedger.Tokens.merge([
+            .init(input: 0, output: nil, total: nil, cachedInput: nil, reasoningOutput: nil),
+            .init(input: 10, output: nil, total: nil, cachedInput: nil, reasoningOutput: nil)])
+        XCTAssertTrue(conflicting.conflict) // Explicit zero is reported information, not an absent field.
+        let compatible = AIUsageLedger.Tokens.merge([
+            .init(input: 0, output: nil, total: nil, cachedInput: nil, reasoningOutput: nil),
+            .init(input: nil, output: 0, total: nil, cachedInput: nil, reasoningOutput: nil)])
+        XCTAssertFalse(compatible.conflict); XCTAssertNil(compatible.tokens?.total)
+        XCTAssertEqual(compatible.tokens?.input, 0); XCTAssertEqual(compatible.tokens?.output, 0)
+    }
+    func testSlowUsageWriteDoesNotBlockEventProducerAndCoalescesBeforeTerminalSave() async throws {
+        let entered = expectation(description: "Usage actor is blocked immediately before disk write")
+        let gate = UsageWriteGate(entered: entered); defer { gate.release() }
+        let path = try folder(), ledger = AIUsageLedger(directory: path, beforeWrite: { gate.waitOnce() })
+        let id = await ledger.begin(.voice, model: .live)
+        gate.arm()
+        var originalAwaitReturned = false
+        // Reproduce the old receive-loop await: this cannot return while the writer is held.
+        let oldAwait = Task {
+            await ledger.observeVoice(id, seconds: 1, elapsed: 1)
+            originalAwaitReturned = true
+        }
+        await fulfillment(of: [entered], timeout: 2)
+        XCTAssertFalse(originalAwaitReturned)
+        let recorder = VoiceUsageRecorder(ledger: ledger, id: id)
+        var processedOtherEvents = 0
+        for seconds in 2...1000 {
+            recorder.observe(seconds: Double(seconds), elapsed: Double(seconds), final: seconds == 1000)
+            processedOtherEvents += 1 // Other event handling remains possible before the held write returns.
+        }
+        recorder.finish(outcome: .completed, elapsed: 1001)
+        recorder.observe(seconds: 2000, elapsed: 2000, final: true) // Late event after End is ignored.
+        recorder.finish(outcome: .failed, elapsed: 3000) // Duplicate terminal callback is ignored.
+        XCTAssertEqual(processedOtherEvents, 999)
+        XCTAssertEqual(recorder.pendingObservationCount, 1); XCTAssertTrue(recorder.hasPendingFinish)
+        XCTAssertFalse(originalAwaitReturned)
+        gate.release()
+        await oldAwait.value; await recorder.flush()
+        XCTAssertFalse(gate.timedOut)
+        let reopened = AIUsageLedger(directory: path), result = await reopened.snapshot()
+        XCTAssertEqual(result.records.count, 1); XCTAssertEqual(result.records[0].id, id)
+        XCTAssertEqual(result.reportedVoiceSeconds, 1000); XCTAssertTrue(result.records[0].voiceUsageIsFinal)
+        XCTAssertEqual(result.records[0].outcome, .completed); XCTAssertEqual(result.records[0].observedDuration, 1001)
+        XCTAssertEqual(recorder.pendingObservationCount, 0); XCTAssertFalse(recorder.hasPendingFinish)
     }
 
 }

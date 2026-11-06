@@ -117,15 +117,15 @@ final class LiveVoiceSession {
     private var receivedAudioBytes = 0
     private var greetingEventID: String?
     private let usageLedger: AIUsageLedger
-    private var usageAttempt: UUID?
+    private var usageRecorder: VoiceUsageRecorder?
     private var usageStart: TimeInterval?
     init(usageLedger: AIUsageLedger = .shared) { self.usageLedger = usageLedger }
     private var usageElapsed: Double { usageStart.map { max(0, ProcessInfo.processInfo.systemUptime - $0) } ?? 0 }
-    private func recordVoiceUsage(_ object: [String: Any], final: Bool = false) async {
-        guard let usageAttempt else { return }
+    private func recordVoiceUsage(_ object: [String: Any], final: Bool = false) {
+        guard let usageRecorder else { return }
         let value = (object["usage"] as? [String: Any])?["seconds"] as? NSNumber
         let reported = value.flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0.doubleValue }
-        await usageLedger.observeVoice(usageAttempt, seconds: reported, elapsed: usageElapsed, final: final)
+        usageRecorder.observe(seconds: reported, elapsed: usageElapsed, final: final)
     }
 
     func start(key: String, today: String, audioURL: URL? = nil,
@@ -175,7 +175,7 @@ final class LiveVoiceSession {
                 if state == .connecting, !didClose, generation == token { fail("The account changed. Start a new talk.") }
                 await usageLedger.finish(attempt, outcome: .cancelled, elapsed: ProcessInfo.processInfo.systemUptime - began); return
             }
-            usageAttempt = attempt
+            usageRecorder = VoiceUsageRecorder(ledger: usageLedger, id: attempt)
             let socket = URLSession.shared.webSocketTask(with: request)
             self.socket = socket
             socket.resume()
@@ -312,13 +312,13 @@ final class LiveVoiceSession {
                         if firstOutput { writeDiagnostics() }
                     }
                 case "session.usage.updated":
-                    await recordVoiceUsage(event.object)
+                    recordVoiceUsage(event.object)
                     guard generation == token, !didClose else { return }
                     seconds = (event.object["usage"] as? [String: Any])?["seconds"] as? Double ?? seconds
                 case "session.commentary.appended", "session.instructions.appended", "session.thinking.appended":
                     if let id = event.object["client_event_id"] as? String { acknowledgeContext(id) }
                 case "session.closed":
-                    await recordVoiceUsage(event.object, final: true)
+                    recordVoiceUsage(event.object, final: true)
                     guard generation == token, !didClose else { return }
                     seconds = (event.object["usage"] as? [String: Any])?["seconds"] as? Double ?? seconds
                     receivedServerClose()
@@ -486,11 +486,10 @@ final class LiveVoiceSession {
     private func finish(confirmed: Bool) {
         guard !didClose else { return }
         didClose = true
-        if let usageAttempt {
-            let elapsed = usageElapsed, ledger = usageLedger
+        if let usageRecorder {
             let outcome: AIUsageLedger.Outcome = confirmed ? .completed : (state == .failed ? .failed : .interrupted)
-            self.usageAttempt = nil
-            Task { await ledger.finish(usageAttempt, outcome: outcome, elapsed: elapsed) }
+            usageRecorder.finish(outcome: outcome, elapsed: usageElapsed)
+            self.usageRecorder = nil
         }
         usageStart = nil
         recentDelivery.cancel(); recentContext = nil

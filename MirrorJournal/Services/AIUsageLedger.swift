@@ -9,6 +9,21 @@ actor AIUsageLedger {
     enum Outcome: String, Codable { case inFlight, completed, incomplete, refused, failed, httpError, transportError, invalidResponse, cancelled, interrupted }
     struct Tokens: Codable, Equatable, Hashable {
         var input: Int?, output: Int?, total: Int?, cachedInput: Int?, reasoningOutput: Int?
+        /// Nil means unreported. Union compatible fields; never add duplicate response counters.
+        static func merge(_ reports: [Self]) -> (tokens: Self?, conflict: Bool) {
+            var result = Self(input: nil, output: nil, total: nil, cachedInput: nil, reasoningOutput: nil)
+            let fields: [WritableKeyPath<Self, Int?>] = [\.input, \.output, \.total, \.cachedInput, \.reasoningOutput]
+            for field in fields {
+                let known = Set(reports.compactMap { $0[keyPath: field] })
+                guard known.count <= 1 else { return (nil, true) }
+                result[keyPath: field] = known.first
+            }
+            // Complementary reports can contradict each other across fields too.
+            if let input = result.input, let cached = result.cachedInput, cached > input { return (nil, true) }
+            if let output = result.output, let reasoning = result.reasoningOutput, reasoning > output { return (nil, true) }
+            if let input = result.input, let output = result.output, let total = result.total, total != input + output { return (nil, true) }
+            return (reports.isEmpty ? nil : result, false)
+        }
         static func read(_ object: [String: Any]?) -> Self? {
             guard let object else { return nil }
             func count(_ value: Any?) -> Int? {
@@ -52,17 +67,18 @@ actor AIUsageLedger {
         private var tokenGroups: [[Record]] {
             Array(Dictionary(grouping: records.filter { $0.operation != .voice }, by: { $0.receiptHash.map { "receipt:" + $0 } ?? "attempt:" + $0.id.uuidString }).values)
         }
-        var conflictingReceipts: Int { tokenGroups.filter { Set($0.compactMap(\.tokens)).count > 1 || Set($0.map(\.model)).count > 1 }.count }
-        private var accounted: [Record] {
-            tokenGroups.compactMap { group in
-                guard Set(group.compactMap(\.tokens)).count <= 1, Set(group.map(\.model)).count == 1 else { return nil }
-                return group.first { $0.tokens != nil }
+        private var mergedGroups: [(tokens: Tokens?, conflict: Bool)] {
+            tokenGroups.map { group in
+                guard Set(group.map(\.model)).count == 1 else { return (nil, true) }
+                return Tokens.merge(group.compactMap(\.tokens))
             }
         }
-        var inputTokens: Int { accounted.compactMap { $0.tokens?.input }.reduce(0, +) }
-        var outputTokens: Int { accounted.compactMap { $0.tokens?.output }.reduce(0, +) }
-        var cachedInputTokens: Int { accounted.compactMap { $0.tokens?.cachedInput }.reduce(0, +) }
-        var reasoningOutputTokens: Int { accounted.compactMap { $0.tokens?.reasoningOutput }.reduce(0, +) }
+        var conflictingReceipts: Int { mergedGroups.filter(\.conflict).count }
+        private var accounted: [Tokens] { mergedGroups.filter { !$0.conflict }.compactMap(\.tokens) }
+        var inputTokens: Int { accounted.compactMap(\.input).reduce(0, +) }
+        var outputTokens: Int { accounted.compactMap(\.output).reduce(0, +) }
+        var cachedInputTokens: Int { accounted.compactMap(\.cachedInput).reduce(0, +) }
+        var reasoningOutputTokens: Int { accounted.compactMap(\.reasoningOutput).reduce(0, +) }
         var incompleteCount: Int { records.filter(\.usageIncomplete).count }
     }
     private struct Archive: Codable { let version: Int; let records: [Record] }
@@ -71,9 +87,11 @@ actor AIUsageLedger {
     private var records: [Record] = []
     private var warning: String?
     private var loadFailed = false
+    private let beforeWrite: (@Sendable () -> Void)?
     private var lastVoiceCheckpoint: [UUID: Double] = [:]
 
-    init(directory: URL = URL.applicationSupportDirectory.appending(path: "AIUsage", directoryHint: .isDirectory)) {
+    init(directory: URL = URL.applicationSupportDirectory.appending(path: "AIUsage", directoryHint: .isDirectory), beforeWrite: (@Sendable () -> Void)? = nil) {
+        self.beforeWrite = beforeWrite
         url = directory.appending(path: "usage.json")
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         do {
@@ -100,6 +118,7 @@ actor AIUsageLedger {
     }
     private func save() {
         guard !loadFailed else { return }
+        beforeWrite?() // Optional deterministic slow-storage test seam; nil in production.
         do { try Self.write(records, to: url); warning = nil }
         catch { warning = "Usage history could not be saved. Totals may be incomplete; AI and journal saving continue independently." }
     }
