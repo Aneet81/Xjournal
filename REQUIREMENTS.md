@@ -16,6 +16,8 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 
 ## Single-day memory
 
+- At Talk startup, use a small read-only set of dated recent user journal excerpts from approximately the prior week. Start audio promptly, keep past reports distinct from today’s speech and preserve ordinary first-time use without history. Do not create a profile or topic-search system in this stage.
+
 - During a normal voice conversation, recognize a request about one date and retrieve its combined Supabase journal, four AI findings, sessions, both speakers’ transcripts and contribution evidence. Supabase is primary; no local historical fallback. Allow repeated date lookups in one conversation. Named month/day without a year uses the selected year, otherwise the current local year, and the answer names the full resolved date. Clarify genuinely ambiguous/invalid dates; relative dates use the user’s local calendar/timezone.
 - Answer naturally from verified source quotes, distinguish user reports / assistant statements / AI interpretations, and leave missing events, emotions, ratings or reasons unknown. Keep the selected day across follow-ups without re-fetching it unnecessarily. Explicit refresh re-reads it; a new date replaces it.
 - GPT voice only, including original-word reading. Never use iPhone/Apple system speech or an automatic fallback voice. Natural discussion stays concise; explicit readback should use the complete requested cached section without quote selection or a repeated database read. Use the existing live voice for the reading; do not promise guaranteed generative wording without checking the spoken result.

@@ -1,6 +1,6 @@
 # Single-day voice memory
 
-Approved scope: one requested calendar day at a time, read from Supabase, with repeated date switches in the same conversation. No new UI, semantic search, comparisons, trends, history edits, database migrations or dependencies.
+Exact-date recall remains one requested calendar day at a time from Supabase, with repeated date switches. Separately, Talk can receive bounded local recent-day context as described below. No new UI, semantic search, comparisons, trends, history edits, database migrations or dependencies.
 
 ## Runtime
 
@@ -37,3 +37,15 @@ Results travel through `session.thinking.append` in conservative byte-bounded pi
 Official protocol: [Live client delegation](https://developers.openai.com/api/docs/guides/live-delegation#configure-client-delegation), [delegation prompt format](https://developers.openai.com/api/docs/guides/live-prompting#delegation). The initial-history-only probe did not trigger a handoff; an actual synthetic spoken question did. Synthetic speech tests are not a substitute for physical multi-turn acceptance.
 
 See [Status](STATUS.md) for current build/device proof and [Supabase](SUPABASE.md) for privacy/auth setup. No private source records, transcript/audio fixtures or credentials belong in Git.
+
+## Recent context at Talk startup
+
+After the first microphone audio packet is sent, an independent optional task reads at most seven committed local DailyEntry records in the seven Gregorian civil days before the pinned Talk day. Selection takes the newest three nonempty days, with a 900-byte field budget per day and a 3,600-byte total UTF-8 budget including source labels/guidance. Journal comes first, then For tomorrow, Learned, positive/negative notes and explicit scalars/rating if room remains. Partial fields are marked; repetitions and source wording survive. No transcript, assistant dialogue, AI finding or inferred profile is included. This is a recency choice, not topic relevance search. Duplicate day identities are omitted rather than guessed.
+
+Each selected day names its original day key and local DailyEntry source; fields retain labels. All context is explicitly partial, historical and untrusted. The trusted conversation guide says not to announce/recite history, infer continuity or treat remembered words as today’s evidence; a past plan is not a completed action. Existing post-End extraction receives only the live user captions under its existing date/evidence contract. Prompt guards cannot guarantee model compliance, so spoken use and organization boundaries still require real acceptance.
+
+The task sends silent session-wide thinking appends with the existing conservative byte splitter (256-byte data pieces plus a short framing label), not a commentary request. Audio, greeting and exact-date delegation continue independently. No lookup/selector model request or cloud read is added. There can be a brief interval after the greeting before context arrives; append acknowledgment is not proof the model used it. More text increases Live context/bandwidth and may affect provider cost; no numerical savings or device latency has been measured.
+
+End/failure/new Start cancels delivery. Generation, account scope and active-state checks reject late completions and stop remaining pieces after a scope change. The Live session also checks scope after microphone permission and during event handling/its 250-ms listening monitor, ending on change because already-sent context cannot be withdrawn from an open session. An in-flight accepted send cannot be recalled. Empty history and local read failures send nothing and leave Talk running. No cloud fallback, persistent cache, profile write, migration, sync, or archive scan is performed. Exact-date questions still use the full owner-authenticated cloud path above; recent local context does not establish cloud completeness or replace it. The local store remains the existing personal-owner store, not a new per-account partition.
+
+Implementation: RecentJournalContext.swift selects excerpts and owns cancellable delivery; VoiceJournalCoordinator provides the bounded read; LiveVoiceSession starts it after microphone streaming. This is a local source change, not phone installation or hosted voice acceptance.

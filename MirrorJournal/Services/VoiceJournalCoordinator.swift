@@ -180,9 +180,30 @@ final class VoiceJournalCoordinator {
             let dayKey = try current.map { try VoiceConversationStore.resolveDayKey(for: $0, context: context) } ?? DateKeys.dayKey(for: .now)
             let today = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == dayKey }))
                 .first
+            let calendar = Calendar.current
             await live.start(
                 key: key, today: today?.labeledText ?? "",
-                audioURL: audioURL)
+                audioURL: audioURL, contextScope: memoryScope,
+                recentContext: { [weak self] in
+                    guard let context = self?.context else { return "" }
+                    let days = RecentJournalContext.window(today: dayKey, calendar: calendar)
+                    guard let oldest = days.last else { return "" }
+                    var request = FetchDescriptor<DailyEntry>(
+                        predicate: #Predicate { $0.dayKey >= oldest && $0.dayKey < dayKey },
+                        sortBy: [SortDescriptor(\.dayKey, order: .reverse)])
+                    request.fetchLimit = 7
+                    let readContext = ModelContext(context.container)
+                    readContext.autosaveEnabled = false
+                    let entries = try readContext.fetch(request).map { entry in
+                        RecentJournalContext.Entry(dayKey: entry.dayKey, fields: [
+                            ("Journal", entry.journal), ("For tomorrow", entry.forTomorrow),
+                            ("Learned", entry.learned), ("Things I did right", entry.didRight),
+                            ("Things I did wrong", entry.didWrong), ("Wake up", entry.wakeUp),
+                            ("Study hours", entry.studyHours), ("Work hours", entry.workHours),
+                            ("Bedtime", entry.bedtime), ("Rating", entry.rating.map(String.init) ?? "")])
+                    }
+                    return RecentJournalContext.select(entries, today: dayKey, calendar: calendar)
+                })
         } catch { self.error = error.localizedDescription }
     }
 

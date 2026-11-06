@@ -87,6 +87,10 @@ final class LiveVoiceSession {
     var memory: SingleDayMemory?
     private var memoryDialogue = MemoryDialogue()
     private var memoryTask: Task<Void,Never>?
+    private let recentDelivery = RecentJournalContextDelivery()
+    private var recentContext: (() async throws -> String)?
+    private var contextScope: () -> String? = { nil }
+    private var startingScope: String?
     private var memoryDelegations = Set<String>()
     var onEvent: ((LiveVoiceEvent) throws -> Void)?
     var onClosed: ((Bool) -> Void)?
@@ -109,8 +113,14 @@ final class LiveVoiceSession {
     private var receivedAudioBytes = 0
     private var greetingEventID: String?
 
-    func start(key: String, today: String, audioURL: URL? = nil) async {
+    func start(key: String, today: String, audioURL: URL? = nil,
+               contextScope: @escaping () -> String? = { nil },
+               recentContext: (() async throws -> String)? = nil) async {
         guard state == .idle || state == .ended || state == .failed else { return }
+        recentDelivery.cancel()
+        self.recentContext = recentContext
+        self.contextScope = contextScope
+        startingScope = contextScope()
         state = .connecting
         message = "Connecting…"
         seconds = 0
@@ -130,6 +140,9 @@ final class LiveVoiceSession {
                 throw VoiceInputError.message("Allow microphone access in iPhone Settings.")
             }
             guard state == .connecting, !didClose, generation == token else { return }
+            guard contextScope() == startingScope else {
+                fail("The account changed. Start a new talk."); return
+            }
             JournalVoiceActivityBridge.end = { [weak self] id in
                 guard let self, self.generation.uuidString == id else { return }
                 if self.state == .connecting { self.cancelConnecting() } else { await self.end() }
@@ -154,6 +167,7 @@ final class LiveVoiceSession {
 
     func end() async {
         guard state == .listening else { return }
+        recentDelivery.cancel()
         state = .closing
         memoryTask?.cancel(); memoryTask=nil
         silenceTask?.cancel()
@@ -198,6 +212,9 @@ final class LiveVoiceSession {
                 }
                 let event = try LiveVoiceEvent(data: data)
                 guard generation == token else { return }
+                guard contextScope() == startingScope else {
+                    fail("The account changed. Start a new talk."); return
+                }
                 memoryDialogue.receive(event)
                 guide.receive(event, now: ProcessInfo.processInfo.systemUptime)
                 if event.speaker == "user", let text = event.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -247,6 +264,7 @@ final class LiveVoiceSession {
                                     self.message = "Listening"
                                     self.lockScreen.update("Listening")
                                     self.startSilenceMonitor(generation: token)
+                                    self.beginRecentContext(generation: token)
                                     let id = UUID().uuidString
                                     self.greetingEventID = id
                                     self.pendingContext.insert(id)
@@ -344,6 +362,19 @@ final class LiveVoiceSession {
         else { fail("Voice ended unexpectedly. Saved microphone audio is queued for recovery.") }
     }
 
+    private func beginRecentContext(generation token: UUID) {
+        guard contextScope() == startingScope, let recentContext else { return }
+        recentDelivery.begin(scope: contextScope, isActive: { [weak self] in
+            self?.generation == token && self?.state == .listening
+        }, load: recentContext, send: { [weak self] content in
+            guard let self, self.generation == token, self.state == .listening else { return }
+            let id = UUID().uuidString
+            self.pendingContext.insert(id)
+            try await self.send(["type": "session.thinking.append", "event_id": id,
+                                 "delegation_id": NSNull(), "content": content])
+        })
+    }
+
     private func fail(_ message: String) {
         guard !didClose else { return }
         self.message = message
@@ -358,6 +389,9 @@ final class LiveVoiceSession {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 guard let self, self.generation == token, self.state == .listening, let audio = self.audio else { return }
+                guard self.contextScope() == self.startingScope else {
+                    self.fail("The account changed. Start a new talk."); return
+                }
                 if self.memoryTask != nil { continue }
                 if self.pendingContext.isEmpty, let direction = self.guide.guidance(
                     now: ProcessInfo.processInfo.systemUptime,
@@ -391,6 +425,7 @@ final class LiveVoiceSession {
     private func finish(confirmed: Bool) {
         guard !didClose else { return }
         didClose = true
+        recentDelivery.cancel(); recentContext = nil
         memoryTask?.cancel(); memoryTask=nil; memory=nil
         memoryDialogue=MemoryDialogue()
         lockScreen.end()
