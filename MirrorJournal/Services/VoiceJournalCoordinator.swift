@@ -260,8 +260,27 @@ final class VoiceJournalCoordinator {
                 audioURL: audioURL, contextScope: memoryScope,
                 recentContext: { [weak self] in
                     self?.startupJournalContext(today: dayKey, calendar: calendar) ?? ""
-                })
+                }, opening: openingPrompt(today: today?.labeledText ?? "", calendar: calendar))
         } catch { self.error = error.localizedDescription }
+    }
+
+    /// Bounded committed-local existence check; no history text enters the opening policy.
+    func openingPrompt(today: String, now: Date = .now, calendar: Calendar = .current, variation: Int = Int.random(in: 0..<4)) -> String {
+        var prior: Bool?
+        if let context {
+            let read = ModelContext(context.container); read.autosaveEnabled = false
+            var request = FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.closeConfirmed && $0.isJournalSession })
+            request.fetchLimit = 1
+            prior = (try? read.fetch(request)).map { !$0.isEmpty }
+            if prior == false {
+                var notes = FetchDescriptor<DailyEntry>(sortBy: [SortDescriptor(\.dayKey, order: .reverse)])
+                notes.fetchLimit = 7
+                prior = (try? read.fetch(notes)).map { entries in
+                    entries.contains { !$0.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.rating != nil }
+                }
+            }
+        }
+        return VoiceOpening.prompt(today: today, priorEvidence: prior, now: now, calendar: calendar, variation: variation)
     }
 
     func startupJournalContext(today: String, calendar: Calendar) -> String {

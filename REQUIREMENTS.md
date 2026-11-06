@@ -5,6 +5,7 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 ## Experience
 
 - Exactly two tabs: **Let’s Talk** (default) and **Today’s Journal**. One prominent round Start/End control starts listening directly; no second recording tap, transcript screen or modal workflow.
+- Open naturally using the phone-local time and available saved context. Distinguish today's notes, prior evidence and unknown history without inventing shared events or declaring first-ever use from an empty store. Vary wording, greet once and yield if the person speaks first. Optional retrieval must not block audio or keep the conversation waiting indefinitely; late/superseded results must respect interruption and End.
 - Friendlike back-and-forth with a masculine voice: brief reactions, occasional useful questions from different angles, room for pauses/interruption, no clinical intake, repetitive questioning, diagnosis, moralizing or unsolicited lectures. Respect skip, wait, uncertainty and subject changes.
 - Explore a topic for roughly two or three useful exchanges, then widen back toward the day when appropriate; do not get stuck. The app periodically reinforces this guide; conversational quality remains subject to real-phone acceptance, not a guaranteed semantic topic limit.
 - An already-connected conversation continues while locked. Lock Screen panel shows public status, timer and End only; no journal text. After about five quiet seconds, at most one gentle follow-up until the user speaks again. Respect requests for silence/end.

@@ -1,0 +1,125 @@
+import Foundation
+import SwiftData
+import XCTest
+@testable import MirrorJournal
+
+@MainActor final class VoiceBehaviorTests: XCTestCase {
+    func clock(_ zone:String) -> Calendar { var c=Calendar(identifier:.gregorian); c.timeZone=TimeZone(identifier:zone)!; return c }
+    let instant=ISO8601DateFormatter().date(from:"2026-04-12T15:30:00Z")!
+    func testLocalClockAndUnknownHistoryDoNotInventFirstUseOrPastFacts() {
+        let text=VoiceOpening.prompt(today:"",now:instant,calendar:clock("America/Los_Angeles"))
+        XCTAssertTrue(text.contains("2026-04-12 08:30")); XCTAssertTrue(text.contains("(morning)"))
+        XCTAssertTrue(text.contains("does not prove first-ever use")); XCTAssertTrue(text.contains("do not say this is their first time"))
+        let tokyo=VoiceOpening.prompt(today:"",now:instant,calendar:clock("Asia/Tokyo"))
+        XCTAssertTrue(tokyo.contains("2026-04-13 00:30")); XCTAssertTrue(tokyo.contains("(night)"))
+    }
+    func testReturningTodayAndPriorEvidenceHaveDifferentBoundaries() {
+        let today=VoiceOpening.prompt(today:"Private sentence",priorEvidence:true)
+        XCTAssertTrue(today.contains("today's local journal day")); XCTAssertFalse(today.contains("Private sentence"))
+        XCTAssertTrue(today.contains("do not prove an earlier conversation today"))
+        let prior=VoiceOpening.prompt(today:"",priorEvidence:true)
+        XCTAssertTrue(prior.contains("Prior local journal or completed-session evidence exists"))
+        XCTAssertTrue(prior.contains("assume older facts still apply"))
+    }
+    func testOpeningVariesWithoutFixedScriptAndLateHistoryCannotRestartIt() {
+        let values=(0..<4).map {VoiceOpening.prompt(today:"",now:instant,variation:$0)}
+        XCTAssertEqual(Set(values).count,4)
+        XCTAssertTrue(values.allSatisfy {$0.contains("Late historical context must not trigger another greeting")})
+        XCTAssertFalse(values.contains {$0.contains("like 'Hey")})
+    }
+    func testCoordinatorUsesCommittedEvidenceWithoutClaimingEmptyStoreIsFirstEverUse() throws {
+        let db=try ModelContainer(for:VoiceDatabase.schema,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let coordinator=VoiceJournalCoordinator(savesTalks:false)
+        coordinator.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        XCTAssertTrue(coordinator.openingPrompt(today:"").contains("No usable prior context"))
+        let entry=DailyEntry(date:instant);entry.journal="Historical sentence"
+        db.mainContext.insert(entry);try db.mainContext.save()
+        let prompt=coordinator.openingPrompt(today:"")
+        XCTAssertTrue(prompt.contains("Prior local journal"));XCTAssertFalse(prompt.contains("Historical sentence"))
+    }
+    func testConfigurationUsesPolicyWithoutChangingVoice() throws {
+        let opening=VoiceOpening.prompt(today:"",priorEvidence:true,now:instant)
+        let session=try XCTUnwrap(JournalVoicePrompt.configuration(today:"",opening:opening)["session"] as? [String:Any])
+        let input=try XCTUnwrap(session["input"] as? [[String:Any]])
+        let content=try XCTUnwrap(input[0]["content"] as? [[String:String]])
+        XCTAssertEqual(content[0]["text"],opening)
+        let audio=try XCTUnwrap(session["audio"] as? [String:Any])
+        XCTAssertEqual((audio["output"] as? [String:String])?["voice"],"meridian")
+    }
+    func settle() async { for _ in 0..<20 { await Task.yield() } }
+    func testLookupTimeoutReleasesSteeringAndRejectsNoncooperativeLateSuccess() async throws {
+        let delivery=VoiceLookupDelivery();var continuation:CheckedContinuation<VoiceLookupReply,Never>?
+        var results:[String]=[]
+        delivery.begin(timeout:.milliseconds(20),scope:{"owner"},isActive:{true},load:{await withCheckedContinuation {continuation=$0}},send:{reply,current in if current(){results.append(reply.text)}})
+        await settle();try await Task.sleep(for:.milliseconds(70))
+        XCTAssertFalse(delivery.isLoading);XCTAssertEqual(delivery.outcome,"timedOut")
+        XCTAssertEqual(results,[VoiceLookupDelivery.timeoutMessage])
+        continuation?.resume(returning:.init(text:"late private result"));await settle()
+        XCTAssertEqual(results,[VoiceLookupDelivery.timeoutMessage])
+    }
+    func testInterruptionOrEndCancelsLookupWithoutAnyLateReply() async {
+        let delivery=VoiceLookupDelivery();var continuation:CheckedContinuation<VoiceLookupReply,Never>?
+        var replies=0
+        delivery.begin(scope:{"owner"},isActive:{true},load:{await withCheckedContinuation {continuation=$0}},send:{_,_ in replies += 1})
+        await settle();delivery.cancel();continuation?.resume(returning:.init(text:"late"));await settle()
+        XCTAssertFalse(delivery.isLoading);XCTAssertEqual(replies,0)
+    }
+    func testSupersedingLookupAndAccountChangeRejectOldResults() async {
+        let delivery=VoiceLookupDelivery();var continuation:CheckedContinuation<VoiceLookupReply,Never>?
+        var results:[String]=[],owner="a"
+        delivery.begin(scope:{owner},isActive:{true},load:{await withCheckedContinuation {continuation=$0}},send:{r,current in if current(){results.append(r.text)}})
+        await settle()
+        delivery.begin(scope:{owner},isActive:{true},load:{.init(text:"new")},send:{r,current in if current(){results.append(r.text)}})
+        await settle();continuation?.resume(returning:.init(text:"old"));await settle()
+        XCTAssertEqual(results,["new"])
+        delivery.begin(scope:{owner},isActive:{true},load:{await withCheckedContinuation {continuation=$0}},send:{r,current in if current(){results.append(r.text)}})
+        await settle();owner="b";continuation?.resume(returning:.init(text:"wrong owner"));await settle()
+        XCTAssertEqual(results,["new"]);delivery.cancel()
+    }
+    func testLookupFailureAndTransportFailureDoNotLeaveLoading() async {
+        let delivery=VoiceLookupDelivery();var result=""
+        delivery.begin(scope:{"a"},isActive:{true},load:{throw URLError(.notConnectedToInternet)},send:{r,_ in result=r.text})
+        await settle();XCTAssertFalse(delivery.isLoading);XCTAssertTrue(result.contains("failure does not mean no records"))
+        delivery.begin(scope:{"a"},isActive:{true},load:{.init(text:"result")},send:{_,_ in throw URLError(.networkConnectionLost)})
+        await settle();XCTAssertFalse(delivery.isLoading);XCTAssertEqual(delivery.outcome,"unavailable")
+    }
+    func testLiveMemorySendFailureAndRejectionNeverGateGuideOrStopTalk() async throws {
+        let live=LiveVoiceSession()
+        do {try await live.sendMemoryContext(type:"session.thinking.append",delegation:"fixture",content:"") {_ in throw URLError(.networkConnectionLost)}} catch {}
+        XCTAssertTrue(live.pendingMemoryContext.isEmpty);XCTAssertFalse(live.isGuideWaitingForContext)
+        var id=""
+        try await live.sendMemoryContext(type:"session.thinking.append",delegation:"fixture",content:"result") {id=$0["event_id"] as? String ?? ""}
+        XCTAssertEqual(live.pendingMemoryContext,[id]);XCTAssertFalse(live.isGuideWaitingForContext)
+        live.handleVoiceError(["code":"invalid_value","client_event_id":id])
+        XCTAssertTrue(live.pendingMemoryContext.isEmpty);XCTAssertEqual(live.state,.idle)
+    }
+    func testLateOldCompletionCannotClearReplacementLoadingState() async {
+        let delivery=VoiceLookupDelivery()
+        var a:CheckedContinuation<VoiceLookupReply,Never>?,b:CheckedContinuation<VoiceLookupReply,Never>?
+        var results:[String]=[]
+        delivery.begin(scope:{"a"},isActive:{true},load:{await withCheckedContinuation {a=$0}},send:{r,current in if current(){results.append(r.text)}})
+        await settle()
+        delivery.begin(scope:{"a"},isActive:{true},load:{await withCheckedContinuation {b=$0}},send:{r,current in if current(){results.append(r.text)}})
+        await settle();a?.resume(returning:.init(text:"old"));await settle()
+        XCTAssertTrue(delivery.isLoading);XCTAssertTrue(results.isEmpty)
+        b?.resume(returning:.init(text:"new"));await settle()
+        XCTAssertFalse(delivery.isLoading);XCTAssertEqual(results,["new"])
+    }
+    func testInactiveSessionAndChangedOwnerReleaseLoadingWithoutReply() async {
+        for changeOwner in [false,true] {
+            let delivery=VoiceLookupDelivery();var owner="a",active=true,replies=0
+            var continuation:CheckedContinuation<VoiceLookupReply,Never>?
+            delivery.begin(scope:{owner},isActive:{active},load:{await withCheckedContinuation {continuation=$0}},send:{_,_ in replies += 1})
+            await settle();if changeOwner {owner="b"} else {active=false}
+            continuation?.resume(returning:.init(text:"old"));await settle()
+            XCTAssertFalse(delivery.isLoading);XCTAssertEqual(replies,0)
+        }
+    }
+    func testMemoryRequestDoesNotHideFatalProviderErrors() async throws {
+        let live=LiveVoiceSession();var id=""
+        try await live.sendMemoryContext(type:"session.thinking.append",delegation:"fixture",content:"") {id=$0["event_id"] as? String ?? ""}
+        live.handleVoiceError(["code":"invalid_api_key","client_event_id":id])
+        XCTAssertEqual(live.state,.failed)
+    }
+
+}
