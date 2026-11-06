@@ -23,3 +23,5 @@ When staging is enabled, retained raw captions are materialized into SwiftData b
 ## Verification limits
 
 Synthetic tests cover copied original sentences, ambiguous Journal fallback, empty sections, distinct repeated sentences, scalar formatting, invalid IDs, old failure retries and multiple-session append. Mocked HTTP checks ensure the production schema requests IDs and has no evidence field. Actual model classification quality and real affected-session completion need separate verification; build/install evidence belongs in Status/Verification.
+
+Source-choice prerequisite: the coordinator refuses organization while an audio-recovery choice, its SQL hold or confirmation/projection mismatch remains. Legacy/restored recovered text without local confirmation is reviewed explicitly; a normal-close flag does not waive this. Original captions and candidates are retained. [Cross-store choice protocol](INTERRUPTION_RECOVERY.md#recoverable-source-choice-journal).

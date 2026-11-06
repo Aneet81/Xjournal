@@ -34,14 +34,15 @@ struct LiveVoiceView: View {
                             ForEach(voice.recoveryItems) { record in
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text(record.stoppedAt ?? .now, style: .date).font(.caption)
-                                    Text(record.phase == "review" ? "Different transcripts · review needed" : record.phase == "failed" ? "Recovery failed · audio kept" : record.phase == "queued" ? "Recovery queued" : "Audio retained for two-day recovery fallback").font(.caption)
+                                    Text(record.pendingChoice != nil ? "Source choice not finished · review and retry" : record.phase == "review" ? "Different transcripts · review needed" : record.phase == "failed" ? "Recovery failed · audio kept" : record.phase == "queued" ? "Recovery queued" : "Audio retained for two-day recovery fallback").font(.caption)
                                     if let text = record.latestText {
                                         DisclosureGroup("Recovered microphone text (speaker uncertain)") { Text(text).textSelection(.enabled) }
                                         DisclosureGroup("Original live captions") { Text(voice.recoveryCaptions(record.id)).textSelection(.enabled) }
                                     }
                                     if record.needsReview || record.phase == "failed" {
+                                        DisclosureGroup("Text that Keep existing will retain") { Text(voice.recoveryExistingText(record.id)).textSelection(.enabled) }
                                         Button(record.phase == "failed" ? "Use saved text · missing speech may remain" : "Keep existing text") { Task { await voice.chooseRecovery(record.id, useRecovered: false) } }
-                                        if record.needsReview && voice.canChooseRecovered(record.id) {
+                                        if record.needsReview && record.latestText != nil && voice.canChooseRecovered(record.id) {
                                             Button("Use recovered text as my words for this journal") { Task { await voice.chooseRecovery(record.id, useRecovered: true) } }
                                         } else if !voice.canChooseRecovered(record.id) {
                                             Text("Journal already saved. Rerun evidence is retained without changing it.").font(.caption)

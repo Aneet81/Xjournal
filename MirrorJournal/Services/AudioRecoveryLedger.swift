@@ -9,6 +9,14 @@ final class AudioRecoveryLedger {
         var text: String?
         var outcome: String
     }
+    static let choiceHoldMessage = "Audio source choice is not confirmed; review recovery."
+    struct Choice: Codable, Equatable {
+        var id = UUID()
+        var previousRecovered: String?
+        var selectedRecovered: String?
+        var previousFailure: String?
+        var useRecovered: Bool
+    }
     struct Record: Codable, Identifiable, Equatable {
         var id: UUID
         var audioName: String
@@ -17,9 +25,11 @@ final class AudioRecoveryLedger {
         var phase = "recording"
         var attempts: [Attempt] = []
         var choice: String?
+        var pendingChoice: Choice?
+        var choiceHistory: [Choice]?
         var latestText: String? { attempts.last(where: { $0.text != nil })?.text }
-        var needsReview: Bool { phase == "review" }
-        var resolved: Bool { phase == "resolved" }
+        var needsReview: Bool { phase == "review" || pendingChoice != nil }
+        var resolved: Bool { phase == "resolved" && pendingChoice == nil }
         func overdue(_ now: Date) -> Bool {
             stoppedAt.map { now.timeIntervalSince($0) >= 48 * 3600 } ?? false
         }
@@ -27,7 +37,14 @@ final class AudioRecoveryLedger {
     private(set) var records: [Record] = []
     private(set) var loadFailed = false
     let url: URL
-    init(directory: URL = URL.applicationSupportDirectory.appending(path: "AudioRecovery", directoryHint: .isDirectory)) {
+    private let write: (Data, URL) throws -> Void
+    init(directory: URL = URL.applicationSupportDirectory.appending(path: "AudioRecovery", directoryHint: .isDirectory),
+         write: @escaping (Data, URL) throws -> Void = { try $0.write(to: $1, options: [.atomic, .completeFileProtectionUnlessOpen]) }) {
+        self.write = write
+        #if DEBUG
+        let standard = URL.applicationSupportDirectory.appending(path: "AudioRecovery", directoryHint: .isDirectory)
+        let directory = directory == standard ? (ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"].map { directory.appending(path: "UITests/" + $0) } ?? directory) : directory
+        #endif
         url = directory.appending(path: "recovery.json")
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         do {
@@ -41,7 +58,7 @@ final class AudioRecoveryLedger {
         var next = records
         body(&next)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(next).write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+        try write(JSONEncoder().encode(next), url)
         records = next
     }
     func register(id: UUID, audioName: String) throws {

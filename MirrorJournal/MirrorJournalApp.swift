@@ -49,6 +49,21 @@ struct MirrorJournalApp: App {
                     today.journal = String(repeating: "A synthetic day for testing journal storage and reflection. ", count: 8)
                     context.insert(today)
                     try context.save()
+                    if ProcessInfo.processInfo.environment["JOURNAL_RECOVERY_CHOICE_PREVIEW"] == "1" {
+                        let talk = VoiceConversation(); talk.isJournalSession = true
+                        talk.recoveredUserWords = "A separate recovered candidate."
+                        talk.failure = AudioRecoveryLedger.choiceHoldMessage
+                        talk.closeConfirmed = true; talk.endedAt = .now; talk.state = "interrupted"
+                        context.insert(talk)
+                        try VoiceConversationStore.receive(.init(conversation: talk, eventID: "synthetic-user", speaker: "user", text: "Original saved caption."), conversation: talk, context: context)
+                        let ledger = AudioRecoveryLedger()
+                        try ledger.stopped(id: talk.id, audioName: "", at: .now, interrupted: true)
+                        try ledger.update(talk.id) {
+                            $0.attempts = [.init(at: .now, text: talk.recoveredUserWords, outcome: "synthetic")]
+                            $0.pendingChoice = .init(previousRecovered: nil, selectedRecovered: talk.recoveredUserWords, previousFailure: nil, useRecovered: true)
+                            $0.phase = "choiceConfirmed"
+                        }
+                    }
                     if ProcessInfo.processInfo.environment["JOURNAL_PROFILE_HELD_PREVIEW"] == "1" {
                         let profile = PersonalProfileStore()
                         profile.configure(container: loaded, scope: { "device" })

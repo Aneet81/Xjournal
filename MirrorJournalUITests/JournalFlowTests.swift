@@ -69,6 +69,21 @@ final class JournalFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testPendingRecoveryChoiceShowsHoldAndTheActualExistingText() {
+        let app=XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"]=UUID().uuidString
+        app.launchEnvironment["JOURNAL_RECOVERY_CHOICE_PREVIEW"]="1"
+        app.launch()
+        let recovery=app.buttons["Saved audio recovery"]
+        XCTAssertTrue(recovery.waitForExistence(timeout:5)); recovery.tap()
+        XCTAssertTrue(app.staticTexts["Source choice not finished · review and retry"].waitForExistence(timeout:5))
+        let existing=app.buttons["Text that Keep existing will retain"]
+        XCTAssertTrue(existing.exists); existing.tap()
+        XCTAssertTrue(app.staticTexts["Original saved caption."].waitForExistence(timeout:5))
+        let image=XCTAttachment(screenshot:app.screenshot()); image.name="Pending recovery choice (synthetic Simulator)"; image.lifetime = .keepAlways; add(image)
+    }
+
+    @MainActor
     func testBackupCoverageExplainsLocalOnlyStateAndInactiveTranscriptCleanup() {
         let app=launch(); app.buttons["Settings"].tap(); app.buttons["Supabase"].tap()
         let audio=app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@","30-day cleanup is not active")).firstMatch

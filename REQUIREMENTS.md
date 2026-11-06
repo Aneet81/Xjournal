@@ -71,3 +71,5 @@ The intended outcome is an automatically evolving understanding of the person fr
 
 - Intended audio fallback is two days after capture stops, with unresolved recovery/journaling held visibly. Intended recent local transcript window is 30 days; older text must not be removed without verified complete cloud recovery and scoped deletion approval. Current code does not prune transcripts.
 - Preserve existing recordings and local journals during this staged privacy work. Disclose app-managed backup coverage and local-only state without promising device-loss recovery, complete acoustic capture, end-to-end encryption or secure flash erasure. [Implemented behavior and gaps](docs/PRIVACY_BACKUP.md).
+
+- Recovery source choice must survive partial storage failure without silently organizing unconfirmed text or enabling audio expiry. Preserve both sources and the prior selection, expose incomplete decisions, and require explicit retry/Keep existing. Separate stores are not a single atomic backup; restored or mismatched decisions must be held.
