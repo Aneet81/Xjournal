@@ -10,9 +10,13 @@ final class VoiceJournalCoordinator {
     let turnCapture: ConversationTurnCapture
     private let saveCaption: (ModelContext) throws -> Void
     private var captionProjectionFailures = Set<UUID>()
-    var captionProjectionNeedsRetry: Bool { !captionProjectionFailures.isEmpty }
+    private let legacyCaptions: LegacyCaptionRecovery
+    var captionProjectionNeedsRetry: Bool { savesTalks && (!captionProjectionFailures.isEmpty || legacyCaptions.needsRetry) }
     var captionProjectionError: String? {
-        captionProjectionNeedsRetry ? "Caption storage needs review or retry. Keep the app open and retry the saved conversation." : nil
+        guard captionProjectionNeedsRetry else { return nil }
+        if legacyCaptions.hasUnconfirmedWrites { return "Some captions may exist only in memory because retry storage failed. Keep the app open and retry; closing may lose unconfirmed words." }
+        if legacyCaptions.loadFailed { return "Caption retry storage could not be opened. Existing files are kept for review; do not assume the transcript is complete." }
+        return "Caption storage needs review or retry. Keep the app open and retry the saved conversation."
     }
     private var turnCheckpointTask: Task<Void, Never>?
     private var syncTurns: ((Bool) async -> Void)?
@@ -50,12 +54,14 @@ final class VoiceJournalCoordinator {
          recoveryLedger: AudioRecoveryLedger? = nil,
          saveRecoveryChoice: @escaping (ModelContext) throws -> Void = { try $0.save() },
          organizeOverride: ((VoiceConversation) async throws -> Void)? = nil,
-         saveCaption: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
+         saveCaption: @escaping (ModelContext) throws -> Void = { try $0.save() },
+         captionRecovery: LegacyCaptionRecovery? = nil) {
         self.savesTalks = savesTalks
         self.saveRecoveryChoice = saveRecoveryChoice
         self.organizeOverride = organizeOverride
         self.turnCapture = turnCapture ?? ConversationTurnCapture()
         self.saveCaption = saveCaption
+        legacyCaptions = captionRecovery ?? recoveryDirectory.map { LegacyCaptionRecovery(directory: $0.appending(path: "CaptionRetry")) } ?? LegacyCaptionRecovery()
         audioRecovery = recoveryLedger ?? recoveryDirectory.map { AudioRecoveryLedger(directory: $0) } ?? AudioRecoveryLedger()
         self.transcribeAudio = transcribeAudio ?? { name, directory in
             if #available(iOS 26.0, *) { return try await SavedAudioTranscriber.recover(names: [name], directory: directory) }
@@ -63,7 +69,7 @@ final class VoiceJournalCoordinator {
         }
     }
 
-    var hasQueuedAudioRecovery: Bool { audioRecovery.records.contains { $0.phase == "queued" } }
+    var hasQueuedAudioRecovery: Bool { legacyCaptions.needsRetry || audioRecovery.records.contains { $0.phase == "queued" } }
 
     var recoveryItems: [AudioRecoveryLedger.Record] {
         _ = recoveryRevision
@@ -190,6 +196,10 @@ final class VoiceJournalCoordinator {
     func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil) {
         self.profileContext = profileContext
         self.syncTurns = syncTurns
+        if savesTalks && legacyCaptions.needsRetry {
+            captionProjectionFailures.formUnion(legacyCaptions.sessionIDs)
+            error = "Saved caption retry storage needs review or retry. Existing words are kept."
+        }
         self.memoryRead=memoryRead
         self.topicSearch=topicSearch; self.topicRead=topicRead
         self.memoryScope=memoryScope
@@ -217,6 +227,8 @@ final class VoiceJournalCoordinator {
         savedDay = nil
         organizationNeedsRetry = false
         do {
+            if savesTalks && !turnCapture.enabled { try legacyCaptions.requireReadable() }
+            if savesTalks && legacyCaptions.needsRetry { error = "Older captions remain in local retry storage; retry them before relying on complete cloud/journal text." }
             guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else {
                 throw JournalRecordingError.message("Add your OpenAI key in Settings.")
             }
@@ -425,6 +437,10 @@ final class VoiceJournalCoordinator {
 
     func captureCaption(_ event: LiveVoiceEvent, conversation: VoiceConversation) throws {
         guard savesTalks, let context, let speaker = event.speaker, let text = event.text else { return }
+        if !turnCapture.enabled {
+            try captureLegacyCaption(event, conversation: conversation, speaker: speaker, text: text)
+            return
+        }
         turnCapture.receive(event, sessionID: conversation.id)
         do {
             if let pieces = turnCapture.retainedPieces(for: conversation.id) {
@@ -444,12 +460,110 @@ final class VoiceJournalCoordinator {
         }
     }
 
+    private func captureLegacyCaption(_ event: LiveVoiceEvent, conversation: VoiceConversation, speaker: String, text: String) throws {
+        guard let context else { return }
+        do {
+            try legacyCaptions.requireReadable()
+            let retained = legacyCaptions.pending(conversation.id)
+            let sequence = retained.first(where: { $0.piece.id == event.id })?.piece.sequence
+                ?? max(conversation.nextSequence, (retained.map { $0.piece.sequence }.max() ?? -1) + 1)
+            let piece = TurnPiece(id: event.id, speaker: speaker, text: text, startMS: event.startMS,
+                                  endMS: event.endMS, sequence: sequence, receivedAt: event.receivedAt)
+            let entry = LegacyCaptionRecovery.Entry(sessionID: conversation.id,
+                dayKey: try VoiceConversationStore.resolveDayKey(for: conversation, context: context), startedAt: conversation.startedAt, piece: piece)
+            if !retained.isEmpty {
+                try legacyCaptions.retain(entry) // Later words must be durable before retrying the projection.
+                do { try replayLegacyCaptions(for: conversation) }
+                catch { markLegacyCaptionRetry(conversation.id) } // Capture can continue from the journal.
+                return
+            }
+            do {
+                let key = conversation.id.uuidString + ":" + event.id
+                if let existing = try context.fetch(FetchDescriptor<VoiceTranscriptFragment>(predicate: #Predicate { $0.id == key })).first {
+                    let prior = TurnPiece(id: event.id, speaker: existing.speaker, text: existing.text, startMS: existing.startMS,
+                                          endMS: existing.endMS, sequence: existing.sequence, receivedAt: existing.receivedAt)
+                    guard LegacyCaptionRecovery.sameEvent(prior, piece) else {
+                        throw JournalRecordingError.message("A caption retry changed its original source; review is needed.")
+                    }
+                } else {
+                    try VoiceConversationStore.receive(.init(conversation: conversation, eventID: event.id, speaker: speaker,
+                        text: text, startMS: event.startMS, endMS: event.endMS, receivedAt: event.receivedAt),
+                        conversation: conversation, context: context, save: saveCaption)
+                }
+                captionProjectionFailures.remove(conversation.id)
+                if !captionProjectionNeedsRetry { error = nil }
+            } catch {
+                // The immutable entry was built before rollback. Never retry an empty rolled-back context.
+                try legacyCaptions.retain(entry)
+                markLegacyCaptionRetry(conversation.id)
+            }
+        } catch {
+            markLegacyCaptionRetry(conversation.id)
+            self.error = "Talk must stop: " + (captionProjectionError ?? "caption retry storage/source needs review.")
+            throw error
+        }
+    }
+
+    private func markLegacyCaptionRetry(_ id: UUID) {
+        captionProjectionFailures.insert(id)
+        error = "Some captions are kept in local retry storage. Journal/cloud text may be incomplete until storage recovers; retry the saved conversation."
+    }
+
+    private func replayLegacyCaptions(for conversation: VoiceConversation) throws {
+        guard let context else { return }
+        try legacyCaptions.flushVolatile()
+        let pending = legacyCaptions.pending(conversation.id)
+        guard !pending.isEmpty else { return }
+        let day = try VoiceConversationStore.resolveDayKey(for: conversation, context: context)
+        guard pending.allSatisfy({ $0.dayKey == day && $0.startedAt == conversation.startedAt && $0.alternatives.isEmpty }) else {
+            throw JournalRecordingError.message("Caption retry identity/source conflict needs review; both copies are kept.")
+        }
+        let prefix = conversation.id.uuidString + ":"
+        let fragments = try VoiceConversationStore.fragments(for: conversation, context: context)
+        var pieces = try fragments.map { fragment -> TurnPiece in
+            guard fragment.id.hasPrefix(prefix) else { throw JournalRecordingError.message("Original caption identity needs review.") }
+            return TurnPiece(id: String(fragment.id.dropFirst(prefix.count)), speaker: fragment.speaker, text: fragment.text,
+                startMS: fragment.startMS, endMS: fragment.endMS, sequence: fragment.sequence, receivedAt: fragment.receivedAt)
+        }
+        let missing = pending.filter { entry in !pieces.contains(where: { $0.id == entry.piece.id }) }
+        if !missing.isEmpty {
+            guard conversation.recoveredUserWords == nil, !conversation.applied, conversation.state != "partiallySaved",
+                  try VoiceOrganizationRecovery.progress(for: conversation, context: context) == nil else {
+                throw JournalRecordingError.message("An organized or selected source needs review before adding queued captions. Both sources are kept.")
+            }
+        }
+        for entry in pending {
+            if let old = pieces.first(where: { $0.id == entry.piece.id }) {
+                guard old == entry.piece else { throw JournalRecordingError.message("Caption retry disagrees with saved words/order. Both sources are kept.") }
+            } else { pieces.append(entry.piece) }
+        }
+        try VoiceConversationStore.materialize(pieces, conversation: conversation, context: context, save: saveCaption)
+        if context.hasChanges { try saveCaption(context) }
+        // A cached/in-memory match is not a durable acknowledgment. Read a separate store context.
+        let verified = ModelContext(context.container); verified.autosaveEnabled = false
+        let id = conversation.id
+        guard let saved = try verified.fetch(FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.id == id })).first,
+              saved.nextSequence == pieces.count, saved.journalDayKey == day, saved.startedAt == conversation.startedAt else {
+            throw JournalRecordingError.message("Caption projection is not yet confirmed on disk; retry evidence is kept.")
+        }
+        let committed = try VoiceConversationStore.fragments(for: saved, context: verified)
+        let expected = Dictionary(uniqueKeysWithValues: pieces.map { (prefix + $0.id, $0) })
+        guard committed.count == expected.count, committed.allSatisfy({ f in
+            guard let p = expected[f.id] else { return false }
+            return f.sequence == p.sequence && f.speaker == p.speaker && f.text == p.text && f.startMS == p.startMS && f.endMS == p.endMS && f.receivedAt == p.receivedAt
+        }) else { throw JournalRecordingError.message("Saved captions do not yet match retry evidence. Both copies are kept.") }
+        try legacyCaptions.acknowledge(pending)
+        captionProjectionFailures.remove(conversation.id)
+        if !captionProjectionNeedsRetry { error = nil }
+    }
+
     func reconcileStagedCaptions(for conversation: VoiceConversation) throws {
         guard let context else { return }
         do {
             guard !turnCapture.hasServerRecoveryHold(sessionID: conversation.id) else {
                 throw JournalRecordingError.message("A changed or unreadable cloud checkpoint needs review. Both source copies are kept.")
             }
+            try replayLegacyCaptions(for: conversation)
             guard let pieces = turnCapture.retainedPieces(for: conversation.id) else { return }
             let recovery = turnCapture.recoveryRows.first { $0.sessionID == conversation.id.uuidString && $0.accepted }
             if recovery != nil {
@@ -475,7 +589,8 @@ final class VoiceJournalCoordinator {
             if repaired && captionProjectionFailures.isEmpty { error = nil }
         } catch {
             captionProjectionFailures.insert(conversation.id)
-            self.error = "Saved caption storage needs review or retry. The original text and phone checkpoint are kept."
+            self.error = legacyCaptions.hasUnconfirmedWrites || legacyCaptions.loadFailed
+                ? captionProjectionError : "Saved caption storage needs review or retry. The original text and phone checkpoint are kept."
             throw error
         }
     }
@@ -610,7 +725,10 @@ final class VoiceJournalCoordinator {
         guard !isActive, let context else { return }
         do {
             let talks = try context.fetch(FetchDescriptor<VoiceConversation>())
-            let applied = Set(talks.filter { $0.applied && (try? requireConfirmedRecovery($0)) != nil }.map(\.id))
+            let applied = Set(talks.filter {
+                $0.applied && !legacyCaptions.loadFailed && legacyCaptions.pending($0.id).isEmpty
+                    && (try? requireConfirmedRecovery($0)) != nil
+            }.map(\.id))
             try audioRecovery.expire(appliedIDs: applied, directory: Self.audioDirectory, now: now)
             let held = audioRecovery.records.filter { $0.phase != "expired" && $0.overdue(now) && (!$0.managed || !$0.resolved || !applied.contains($0.id)) }
             audioRetentionWarning = held.isEmpty ? nil : "\(held.count) recording(s) are older than two days and kept because recovery/journaling is unresolved or they predate the new policy. Existing recordings require approval before deletion."

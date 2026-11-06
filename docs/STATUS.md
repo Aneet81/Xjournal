@@ -124,9 +124,11 @@ Source-choice follow-up reproduces the coordinator split-state and adds an order
 
 Verification and remaining acceptance: [Recovery scope](INTERRUPTION_RECOVERY.md), [verification](VERIFICATION.md#interrupted-call-recovery-november-5). Not installed on the physical phone. No cloud deployment, transcript cutover, historical rewrite or GitHub push. Later improvements proceed in separate verified stages; current saving integration is described above.
 
-## Remaining active-legacy durability limit
+## Legacy caption-save protection — local stage
 
-The staged caption rollback repair is not enabled by default. Without retained staged pieces, the legacy SwiftData insert still rolls back on a failed save and cannot replay that exact caption; microphone recovery may offer a separate user-text candidate but cannot guarantee exact lost user/assistant text. No default switch or installation occurred. Hosted/device cutover must be proven before claiming the staged durability is active.
+The default legacy writer now retains failed caption inserts in a separate protected local retry journal, without enabling staged capture or changing cloud writers/models. When that journal confirms storage, Live can continue: later captions enter it before projection retry, preserving event IDs, sequence, both speakers, timing and intentional repetitions. End, foreground/relaunch recovery and organization replay the journal conservatively; exact independent SwiftData readback is required before retiring only the matching entries. Existing/selected/organized conflicts remain held. Queued or unreadable captions also hold fallback-audio expiry.
+
+If retry-file writing also fails, the event handler throws to stop Talk, retains any in-memory candidate and warns that unconfirmed words may be lost on close. Missing metadata, corrupt files, conflicting identities and changed writer files stay visible instead of being overwritten. This protects newly observed failures after retry storage confirms them; it does not reconstruct captions lost by an earlier build, guarantee a kill/power failure before either write completes, or replace the v2 outbox. The final native gate passes 360 tests; Simulator UI evidence and phone/cutover limits are in [Verification](VERIFICATION.md#legacy-caption-save-recovery). Staged default remains off; no installation or production change.
 
 ## Historical recovery source boundary — local stage
 

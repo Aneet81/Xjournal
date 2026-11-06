@@ -197,4 +197,23 @@ final class CaptionProjectionRecoveryTests: XCTestCase {
         XCTAssertEqual(try c.fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), 2)
     }
 
+    func testDisabledStageSaveFailureKeepsFollowingCaptionsAndRetrySequence() throws {
+        let db=try database(),c=db.mainContext;c.autosaveEnabled=false
+        let talk=VoiceConversation(date:oldDate);talk.isJournalSession=true;c.insert(talk);try c.save()
+        var fail=true
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder(),turnCapture:ConversationTurnCapture(enabled:false,directory:folder()),saveCaption:{ context in
+            if fail {fail=false;throw JournalRecordingError.message("Synthetic legacy save failure")}
+            try context.save()
+        })
+        voice.configure(context:c,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        let first=try event("legacy-first","First. ",at:oldDate,start:0)
+        XCTAssertNoThrow(try voice.captureCaption(first,conversation:talk))
+        XCTAssertTrue(voice.captionProjectionNeedsRetry);XCTAssertNotNil(voice.error)
+        try voice.captureCaption(event("legacy-second","Second.",at:oldDate.addingTimeInterval(1),start:200),conversation:talk)
+        try voice.captureCaption(first,conversation:talk)
+        let fragments=try VoiceConversationStore.fragments(for:talk,context:c)
+        XCTAssertEqual(fragments.map(\.sequence),[0,1]);XCTAssertEqual(fragments.map(\.text),["First. ","Second."])
+        XCTAssertEqual(talk.nextSequence,2);XCTAssertFalse(voice.captionProjectionNeedsRetry)
+    }
+
 }

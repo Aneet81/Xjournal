@@ -93,6 +93,7 @@ final class JournalFlowTests: XCTestCase {
         reveal(audio,in:app,upwards:true)
         XCTAssertTrue(audio.exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@","unfinished organization checkpoints")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@","pending caption retry storage")).firstMatch.exists)
         app.swipeUp()
         let image=XCTAttachment(screenshot:app.screenshot()); image.name="Backup coverage (synthetic Simulator)"; image.lifetime = .keepAlways; add(image)
     }
