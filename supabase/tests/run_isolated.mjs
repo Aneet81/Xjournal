@@ -13,7 +13,7 @@ try {
   grant usage on schema auth,public to authenticated,anon;`);
  const root=new URL('../migrations/',import.meta.url);
  for(const file of (await fs.readdir(root)).filter(x=>x.endsWith('.sql')).sort()) {
-  if(['20261105142541_harden_daily_turn_integrity.sql','20261105232222_reconcile_daily_conversation_sources.sql'].includes(file)) {
+  if(['20261106120749_harden_daily_turn_integrity.sql','20261106120805_reconcile_daily_conversation_sources.sql'].includes(file)) {
    const snapshot=async()=>JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
    const original=await snapshot();
    await db.exec('begin');
@@ -24,7 +24,7 @@ try {
   }
   await db.exec(await fs.readFile(new URL(file,root),'utf8')); console.log('migration OK:',file);
  }
- const repairs=await Promise.all(['20261105142541_harden_daily_turn_integrity.sql','20261105232222_reconcile_daily_conversation_sources.sql'].map(file=>fs.readFile(new URL(file,root),'utf8')));
+ const repairs=await Promise.all(['20261106120749_harden_daily_turn_integrity.sql','20261106120805_reconcile_daily_conversation_sources.sql'].map(file=>fs.readFile(new URL(file,root),'utf8')));
  for(const repair of repairs) await db.exec(repair);
  console.log('repair full-file replay OK');
  const before=JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
