@@ -481,7 +481,7 @@ private struct TurnOutbox: Codable {
 
     func sync(owner: String, drainClosed: Bool = false, immutableSessionStorage: Bool = false,
               inspect: (([ServerCheckTarget]) async throws -> [TurnSession])? = nil,
-              inspectOnly: Bool = false, upload: (TurnCheckpoint) async throws -> Int) async {
+              inspectOnly: Bool = false, receiptObserved: ((String,Int,Bool)->Void)? = nil, upload: (TurnCheckpoint) async throws -> Int) async {
         guard !loadFailed, diskCurrent, inspectOnly || !uploadsPaused else { return }
         if syncing {
             if !inspectOnly, archive.owner == owner {
@@ -547,7 +547,8 @@ private struct TurnOutbox: Codable {
                     archive.records[i].acknowledgedSourceIDs = Set(request.session_payload.sourceHashes.keys)
                     // Retire only this acknowledged envelope; keep newer words and canonical local sources.
                     archive.records[i].inFlight = nil; archive.records[i].failure = nil
-                    try persist()
+                    do {try persist();receiptObserved?(id,ack,true)}
+                    catch {receiptObserved?(id,ack,false);throw error}
                     inspected[id] = try baseFingerprint(archive.records[i])
                     // End may have requested a drain while this upload was suspended. Reuse this
                     // serialized uploader for the final closed snapshot; do not wait for another timer.

@@ -19,12 +19,18 @@ import CryptoKit
     private var client: SupabaseClient?
     private var userID: UUID?
     private var container: ModelContainer?
+    private let diagnostics: AppDiagnostics
     private let defaults: UserDefaults
     private var receiptKey: String { "supabase.receipts." + (userID?.uuidString ?? "none") }
     private var approvalKey: String { "supabase.approved." + (userID?.uuidString ?? "none") }
     var profileScope: String? {
         if let userID { return "account:" + userID.uuidString }
         return defaults.string(forKey: "supabase.localOwner") == nil ? "device" : nil
+    }
+    var diagnosticsScope: String? {
+        if let userID {return "account:"+userID.uuidString}
+        if let raw=defaults.string(forKey:"supabase.localOwner"),let id=UUID(uuidString:raw) {return "account:"+id.uuidString}
+        return "device"
     }
     var memoryScope: String? { userID.map { $0.uuidString + generation.uuidString } }
     var enabled: Bool { userID != nil && defaults.bool(forKey:approvalKey) }
@@ -52,7 +58,8 @@ import CryptoKit
         }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, diagnostics: AppDiagnostics = .shared) {
+        self.diagnostics=diagnostics
         self.defaults=defaults
         let env=ProcessInfo.processInfo.environment
         let url=env["SUPABASE_URL"] ?? Bundle.main.object(forInfoDictionaryKey:"SUPABASE_URL") as? String ?? ""
@@ -62,18 +69,21 @@ import CryptoKit
         } else { status="Supabase is not configured" }
     }
     // Explicit dependency injection leaves the production URL/key and Keychain configuration unchanged.
-    init(defaults: UserDefaults, client: SupabaseClient) {
+    init(defaults: UserDefaults, client: SupabaseClient, diagnostics: AppDiagnostics = .shared) {
+        self.diagnostics=diagnostics
         self.defaults = defaults
         self.client = client
     }
     func configure(_ container: ModelContainer) async {
         self.container=container
+        diagnostics.bindOwner(diagnosticsScope)
         guard let client else { return }
         do { let session=try await client.auth.session; try await accept(session.user.id, email:session.user.email) }
         catch { if userID == nil { status="Sign in to Supabase" } }
     }
     private func invalidateOwnerView() {
         generation=UUID(); userID=nil; email=nil; preview=[]; restorePreview=[]; restorePreviewScope=nil
+        diagnostics.bindOwner(diagnosticsScope)
         dayIdentityWarning=nil; deferredReceiptCount=0; legacyReceiptHoldCount=0; dayReview=nil; dayReviewScope=nil; closedCheckpointCache=[:]; closedCheckpointCacheScope=nil
     }
     private func requireOwner(_ owner: UUID, token: UUID) async throws {
@@ -104,6 +114,7 @@ import CryptoKit
             invalidateOwnerView(); throw SupabaseBackupError.differentOwner
         }
         self.userID=id; self.email=email; status=enabled ? "Ready" : "Review existing records before backup"
+        diagnostics.bindOwner(diagnosticsScope)
     }
     func sendCode(_ address:String) async {
         await perform {
@@ -196,7 +207,7 @@ import CryptoKit
         await sync()
         await syncTurnCheckpoints()
     }
-    func pause() { defaults.set(false,forKey:approvalKey); status="Supabase backup paused · local journal kept" }
+    func pause() {diagnostics.record(.backupPaused,context:diagnostics.context()); defaults.set(false,forKey:approvalKey); status="Supabase backup paused · local journal kept" }
     static func digest(_ record:SupabaseRecord) throws -> String {
         let encoder=JSONEncoder(); encoder.outputFormatting=[.sortedKeys]
         return SHA256.hash(data:try encoder.encode(record.payload)).map { String(format:"%02x",$0) }.joined()
@@ -207,15 +218,16 @@ import CryptoKit
     }
     func sync() async {
         guard enabled, !isBusy, let client, let container, let userID else { return }
-        let token=generation
-        await perform {
+        let token=generation,trace=diagnostics.context()
+        diagnostics.record(.journalBackupStarted,context:trace)
+        await perform(trace:trace) {
             try await self.requireOwner(userID,token:token)
             guard self.enabled else { self.status="Supabase backup paused · local journal kept"; return }
             try container.mainContext.save()
             var snapshot=try self.captureAvailable(container.mainContext)
             var receipts=try self.receipts()
             var pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
-            guard !pending.isEmpty else { self.status=self.settledStatus; return }
+            guard !pending.isEmpty else {self.diagnostics.record(.journalBackupCompleted,context:trace,count:0);self.status=self.settledStatus;return}
             // On first upload/restore inspect cloud records before assigning baseline revisions.
             if receipts.isEmpty {
                 let remote=try await self.fetchRemote()
@@ -264,7 +276,11 @@ import CryptoKit
                     receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:receipt.revision)
                 }
                 self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+                for record in batch where record.table == "session_contributions" {
+                    if let id=UUID(uuidString:record.record_key) {self.diagnostics.record(.contributionAccepted,context:trace?.linked(to:id),revision:receipts[record.identity]?.revision)}
+                }
             }
+            self.diagnostics.record(.journalBackupCompleted,context:trace,count:completed)
             let current=try self.captureAvailable(container.mainContext)
             let waiting=try current.contains { try receipts[$0.identity]?.digest != Self.digest($0) }
             self.status = !self.enabled ? "Supabase backup paused · local journal kept" : waiting ? "New changes waiting to back up" : self.settledStatus
@@ -272,23 +288,31 @@ import CryptoKit
     }
     func syncTurnCheckpoints(drainClosed: Bool = true, inspectOnly: Bool = false) async {
         guard enabled || inspectOnly, let client, let owner = userID, let turnCapture else { return }
-        let token = generation
+        let token = generation,trace=diagnostics.context()
         if inspectOnly { closedCheckpointCache = [:] }
         await turnCapture.sync(owner: owner.uuidString, drainClosed: drainClosed, immutableSessionStorage: true, inspect: { targets in
             try await self.readClosedCheckpoints(targets, owner: owner, token: token)
-        }, inspectOnly: inspectOnly) { checkpoint in
+        }, inspectOnly: inspectOnly, receiptObserved: { id,revision,saved in
+            guard let id=UUID(uuidString:id) else{return}
+            self.diagnostics.record(saved ? .checkpointReceiptPersisted:.checkpointReceiptSaveFailed,context:trace?.linked(to:id),failure:saved ? nil:.storage,revision:revision)
+        }) { checkpoint in
             guard self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
             guard self.enabled, !turnCapture.uploadsPaused else { throw ConversationTurnCapture.CaptureError.paused }
-            let sdkOwner = try await client.auth.session.user.id
+            let requestTrace=UUID(uuidString:checkpoint.session_payload.conversationID).flatMap{trace?.linked(to:$0)}
+            let began=ProcessInfo.processInfo.systemUptime
             struct Receipt: Decodable { let revision: Int }
             let receipt: Receipt
             do {
+                let sdkOwner = try await client.auth.session.user.id
                 // No suspension between the complete scope/approval recheck and RPC invocation.
                 guard self.userID == owner, self.generation == token, sdkOwner == owner else { throw SupabaseBackupError.differentOwner }
                 guard self.enabled, !turnCapture.uploadsPaused else { throw ConversationTurnCapture.CaptureError.paused }
+                self.diagnostics.record(.checkpointDispatch,context:requestTrace,revision:checkpoint.session_payload.revision)
                 receipt = try await client.rpc("checkpoint_session_conversation", params: TurnUpload(checkpoint)).execute().value
             }
-            catch let error as PostgrestError where error.code == "40001" { throw ConversationTurnCapture.CaptureError.conflict }
+            catch let error as PostgrestError where error.code == "40001" {self.diagnostics.record(.checkpointFailed,context:requestTrace,failure:.conflict,elapsed:ProcessInfo.processInfo.systemUptime-began);throw ConversationTurnCapture.CaptureError.conflict}
+            catch {self.diagnostics.record(.checkpointFailed,context:requestTrace,failure:.category(error),elapsed:ProcessInfo.processInfo.systemUptime-began);throw error}
+            self.diagnostics.record(.checkpointAccepted,context:requestTrace,elapsed:ProcessInfo.processInfo.systemUptime-began,revision:receipt.revision)
             try await self.requireOwner(owner,token:token)
             return receipt.revision
         }
@@ -508,8 +532,8 @@ import CryptoKit
             self.restorePreview=[]; self.restorePreviewScope=nil; self.status="Restored · local audio was not backed up"
         }
     }
-    private func perform(_ action:() async throws -> Void) async {
+    private func perform(trace:AppDiagnostics.Context? = nil,_ action:() async throws -> Void) async {
         guard !isBusy else { return }; isBusy=true; defer { isBusy=false }
-        do { try await action() } catch { status="Supabase: \(error.localizedDescription)" }
+        do { try await action() } catch {diagnostics.record(.journalBackupFailed,context:trace,failure:.category(error));status="Supabase: \(error.localizedDescription)"}
     }
 }

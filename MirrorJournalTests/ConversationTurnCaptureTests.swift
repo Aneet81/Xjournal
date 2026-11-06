@@ -827,6 +827,7 @@ import SwiftData
     func testReceiptDiskFailureRetainsFrozenRequestAndRelaunchReplaysSafely() async throws {
         let folder = directory(), id = UUID(), url = folder.appending(path: "outbox.json")
         var failReceiptWrites = false
+        var receiptObservations:[Bool]=[]
         var store: ConversationTurnCapture? = ConversationTurnCapture(enabled: true, directory: folder) { data, path in
             if failReceiptWrites { throw CocoaError(.fileWriteOutOfSpace) }
             try data.write(to: path, options: .atomic)
@@ -835,11 +836,12 @@ import SwiftData
         store!.receive(try event("receipt-disk-failure", "Keep exact durable words."), sessionID: id)
         store!.finish(id: id, confirmed: true, at: date.addingTimeInterval(5))
         var committed: TurnCheckpoint?, frozenBytes: Data?
-        await store!.sync(owner: "owner", drainClosed: true) { request in
+        await store!.sync(owner: "owner", drainClosed: true,receiptObserved:{_,_,saved in receiptObservations.append(saved)}) { request in
             committed = request; frozenBytes = try Data(contentsOf: url)
             failReceiptWrites = true
             return request.session_payload.revision
         }
+        XCTAssertEqual(receiptObservations,[false])
         XCTAssertNotNil(store!.localError)
         XCTAssertEqual(store!.rows[0].status, "Not saved · retry")
         XCTAssertEqual(try Data(contentsOf: url), frozenBytes)
@@ -852,10 +854,11 @@ import SwiftData
         var reopened: ConversationTurnCapture? = ConversationTurnCapture(enabled: true, directory: folder)
         XCTAssertTrue(reopened!.hasPending)
         var replayCount = 0
-        await reopened!.sync(owner: "owner", drainClosed: true) { request in
+        await reopened!.sync(owner: "owner", drainClosed: true,receiptObserved:{_,_,saved in receiptObservations.append(saved)}) { request in
             replayCount += 1; XCTAssertEqual(request, committed)
             return request.session_payload.revision
         }
+        XCTAssertEqual(receiptObservations,[false,true])
         XCTAssertEqual(replayCount, 1); XCTAssertFalse(reopened!.hasPending)
         let durable = try diskRecord(folder, id: id)
         XCTAssertEqual(durable["acknowledgedRevision"] as? Int, committed?.session_payload.revision)

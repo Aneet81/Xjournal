@@ -83,7 +83,7 @@ private final class PrivacyHTTP: URLProtocol {
         _ = try await client.auth.setSession(accessToken:token,refreshToken:"synthetic")
     }
 
-    private func fixture() async throws -> (SupabaseClient,SupabaseBackup,ModelContainer,UserDefaults,URLSession,UUID) {
+    private func fixture(diagnostics:AppDiagnostics = .shared) async throws -> (SupabaseClient,SupabaseBackup,ModelContainer,UserDefaults,URLSession,UUID) {
         PrivacyHTTP.calls=[]; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]; PrivacyHTTP.holdRefresh=false;PrivacyHTTP.holdCheckpoint=false
         let config=URLSessionConfiguration.ephemeral; config.protocolClasses=[PrivacyHTTP.self]
         let transport=URLSession(configuration:config)
@@ -95,7 +95,7 @@ private final class PrivacyHTTP: URLProtocol {
         let payload=try JSONSerialization.jsonObject(with:JSONEncoder().encode(record.payload))
         PrivacyHTTP.journalRows=[["record_key":source.dayKey,"day_key":source.dayKey,"payload":payload,"revision":1]]
         let owner=UUID(); try await session(client,owner:owner)
-        let backup=SupabaseBackup(defaults:defaults,client:client); await backup.configure(db)
+        let backup=SupabaseBackup(defaults:defaults,client:client,diagnostics:diagnostics); await backup.configure(db)
         return (client,backup,db,defaults,transport,owner)
     }
     private func checkpoint(_ backup:SupabaseBackup,defaults:UserDefaults,owner:UUID) throws -> (ConversationTurnCapture,URL) {
@@ -279,6 +279,23 @@ private final class PrivacyHTTP: URLProtocol {
             XCTAssertNil(defaults.data(forKey:"supabase.receipts."+other.uuidString))
             XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<DailyEntry>()).first?.journal,row.journal)
         }
+    }
+
+    func testRealSDKCheckpointLogsDispatchServerAckAndDurablePhoneReceipt() async throws {
+        let folder=FileManager.default.temporaryDirectory.appending(path:"diagnostic-sdk-"+UUID().uuidString)
+        let defaults=UserDefaults(suiteName:"diagnostic-sdk-"+UUID().uuidString)!
+        let diagnostics=AppDiagnostics(directory:folder,defaults:defaults)
+        let (_,backup,_,prefs,transport,owner)=try await fixture(diagnostics:diagnostics)
+        let (capture,outbox)=try checkpoint(backup,defaults:prefs,owner:owner)
+        defer {transport.invalidateAndCancel();try? FileManager.default.removeItem(at:folder);try? FileManager.default.removeItem(at:outbox)}
+        await backup.syncTurnCheckpoints()
+        let result=await diagnostics.snapshot(owner:"account:"+owner.uuidString)
+        XCTAssertEqual(result.records.map(\.event),[.checkpointDispatch,.checkpointAccepted,.checkpointReceiptPersisted])
+        XCTAssertEqual(Set(result.records.map(\.sessionID)).count,1)
+        XCTAssertEqual(result.records.last?.sessionID?.uuidString,capture.snapshots.first?.conversationID)
+        XCTAssertFalse(capture.hasPending)
+        let raw=try String(contentsOf:XCTUnwrap(result.file))
+        XCTAssertFalse(raw.contains("Durable synthetic words"));XCTAssertFalse(raw.contains(owner.uuidString))
     }
 
 }

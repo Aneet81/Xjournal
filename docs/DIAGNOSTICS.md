@@ -1,0 +1,38 @@
+# Private technical diagnostics
+
+The new `AppDiagnostics` trail is app-only, local and offline. It does not observe other iPhone apps, screen contents, general taps, browsing, OS activity or arbitrary network traffic. It is not remote monitoring. Installation/physical proof is recorded in [Status](STATUS.md); a prepared build is not an active phone logger.
+
+## Collected metadata
+
+Fixed event/state/failure enums, wall timestamps, random event/launch/attempt/session UUIDs, bounded numeric counters, revisions, confirmed-close flag and capped monotonic elapsed milliseconds. No API accepts transcript text, audio, journal/profile excerpts, arbitrary provider event IDs, URLs, tokens, email, account UUIDs, error descriptions or NSError userInfo. Owner partitions use a SHA-256 hash of the canonical bound owner. IDs/timestamps remain private metadata and can reveal usage timing. These are app-generated observations, not an independent audit or proof of acoustic accuracy, receipt completeness or model behavior.
+
+Coverage: start/tap/blocked/failure; committed local session creation; Live state changes; successful caption projections (first and every 25 observations, not every word); caption/outbox save failure; requested End, observed close and saved close; organization start/saved/partial/failure; HWMT dispatch/result save/failure linked to contributing sessions; compact-session RPC dispatch/server acknowledgement; separate durable phone receipt success/failure; journal backup attempt/completion/failure and direct contribution acknowledgement; app foreground/background. Natural repetitions and source events remain governed by existing capture code. This logger never replaces capture, recovery, usage or upload ledgers. Missing events cannot establish successful or failed work.
+
+The serial utility writer never runs disk I/O on the Live callback. Producers take a short lock and enqueue at most 128 entries; overload is counted and a later successful write can record a gap. A crash, suspension, write/protection failure or account change can lose buffered events. A failed writer shows a fixed warning; after it recovers, unconfirmed writes are counted conservatively (a write may have reached disk before a later protection/rotation check failed). Loss across a process crash cannot always be counted. Event enqueue order and wall-clock dates are observations, not guaranteed physical speech order. Durations clamp at 24 hours; caption counters clamp at one million.
+
+## Storage, privacy and controls
+
+`Library/Application Support/Diagnostics/scope-<owner hash>.json` uses atomic writes and iOS complete-until-first-user-authentication protection, permitting logging after first unlock while the phone is locked. This is not end-to-end encryption or protection against an authorized device/container administrator. Files are excluded from automatic backup; explicit trusted Mac copies and app-container backups can include them. No new file is uploaded to Supabase, Sheets, OpenAI or another service. Existing legacy debug/recovery exports are separate and are not pulled by the technical-log reader.
+
+Retention is enforced on the next write/inspection: seven days, at most 2,000 events/1 MiB per partition and four recognized owner partitions (at most about 4 MiB of log JSON). Rotation may remove events sooner; no background timer guarantees deletion at the seventh day while iOS is not executing. Only this store's fixed-format log files are rotated. A corrupt current log is held rather than replaced with an apparently complete log; recognized partitions can still expire or rotate after an owner change. Unknown filenames are untouched. Original journal, audio, outbox, settings and source records are never rotated by diagnostics.
+
+Collection defaults on for this requested feature. Settings → Technical logs can disable future collection, refresh, share an explicit current-owner export or clear that owner's technical log. Disabling does not erase retained history or cancel an atomic write already executing. Clear is scoped to the current owner. Controls are disabled during Talk/processing. An unlinked device has its own partition. An existing bound journal can keep logging offline to its bound account; UI retrieval/export is held until the matching account is authenticated. Account changes never retag late work into the new owner; prior files stay separately bounded. A connected trusted Mac with app-container access can inspect all copied partitions, so keep copied files private.
+
+## When the user says “check my logs”
+
+Read this document and Status. First establish what build is actually installed; older builds cannot produce this trail retroactively. Do not open recordings, journal stores or content-bearing recovery ledgers just to read technical logs. If the paired phone is available/unlocked, copy **only** `Library/Application Support/Diagnostics` into a timestamped private destination outside tracked source:
+
+```sh
+xcrun devicectl device copy from --device <paired-device-id> \
+  --domain-type appDataContainer --domain-identifier com.aneet.mirrorjournal \
+  --source 'Library/Application Support/Diagnostics' \
+  --destination <private-timestamped-directory> --timeout 30
+python3 scripts/read_app_diagnostics.py <copied-scope-file.json> --limit 100
+python3 scripts/read_app_diagnostics.py <copied-scope-file.json> --session <session-uuid>
+```
+
+The reader validates the complete fixed schema before printing anything; unknown fields/labels/identifiers fail closed. It shows UTC dates and linked IDs, not private journal contents. Correlate attempt → session → stage; server acknowledgement and persisted receipt are separate events. Use the latest launch ID, dropped/unconfirmed-event counters and warnings to qualify conclusions. For a live investigation on a connected phone, explicitly refresh/copy again; there is no automatic watcher, remote agent wakeup or continuous cloud stream. An in-progress atomic file copy is not a full consistent journal backup. New installation still requires a separate fresh verified app-data backup, idle/settled phone and advance notice.
+
+## Remote inspection assessment
+
+The existing authenticated owner and private Supabase project can support remote inspection without a new service credential, but **there is no diagnostic table, uploader, consent or remote inspection route in this stage**. Journal backup approval is not reused as diagnostic-upload consent. The precise proposed later change is one append-only `app_diagnostic_events` table keyed by owner/event UUID, fixed-schema metadata/timestamps, owner-only SELECT/INSERT RLS using `auth.uid()` plus the existing owner allowlist helper, no anon/public/update access, and idempotent event retries. It also needs a separate opt-in Settings switch and bounded offline upload queue, owner-generation checks, a reviewed server retention/cap mechanism and authenticated owner readback. Retention jobs and any cost need checking/approval before enabling; do not silently add cron, a paid branch, service-role credential or broad operator access. Authorized Codex/dot could then query the existing private project on request. Until that exact production/storage/transfer change is approved and verified, remote/live online visibility is unavailable.

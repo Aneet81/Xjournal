@@ -128,3 +128,7 @@ Legacy caption failure recovery is separate from the disabled v2 cloud outbox. `
 ## Personal timing evidence
 
 `PersonalTiming.swift` parses strict civil-clock reports, preserves source/date/temporal distinctions and derives circular descriptive statistics. `TimingEvidenceReader.swift` checks committed lightweight headers and bounded selected-day evidence, allowing qualified imports. `PersonalProfileStore.swift` incrementally caches revisions in its owner-bound local archive and appends at most 3,000 bytes through existing optional startup delivery; Settings shows coverage/examples. No scheduler, model/API request, backend schema or voice change. [Contract](PERSONAL_TIMING.md).
+
+## App technical diagnostics
+
+`AppDiagnostics.swift` supplies fixed-schema owner-partitioned protected rolling logs with a bounded producer buffer and serial utility writer. Voice state/coordinator, outbox receipt callback, HWMT and Supabase backup record only technical metadata. `AppDiagnosticsSettingsView.swift` exposes current-owner controls/export; `scripts/read_app_diagnostics.py` validates private Mac copies before display. No remote transport or database change is present. [Coverage, privacy, retention and operator instructions](DIAGNOSTICS.md).

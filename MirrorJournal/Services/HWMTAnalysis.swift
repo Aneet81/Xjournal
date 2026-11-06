@@ -13,6 +13,7 @@ import SwiftData
     private var permit: () -> String? = { nil }
     private var activity: () -> Bool = { false }
     private var sources: () throws -> [TurnSession] = { [] }
+    private let diagnostics: AppDiagnostics
     private let syntheticAnalysis: Bool
     private let defaults: UserDefaults
     private let analyze: (HWMT.Job) async throws -> HWMT.Answer
@@ -22,7 +23,8 @@ import SwiftData
     private var configuration = UUID()
     private let launchedAt = Date.now
     init(defaults: UserDefaults = .standard, analyze: ((HWMT.Job) async throws -> HWMT.Answer)? = nil,
-         save: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
+         save: @escaping (ModelContext) throws -> Void = { try $0.save() }, diagnostics:AppDiagnostics = .shared) {
+        self.diagnostics=diagnostics
         self.defaults = defaults; self.save = save; self.syntheticAnalysis = analyze != nil
         if defaults.object(forKey:"hwmt-feature-start") == nil { defaults.set(launchedAt,forKey:"hwmt-feature-start") }
         if let old=defaults.object(forKey:Self.thresholdKey) as? Int, old<1200 { defaults.set(1200,forKey:Self.thresholdKey) }
@@ -141,6 +143,9 @@ import SwiftData
                 guard !activity(), scope() == owner, permit() == authorization, generation == configuration,
                       defaults.object(forKey: Self.enabledKey) as? Bool ?? true else { throw HWMT.Failure.owner }
                 status = "Analyzing \(job.userWords) new user words for \(day)…"
+                let trace=diagnostics.context(),began=ProcessInfo.processInfo.systemUptime
+                let sessions=Set(job.excerpts.compactMap{UUID(uuidString:$0.source.sessionID)})
+                for id in sessions {diagnostics.record(.hwmtStarted,context:trace?.linked(to:id),count:job.attempts)}
                 do {
                     let answer = try await analyze(job)
                     try Task.checkCancellation()
@@ -163,9 +168,11 @@ import SwiftData
                     if try HWMT.replacementFinished(committed) { committed.displayEpoch = committed.epoch; committed.replacementTarget = nil }
                     try persist(committed, finding: stored, context: commitContext, at: now)
                     if committed.continuationTarget != nil { rerunRequested=true;requestedAt=now }
+                    for id in sessions {diagnostics.record(.hwmtSaved,context:trace?.linked(to:id),elapsed:ProcessInfo.processInfo.systemUptime-began)}
                     status = "HWMT checkpoint saved · \(job.userWords) user words"
                     return
                 } catch {
+                    for id in sessions {diagnostics.record(.hwmtFailed,context:trace?.linked(to:id),failure:.category(error),elapsed:ProcessInfo.processInfo.systemUptime-began)}
                     if scope() == owner, permit() == authorization, generation == configuration {
                         let failedContext = ModelContext(container); failedContext.autosaveEnabled = false
                         if let f = try failedContext.fetch(FetchDescriptor<AIFinding>()).first(where: { $0.dayKey == day }) {

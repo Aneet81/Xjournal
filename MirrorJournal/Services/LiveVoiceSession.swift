@@ -81,7 +81,8 @@ struct LiveVoiceEvent {
 @MainActor @Observable
 final class LiveVoiceSession {
     enum State { case idle, connecting, listening, closing, ended, failed }
-    private(set) var state: State = .idle
+    var onStateChanged: ((State) -> Void)?
+    private(set) var state: State = .idle {didSet {if oldValue != state {onStateChanged?(state)}}}
     private(set) var message = ""
     private(set) var lockScreenWarning: String?
     private(set) var seconds: Double = 0

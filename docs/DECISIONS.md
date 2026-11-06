@@ -6,6 +6,7 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 | Decision | Reason / boundary |
 | --- | --- |
+| Technical diagnostics are bounded app-only metadata, locally collected with controls; remote transfer is separate | Owner requested an offline trace for Codex/dot. Exclude content/keys, preserve voice/save behavior, and do not equate journal backup consent with log-upload consent. [Contract](DIAGNOSTICS.md). |
 | Personal sleep/wake context is descriptive and evidence-linked, separate from HWMT scheduling | Owner wants timing understood relative to each life. Keep ambiguous AM/PM, sparse recent data and imported provenance visible; no universal norm, inferred duration or bedtime scheduler. [Contract](PERSONAL_TIMING.md). |
 | Only Health, Wealth, Mood and Time in AI findings; exact Things I did right / Things I did wrong labels | November 2 owner correction supersedes extra reflection sections and shortened Good/Bad labels; preserve old local fields, do not display/upload them. |
 | Personal native app named Journal Voice; small implementation, one agent, targeted fixes, no unnecessary dependencies | Reliability and low friction before extra features. GitHub Xjournal receives each completed verified change. |

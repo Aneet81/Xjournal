@@ -99,15 +99,21 @@ import SwiftData
     }
     func testPendingNetworkFailureReopenRetryAndNoDuplicateEarlierFinding() async throws {
         let db=try database(true),d=defaults();let s=session([("user",words(1210))]);var attempts:[String]=[]
-        let failed=HWMTAnalysis(defaults:d,analyze:{ job in attempts.append(job.id);throw URLError(.notConnectedToInternet) })
+        let logFolder=FileManager.default.temporaryDirectory.appending(path:"hwmt-diagnostics-"+UUID().uuidString);folders.append(logFolder)
+        let diagnostics=AppDiagnostics(directory:logFolder,defaults:d,now:{self.now});diagnostics.bindOwner(owner)
+        let failed=HWMTAnalysis(defaults:d,analyze:{ job in attempts.append(job.id);throw URLError(.notConnectedToInternet) },diagnostics:diagnostics)
         failed.configure(container:db,scope:{self.owner},permit:{"generation1"},sources:{[s]});await failed.pump(now:now)
         let before=try load(db);XCTAssertNotNil(before.1.pending);XCTAssertTrue(before.1.batches.isEmpty)
         let reopened=try ModelContainer(for:VoiceDatabase.schema,configurations:ModelConfiguration(url:try XCTUnwrap(db.configurations.first).url))
-        let retry=HWMTAnalysis(defaults:d,analyze:{ job in attempts.append(job.id);return try self.answer(job) })
+        let retry=HWMTAnalysis(defaults:d,analyze:{ job in attempts.append(job.id);return try self.answer(job) },diagnostics:diagnostics)
         retry.configure(container:reopened,scope:{self.owner},permit:{"generation1"},sources:{[s]});await retry.pump(now:now.addingTimeInterval(200))
         let after=try load(reopened);XCTAssertNil(after.1.pending);XCTAssertEqual(after.1.batches.count,1);XCTAssertEqual(Set(attempts).count,1)
         await retry.pump(now:now.addingTimeInterval(400));XCTAssertEqual(attempts.count,2)
         XCTAssertEqual(try load(db).1.batches.count,1)
+        let events=await diagnostics.snapshot(owner:owner)
+        XCTAssertEqual(events.records.map(\.event),[.hwmtStarted,.hwmtFailed,.hwmtStarted,.hwmtSaved])
+        XCTAssertEqual(events.records[1].failure,.network)
+        XCTAssertTrue(events.records.allSatisfy{$0.sessionID?.uuidString==s.conversationID})
     }
     func testDurableSaveMustPrecedeNetworkAndResultSaveFailureKeepsReceiptPending() async throws {
         let db=try database(),d=defaults();let s=session([("user",words(1210))]);var calls=0

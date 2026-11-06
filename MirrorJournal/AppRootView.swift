@@ -45,6 +45,7 @@ struct AppRootView: View {
                     case .openAI: APIKeySheet()
                     case .usage: AIUsageSettingsView()
                     case .profile: PersonalProfileSettingsView()
+                    case .diagnostics: AppDiagnosticsSettingsView()
                     }
                 }
             }
@@ -62,11 +63,16 @@ struct AppRootView: View {
         .environment(voice)
         .environment(supabase)
         .environment(profile)
+        .onChange(of:supabase.diagnosticsScope,initial:true) {_,scope in
+            AppDiagnostics.shared.bindOwner(scope)
+        }
         .onOpenURL { url in Task { await supabase.handle(url) } }
         .task {
             #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil { return }
             #endif
+            AppDiagnostics.shared.bindOwner(supabase.diagnosticsScope)
+            AppDiagnostics.shared.record(.appOpened,context:AppDiagnostics.shared.context())
             supabase.turnCapture = voice.turnCapture
             await supabase.configure(modelContext.container)
             #if DEBUG
@@ -137,6 +143,7 @@ struct AppRootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                AppDiagnostics.shared.record(.appActive,context:AppDiagnostics.shared.context())
                 UIApplication.shared.isIdleTimerDisabled = cloud.isSyncing
                 Task { await cloud.syncPending(modelContext, persistence: persistence) }
                 Task {
@@ -144,6 +151,7 @@ struct AppRootView: View {
                     await voice.reflectCompletedDay()
                 }
             } else if phase == .background {
+                AppDiagnostics.shared.record(.appBackground,context:AppDiagnostics.shared.context())
                 UIApplication.shared.isIdleTimerDisabled = false
                 // An active audio conversation continues through screen lock/background.
                 if voice.live.state == .connecting { voice.live.cancelConnecting() }

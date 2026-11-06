@@ -7,6 +7,21 @@ import UIKit
 @MainActor @Observable
 final class VoiceJournalCoordinator {
     let live = LiveVoiceSession()
+    private let diagnostics: AppDiagnostics
+    private var diagnosticStart: AppDiagnostics.Context?
+    private var diagnosticContexts: [UUID:AppDiagnostics.Context] = [:]
+    private var diagnosticCaptionCounts: [UUID:Int] = [:]
+    private func diagnosticContext(_ id: UUID?) -> AppDiagnostics.Context? {
+        guard let id else {return diagnosticStart ?? diagnostics.context()}
+        if let existing=diagnosticContexts[id] {return existing}
+        let result=diagnostics.context(sessionID:id)
+        if diagnosticContexts.count>=32,let old=diagnosticContexts.keys.first {diagnosticContexts.removeValue(forKey:old);diagnosticCaptionCounts.removeValue(forKey:old)}
+        diagnosticContexts[id]=result;return result
+    }
+    private func diagnosticCaptionSaved(_ id: UUID) {
+        let count=min(1_000_000,(diagnosticCaptionCounts[id] ?? 0)+1);diagnosticCaptionCounts[id]=count
+        if count==1 || count.isMultiple(of:25) {diagnostics.record(.captionSaved,context:diagnosticContext(id),count:count)}
+    }
     let turnCapture: ConversationTurnCapture
     let hwmt = HWMTAnalysis()
     private let saveCaption: (ModelContext) throws -> Void
@@ -59,7 +74,9 @@ final class VoiceJournalCoordinator {
          organizeOverride: ((VoiceConversation) async throws -> Void)? = nil,
          saveCaption: @escaping (ModelContext) throws -> Void = { try $0.save() },
          captionRecovery: LegacyCaptionRecovery? = nil,
-         lookupCaption: ((ModelContext, String) throws -> VoiceTranscriptFragment?)? = nil) {
+         lookupCaption: ((ModelContext, String) throws -> VoiceTranscriptFragment?)? = nil,
+         diagnostics: AppDiagnostics = .shared) {
+        self.diagnostics=diagnostics
         self.savesTalks = savesTalks
         self.saveRecoveryChoice = saveRecoveryChoice
         self.organizeOverride = organizeOverride
@@ -217,6 +234,11 @@ final class VoiceJournalCoordinator {
         self.context = context
         self.cloud = cloud
         self.persistence = persistence
+        live.onStateChanged = { [weak self] state in
+            guard let self else {return}
+            self.diagnostics.record(.voiceState,context:self.diagnosticContext(self.current?.id),
+                state:AppDiagnostics.State(rawValue:String(describing:state)) ?? .unknown,failure:state == .failed ? .operation:nil)
+        }
         live.onEvent = { [weak self] event in try self?.receive(event) }
         live.onPlaybackObservation = { [weak self] observation in
             guard let self, let id = self.current?.id else { return }
@@ -233,7 +255,11 @@ final class VoiceJournalCoordinator {
     }
 
     func start() async {
-        guard !isActive, !isProcessing, !recoveringAudio, let context else { return }
+        let attempt=diagnostics.context()
+        diagnostics.record(.talkTapped,context:attempt)
+        guard !isActive, !isProcessing, !recoveringAudio, let context else {diagnostics.record(.startBlocked,context:attempt);return}
+        diagnosticStart=attempt
+        let began=ProcessInfo.processInfo.systemUptime
         error = nil
         savedDay = nil
         organizationNeedsRetry = false
@@ -260,6 +286,8 @@ final class VoiceJournalCoordinator {
                 context.insert(conversation)
                 try context.save()
                 current = conversation
+                diagnosticStart=attempt?.linked(to:conversation.id);diagnosticContexts[conversation.id]=diagnosticStart
+                diagnostics.record(.sessionCreated,context:diagnosticStart,elapsed:ProcessInfo.processInfo.systemUptime-began)
                 try audioRecovery.register(id: conversation.id, audioName: conversation.audioName)
                 turnCapture.begin(id: conversation.id, startedAt: conversation.startedAt, dayKey: try VoiceConversationStore.resolveDayKey(for: conversation, context: context))
                 if turnCapture.enabled {
@@ -284,7 +312,7 @@ final class VoiceJournalCoordinator {
                 recentContext: { [weak self] in
                     self?.startupJournalContext(today: dayKey, calendar: calendar) ?? ""
                 }, opening: openingPrompt(today: today?.labeledText ?? "", calendar: calendar))
-        } catch { self.error = error.localizedDescription }
+        } catch {diagnostics.record(.startFailed,context:diagnosticStart,failure:.category(error),elapsed:ProcessInfo.processInfo.systemUptime-began);self.error = error.localizedDescription}
     }
 
     /// Bounded committed-local existence check; no history text enters the opening policy.
@@ -335,6 +363,7 @@ final class VoiceJournalCoordinator {
     }
 
     func end() async {
+        diagnostics.record(.endRequested,context:diagnosticContext(current?.id))
         if live.state == .connecting { live.cancelConnecting() } else { await live.end() }
     }
 
@@ -477,10 +506,12 @@ final class VoiceJournalCoordinator {
         guard savesTalks, let context, let speaker = event.speaker, let text = event.text else { return }
         if !turnCapture.hasSession(conversation.id) {
             try captureLegacyCaption(event, conversation: conversation, speaker: speaker, text: text)
+            if !captionProjectionFailures.contains(conversation.id) {diagnosticCaptionSaved(conversation.id)}
             return
         }
         let priorSpeaker = turnCapture.retainedPieces(for: conversation.id)?.last?.speaker
         turnCapture.receive(event, sessionID: conversation.id)
+        if turnCapture.localError != nil {diagnostics.record(.outboxSaveFailed,context:diagnosticContext(conversation.id),failure:.operation)}
         if let priorSpeaker, priorSpeaker != speaker {
             // A speaker transition requests a checkpoint, never proves turn completion.
             Task { await syncTurns?(false) }
@@ -494,9 +525,11 @@ final class VoiceJournalCoordinator {
                           startMS: event.startMS, endMS: event.endMS, receivedAt: event.receivedAt),
                     conversation: conversation, context: context, save: saveCaption)
             }
+            diagnosticCaptionSaved(conversation.id)
             let repaired = captionProjectionFailures.remove(conversation.id) != nil
             if repaired && captionProjectionFailures.isEmpty { error = nil }
         } catch {
+            diagnostics.record(.captionSaveFailed,context:diagnosticContext(conversation.id),failure:.category(error))
             captionProjectionFailures.insert(conversation.id)
             self.error = "Caption storage needs retry. Keep the app open; retry the saved conversation before organizing it."
             throw error
@@ -577,6 +610,7 @@ final class VoiceJournalCoordinator {
     }
 
     private func markLegacyCaptionRetry(_ id: UUID) {
+        diagnostics.record(.captionSaveFailed,context:diagnosticContext(id),failure:.operation)
         captionProjectionFailures.insert(id)
         error = "Some captions are kept in local retry storage. Journal/cloud text may be incomplete until storage recovers; retry the saved conversation."
     }
@@ -699,6 +733,7 @@ final class VoiceJournalCoordinator {
     }
 
     func closed(confirmed: Bool, conversation: VoiceConversation?) async {
+        diagnostics.record(.captureClosed,context:diagnosticContext(conversation?.id),confirmed:confirmed)
         defer { isFinalizing = false; Task { await hwmt.pump() } }
         turnCheckpointTask?.cancel(); turnCheckpointTask = nil
         if let conversation {
@@ -721,6 +756,7 @@ final class VoiceJournalCoordinator {
             current.state = confirmed ? "pending" : "interrupted"
             current.failure = confirmed ? nil : live.message
             try context.save()
+            diagnostics.record(.captureCloseSaved,context:diagnosticContext(current.id),count:diagnosticCaptionCounts[current.id],confirmed:confirmed)
             try audioRecovery.stopped(id: current.id, audioName: current.audioName, at: current.endedAt!, interrupted: !confirmed)
             recoveryRevision += 1
             if !confirmed {
@@ -735,7 +771,7 @@ final class VoiceJournalCoordinator {
                 return
             }
             try await process(current)
-        } catch { self.error = error.localizedDescription }
+        } catch {diagnostics.record(.finalizationFailed,context:diagnosticContext(conversation?.id),failure:.category(error));self.error = error.localizedDescription}
     }
 
     private func recoverStoppedAudio(context: ModelContext, now: Date, explicitRetry: Bool) async throws {
@@ -825,6 +861,15 @@ final class VoiceJournalCoordinator {
     }
 
     private func process(_ conversation: VoiceConversation) async throws {
+        guard savesTalks,!isProcessing,context != nil,!conversation.applied else{return}
+        let trace=diagnosticContext(conversation.id),began=ProcessInfo.processInfo.systemUptime
+        diagnostics.record(.organizationStarted,context:trace)
+        do {
+            try await processSaved(conversation)
+            diagnostics.record(conversation.applied ? .organizationSaved:.organizationPartial,context:trace,elapsed:ProcessInfo.processInfo.systemUptime-began)
+        } catch {diagnostics.record(.organizationFailed,context:trace,failure:.category(error),elapsed:ProcessInfo.processInfo.systemUptime-began);throw error}
+    }
+    private func processSaved(_ conversation: VoiceConversation) async throws {
         guard savesTalks, !isProcessing, let context, !conversation.applied else { return }
         try requireConfirmedRecovery(conversation)
         try reconcileStagedCaptions(for: conversation)
