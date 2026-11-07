@@ -7,7 +7,7 @@ insert into journal_private.owner_emails values ('receipt-owner@example.invalid'
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"55555555-5555-4555-8555-555555555555","role":"authenticated"}',true);
 do $$
-declare s jsonb; batch jsonb; a jsonb; sid text:='AAA77777-7777-4777-8777-777777777777';
+declare s jsonb; batch jsonb; a jsonb; alias jsonb; sid text:='AAA77777-7777-4777-8777-777777777777';
 begin
  if has_table_privilege('authenticated','public.session_contributions','DELETE,TRUNCATE,TRIGGER,REFERENCES') or
     has_table_privilege('anon','public.session_contributions','SELECT,INSERT,UPDATE,DELETE,TRUNCATE') then raise exception 'Excess receipt grants'; end if;
@@ -32,6 +32,21 @@ begin
  if (select count(*) from public.session_contributions)<>1 or
     (select source_revision from public.session_contributions)<>2 then raise exception 'Receipt/source revision mismatch'; end if;
  if exists(select 1 from public.conversations) or exists(select 1 from public.transcript_fragments) or exists(select 1 from public.journal_contributions) then raise exception 'Legacy route used'; end if;
+ -- A different UUID spelling must not create a second completion for this session.
+ alias := (batch->1)||jsonb_build_object('record_key',lower(sid),'conversation_key',lower(sid),
+  'payload',(batch->1->'payload')||jsonb_build_object('conversationID',lower(sid)));
+ begin
+  perform public.sync_journal_records(jsonb_build_array(alias));
+  raise exception 'Same-session alias accepted';
+ exception when unique_violation then null;end;
+ -- The same constraint applies to direct REST inserts, not just the serialized RPC.
+ begin
+  insert into public.session_contributions(user_id,record_key,day_key,conversation_key,payload)
+   values(auth.uid(),lower(sid),'2000-01-01',lower(sid),alias->'payload');
+  raise exception 'Direct same-session alias accepted';
+ exception when unique_violation then null;end;
+ if (select count(*) from public.session_contributions)<>1 or a<>public.sync_journal_records(batch) then
+  raise exception 'Rejected alias changed original receipt/replay';end if;
  begin
   perform public.sync_journal_records(jsonb_build_array(jsonb_set(batch->1,'{payload,userWords}','"stale edit"')));
   raise exception 'Stale receipt update accepted';exception when serialization_failure then null;end;

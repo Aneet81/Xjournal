@@ -104,6 +104,11 @@ struct VoiceOrganizationProgress: Codable {
 }
 
 @MainActor enum VoiceOrganizationRecovery {
+    nonisolated static let restoredHoldState = "restoredNeedsReview"
+    nonisolated static let restoredHoldMessage = "This restored session has no confirmed organization receipt. Some words may already be in the journal. Both sources are kept; review or restore the original completion evidence before retrying organization."
+    static func requireKnownOrganization(_ talk: VoiceConversation) throws {
+        guard talk.state != restoredHoldState else { throw JournalRecordingError.message(restoredHoldMessage) }
+    }
     nonisolated static let names: Set<String> = ["wakeUp", "studyHours", "workHours", "didRight", "learned", "forTomorrow", "journal", "didWrong", "bedtime", "rating"]
     nonisolated static func hash(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined() }
     nonisolated static func label(_ name: String) -> String {
@@ -125,6 +130,7 @@ struct VoiceOrganizationProgress: Codable {
         let talks = try context.fetch(FetchDescriptor<VoiceConversation>(
             predicate: #Predicate { !$0.applied && $0.isJournalSession && $0.state != "readOnly" }, sortBy: [SortDescriptor(\.startedAt)]))
         for talk in talks {
+            if talk.state == restoredHoldState { return restoredHoldMessage }
             do {
                 let key = try VoiceConversationStore.resolveDayKey(for: talk, context: context)
                 guard DateEditPolicy.isEditable(dayKey: key, now: now) else { continue }
@@ -138,6 +144,7 @@ struct VoiceOrganizationProgress: Codable {
     }
 
     static func resume(_ talk: VoiceConversation, context: ModelContext, now: Date? = nil, request: Request) async throws -> Outcome {
+        try requireKnownOrganization(talk)
         let key = try VoiceConversationStore.resolveDayKey(for: talk, context: context)
         func entry() throws -> DailyEntry? { try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == key })).first }
         if talk.applied { return .init(entry: try entry(), complete: true, message: nil) }

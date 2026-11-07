@@ -10,11 +10,22 @@ enum DailyConversationBridge {
         // Normalize receipt storage only for local consumers; raw server identities/revisions
         // remain intact in SupabaseBackup's receipt ledger.
         var normalizedReceipts: [SupabaseRecord] = []
+        var receiptIdentities: [String: SupabaseRecord] = [:]
         let sessionIDs = Set(records.filter { $0.table == "session_conversations" }.compactMap { $0.conversation_key?.lowercased() })
         for var row in records {
             if row.table == "session_contributions" {
                 guard let id = row.conversation_key, sessionIDs.contains(id.lowercased()) else { throw SupabaseBackupError.invalidRecord }
                 row.table = "journal_contributions"
+            }
+            if row.table == "journal_contributions" {
+                guard let id = row.conversation_key, let uuid = UUID(uuidString: id),
+                      UUID(uuidString: row.record_key) == uuid else { throw SupabaseBackupError.invalidRecord }
+                if let prior = receiptIdentities[uuid.uuidString] {
+                    // Only the exact same legacy/current receipt may collapse. A case alias
+                    // or different evidence is a visible conflict, never first-row-wins.
+                    guard prior.record_key == row.record_key, prior.conversation_key == row.conversation_key,
+                          prior.day_key == row.day_key, prior.payload == row.payload else { throw SupabaseBackupError.conflict }
+                } else { receiptIdentities[uuid.uuidString] = row }
             }
             if let prior = normalizedReceipts.first(where: { $0.identity == row.identity }) {
                 guard row.table == "journal_contributions", prior.payload == row.payload,
@@ -25,6 +36,9 @@ enum DailyConversationBridge {
             let session = try row.decode(StoredConversation.self)
             var issues: [String] = []
             if session.state == "capturing" { issues.append("Cloud session is still open; its saved turns are provisional, not a completed capture.") }
+            if receiptIdentities[UUID(uuidString: session.conversationID)?.uuidString ?? ""] == nil {
+                issues.append(VoiceOrganizationRecovery.restoredHoldMessage)
+            }
             if session.turns.contains(where: { $0.startMS == nil || $0.endMS == nil }) { issues.append("Some caption timing is unknown; turn boundaries and order remain inferred.") }
             return issues
         }
@@ -61,7 +75,7 @@ enum DailyConversationBridge {
             struct Metadata: Encodable {
                 var id: UUID; var date: Date; var startedAt: Date; var endedAt: Date?
                 var state: String; var closeConfirmed: Bool; var applied: Bool; var isJournalSession = true
-                var nextSequence: Int; var durationSeconds: Double; var recoveredUserWords: String?
+                var nextSequence: Int; var durationSeconds: Double; var recoveredUserWords: String?; var failure: String?
             }
             let receipt = try result.first { $0.table == "journal_contributions" && $0.conversation_key?.lowercased() == id.lowercased() }?.decode(ContributionBackup.self)
             if let receipt {
@@ -78,8 +92,9 @@ enum DailyConversationBridge {
             if let prior { guard prior.startedAt == session.startedAt else { throw SupabaseBackupError.conflict } }
             result.removeAll { ($0.table == "conversations" && $0.record_key.lowercased() == id.lowercased()) || ($0.table == "transcript_fragments" && $0.conversation_key?.lowercased() == id.lowercased()) }
             let metadata = Metadata(id: UUID(uuidString: id)!, date: date, startedAt: session.startedAt, endedAt: session.endedAt,
-                state: receipt != nil ? "saved" : session.state == "ended" ? "pending" : "interrupted", closeConfirmed: session.state == "ended", applied: receipt != nil,
-                nextSequence: session.turns.count, durationSeconds: max(0, (session.endedAt ?? session.startedAt).timeIntervalSince(session.startedAt)), recoveredUserWords: prior?.recoveredUserWords)
+                state: receipt != nil ? "saved" : VoiceOrganizationRecovery.restoredHoldState, closeConfirmed: session.state == "ended", applied: receipt != nil,
+                nextSequence: session.turns.count, durationSeconds: max(0, (session.endedAt ?? session.startedAt).timeIntervalSince(session.startedAt)), recoveredUserWords: prior?.recoveredUserWords,
+                failure: receipt == nil ? VoiceOrganizationRecovery.restoredHoldMessage : nil)
             result.append(try .make("conversations", id, day: session.dayKey, value: metadata))
             struct Fragment: Encodable {
                 var id: String; var conversationID: UUID; var sequence: Int; var speaker: String; var text: String

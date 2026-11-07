@@ -125,6 +125,86 @@ final class DailyConversationSourceTests: XCTestCase {
         XCTAssertThrowsError(try DailyConversationBridge.normalize([row, orphan]))
         var conflict = record; conflict.table = "journal_contributions"; conflict.payload["userWords"] = .string("Different.")
         XCTAssertThrowsError(try DailyConversationBridge.normalize([row, record, conflict]))
+        var identicalLegacy = record; identicalLegacy.table = "journal_contributions"
+        XCTAssertEqual(try DailyConversationBridge.normalize([row, record, identicalLegacy]).records.filter { $0.table == "journal_contributions" }.count, 1)
+    }
+
+    func testCaseAliasedReceiptsCannotChooseFirstEvidenceOrPartiallyRestore() throws {
+        let row = try sessionRow(fixture())
+        let talk = VoiceConversation(date: date); talk.id = try XCTUnwrap(UUID(uuidString: row.conversation_key!))
+        let words = "I tried. I tried. 🪞"
+        let sections = VoiceJournalSections(organization: .empty, journal: .init(value: words, evidence: words))
+        let receipt = VoiceJournalContribution(conversation: talk, sections: try JSONEncoder().encode(sections), userWords: words, dayKey: day)
+        let record = try SupabaseRecord.make("session_contributions", talk.id.uuidString, day: day, conversation: talk.id.uuidString, value: ContributionBackup(receipt))
+        var alias = record
+        alias.record_key = record.record_key.lowercased(); alias.conversation_key = alias.record_key
+        alias.payload["conversationID"] = .string(alias.record_key)
+        let target = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let local = DailyEntry(date: date); local.journal = "Keep existing journal."
+        target.mainContext.insert(local); try target.mainContext.save()
+        for changed in [false, true] {
+            if changed { alias.payload["userWords"] = .string("Different evidence.") }
+            for receipts in [[record, alias], [alias, record]] {
+                XCTAssertThrowsError(try DailyConversationBridge.normalize([row] + receipts)) { error in
+                    XCTAssertEqual(error.localizedDescription, SupabaseBackupError.conflict.localizedDescription)
+                }
+                XCTAssertThrowsError(try SupabaseSnapshots.restore([row] + receipts, container: target))
+                XCTAssertEqual(try target.mainContext.fetchCount(FetchDescriptor<VoiceConversation>()), 0)
+                XCTAssertEqual(try target.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 0)
+                XCTAssertEqual(local.journal, "Keep existing journal.")
+            }
+        }
+    }
+
+    func testCompactRestoreWithoutReceiptHoldsUnknownOrganizationInsteadOfReextracting() async throws {
+        let row = try sessionRow(fixture())
+        let entry = DailyEntry(date: date); entry.dayKey = day; entry.journal = "Previously applied part."
+        let journal = try SupabaseRecord.make("journal_entries", day, day: day, value: JournalBackup(entry))
+        let target = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        try SupabaseSnapshots.restore([row, journal], container: target)
+        let c = ModelContext(target)
+        let talk = try XCTUnwrap(c.fetch(FetchDescriptor<VoiceConversation>()).first)
+        XCTAssertEqual(talk.state, "restoredNeedsReview")
+        XCTAssertFalse(talk.applied)
+        var requested = false
+        let now = try XCTUnwrap(DateKeys.date(forDayKey: day)).addingTimeInterval(3600)
+        do {
+            _ = try await VoiceOrganizationRecovery.resume(talk, context: c, now: now) { _, _, _ in
+                requested = true; throw URLError(.notConnectedToInternet)
+            }
+            XCTFail("Unknown prior organization must remain held")
+        } catch {}
+        XCTAssertFalse(requested, "Do not send or reapply an unconfirmed restored source")
+        XCTAssertNotNil(try VoiceOrganizationRecovery.pendingMessage(context: c, now: now))
+        XCTAssertEqual(try c.fetch(FetchDescriptor<DailyEntry>()).first?.journal, "Previously applied part.")
+        XCTAssertEqual(try c.fetchCount(FetchDescriptor<JournalRecordingDraft>()), 0)
+        XCTAssertThrowsError(try VoiceConversationStore.apply(.init(organization: .empty), conversation: talk, context: c, now: now))
+        try SupabaseSnapshots.restore([row, journal], container: target)
+        XCTAssertEqual(try c.fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), 3)
+    }
+
+    func testRestoredOpenAndEndedHoldsSurviveCoordinatorRecoveryAndExplicitRetry() async throws {
+        for closed in [false, true] {
+            let row = try sessionRow(fixture(closed: closed))
+            let target = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            try SupabaseSnapshots.restore([row], container: target)
+            let c = ModelContext(target), talk = try XCTUnwrap(c.fetch(FetchDescriptor<VoiceConversation>()).first)
+            let originalEnd = talk.endedAt
+            let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString); folders.append(folder)
+            var organized = false
+            let coordinator = VoiceJournalCoordinator(recoveryDirectory: folder, organizeOverride: { _ in organized = true })
+            coordinator.configure(context: c, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+            let now = try XCTUnwrap(DateKeys.date(forDayKey: day)).addingTimeInterval(3600)
+            await coordinator.recoverPending(now: now)
+            await coordinator.recoverPending(now: now, explicitRetry: true)
+            XCTAssertFalse(organized)
+            XCTAssertEqual(talk.state, VoiceOrganizationRecovery.restoredHoldState)
+            XCTAssertEqual(talk.endedAt, originalEnd)
+            XCTAssertEqual(coordinator.error, VoiceOrganizationRecovery.restoredHoldMessage)
+            XCTAssertTrue(coordinator.organizationNeedsRetry)
+            XCTAssertFalse(talk.applied)
+            XCTAssertEqual(try c.fetchCount(FetchDescriptor<JournalRecordingDraft>()), 0)
+        }
     }
 
     func testSessionEnvelopeMismatchIsRejected() throws {

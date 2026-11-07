@@ -19,7 +19,7 @@ struct DayMemory {
             records = normalized.records; issues += normalized.issues
         } catch {
             // A corrupt/conflicting daily proof cannot become historical speech evidence.
-            records.removeAll { $0.table == "session_conversations" || $0.table == "daily_conversations" || $0.table == "transcript_fragments" }
+            records.removeAll { $0.table == "session_conversations" || $0.table == "daily_conversations" || $0.table == "transcript_fragments" || $0.table == "journal_contributions" || $0.table == "session_contributions" }
             issues.append("Daily dialogue failed source validation; no unverified caption text was used")
         }
         func add(_ id:String,_ kind:String,_ text:String) {

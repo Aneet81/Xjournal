@@ -27,19 +27,21 @@ import Supabase
     }
     func testReaderChecksAllSourcesAndEveryTranscriptPage() async throws {
         var calls:[String]=[]
+        let sessionID = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
         let memory=try await DayMemoryReader.read(day:"2026-04-12") { table,field,value,offset in
             calls.append("\(table):\(field):\(value):\(offset)")
             if table=="daily_conversations" || table=="session_conversations" || table=="session_contributions" { return [] }
-            if table=="conversations" { return [self.row(table,"session")] }
+            if table=="conversations" { return [self.row(table,sessionID)] }
+            if table=="journal_contributions" { return [self.row(table,sessionID,parent:sessionID)] }
             if table=="transcript_fragments" {
                 let count=offset==0 ? 500 : 7
-                return (offset..<offset+count).map { self.row(table,"event\($0)",day:nil,parent:"session") }
+                return (offset..<offset+count).map { self.row(table,"event\($0)",day:nil,parent:sessionID) }
             }
             return [self.row(table,"2026-04-12")]
         }
         XCTAssertEqual(Set(memory.records.map(\.table)),Set(SupabaseRecord.tables))
         XCTAssertEqual(memory.records.filter {$0.table=="transcript_fragments"}.count,507)
-        XCTAssertTrue(calls.contains("transcript_fragments:conversation_key:session:500"))
+        XCTAssertTrue(calls.contains("transcript_fragments:conversation_key:\(sessionID):500"))
         XCTAssertTrue(calls.contains("daily_conversations:day_key:2026-04-12:0"))
         XCTAssertTrue(calls.contains("session_contributions:day_key:2026-04-12:0"))
         XCTAssertFalse(calls.contains(where:{$0.contains("journal_entries:record_key")}))

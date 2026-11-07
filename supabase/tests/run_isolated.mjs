@@ -27,6 +27,28 @@ try {
   if(file.endsWith('_session_contribution_receipts.sql')) await db.exec('alter default privileges in schema public grant all on tables to public,anon,authenticated');
   await db.exec(await fs.readFile(new URL(file,root),'utf8')); console.log('migration OK:',file);
   if(file.endsWith('_session_contribution_receipts.sql')) await db.exec('alter default privileges in schema public revoke all on tables from public,anon,authenticated');
+  if(file.endsWith('_unique_session_receipt_identity.sql')) {
+   // Prove a deployment encountering pre-existing aliases refuses without choosing/deleting evidence.
+   await db.exec('begin; alter table public.session_contributions drop constraint session_contributions_owner_session_unique');
+   let setup=await fs.readFile(new URL('session_contributions.sql',import.meta.url),'utf8');
+   setup=setup.replace('begin;', '')
+    .replace(/ -- A different UUID spelling[\s\S]*? begin\n  perform public.sync_journal_records\(jsonb_build_array\(jsonb_set/, ' begin\n  perform public.sync_journal_records(jsonb_build_array(jsonb_set')
+    .replace('rollback;', '');
+   await db.exec(setup);
+   await db.exec(`insert into public.session_contributions(user_id,record_key,day_key,conversation_key,payload)
+    select user_id,lower(record_key),day_key,lower(conversation_key),payload||jsonb_build_object('conversationID',lower(conversation_key))
+    from public.session_contributions`);
+   const before=JSON.stringify((await db.query('select row_to_json(r) from public.session_contributions r order by record_key')).rows);
+   await db.exec('savepoint migration_attempt');
+   try {
+    await db.exec(await fs.readFile(new URL(file,root),'utf8'));
+    throw new Error('Migration unexpectedly accepted existing receipt aliases');
+   } catch(error) { if(error.code!=='23505') throw error; }
+   await db.exec('rollback to migration_attempt');
+   if(before!==JSON.stringify((await db.query('select row_to_json(r) from public.session_contributions r order by record_key')).rows)) throw new Error('Refused migration changed existing receipts');
+   await db.exec('rollback');
+   console.log('receipt migration refuses existing aliases without modifying either source; rollback restores constraint');
+  }
  }
  const repairs=await Promise.all(['20261106120749_harden_daily_turn_integrity.sql','20261106120805_reconcile_daily_conversation_sources.sql'].map(file=>fs.readFile(new URL(file,root),'utf8')));
  for(const repair of repairs) await db.exec(repair);
@@ -38,7 +60,7 @@ try {
  const after=JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
  if(before!==after) throw new Error('Migration transaction rollback changed function definitions or ACLs');
  console.log('repair transaction rollback preserves function definitions/ACLs');
- for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql','reconcile_daily_turn_sources.sql','topic_memory.sql','session_conversations.sql','session_contributions.sql','hwmt_findings.sql','legacy_retirement_rehearsal.sql']) {
+ for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql','reconcile_daily_turn_sources.sql','topic_memory.sql','session_conversations.sql','session_contributions.sql','hwmt_findings.sql']) {
   const result=await db.exec(await fs.readFile(new URL(file,import.meta.url),'utf8'));
   const shared=result.flatMap(r=>r.rows??[]).find(r=>r.sql_reader_contract)?.sql_reader_contract;
   if(shared) {

@@ -268,6 +268,7 @@ enum VoiceConversationStore {
     static func apply(_ sections: VoiceJournalSections, conversation: VoiceConversation, context: ModelContext, now: Date = .now) throws
         -> DailyEntry
     {
+        try VoiceOrganizationRecovery.requireKnownOrganization(conversation)
         let key = try resolveDayKey(for: conversation, context: context)
         let existing = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == key })).first
         if conversation.applied, let existing { return existing }

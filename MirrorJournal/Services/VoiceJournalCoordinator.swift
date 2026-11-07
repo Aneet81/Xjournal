@@ -378,6 +378,7 @@ final class VoiceJournalCoordinator {
                     predicate: #Predicate { !$0.applied && $0.isJournalSession && $0.state != "empty" && $0.state != "readOnly" }, sortBy: [SortDescriptor(\.startedAt)]))
             for conversation in pending {
                 do {
+                    try VoiceOrganizationRecovery.requireKnownOrganization(conversation)
                     try reconcileStagedCaptions(for: conversation)
                     try requireNoPendingChoice(conversation)
                     let journalDay = try VoiceConversationStore.resolveDayKey(for: conversation, context: context)
@@ -779,6 +780,7 @@ final class VoiceJournalCoordinator {
         var held = Set<UUID>()
         for talk in talks {
             do {
+                try VoiceOrganizationRecovery.requireKnownOrganization(talk)
                 try reconcileStagedCaptions(for: talk)
                 if let record = audioRecovery.record(talk.id), record.resolved,
                    let receipt = record.choiceHistory?.last,
@@ -871,6 +873,7 @@ final class VoiceJournalCoordinator {
     }
     private func processSaved(_ conversation: VoiceConversation) async throws {
         guard savesTalks, !isProcessing, let context, !conversation.applied else { return }
+        try VoiceOrganizationRecovery.requireKnownOrganization(conversation)
         try requireConfirmedRecovery(conversation)
         try reconcileStagedCaptions(for: conversation)
         let journalDay = try VoiceConversationStore.resolveDayKey(for: conversation, context: context)

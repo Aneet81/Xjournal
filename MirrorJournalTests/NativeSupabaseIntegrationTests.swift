@@ -206,6 +206,22 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         receipts = try await sdk.from("session_contributions").select("record_key,day_key,conversation_key,payload,revision")
             .eq("user_id", value: fixture.ownerID.uuidString).eq("record_key", value: talk.id.uuidString).execute().value
         XCTAssertEqual(receipts.count, 1)
+        var alias = try XCTUnwrap(receipts.first)
+        alias.record_key = talk.id.uuidString.lowercased(); alias.conversation_key = alias.record_key
+        alias.payload["conversationID"] = .string(alias.record_key)
+        let aliasedRecord = SupabaseRecord(table: "session_contributions", record_key: alias.record_key,
+            day_key: day, conversation_key: alias.conversation_key, payload: alias.payload)
+        do {
+            _ = try await sdk.rpc("sync_journal_records", params: ["records": [aliasedRecord]]).execute()
+            XCTFail("Same logical session must not acquire a second organization receipt")
+        } catch let error as PostgrestError {
+            XCTAssertEqual(error.code, "23505")
+        }
+        let afterAlias: [SupabaseBackup.RemoteRow] = try await sdk.from("session_contributions").select("record_key,day_key,conversation_key,payload,revision")
+            .eq("user_id", value: fixture.ownerID.uuidString).eq("session_key", value: talk.id.uuidString.lowercased()).execute().value
+        XCTAssertEqual(afterAlias.count, 1)
+        XCTAssertEqual(afterAlias.first?.payload, receipts.first?.payload)
+        XCTAssertEqual(afterAlias.first?.revision, receipts.first?.revision)
         let receipt = try SupabaseRecord(table: "session_contributions", record_key: talk.id.uuidString, payload: try XCTUnwrap(receipts.first).payload).decode(ContributionBackup.self)
         XCTAssertEqual(receipt.userWords, "Again. Again.")
         let memory = try await backup.readDayMemory(day)

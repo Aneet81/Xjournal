@@ -6,6 +6,7 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 | Decision | Reason / boundary |
 | --- | --- |
+| Latest-build review preserves useful recovery, not obsolete binary compatibility | November 7 full brief prioritizes durable user decisions, a coherent reader and justified cleanup. Retained history must stay retrievable/restorable; the earlier empty-view archive proposal is superseded. Imported history and recordings are not automatically demo data. Production mutations and uncertain deletion retain exact-scope gates. [Review and remaining priorities](LATEST_BUILD_REVIEW.md). |
 | Technical diagnostics are bounded app-only metadata, locally collected with controls; remote transfer is separate | Owner requested an offline trace for Codex/dot. Exclude content/keys, preserve voice/save behavior, and do not equate journal backup consent with log-upload consent. [Contract](DIAGNOSTICS.md). |
 | Personal sleep/wake context is descriptive and evidence-linked, separate from HWMT scheduling | Owner wants timing understood relative to each life. Keep ambiguous AM/PM, sparse recent data and imported provenance visible; no universal norm, inferred duration or bedtime scheduler. [Contract](PERSONAL_TIMING.md). |
 | Only Health, Wealth, Mood and Time in AI findings; exact Things I did right / Things I did wrong labels | November 2 owner correction supersedes extra reflection sections and shortened Good/Bad labels; preserve old local fields, do not display/upload them. |

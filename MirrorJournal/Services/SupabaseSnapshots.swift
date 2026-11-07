@@ -268,7 +268,6 @@ struct ContributionBackup: Codable {
 
     /// Missing-only restoration, all-or-nothing. Never merges across accounts or overwrites an existing local record.
     static func restore(_ records: [SupabaseRecord], container: ModelContainer, calendar: Calendar = .current) throws {
-        let hwmtOriginals = try records.filter { $0.table == "session_conversations" }.map { try $0.decode(StoredConversation.self) }
         let compact = try records.filter { $0.table == "session_conversations" }.map { try $0.decode(StoredConversation.self) }
         var records = try DailyConversationBridge.normalize(records, requireComplete: true).records
         if !compact.isEmpty {
@@ -352,7 +351,7 @@ struct ContributionBackup: Codable {
                 }
             }
         }
-        for raw in hwmtOriginals {
+        for raw in compact {
             try raw.validate()
             guard let id=UUID(uuidString:raw.conversationID), let talk=conversations[id] else { throw SupabaseBackupError.invalidRecord }
             talk.hwmtRestoredSession=try JSONEncoder().encode(raw)
