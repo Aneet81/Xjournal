@@ -55,7 +55,7 @@ enum PersonalProfileError: LocalizedError {
         var held = false
         var statement: String { correction ?? quote }
     }
-    private struct AutomaticOverride: Codable, Equatable {
+    struct AutomaticOverride: Codable, Equatable {
         let fingerprint: String
         let quote: String
         var correction: String?
@@ -76,6 +76,62 @@ enum PersonalProfileError: LocalizedError {
         var automaticEnabled: Bool?
         var automaticOverrides: [String: AutomaticOverride]?
         var timing: PersonalTiming.Archive?
+        var decisionsEdited: Bool?
+        var decisionItemIDs: Set<String>?
+    }
+    /// Durable choices only. Scan cursors, suggested items and timing indexes are rebuilt.
+    struct DecisionBackup: Codable, Equatable {
+        var version = 1
+        var owner: String
+        var useInTalk: Bool
+        var automaticEnabled: Bool
+        var items: [Item]
+        var reviewedPairs: [String]
+        var automaticOverrides: [String: AutomaticOverride]
+    }
+    @ObservationIgnored private var decisionCache: (DecisionBackup,SupabaseRecord)?
+    func decisionBackupRecord() throws -> SupabaseRecord? {
+        guard let value=try decisionBackup() else { return nil }
+        if let cached=decisionCache, cached.0 == value { return cached.1 }
+        let record=try SupabaseRecord.make("profile_decisions","profile",value:value)
+        decisionCache=(value,record)
+        return record
+    }
+    func decisionBackup() throws -> DecisionBackup? {
+        guard accessible, let owner = scope(), archive.owner == nil || archive.owner == owner else { throw PersonalProfileError.locked }
+        let items = archive.items.filter { (archive.decisionItemIDs ?? []).contains($0.id) || $0.status != .suggested || $0.edited || $0.acceptedAt != nil }.map { item in
+            var item=item
+            // Editor revisions and observed source status are local caches, not user choices.
+            // Keep the explicit acknowledgement fingerprint; revalidation reconstructs changes.
+            item.revision=0; item.changedSources=[:]
+            for index in item.sources.indices { item.sources[index].status = .current; item.sources[index].observedHash=nil }
+            return item
+        }.sorted { $0.id < $1.id }
+        guard archive.decisionsEdited == true || !items.isEmpty || !(archive.automaticOverrides ?? [:]).isEmpty || archive.useInTalk || archive.automaticEnabled != nil else { return nil }
+        return DecisionBackup(owner:owner,useInTalk:archive.useInTalk,automaticEnabled:archive.automaticEnabled ?? true,
+            items:items,reviewedPairs:archive.reviewedPairs.sorted(),automaticOverrides:archive.automaticOverrides ?? [:])
+    }
+    func validateDecisionRestore(_ value: DecisionBackup) throws {
+        guard accessible, value.owner == scope(), archive.owner == nil || archive.owner == scope() else { throw PersonalProfileError.locked }
+        guard value.version == 1, Set(value.items.map(\.id)).count == value.items.count,
+              Set(value.reviewedPairs).count == value.reviewedPairs.count,
+              value.items.allSatisfy({ !$0.id.isEmpty && !$0.text.isEmpty && $0.text.utf8.count <= 400 && $0.revision >= 0 &&
+                  $0.sources.allSatisfy { DateKeys.isValidDayKey($0.day) && !$0.id.isEmpty } }),
+              value.automaticOverrides.allSatisfy({ !$0.key.isEmpty && !$0.value.fingerprint.isEmpty &&
+                  ($0.value.correction == nil || (!$0.value.correction!.isEmpty && $0.value.correction!.utf8.count <= 400)) }),
+              try JSONEncoder().encode(value).count <= 1_048_576 else { throw SupabaseBackupError.invalidRecord }
+        if let local = try decisionBackup(), local != value { throw SupabaseBackupError.conflict }
+    }
+    func restoreDecisions(_ value: DecisionBackup) throws {
+        try validateDecisionRestore(value)
+        if try decisionBackup() == value { return }
+        try commit(restoring:true) { state in
+            let restored = Set(value.items.map(\.id))
+            state.items = state.items.filter { !restored.contains($0.id) } + value.items
+            state.useInTalk=value.useInTalk; state.automaticEnabled=value.automaticEnabled
+            state.reviewedPairs=Set(value.reviewedPairs); state.automaticOverrides=value.automaticOverrides
+            state.decisionsEdited=true; state.decisionItemIDs=restored; state.timing=nil
+        }
     }
     private var archive = Archive()
     private var loadFailed = false
@@ -134,11 +190,12 @@ enum PersonalProfileError: LocalizedError {
         return Array((days.filter { $0 > after } + days.filter { $0 <= after }).prefix(7))
     }
     var useInTalk: Bool { accessible && archive.useInTalk }
-    private func commit(adoptingDevice: Bool = false, _ body: (inout Archive) throws -> Void) throws {
+    private func commit(adoptingDevice: Bool = false, decision: Bool = false, restoring: Bool = false, _ body: (inout Archive) throws -> Void) throws {
         guard accessible || (adoptingDevice && canAdoptDeviceProfile), let owner = scope() else { throw PersonalProfileError.locked }
         var next = archive; next.owner = adoptingDevice ? owner : (next.owner ?? owner)
         try body(&next)
-        for index in next.items.indices {
+        if decision { next.decisionsEdited = true }
+        for index in next.items.indices where !restoring {
             guard let old = archive.items.first(where: { $0.id == next.items[index].id }) else { continue }
             let new = next.items[index]
             let oldPeers = Self.peers(old, in: archive).map { Self.pair(old, $0) + String(archive.reviewedPairs.contains(Self.pair(old, $0))) }.sorted()
@@ -156,7 +213,7 @@ enum PersonalProfileError: LocalizedError {
         guard canAdoptDeviceProfile else { throw PersonalProfileError.locked }
         try commit(adoptingDevice: true) { _ in }
     }
-    func setUseInTalk(_ enabled: Bool) throws { try commit { $0.useInTalk = enabled } }
+    func setUseInTalk(_ enabled: Bool) throws { try commit(decision:true) { $0.useInTalk = enabled } }
     private static func pair(_ a: Item, _ b: Item) -> String {
         let values = [a, b].sorted { $0.id < $1.id }.flatMap { [$0.id, ProfileDigest.canonical($0.text)] }
         return ProfileDigest.make(values)
@@ -170,7 +227,8 @@ enum PersonalProfileError: LocalizedError {
     func needsReview(_ item: Item) -> Bool { accessible && Self.needsReview(item, in: archive) }
     func confirm(_ id: String, expectedRevision: Int, text: String? = nil, now: Date = .now) throws {
         try revalidate(now: now)
-        try commit { state in
+        try commit(decision:true) { state in
+            state.decisionItemIDs = (state.decisionItemIDs ?? []).union([id])
             guard let index = state.items.firstIndex(where: { $0.id == id }) else { throw PersonalProfileError.missingItem }
             guard state.items[index].status != .dismissed, state.items[index].revision == expectedRevision else { throw PersonalProfileError.stale }
             let value = (text ?? state.items[index].text).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -184,14 +242,16 @@ enum PersonalProfileError: LocalizedError {
         }
     }
     func dismiss(_ id: String, expectedRevision: Int) throws {
-        try commit { state in
+        try commit(decision:true) { state in
+            state.decisionItemIDs = (state.decisionItemIDs ?? []).union([id])
             guard let index = state.items.firstIndex(where: { $0.id == id }) else { throw PersonalProfileError.missingItem }
             guard state.items[index].revision == expectedRevision else { throw PersonalProfileError.stale }
             state.items[index].status = .dismissed // Tombstone retained; replay can never accept/restore it.
         }
     }
     func restoreSuggestion(_ id: String, expectedRevision: Int) throws {
-        try commit { state in
+        try commit(decision:true) { state in
+            state.decisionItemIDs = (state.decisionItemIDs ?? []).union([id])
             guard let index = state.items.firstIndex(where: { $0.id == id }) else { throw PersonalProfileError.missingItem }
             guard state.items[index].revision == expectedRevision, state.items.filter({ $0.status != .dismissed }).count < 20 else { throw PersonalProfileError.stale }
             state.items[index].status = .suggested
@@ -291,7 +351,7 @@ enum PersonalProfileError: LocalizedError {
     // Separate from the original accepted-items control. Missing state enables this new,
     // explicitly requested automatic feature; existing accepted-item choices are unchanged.
     var automaticEnabled: Bool { accessible && (archive.automaticEnabled ?? true) }
-    func setAutomaticEnabled(_ enabled: Bool) throws { try commit { $0.automaticEnabled = enabled } }
+    func setAutomaticEnabled(_ enabled: Bool) throws { try commit(decision:true) { $0.automaticEnabled = enabled } }
 
     struct AutomaticSnapshot {
         let eligibleDays: Int
@@ -339,7 +399,7 @@ enum PersonalProfileError: LocalizedError {
         guard let current = fresh.reports.first(where: { $0.id == report.id }), current == report else { throw PersonalProfileError.stale }
         let text = correction?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let text { guard !text.isEmpty, text.utf8.count <= 400 else { throw PersonalProfileError.invalidStatement } }
-        try commit { state in
+        try commit(decision:true) { state in
             var overrides = state.automaticOverrides ?? [:]
             overrides[report.id] = .init(fingerprint: report.fingerprint, quote: report.quote, correction: text, dismissed: dismissed)
             state.automaticOverrides = overrides

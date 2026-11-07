@@ -112,6 +112,7 @@ struct AppRootView: View {
                 if ProcessInfo.processInfo.environment["JOURNAL_LOCK_SCREEN_PREVIEW"] == "1" { return }
             #endif
             profile.configure(container: modelContext.container, scope: { supabase.profileScope })
+            supabase.profile = profile
             voice.configure(context: modelContext, cloud: cloud, persistence: persistence,
                             memoryRead: { day in try await supabase.readDayMemory(day) },
                             memoryScope: { supabase.memoryScope },

@@ -115,11 +115,17 @@ struct DayMemory {
     static func read(day:String,journalOnly:Bool = false,page:Page) async throws -> DayMemory {
         guard case .day(let valid)=MemoryDateResolver.resolve(day,now:.now,timeZone:.current), valid==day else { throw SupabaseBackupError.invalidRecord }
         var records:[SupabaseRecord]=[], issues:[String]=[]
+        var rowCount=0, byteCount=0
         func all(_ table:String,_ field:String,_ value:String) async throws -> [SupabaseRecord] {
             var rows:[SupabaseRecord]=[],offset=0
             while true {
                 try Task.checkCancellation()
                 let next=try await page(table,field,value,offset)
+                rowCount += next.count
+                byteCount += try JSONEncoder().encode(next).count
+                guard next.count <= 500, rowCount <= 20_000, byteCount <= 16 * 1_048_576 else {
+                    throw JournalRecordingError.message("This day exceeds the safe reading limit. No partial result was returned; the saved sources remain intact.")
+                }
                 guard next.allSatisfy({$0.table==table && (field == "day_key" ? $0.day_key==value : $0.conversation_key==value)}) else { throw SupabaseBackupError.invalidRecord }
                 rows += next
                 if next.count < 500 { break }; offset += next.count

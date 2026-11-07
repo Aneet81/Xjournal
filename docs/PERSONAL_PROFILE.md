@@ -1,6 +1,6 @@
 # Local automatic context and reviewed profile
 
-Talk now receives a small automatic sample of dated past reports without approving each statement, after **seven eligible saved days within the previous 28 civil days** (not necessarily consecutive). This local stage supplements the older reviewed preferences/routines/goals foundation. It does **not** synthesize a complete personality or infer stable traits. Nothing changes journal text, receipts, the GPT voice/model or the backend. No extra AI request, embedding or worker is introduced.
+Talk now receives a small automatic sample of dated past reports without approving each statement, after **seven eligible saved days within the previous 28 civil days** (not necessarily consecutive). This local stage supplements the older reviewed preferences/routines/goals foundation. It does **not** synthesize a complete personality or infer stable traits. Nothing changes journal text, receipts or the GPT voice/model. Durable user choices now have the separate [profile backup contract](PROFILE_BACKUP.md). No extra AI request, embedding or worker is introduced.
 
 ## Automatic past reports
 
@@ -14,7 +14,7 @@ Settings → Personal profile lists current sampled reports and offers correctio
 
 Matching original sentences from the older reviewed profile are excluded from automation when corrected or dismissed there. Automatic corrections/dismissals also suppress matching originals from the optional accepted-item context. These are exact canonical-sentence safeguards, not semantic paraphrase suppression. Source changes without an override simply yield a new dated source report on the next Talk. No permanent cross-revision source-change audit is claimed.
 
-The archive is bound to the current journal owner during configuration before automatic sharing, even without a saved suggestion. A failed binding write holds automatic context. Existing explicit device→account linking, account mismatch holds and corrupt-file preservation remain. The current archive and overrides are local-only and are **not Supabase/Sheets backups**. Selected text is sent to the existing OpenAI voice session: no new request, but additional context tokens; actual latency/cost/retention are unmeasured. No hosted change, installation or physical verification is implied.
+The archive is bound to the current journal owner during configuration before automatic sharing, even without a saved suggestion. A failed binding write holds automatic context. Existing explicit device→account linking, account mismatch holds and corrupt-file preservation remain. The archive stays local; accepted statements, corrections, dismissals, their source links and sharing choices join approved Supabase backup. Scan/timing caches and usage logs stay out; Google Sheets does not back up profile choices. [Deployment and restore limits](PROFILE_BACKUP.md). Selected text is sent to the existing OpenAI voice session: no new request, but additional context tokens; actual latency/cost/retention are unmeasured. No hosted change, installation or physical verification is implied.
 
 ## Existing reviewed foundation
 
@@ -46,7 +46,7 @@ Source disappearance, changed fields/receipts or newly unfinished evidence hold 
 
 ## Owner boundary and local durability
 
-An atomic protected JSON file lives under private Application Support/PersonalProfile. It is **not in the app's Supabase or Google Sheets backup**, has no cloud synchronization and can be lost with app/device loss. OS-managed backups are not verified by this feature. A failed write keeps prior in-memory state; an unreadable/corrupt archive is preserved and blocks use. No reset/deletion or migration of existing journal data is added. Dismissed items, old links and review history grow locally; no eviction policy is implemented.
+An atomic protected JSON file lives under private Application Support/PersonalProfile. Its durable decision subset is included in approved Supabase backup; suggestions and derived caches are rebuilt. Unsynchronized choices can still be lost with device loss. Google Sheets does not include these decisions. OS-managed backups are not verified by this feature. A failed write keeps prior in-memory state; an unreadable/corrupt archive is preserved and blocks use. No reset/deletion or migration of existing journal data is added. Dismissed items, old links and review history grow locally; no eviction policy is implemented.
 
 The archive is bound to the configured journal owner. A device-local pre-sign-in profile requires an explicit Link local profile action on first account use. Account A is never automatically transferred to account B; mismatched/signed-out owner data is held, without displaying old text or allowing actions. A single owner's archive is retained rather than replaced when another account signs in. This is an app ownership guard, not encryption against someone with filesystem/device access.
 

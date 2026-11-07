@@ -97,6 +97,47 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let value = try XCTUnwrap(document.sessions.first { $0["conversationID"] == .string(id) })
         return try JSONDecoder().decode(TurnSession.self, from: JSONEncoder().encode(value))
     }
+    func testProfileDecisionsBackupRestoreLostReceiptAndCompetingChoice() async throws {
+        let fixture=try fixture(),folder=try directory(),db=try database()
+        let sdk=client(fixture,storageURL:folder.appending(path:"profile-auth.json"));try await authorize(sdk,fixture:fixture)
+        let settings=try defaults(fixture.ownerID),backup=SupabaseBackup(defaults:settings,client:sdk)
+        await backup.configure(db)
+        let local=PersonalProfileStore(directory:folder.appending(path:"profile"))
+        local.configure(container:db,scope:{backup.profileScope});backup.profile=local
+        try local.setAutomaticEnabled(false)
+        let initial=try XCTUnwrap(local.decisionBackup())
+        await backup.sync()
+        func read() async throws -> SupabaseBackup.RemoteRow {
+            let rows:[SupabaseBackup.RemoteRow]=try await sdk.from("profile_decisions").select("record_key,day_key,conversation_key,payload,revision")
+                .eq("user_id",value:fixture.ownerID.uuidString).execute().value
+            XCTAssertEqual(rows.count,1);return try XCTUnwrap(rows.first)
+        }
+        var stored=try await read();XCTAssertEqual(stored.revision,1)
+        XCTAssertEqual(try SupabaseRecord(table:"profile_decisions",record_key:"profile",payload:stored.payload).decode(PersonalProfileStore.DecisionBackup.self),initial)
+        // Lose the local acknowledgement, reopen, and retry without advancing cloud revision.
+        settings.removeObject(forKey:"supabase.receipts."+fixture.ownerID.uuidString)
+        let reopened=SupabaseBackup(defaults:settings,client:sdk);reopened.profile=local;await reopened.configure(db);await reopened.sync()
+        stored=try await read();XCTAssertEqual(stored.revision,1)
+        let freshDB=try database(),freshSettings=try defaults(fixture.ownerID)
+        let fresh=SupabaseBackup(defaults:freshSettings,client:sdk);await fresh.configure(freshDB)
+        let restored=PersonalProfileStore(directory:folder.appending(path:"restored-profile"))
+        restored.configure(container:freshDB,scope:{fresh.profileScope});fresh.profile=restored
+        await fresh.restoreProfileDecisions();XCTAssertEqual(try restored.decisionBackup(),initial)
+        try local.setUseInTalk(true);await reopened.sync()
+        stored=try await read();XCTAssertEqual(stored.revision,2)
+        // Other device has revision one; its new choice must remain local, not replace revision two.
+        try restored.setAutomaticEnabled(true)
+        let pending=try restored.decisionBackup()
+        await fresh.sync();XCTAssertTrue(fresh.status.lowercased().contains("conflict"))
+        stored=try await read();XCTAssertEqual(stored.revision,2)
+        XCTAssertEqual(try restored.decisionBackup(),pending)
+        await fresh.restoreProfileDecisions();XCTAssertEqual(fresh.status,"Supabase: " + SupabaseBackupError.conflict.localizedDescription)
+        XCTAssertEqual(try restored.decisionBackup(),pending)
+        // Returning to an identical acknowledged remote state can restore its baseline safely.
+        let blank=PersonalProfileStore(directory:folder.appending(path:"blank-again"));blank.configure(container:freshDB,scope:{fresh.profileScope});fresh.profile=blank
+        await fresh.restoreProfileDecisions();XCTAssertEqual(try blank.decisionBackup(),try local.decisionBackup())
+        await fresh.sync();stored=try await read();XCTAssertEqual(stored.revision,2)
+    }
     func testAuthenticatedTopicFilterThroughPostgRESTReturnsAllKeywordEvidenceAndCaches() async throws {
         let fixture = try fixture(), folder = try directory(), db = try database()
         let authURL = folder.appending(path: "topic-auth.json")
@@ -747,6 +788,14 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
             XCTAssertTrue(empty.isEmpty,table) // Fragment day_key may be NULL; check session identity instead.
         }
         let memory=try await backup.readDayMemory(day);XCTAssertTrue(memory.sources().0.contains{$0.text.contains("Late earlier words.")})
+        let contract=try await backup.readJournal(.day(day))
+        XCTAssertEqual(Set(contract.sessions.map(\.id)),Set([talk.id.uuidString,second.id.uuidString]))
+        let selected=try await backup.readJournal(.session(talk.id))
+        XCTAssertEqual(selected.sessions.count,1)
+        XCTAssertEqual(selected.sessions[0].turns.map(\.text),first.turns.map(\.text))
+        XCTAssertTrue(selected.localPendingState.contains("unknown"))
+        do { _ = try await backup.readJournal(.session(UUID())); XCTFail("Missing source accepted") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("No saved addressable session")) }
         let restore=try database(folder.appending(path:"two-session-restored.store"))
         let documents=final.map{SupabaseRecord(table:"session_conversations",record_key:$0.record_key,day_key:$0.day_key,conversation_key:$0.conversation_key,payload:$0.payload,expected_revision:$0.revision)}
         try SupabaseSnapshots.restore(documents,container:restore)

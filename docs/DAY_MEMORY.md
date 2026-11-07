@@ -2,6 +2,10 @@
 
 Exact-date recall remains one requested calendar day at a time from Supabase, with repeated date switches. Separately, Talk can receive bounded local recent-day context and perform bounded cloud keyword topic recall as described below. No new UI, semantic search, comparisons, trends, history edits, database migrations or dependencies.
 
+## Shared reader
+
+Talk and native authorized callers share the same authenticated date/session loader. [Versioned response, bounds and pending-state limits](JOURNAL_READING.md).
+
 ## Runtime
 
 Existing `gpt-live-1` client delegation recognizes a day-memory request. `LiveVoiceSession` assembles caption fragments without blocking microphone/audio handling, sends silent progress, then runs `SingleDayMemory`. The existing owner-authenticated Supabase client SELECTs journal entries, four-pillar findings, sessions and contribution receipts by `day_key`; it also reads the daily dialogue row and follows dated sessions to paginated legacy fragments. Valid v2 proof-backed captions are selected once per session; original conversation/receipt metadata remains separate. Coverage lag stays explicit, and differing or extra legacy evidence fails instead of being hidden. Reads explicitly filter the user ID as well as existing owner RLS. **No SwiftData historical fallback** and no sync/restore calls from the reader.

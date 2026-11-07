@@ -13,7 +13,7 @@ try {
   grant usage on schema auth,public to authenticated,anon;`);
  const root=new URL('../migrations/',import.meta.url);
  for(const file of (await fs.readdir(root)).filter(x=>x.endsWith('.sql')).sort()) {
-  if(['20261106120749_harden_daily_turn_integrity.sql','20261106120805_reconcile_daily_conversation_sources.sql','20261106143137_session_conversation_checkpoints.sql'].includes(file)) {
+  if(['20261106120749_harden_daily_turn_integrity.sql','20261106120805_reconcile_daily_conversation_sources.sql','20261106143137_session_conversation_checkpoints.sql'].includes(file) || file.endsWith('_profile_decision_backup.sql')) {
    const snapshot=async()=>JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
    const original=await snapshot();
    await db.exec('begin');
@@ -21,12 +21,13 @@ try {
    await db.exec('rollback');
    if(original!==await snapshot()) throw new Error('Rollback failed to restore pre-repair functions/ACLs');
    if(file.endsWith('_session_conversation_checkpoints.sql') && (await db.query("select to_regclass('public.session_conversations') as present")).rows[0].present!==null) throw new Error('Rolled-back session table remains');
+   if(file.endsWith('_profile_decision_backup.sql') && (await db.query("select to_regclass('public.profile_decisions') as present")).rows[0].present!==null) throw new Error('Rolled-back profile table remains');
    console.log('pre-repair -> draft -> rollback restores original definitions/ACLs');
   }
   if(file.endsWith('_restrict_session_table_privileges.sql')) await db.exec('grant all on public.session_conversations to public,anon,authenticated'); // Reproduce hosted default grants.
-  if(file.endsWith('_session_contribution_receipts.sql')) await db.exec('alter default privileges in schema public grant all on tables to public,anon,authenticated');
+  if((file.endsWith('_session_contribution_receipts.sql') || file.endsWith('_profile_decision_backup.sql'))) await db.exec('alter default privileges in schema public grant all on tables to public,anon,authenticated');
   await db.exec(await fs.readFile(new URL(file,root),'utf8')); console.log('migration OK:',file);
-  if(file.endsWith('_session_contribution_receipts.sql')) await db.exec('alter default privileges in schema public revoke all on tables from public,anon,authenticated');
+  if((file.endsWith('_session_contribution_receipts.sql') || file.endsWith('_profile_decision_backup.sql'))) await db.exec('alter default privileges in schema public revoke all on tables from public,anon,authenticated');
   if(file.endsWith('_unique_session_receipt_identity.sql')) {
    // Prove a deployment encountering pre-existing aliases refuses without choosing/deleting evidence.
    await db.exec('begin; alter table public.session_contributions drop constraint session_contributions_owner_session_unique');
@@ -60,7 +61,7 @@ try {
  const after=JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
  if(before!==after) throw new Error('Migration transaction rollback changed function definitions or ACLs');
  console.log('repair transaction rollback preserves function definitions/ACLs');
- for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql','reconcile_daily_turn_sources.sql','topic_memory.sql','session_conversations.sql','session_contributions.sql','hwmt_findings.sql']) {
+ for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql','reconcile_daily_turn_sources.sql','topic_memory.sql','session_conversations.sql','session_contributions.sql','hwmt_findings.sql','profile_decisions.sql']) {
   const result=await db.exec(await fs.readFile(new URL(file,import.meta.url),'utf8'));
   const shared=result.flatMap(r=>r.rows??[]).find(r=>r.sql_reader_contract)?.sql_reader_contract;
   if(shared) {

@@ -119,3 +119,7 @@ HWMT backup extends the existing JSON payload with optional completed batch/sour
 ## Backup snapshot performance
 
 Active ordinary backup now uses `CaptureSelection.activeBackup`; receipt bootstrap uses `.contributionReceipts`. Full capture remains the restore/conflict default. Relevant conversation identity/pin and receipt validation still run, while excluded legacy conversation/fragment payloads are never built by those active paths. This fixes verified recurring main-thread archive work, with synthetic equivalence/performance tests and no backend change or data deletion. [Evidence and physical acceptance gate](HANG_INVESTIGATION.md).
+
+## Durable profile decisions
+
+The additive `profile_decisions` row stores the approved decision subset for one owner, under the same Auth/allowlist and revision-checked sync RPC. It has no journal/day FK because decisions can outlive unavailable evidence; source validation still controls sharing. [Payload, grants, restore and rollout](PROFILE_BACKUP.md). No diagnostics, raw audio or derived timing/scan caches are sent.

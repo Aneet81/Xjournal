@@ -38,6 +38,8 @@ import CryptoKit
     var signedIn: Bool { userID != nil }
     private var generation = UUID()
     var turnCapture: ConversationTurnCapture?
+    var profile: PersonalProfileStore?
+    private(set) var profileBackupWarning: String?
     // Only day revision heads are polled repeatedly; unchanged transcript bodies remain in this transient scope-bound cache.
     private var closedCheckpointCache: [String: RemoteRow] = [:]
     private var closedCheckpointCacheScope: String?
@@ -155,7 +157,7 @@ import CryptoKit
         // New capture keeps exact pieces locally; cloud receives the assembled session only.
         let known = try receipts()
         deferredReceiptCount = 0; legacyReceiptHoldCount = 0
-        return try report.records.compactMap { row in
+        var records = try report.records.compactMap { row in
             if row.table == "daily_findings", let state = try row.decode(FindingBackup.self).hwmt,
                state.owner != self.profileScope { throw HWMT.Failure.owner }
             guard row.table == "journal_contributions" else { return row }
@@ -171,8 +173,19 @@ import CryptoKit
             }
             return sessionReceipt
         }
+        profileBackupWarning=nil
+        if let profile {
+            do {
+                if let record=try profile.decisionBackupRecord() {
+                    guard record.payload["owner"]?.stringValue == self.profileScope else { throw SupabaseBackupError.differentOwner }
+                    records.append(record)
+                }
+            } catch { profileBackupWarning="Profile decisions are held on this phone: " + error.localizedDescription }
+        }
+        return records
     }
     private var settledStatus: String {
+        if profileBackupWarning != nil { return "Journal backed up · profile decisions need attention" }
         if dayIdentityWarning != nil { return "Available records backed up · journal-day review needed" }
         if deferredReceiptCount > 0 { return "Journal backed up · organization receipt waiting for conversation backup" }
         if legacyReceiptHoldCount > 0 { return "Journal backed up · older conversation receipts need review" }
@@ -234,6 +247,7 @@ import CryptoKit
                 let lookup=Dictionary(uniqueKeysWithValues:remote.map {($0.identity,$0)})
                 for r in snapshot {
                     if let prior=lookup[r.identity] {
+                        if prior.payload != r.payload, r.table == "profile_decisions" { continue }
                         guard prior.payload == r.payload else { throw SupabaseBackupError.conflict }
                         receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:prior.expected_revision)
                     }
@@ -255,8 +269,9 @@ import CryptoKit
             }
             // A conflicting HWMT day must not roll back an unrelated journal/receipt batch.
             let hwmt = pending.filter { $0.table == "daily_findings" && $0.payload["hwmt"] != nil }
-            let ordinary = pending.filter { row in !hwmt.contains(where: { $0.identity == row.identity }) }
-            let groups = stride(from:0,to:ordinary.count,by:50).map { Array(ordinary[$0..<min($0+50,ordinary.count)]) } + hwmt.map { [$0] }
+            let decisions = pending.filter { $0.table == "profile_decisions" }
+            let ordinary = pending.filter { row in row.table != "profile_decisions" && !hwmt.contains(where: { $0.identity == row.identity }) }
+            let groups = stride(from:0,to:ordinary.count,by:50).map { Array(ordinary[$0..<min($0+50,ordinary.count)]) } + hwmt.map { [$0] } + decisions.map { [$0] }
             var completed = 0
             for group in groups {
                 try Task.checkCancellation()
@@ -409,15 +424,45 @@ import CryptoKit
     /// The memory feature can only SELECT this signed-in owner's requested date.
     /// It never calls restore, sync, or accesses SwiftData.
     func readDayMemory(_ day:String, journalOnly:Bool = false) async throws -> DayMemory {
+        try await readJournalMemory(.day(day),journalOnly:journalOnly)
+    }
+    /// Shared app/authorized-client contract, using the existing authenticated owner.
+    func readJournal(_ request: JournalReadRequest) async throws -> JournalReadResult {
+        let memory=try await readJournalMemory(request)
+        let id:UUID?; if case .session(let value)=request { id=value } else { id=nil }
+        return try JournalReadResult(memory:memory,sessionID:id)
+    }
+    private func readJournalMemory(_ request: JournalReadRequest, journalOnly:Bool = false) async throws -> DayMemory {
         guard let client, let owner=userID else {
             throw JournalRecordingError.message("Sign in to Supabase in Settings to recall a saved day.")
         }
         let token=generation
+        let day:String
+        switch request {
+        case .day(let requested): day=requested
+        case .session(let id):
+            var found:String?
+            for table in ["session_conversations","conversations"] {
+                try Task.checkCancellation()
+                try await requireOwner(owner,token:token)
+                let key=table == "session_conversations" ? id.uuidString.lowercased() : id.uuidString
+                let rows:[RemoteRow]=try await client.from(table).select("record_key,day_key,conversation_key,payload,revision")
+                    .eq("user_id",value:owner.uuidString).eq("record_key",value:key).limit(2).execute().value
+                try await requireOwner(owner,token:token)
+                guard rows.count <= 1 else { throw SupabaseBackupError.invalidRecord }
+                if let row=rows.first {
+                    guard row.record_key == key, let value=row.day_key, DateKeys.isValidDayKey(value) else { throw SupabaseBackupError.invalidRecord }
+                    found=value; break
+                }
+            }
+            guard let found else { throw JournalRecordingError.message("No saved addressable session found. Pending phone changes are not included; historical daily-only sources can be requested by date.") }
+            day=found
+        }
         let result=try await DayMemoryReader.read(day:day,journalOnly:journalOnly) { table,field,value,offset in
             guard SupabaseRecord.readTables.contains(table), ["day_key","conversation_key"].contains(field),
                   self.userID==owner,self.generation==token else { throw SupabaseBackupError.differentOwner }
             let current=try await client.auth.session
-            guard current.user.id==owner else { throw SupabaseBackupError.differentOwner }
+            guard current.user.id==owner,self.userID==owner,self.generation==token else { throw SupabaseBackupError.differentOwner }
             let rows:[RemoteRow]=try await client.from(table)
                 .select("record_key,day_key,conversation_key,payload,revision")
                 .eq("user_id",value:owner.uuidString).eq(field,value:value)
@@ -425,7 +470,8 @@ import CryptoKit
             guard self.userID==owner,self.generation==token else { throw SupabaseBackupError.differentOwner }
             return rows.map { SupabaseRecord(table:table,record_key:$0.record_key,day_key:$0.day_key,conversation_key:$0.conversation_key,payload:$0.payload,expected_revision:$0.revision) }
         }
-        guard self.userID==owner,self.generation==token else { throw SupabaseBackupError.differentOwner }
+        try Task.checkCancellation()
+        try await requireOwner(owner,token:token)
         return result
     }
 
@@ -485,7 +531,7 @@ import CryptoKit
         guard let client, let owner = userID else { throw SupabaseBackupError.configuration }
         let token = generation
         var result:[SupabaseRecord]=[]
-        for table in SupabaseRecord.readTables {
+        for table in SupabaseRecord.readTables + (profile == nil ? [] : ["profile_decisions"]) {
             var offset=0
             while true {
                 guard self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
@@ -524,12 +570,45 @@ import CryptoKit
         await perform {
             try await self.requireOwner(userID,token:token)
             guard self.restorePreviewScope == self.memoryScope else { throw SupabaseBackupError.differentOwner }
-            try SupabaseSnapshots.restore(self.restorePreview,container:container)
+            let decisions=try self.profileRestoreValue(self.restorePreview)
+            try SupabaseSnapshots.restore(self.restorePreview.filter { $0.table != "profile_decisions" },container:container)
+            // Separate atomic stores: a failed profile write leaves preview/receipts pending.
+            // Missing-only journal restore is replayable, then retries the file replacement.
+            if let decisions { try self.profile?.restoreDecisions(decisions) }
             var receipts=try self.receipts()
-            for r in self.restorePreview where SupabaseRecord.tables.contains(r.table) || r.table == "session_contributions" { receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:r.expected_revision) }
+            for r in self.restorePreview where SupabaseRecord.tables.contains(r.table) || r.table == "session_contributions" || r.table == "profile_decisions" { receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:r.expected_revision) }
             self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
             self.defaults.set(userID.uuidString,forKey:"supabase.localOwner")
             self.restorePreview=[]; self.restorePreviewScope=nil; self.status="Restored · local audio was not backed up"
+        }
+    }
+    private func profileRestoreValue(_ rows: [SupabaseRecord]) throws -> PersonalProfileStore.DecisionBackup? {
+        let rows=rows.filter { $0.table == "profile_decisions" }
+        guard rows.count <= 1 else { throw SupabaseBackupError.invalidRecord }
+        guard let row=rows.first else { return nil }
+        guard let profile, row.record_key == "profile", row.day_key == nil, row.conversation_key == nil,
+              row.expected_revision > 0 else { throw SupabaseBackupError.invalidRecord }
+        let value=try row.decode(PersonalProfileStore.DecisionBackup.self)
+        guard value.owner == profileScope else { throw SupabaseBackupError.differentOwner }
+        try profile.validateDecisionRestore(value)
+        return value
+    }
+    /// Independent of journal restore conflicts; never overwrites a different local choice.
+    func restoreProfileDecisions() async {
+        guard let client, let owner=userID, profile != nil else { return }
+        let token=generation
+        await perform {
+            try await self.requireOwner(owner,token:token)
+            let rows:[RemoteRow]=try await client.from("profile_decisions").select("record_key,day_key,conversation_key,payload,revision")
+                .eq("user_id",value:owner.uuidString).eq("record_key",value:"profile").limit(2).execute().value
+            try await self.requireOwner(owner,token:token)
+            let records=rows.map { SupabaseRecord(table:"profile_decisions",record_key:$0.record_key,day_key:$0.day_key,conversation_key:$0.conversation_key,payload:$0.payload,expected_revision:$0.revision) }
+            guard let value=try self.profileRestoreValue(records), let row=records.first else { self.status="No backed-up profile decisions found"; return }
+            try self.profile?.restoreDecisions(value)
+            var receipts=try self.receipts()
+            receipts[row.identity]=Receipt(digest:try Self.digest(row),revision:row.expected_revision)
+            self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+            self.status="Profile decisions restored · source evidence is rechecked before Talk"
         }
     }
     private func perform(trace:AppDiagnostics.Context? = nil,_ action:() async throws -> Void) async {

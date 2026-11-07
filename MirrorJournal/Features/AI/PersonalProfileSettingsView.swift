@@ -3,6 +3,7 @@ import SwiftUI
 struct PersonalProfileSettingsView: View {
     @Environment(PersonalProfileStore.self) private var profile
     @Environment(VoiceJournalCoordinator.self) private var voice
+    @Environment(SupabaseBackup.self) private var backup
     @State private var error: String?
     @State private var automatic: PersonalProfileStore.AutomaticSnapshot?
     private var busy: Bool { voice.isActive || voice.isProcessing }
@@ -11,7 +12,11 @@ struct PersonalProfileSettingsView: View {
         Form {
             Section {
                 Text("A small sample of past journal reports for Talk, plus optional reviewed preferences, routines and goals. This is incomplete context, not a personality assessment. You can correct, dismiss or disable it.")
-                Text("Stored only on this phone. This profile is not included in Supabase or Google Sheets backup. Your original journal stays unchanged.").font(.caption)
+                Text("Accepted statements, corrections, dismissals and sharing choices join your approved Supabase backup. Scan and timing caches stay on this phone and can be rebuilt. Different local/cloud choices are held, never silently merged. Google Sheets does not include this profile.").font(.caption)
+                Text(backup.status).font(.caption)
+                if let warning=backup.profileBackupWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
+                Button("Back up profile decisions") { Task { await backup.sync() } }.disabled(busy || backup.isBusy || !backup.enabled)
+                Button("Restore profile decisions") { Task { await backup.restoreProfileDecisions() } }.disabled(busy || backup.isBusy || !backup.signedIn)
             }
             if let message = profile.accessMessage {
                 Section { Text(message)
@@ -46,7 +51,7 @@ struct PersonalProfileSettingsView: View {
                             }
                         }
                     }
-                    Text("Corrections and dismissals stay on this phone, with original source fingerprints. Changed sources hold corrected reports for review. Older or unavailable controls are retained; this list shows only the current five sampled reports. No extra AI request is made; context adds voice-session input tokens.").font(.caption)
+                    Text("Corrections and dismissals retain their original source fingerprints and join approved Supabase backup. Changed sources hold corrected reports for review. Older or unavailable controls are retained; this list shows only the current five sampled reports. No extra AI request is made; context adds voice-session input tokens.").font(.caption)
                 }.disabled(busy)
                 Section {
                     Toggle("Use accepted items in Talk", isOn: Binding(get: { profile.useInTalk }, set: { value in perform { try profile.setUseInTalk(value) } }))

@@ -112,6 +112,42 @@ private final class PrivacyHTTP: URLProtocol {
         while !ready() && ContinuousClock.now < deadline { try await Task.sleep(for:.milliseconds(10)) }
         XCTAssertTrue(ready())
     }
+    func testUnifiedReaderRejectsChangedSDKOwnerBeforeSessionOrDayDispatch() async throws {
+        let (client,backup,_,_,transport,_) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        try await session(client,owner:UUID())
+        PrivacyHTTP.calls=[]
+        do { _ = try await backup.readJournal(.session(UUID())); XCTFail("Changed owner read") } catch {}
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.contains("/rest/v1/session_conversations") || $0.contains("/rest/v1/conversations") })
+        do { _ = try await backup.readJournal(.day("2026-11-05")); XCTFail("Changed owner day read") } catch {}
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.contains("/rest/v1/journal_entries") })
+    }
+    func testProfileChoiceMadeDuringUploadRemainsPendingAfterOlderAcknowledgement() async throws {
+        let (_,backup,db,settings,transport,owner)=try await fixture()
+        defer { transport.invalidateAndCancel() }
+        settings.set(true,forKey:"supabase.approved."+owner.uuidString)
+        let folder=FileManager.default.temporaryDirectory.appending(path:"profile-pending-"+UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let profile=PersonalProfileStore(directory:folder);profile.configure(container:db,scope:{backup.profileScope});backup.profile=profile
+        try profile.setAutomaticEnabled(false)
+        let original=try SupabaseRecord.make("profile_decisions","profile",value:XCTUnwrap(profile.decisionBackup()))
+        // Unrelated existing receipt means this fixture needs no cloud-bootstrap response.
+        settings.set(try JSONEncoder().encode(["unrelated":SupabaseBackup.Receipt(digest:"old",revision:1)]),forKey:"supabase.receipts."+owner.uuidString)
+        PrivacyHTTP.uploadAck=[["table":"profile_decisions","record_key":"profile","revision":1]]
+        PrivacyHTTP.holdUpload=true
+        let task=Task { await backup.sync() }
+        defer { PrivacyHTTP.releaseUpload();task.cancel() }
+        try await waitFor { PrivacyHTTP.uploadPending }
+        try profile.setUseInTalk(true)
+        PrivacyHTTP.releaseUpload();await task.value
+        let data=try XCTUnwrap(settings.data(forKey:"supabase.receipts."+owner.uuidString))
+        let receipts=try JSONDecoder().decode([String:SupabaseBackup.Receipt].self,from:data)
+        XCTAssertEqual(receipts[original.identity]?.digest,try SupabaseBackup.digest(original))
+        XCTAssertTrue(profile.useInTalk)
+        XCTAssertEqual(backup.status,"New changes waiting to back up")
+        let current=try SupabaseRecord.make("profile_decisions","profile",value:XCTUnwrap(profile.decisionBackup()))
+        XCTAssertNotEqual(receipts[original.identity]?.digest,try SupabaseBackup.digest(current))
+    }
     func testOrganizationReceiptWaitsForDurableClosedSessionAndSurvivesReopen() async throws {
         let (_, backup, db, defaults, transport, owner) = try await fixture()
         defer { transport.invalidateAndCancel() }
