@@ -1,6 +1,6 @@
 # Latest-build review and remaining goal
 
-This is an incremental implementation of the owner's November 7 full brief, not a claim that all priorities A–E are complete. The local Swift project remains canonical. Build 5 is the last verified installed version. No production mutation, phone operation, paid model call or private-content benchmark is part of this review.
+This is an incremental implementation of the owner's November 7 full brief, not a claim that all priorities A–E are complete. The local Swift project remains canonical. Build 5 is the last verified installed version. No phone operation, paid model call or private-content benchmark is part of this review. Approved hosted synthetic checks rolled back completely; the constraint was already installed at post-approval preflight and was not reapplied.
 
 ## Findings by perspective
 
@@ -11,7 +11,7 @@ This is an incremental implementation of the owner's November 7 full brief, not 
 | Architecture | Active schema-3 session writes and separate journal/HWMT/receipts are retained. Local caption models, outbox proofs and full snapshots have current recovery/restore consumers; removing them would be unsafe. The old archive/empty-view proposal contradicts the brief and is withdrawn. |
 | Performance | Active/receipt-only snapshot selections retain the hang fix; full capture remains lossless. Restore now decodes compact documents once rather than twice. Existing synthetic archive and actual mocked-sync benchmarks run in regression; their timings are Simulator observations, not new physical measurements. |
 | Maintainability | The fix uses the existing normalized `session_key` and receipt bridge, with no extra dependency or storage framework. Architecture/retirement documentation is corrected. The obsolete empty-view rehearsal is removed, without changing the historical test record. |
-| Rollout | Production inspection confirms the new unique constraint is absent and one receipt represents one logical session; no existing alias was observed. Security advisor still reports disabled leaked-password protection. The app uses email codes/links; no Auth setting or paid tier was changed. Production deployment and phone installation remain separate gates. |
+| Rollout | Initial inspection found the unique constraint absent. Post-approval preflight found the exact migration/constraint already installed, with one receipt/one logical session; the applying actor is unverified. Hosted rollback-only checks pass and all nine table fingerprints are unchanged. Security advisor still reports disabled leaked-password protection. The app uses email codes/links; no Auth setting or paid tier was changed. Production deployment and phone installation remain separate gates. |
 
 The database choice follows [PostgreSQL's unique-constraint contract](https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-UNIQUE-CONSTRAINTS): a composite constraint covers every insertion path and competing transactions. [Supabase RLS and grants](https://supabase.com/docs/guides/database/postgres/row-level-security) remain separate protections. The existing [password-protection advisory](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection) is not silently dismissed or changed.
 
@@ -25,12 +25,12 @@ The database choice follows [PostgreSQL's unique-constraint contract](https://ww
 | D — simpler metadata | One redundant compact decode removed. Current IDs/revisions/timing/uncertainty and evidence links remain because active recovery, HWMT and receipt readers consume them. No unsupported claim that the raw session can be reduced to an all-or-nothing processing boolean. |
 | E — temporary diagnostics | Existing bounded local-only diagnostics preserved. No remote upload added. Recovery sources remain durable private content, not disposable logs. |
 
-## Exact production gate
+## Production verification and remaining installation gate
 
-Prepared migration: `supabase/migrations/20261107155118_unique_session_receipt_identity.sql`.
+Verified production migration: `supabase/migrations/20261107155118_unique_session_receipt_identity.sql`.
 
 It adds **only** `UNIQUE(user_id, session_key)` named `session_contributions_owner_session_unique` on `public.session_contributions`, creating its supporting unique index. It does not rewrite/delete rows, change RLS/grants/RPCs, retire legacy tables or change Auth. The table DDL needs a short exclusive lock; a bounded lock timeout and transaction are required during rollout. Recheck normalized duplicate counts immediately before deployment. Existing aliases make the migration fail; do not auto-merge or delete them.
 
 Before committing a deployment, verify the exact schema definition and run rollback-only synthetic direct/RPC alias, replay and owner-isolation checks. Compare pre/post existing-row fingerprints. A failure rolls back the transaction. After a committed deployment, rollback removes only this named constraint/index with `ALTER TABLE public.session_contributions DROP CONSTRAINT session_contributions_owner_session_unique`; retain every row and all other constraints. Removing it reopens the defect and requires a deliberate rollback decision.
 
-Production execution needs the owner's approval under the full brief's mutation gate. The latest candidate should be signed and source-hash verified; installation separately requires a fresh consistent backup, idle/settled phone and advance notice. Synthetic proof does not establish physical Talk, lock/offline or device-loss acceptance. No old build must be installed for rollback.
+The owner approved this exact constraint and rollback-only checks. The migration was found already applied; it was not applied again. Verification passed with no retained synthetic records. Signed build 7 is source-hash verified; installation separately requires a fresh consistent backup, idle/settled phone and advance notice. Synthetic proof does not establish physical Talk, lock/offline or device-loss acceptance. No old build must be installed for rollback.
