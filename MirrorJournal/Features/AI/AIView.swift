@@ -74,7 +74,7 @@ struct AIView: View {
     private func analyzeToday() async {
         let todayKey = DateKeys.dayKey(for: .now)
         guard !AnalysisPolicy.hasFindingToday(findings) else {
-            statusMessage = "Today's finding is already saved. Come back tomorrow."
+            statusMessage = "Today's finding is already saved"
             return
         }
         guard let today = entries.first(where: { $0.dayKey == todayKey }),

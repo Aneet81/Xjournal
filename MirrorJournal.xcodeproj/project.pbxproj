@@ -1,14 +1,15 @@
 // !$*UTF8*$!
 {
 	archiveVersion = 1;
-	classes = {};
-	objectVersion = 77;
+	classes = {
+	};
+	objectVersion = 71;
 	objects = {
 
 /* Begin PBXBuildFile section */
- D10000000000000000000001 = {isa = PBXBuildFile; productRef = D10000000000000000000002;};
 		A10000000000000000000001 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* XCTest.framework */; };
-C10000000000000000000001 = {isa = PBXBuildFile; fileRef = C10000000000000000000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy,);};};
+		C10000000000000000000001 /* MirrorJournalLiveActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = C10000000000000000000002 /* MirrorJournalLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D10000000000000000000001 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = D10000000000000000000002 /* Supabase */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -19,74 +20,139 @@ C10000000000000000000001 = {isa = PBXBuildFile; fileRef = C100000000000000000000
 			remoteGlobalIDString = A10000000000000000000020;
 			remoteInfo = MirrorJournal;
 		};
-C10000000000000000000003 = {isa = PBXContainerItemProxy; containerPortal = A10000000000000000000010; proxyType = 1; remoteGlobalIDString = C10000000000000000000004; remoteInfo = MirrorJournalLiveActivity;};
+		C10000000000000000000003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000010 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C10000000000000000000004;
+			remoteInfo = MirrorJournalLiveActivity;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-C10000000000000000000007 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (C10000000000000000000001,); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0;};
+		C10000000000000000000007 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C10000000000000000000001 /* MirrorJournalLiveActivity.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
- D10000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Supabase.xcconfig; sourceTree = SOURCE_ROOT;};
-        B10000000000000000000001 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = MirrorJournalUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000002 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = System/Library/Frameworks/XCTest.framework; sourceTree = SDKROOT; };
 		A10000000000000000000004 /* MirrorJournal.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MirrorJournal.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000005 /* MirrorJournalTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MirrorJournalTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-C10000000000000000000002 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = MirrorJournalLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR;};
+		B10000000000000000000001 /* MirrorJournalUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = MirrorJournalUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C10000000000000000000002 /* MirrorJournalLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = MirrorJournalLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		D10000000000000000000004 /* Config/Supabase.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Supabase.xcconfig; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-        B10000000000000000000002 = {isa = PBXFileSystemSynchronizedRootGroup; path = MirrorJournalUITests; sourceTree = "<group>"; };
-		A10000000000000000000006 /* MirrorJournal */ = {isa = PBXFileSystemSynchronizedRootGroup; path = MirrorJournal; sourceTree = "<group>"; };
-		A10000000000000000000007 /* MirrorJournalTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = MirrorJournalTests; sourceTree = "<group>"; };
-C10000000000000000000005 = {isa = PBXFileSystemSynchronizedRootGroup; path = JournalActivityShared; sourceTree = "<group>";};
-C10000000000000000000006 = {isa = PBXFileSystemSynchronizedRootGroup; path = MirrorJournalLiveActivity; sourceTree = "<group>";};
+		A10000000000000000000006 /* MirrorJournal */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = MirrorJournal; sourceTree = "<group>"; };
+		A10000000000000000000007 /* MirrorJournalTests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = MirrorJournalTests; sourceTree = "<group>"; };
+		B10000000000000000000002 /* MirrorJournalUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = MirrorJournalUITests; sourceTree = "<group>"; };
+		C10000000000000000000005 /* JournalActivityShared */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = JournalActivityShared; sourceTree = "<group>"; };
+		C10000000000000000000006 /* MirrorJournalLiveActivity */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = MirrorJournalLiveActivity; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		A10000000000000000000008 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (D10000000000000000000001,); runOnlyForDeploymentPostprocessing = 0; };
-		A10000000000000000000009 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001 /* XCTest.framework in Frameworks */,); runOnlyForDeploymentPostprocessing = 0; };
-C1000000000000000000000B = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		A10000000000000000000008 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D10000000000000000000001 /* Supabase in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000009 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000001 /* XCTest.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1000000000000000000000B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		168F0F81309CA5F800BC7EA9 /* Recovered References */ = {
+			isa = PBXGroup;
+			children = (
+				D10000000000000000000004 /* Config/Supabase.xcconfig */,
+			);
+			name = "Recovered References";
+			sourceTree = "<group>";
+		};
 		A1000000000000000000000A = {
 			isa = PBXGroup;
 			children = (
-				B10000000000000000000002,
+				B10000000000000000000002 /* MirrorJournalUITests */,
 				A10000000000000000000006 /* MirrorJournal */,
-                C10000000000000000000005, C10000000000000000000006,
+				C10000000000000000000005 /* JournalActivityShared */,
+				C10000000000000000000006 /* MirrorJournalLiveActivity */,
 				A10000000000000000000007 /* MirrorJournalTests */,
 				A1000000000000000000000B /* Frameworks */,
 				A1000000000000000000000C /* Products */,
+				168F0F81309CA5F800BC7EA9 /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
-		A1000000000000000000000B /* Frameworks */ = {isa = PBXGroup; children = (A10000000000000000000002 /* XCTest.framework */,); name = Frameworks; sourceTree = "<group>"; };
-		A1000000000000000000000C /* Products */ = {isa = PBXGroup; children = (A10000000000000000000004 /* MirrorJournal.app */, A10000000000000000000005 /* MirrorJournalTests.xctest */, B10000000000000000000001, C10000000000000000000002,); name = Products; sourceTree = "<group>"; };
+		A1000000000000000000000B /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000002 /* XCTest.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000000C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000004 /* MirrorJournal.app */,
+				A10000000000000000000005 /* MirrorJournalTests.xctest */,
+				B10000000000000000000001 /* MirrorJournalUITests.xctest */,
+				C10000000000000000000002 /* MirrorJournalLiveActivity.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-        B10000000000000000000003 = {
-            isa = PBXNativeTarget;
-            buildConfigurationList = B10000000000000000000004;
-            buildPhases = (B10000000000000000000005,);
-            buildRules = ();
-            dependencies = (A10000000000000000000044,);
-            fileSystemSynchronizedGroups = (B10000000000000000000002,);
-            name = MirrorJournalUITests;
-            productName = MirrorJournalUITests;
-            productReference = B10000000000000000000001;
-            productType = "com.apple.product-type.bundle.ui-testing";
-        };
 		A10000000000000000000020 /* MirrorJournal */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A10000000000000000000030 /* Build configuration list for PBXNativeTarget "MirrorJournal" */;
-			buildPhases = (A10000000000000000000040 /* Sources */, A10000000000000000000008 /* Frameworks */, A10000000000000000000041 /* Resources */, C10000000000000000000007,);
-			buildRules = ();
-			dependencies = (C10000000000000000000008,);
-			fileSystemSynchronizedGroups = (A10000000000000000000006 /* MirrorJournal */, C10000000000000000000005,);
+			buildPhases = (
+				A10000000000000000000040 /* Sources */,
+				A10000000000000000000008 /* Frameworks */,
+				A10000000000000000000041 /* Resources */,
+				C10000000000000000000007 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C10000000000000000000008 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A10000000000000000000006 /* MirrorJournal */,
+				C10000000000000000000005 /* JournalActivityShared */,
+			);
 			name = MirrorJournal;
-			packageProductDependencies = (D10000000000000000000002,);
+			packageProductDependencies = (
+				D10000000000000000000002 /* Supabase */,
+			);
 			productName = MirrorJournal;
 			productReference = A10000000000000000000004 /* MirrorJournal.app */;
 			productType = "com.apple.product-type.application";
@@ -94,82 +160,423 @@ C1000000000000000000000B = {isa = PBXFrameworksBuildPhase; buildActionMask = 214
 		A10000000000000000000021 /* MirrorJournalTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A10000000000000000000031 /* Build configuration list for PBXNativeTarget "MirrorJournalTests" */;
-			buildPhases = (A10000000000000000000042 /* Sources */, A10000000000000000000009 /* Frameworks */, A10000000000000000000043 /* Resources */,);
-			buildRules = ();
-			dependencies = (A10000000000000000000044 /* PBXTargetDependency */,);
-			fileSystemSynchronizedGroups = (A10000000000000000000007 /* MirrorJournalTests */,);
+			buildPhases = (
+				A10000000000000000000042 /* Sources */,
+				A10000000000000000000009 /* Frameworks */,
+				A10000000000000000000043 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A10000000000000000000044 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A10000000000000000000007 /* MirrorJournalTests */,
+			);
 			name = MirrorJournalTests;
-			packageProductDependencies = ();
+			packageProductDependencies = (
+			);
 			productName = MirrorJournalTests;
 			productReference = A10000000000000000000005 /* MirrorJournalTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-C10000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = C10000000000000000000009; buildPhases = (C1000000000000000000000A, C1000000000000000000000B, C1000000000000000000000C,); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (C10000000000000000000005, C10000000000000000000006,); name = MirrorJournalLiveActivity; productName = MirrorJournalLiveActivity; productReference = C10000000000000000000002; productType = "com.apple.product-type.app-extension";};
+		B10000000000000000000003 /* MirrorJournalUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10000000000000000000004 /* Build configuration list for PBXNativeTarget "MirrorJournalUITests" */;
+			buildPhases = (
+				B10000000000000000000005 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A10000000000000000000044 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B10000000000000000000002 /* MirrorJournalUITests */,
+			);
+			name = MirrorJournalUITests;
+			productName = MirrorJournalUITests;
+			productReference = B10000000000000000000001 /* MirrorJournalUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		C10000000000000000000004 /* MirrorJournalLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C10000000000000000000009 /* Build configuration list for PBXNativeTarget "MirrorJournalLiveActivity" */;
+			buildPhases = (
+				C1000000000000000000000A /* Sources */,
+				C1000000000000000000000B /* Frameworks */,
+				C1000000000000000000000C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C10000000000000000000005 /* JournalActivityShared */,
+				C10000000000000000000006 /* MirrorJournalLiveActivity */,
+			);
+			name = MirrorJournalLiveActivity;
+			productName = MirrorJournalLiveActivity;
+			productReference = C10000000000000000000002 /* MirrorJournalLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
 		A10000000000000000000010 /* Project object */ = {
 			isa = PBXProject;
-			attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2700; LastUpgradeCheck = 2700; TargetAttributes = {A10000000000000000000020 = {CreatedOnToolsVersion = 27.0;}; A10000000000000000000021 = {CreatedOnToolsVersion = 27.0; TestTargetID = A10000000000000000000020;};};};
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					A10000000000000000000020 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					A10000000000000000000021 = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = A10000000000000000000020;
+					};
+				};
+			};
 			buildConfigurationList = A10000000000000000000032 /* Build configuration list for PBXProject "MirrorJournal" */;
 			compatibilityVersion = "Xcode 16.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
-			knownRegions = (en, Base,);
+			knownRegions = (
+				en,
+				Base,
+			);
 			mainGroup = A1000000000000000000000A;
-			packageReferences = (D10000000000000000000003,);
- preferredProjectObjectVersion = 77;
+			packageReferences = (
+				D10000000000000000000003 /* XCRemoteSwiftPackageReference "supabase-swift" */,
+			);
 			productRefGroup = A1000000000000000000000C /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (A10000000000000000000020 /* MirrorJournal */, A10000000000000000000021 /* MirrorJournalTests */, B10000000000000000000003, C10000000000000000000004,);
+			targets = (
+				A10000000000000000000020 /* MirrorJournal */,
+				A10000000000000000000021 /* MirrorJournalTests */,
+				B10000000000000000000003 /* MirrorJournalUITests */,
+				C10000000000000000000004 /* MirrorJournalLiveActivity */,
+			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		A10000000000000000000041 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A10000000000000000000043 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-C1000000000000000000000C = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		A10000000000000000000041 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000043 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1000000000000000000000C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-        B10000000000000000000005 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A10000000000000000000040 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A10000000000000000000042 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-C1000000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		A10000000000000000000040 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000042 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10000000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		A10000000000000000000044 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = A10000000000000000000020 /* MirrorJournal */; targetProxy = A10000000000000000000003 /* PBXContainerItemProxy */; };
-C10000000000000000000008 = {isa = PBXTargetDependency; target = C10000000000000000000004; targetProxy = C10000000000000000000003;};
+		A10000000000000000000044 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000020 /* MirrorJournal */;
+			targetProxy = A10000000000000000000003 /* PBXContainerItemProxy */;
+		};
+		C10000000000000000000008 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C10000000000000000000004 /* MirrorJournalLiveActivity */;
+			targetProxy = C10000000000000000000003 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
-/* Begin XCRemoteSwiftPackageReference section */
- D10000000000000000000003 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/supabase/supabase-swift.git"; requirement = {kind = exactVersion; version = 2.55.6;};};
-/* End XCRemoteSwiftPackageReference section */
-/* Begin XCSwiftPackageProductDependency section */
- D10000000000000000000002 = {isa = XCSwiftPackageProductDependency; package = D10000000000000000000003; productName = Supabase;};
-/* End XCSwiftPackageProductDependency section */
 /* Begin XCBuildConfiguration section */
-        B10000000000000000000006 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; TEST_TARGET_NAME = MirrorJournal; }; name = Debug; };
-        B10000000000000000000007 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; TEST_TARGET_NAME = MirrorJournal; }; name = Release; };
-		A10000000000000000000050 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; COPY_PHASE_STRIP = NO; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; GCC_C_LANGUAGE_STANDARD = gnu17; GCC_OPTIMIZATION_LEVEL = 0; ONLY_ACTIVE_ARCH = YES; SDKROOT = iphoneos; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)"; SWIFT_OPTIMIZATION_LEVEL = "-Onone";}; name = Debug; };
-		A10000000000000000000051 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; COPY_PHASE_STRIP = YES; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ENABLE_NS_ASSERTIONS = NO; GCC_C_LANGUAGE_STANDARD = gnu17; SDKROOT = iphoneos; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O"; VALIDATE_PRODUCT = YES;}; name = Release; };
-		A10000000000000000000052 /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = D10000000000000000000004; buildSettings = {ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = H2Y98P9DAR; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Config/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal; PRODUCT_NAME = "$(TARGET_NAME)"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1;}; name = Debug; };
-		A10000000000000000000053 /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = D10000000000000000000004; buildSettings = {ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = H2Y98P9DAR; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Config/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal; PRODUCT_NAME = "$(TARGET_NAME)"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1;}; name = Release; };
-		A10000000000000000000054 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal.tests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MirrorJournal.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/MirrorJournal";}; name = Debug; };
-		A10000000000000000000055 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal.tests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MirrorJournal.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/MirrorJournal";}; name = Release; };
-C1000000000000000000000D = {isa = XCBuildConfiguration; buildSettings = {APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = H2Y98P9DAR; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "Config/JournalVoiceActivity-Info.plist"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal.liveactivity; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1;}; name = Debug;};
-C1000000000000000000000E = {isa = XCBuildConfiguration; buildSettings = {APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = H2Y98P9DAR; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "Config/JournalVoiceActivity-Info.plist"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal.liveactivity; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1;}; name = Release;};
+		A10000000000000000000050 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		A10000000000000000000051 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A10000000000000000000052 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = D10000000000000000000004 /* Config/Supabase.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = H2Y98P9DAR;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Config/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A10000000000000000000053 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = D10000000000000000000004 /* Config/Supabase.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = H2Y98P9DAR;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Config/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		A10000000000000000000054 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MirrorJournal.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/MirrorJournal";
+			};
+			name = Debug;
+		};
+		A10000000000000000000055 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MirrorJournal.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/MirrorJournal";
+			};
+			name = Release;
+		};
+		B10000000000000000000006 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = MirrorJournal;
+			};
+			name = Debug;
+		};
+		B10000000000000000000007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = MirrorJournal;
+			};
+			name = Release;
+		};
+		C1000000000000000000000D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = H2Y98P9DAR;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Config/JournalVoiceActivity-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal.liveactivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		C1000000000000000000000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = H2Y98P9DAR;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Config/JournalVoiceActivity-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aneet.mirrorjournal.liveactivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-        B10000000000000000000004 = {isa = XCConfigurationList; buildConfigurations = (B10000000000000000000006, B10000000000000000000007,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		A10000000000000000000030 /* Build configuration list for PBXNativeTarget "MirrorJournal" */ = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000052 /* Debug */, A10000000000000000000053 /* Release */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		A10000000000000000000031 /* Build configuration list for PBXNativeTarget "MirrorJournalTests" */ = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000054 /* Debug */, A10000000000000000000055 /* Release */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		A10000000000000000000032 /* Build configuration list for PBXProject "MirrorJournal" */ = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000050 /* Debug */, A10000000000000000000051 /* Release */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-C10000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (C1000000000000000000000D, C1000000000000000000000E,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+		A10000000000000000000030 /* Build configuration list for PBXNativeTarget "MirrorJournal" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000052 /* Debug */,
+				A10000000000000000000053 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000000000000000000031 /* Build configuration list for PBXNativeTarget "MirrorJournalTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000054 /* Debug */,
+				A10000000000000000000055 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000000000000000000032 /* Build configuration list for PBXProject "MirrorJournal" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000050 /* Debug */,
+				A10000000000000000000051 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B10000000000000000000004 /* Build configuration list for PBXNativeTarget "MirrorJournalUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B10000000000000000000006 /* Debug */,
+				B10000000000000000000007 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C10000000000000000000009 /* Build configuration list for PBXNativeTarget "MirrorJournalLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1000000000000000000000D /* Debug */,
+				C1000000000000000000000E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		D10000000000000000000003 /* XCRemoteSwiftPackageReference "supabase-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/supabase/supabase-swift.git";
+			requirement = {
+				kind = exactVersion;
+				version = 2.55.6;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		D10000000000000000000002 /* Supabase */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D10000000000000000000003 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Supabase;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A10000000000000000000010 /* Project object */;
 }
