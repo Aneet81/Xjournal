@@ -1,7 +1,49 @@
 import XCTest
+import Supabase
 @testable import MirrorJournal
 
 @MainActor final class SessionStorageTransitionTests:XCTestCase {
+    func testRepresentativeCompactSessionPayloadMeasurementsPreserveExactDialogue() throws {
+        // Measure the actual SDK request format, using only synthetic dialogue.
+        // Ratios vary with turn length: metadata is retained for its current consumers.
+        for (name, turnCount, repeats, token) in [("short",6,2,"Again. "),("long",24,60,"A synthetic journal sentence. "),("multibyte",12,20,"静かな朝。 🙂 ")] {
+            let folder=FileManager.default.temporaryDirectory.appending(path:"session-size-"+UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at:folder) }
+            let capture=ConversationTurnCapture(enabled:true,directory:folder),id=UUID()
+            let date=Date(timeIntervalSinceReferenceDate:800_000_000)
+            capture.begin(id:id,startedAt:date,dayKey:"2026-05-09",timeZone:TimeZone(secondsFromGMT:0)!)
+            var expected:[String]=[]
+            for turn in 0..<turnCount {
+                let text=String(repeating:token,count:repeats);expected.append(text)
+                // Three caption events per speaker turn; retry identity isn't exported.
+                for part in 0..<3 {
+                    let at=Double(turn*1000+part*100)
+                    let event=try LiveVoiceEvent(data:JSONSerialization.data(withJSONObject:["type":turn.isMultiple(of:2) ? "session.input_transcript.delta":"session.output_transcript.delta","event_id":"private-caption-\(turn)-\(part)","delta":text,"start_ms":at,"end_ms":at+50]),receivedAt:date.addingTimeInterval(at/1000))
+                    capture.receive(event,sessionID:id)
+                }
+            }
+            capture.finish(id:id,confirmed:true,at:date.addingTimeInterval(Double(turnCount)))
+            let snapshot=try XCTUnwrap(capture.snapshots.first),stored=StoredConversation(snapshot)
+            try stored.validate()
+            XCTAssertEqual(stored.turns.map(\.text),expected.map{String(repeating:$0,count:3)})
+            let request=try SupabaseBackup.TurnUpload(.init(session_payload:snapshot,expected_revision:0))
+            let bytes=try PostgrestClient.Configuration.jsonEncoder.encode(request)
+            let object=try XCTUnwrap(JSONSerialization.jsonObject(with:bytes) as? [String:Any])
+            let payload=try XCTUnwrap(object["session_payload"] as? [String:Any])
+            // Stored payloads use Foundation numeric dates; the outer SDK row decoder
+            // uses a different date strategy. Match SupabaseRecord.decode here.
+            let decoded=try JSONDecoder().decode(StoredConversation.self,from:JSONSerialization.data(withJSONObject:payload))
+            XCTAssertEqual(decoded,stored)
+            let encoded=String(decoding:bytes,as:UTF8.self)
+            for forbidden in ["private-caption-","sourceEventIDs","sourcePieces","sourceHashes","fragmentIDs"] { XCTAssertFalse(encoded.contains(forbidden)) }
+            let textBytes=stored.turns.reduce(0){$0+$1.text.utf8.count}
+            let compactBytes=try PostgrestClient.Configuration.jsonEncoder.encode(request.session_payload).count
+            let proofBytes=try JSONEncoder().encode(snapshot).count
+            XCTAssertEqual(stored.turns.count,turnCount)
+            XCTAssertLessThan(compactBytes,proofBytes)
+            print("COMPACT_FORMAT fixture=\(name) captions=\(turnCount*3) turns=\(turnCount) dialogue_utf8=\(textBytes) compact_json=\(compactBytes) request_json=\(bytes.count) local_proof_json=\(proofBytes)")
+        }
+    }
     func testNewTurnIDsAreOpaqueStableAndDoNotExportProviderCaptionIDs() throws {
         let folder=FileManager.default.temporaryDirectory.appending(path:"logical-turn-"+UUID().uuidString);defer{try? FileManager.default.removeItem(at:folder)}
         let capture=ConversationTurnCapture(enabled:true,directory:folder),id=UUID(),date=Date.now

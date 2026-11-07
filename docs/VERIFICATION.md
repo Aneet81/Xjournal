@@ -20,6 +20,18 @@ Post-install copied SQLite passes integrity and preserves every existing model c
 
 Limits: strict differing-profile holds have no automatic merge UI. Unfinished organization/audio-recovery decisions still require the local phone/verified container backup; unknown restored organization is held. The shared reader reports cloud data and unknown unsent-phone state, not a transactional cross-table snapshot or new remote agent service. No data retirement, paid call, Talk/microphone or physical offline/lock/device-loss acceptance is claimed.
 
+### Compact-format measurement follow-up
+
+`/tmp/journal-compact-format-verified.xcresult` and `.log`: two focused storage-transition tests pass, including one added synthetic format measurement after the 478-case full gate. Production app source is unchanged from installed build 9 (`8ae7768`); no rebuild/reinstallation is needed for this test/document-only follow-up.
+
+| Synthetic fixture | Caption events → turns | Dialogue UTF-8 bytes | Compact payload JSON bytes | RPC request bytes | Local proof-bearing session JSON bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short repeated sentences | 18 → 6 | 252 | 2,408 | 2,450 | 8,270 |
+| Longer dialogue | 72 → 24 | 129,600 | 137,427 | 137,469 | 289,674 |
+| Multibyte text/emoji | 36 → 12 | 15,120 | 19,161 | 19,203 | 45,522 |
+
+The test uses the actual SDK upload wrapper and the reader's Foundation numeric-date payload decoder, validates exact speaker/turn text through round-trip, and rejects caption identifiers/proof arrays in cloud JSON. Natural repetitions are retained. Byte counts describe these serialized fixtures, not PostgreSQL row size, compression, total outbox storage, voice cost or a general performance guarantee. Short turns have proportionally higher metadata overhead. The local comparison is the proof-bearing session object, not the entire outbox. Initial fixture decoding incorrectly used the SDK outer response's ISO date strategy; its expected type mismatch is preserved in `/tmp/journal-compact-format-final.xcresult`, then corrected to match the app reader. Subsequent sizing also uses the actual numeric-date transport representation. No production behavior changed, no private content was used, and no fields needed by current recovery/evidence consumers were removed merely to improve the ratio.
+
 ## Latest-build integrity review — November 7
 
 Scope and outstanding priorities: [review matrix and exact production gate](LATEST_BUILD_REVIEW.md). No installation, paid Live/model call, microphone activation or private-content benchmark. Approved hosted synthetic checks are recorded below; no existing production row was changed.

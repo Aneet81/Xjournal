@@ -2,7 +2,7 @@
 
 ## Current versus historical
 
-The installed build 5 already uses one compact `session_conversations` row for each Talk-to-End session, both speakers included. Multiple sessions can share a day; there is no daily session limit. `StoredConversation` omits caption proof arrays. `SupabaseBackup` dispatches the session RPC and its active snapshot selection skips old raw construction, preserving the hang repair. Day memory and missing-only restore prefer compact sessions while still reading compatibility tables. Local restored turns use explicitly derived identities, not original caption IDs. HWMT/source references and final session receipts retain their existing links.
+The current installed build 9 (following the initial build-5 cutover) uses one compact `session_conversations` row for each Talk-to-End session, both speakers included. Multiple sessions can share a day; there is no daily session limit. `StoredConversation` omits caption proof arrays. `SupabaseBackup` dispatches the session RPC and its active snapshot selection skips old raw construction, preserving the hang repair. Day memory and missing-only restore prefer compact sessions while still reading compatibility tables. Local restored turns use explicitly derived identities, not original caption IDs. HWMT/source references and final session receipts retain their existing links.
 
 A read-only production metadata snapshot inspected during this review found:
 
@@ -17,7 +17,7 @@ A read-only production metadata snapshot inspected during this review found:
 
 The compact row contains none of `fragmentIDs`, `sourceEventIDs`, `sourcePieces` or `sourceHashes` recursively. The screenshot's extracted `sessions[].turns[].fragmentIDs` matches the historical daily format. Library resolved the original only to a pointer/extracted text; image pixels were not inspected. These counts are a dated snapshot, not a guarantee that another client cannot write later.
 
-Newly assembled turn IDs in the candidate build are opaque session/turn UUID identities, not provider caption IDs. Existing turn IDs are deliberately preserved because saved HWMT/profile/recovery evidence can reference them. Turn IDs inside one session are not separate cloud rows. Local exact caption IDs remain recovery evidence on the phone.
+Newly assembled turn IDs in the current build are opaque session/turn UUID identities, not provider caption IDs. Existing turn IDs are deliberately preserved because saved HWMT/profile/recovery evidence can reference them. Turn IDs inside one session are not separate cloud rows. Local exact caption IDs remain recovery evidence on the phone.
 
 ## Current decision boundary
 
@@ -37,4 +37,4 @@ The dated side audit supplied with the brief reports **4,768 historical rows**: 
 
 ## Rollback and gates
 
-The writer-cutoff rollback is the exact captured grants and function ACLs, restored transactionally after inspecting current outboxes. A data rollback requires the verified export and reconciliation of newer rows; retaining an old app binary is neither necessary nor sufficient. No archival, production write cutoff, row deletion, phone installation or real Talk has occurred in this review. New code must pass synthetic SDK/SQL and full offline tests; installation still needs a fresh consistent backup, idle phone and advance notice.
+The writer-cutoff rollback is the exact captured grants and function ACLs, restored transactionally after inspecting current outboxes. A data rollback requires the verified export and reconciliation of newer rows; retaining an old app binary is neither necessary nor sufficient. No archival, production write cutoff or row deletion has occurred. Build 9 has since been installed after verified backup/idle checks and advance notice; [actual proof and limits](VERIFICATION.md#shared-reading-and-profile-backup--november-7). No unattended real Talk was run. Any retirement still requires synthetic SDK/SQL proof that retained reads/restore work and that the current session/journal/receipt writes survive the cutoff.
