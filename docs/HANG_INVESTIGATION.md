@@ -1,6 +1,6 @@
 # Recurring backup hang investigation
 
-The shared cause in the three supplied symbolicated iPhone reports is fixed in local source: regular backup no longer constructs legacy raw conversation/fragment snapshots that its active writer immediately discards. The timer, hang detection, retained data and compact session uploader are unchanged. A phone installation and repeated hang capture are still required to establish physical improvement.
+The shared cause in the three supplied symbolicated iPhone reports is fixed in local source: regular backup no longer constructs legacy raw conversation/fragment snapshots that its active writer immediately discards. The timer, hang detection, retained data and compact session uploader are unchanged. Build 5 is now installed. A bounded real-phone foreground observation shows shorter no-change backup intervals without a new related hang-report file; longer and active-Talk testing remain required.
 
 ## Evidence and image limitation
 
@@ -39,6 +39,6 @@ Focused 32-case verification and final **466 XCTest + 11 Swift Testing cases** p
 
 - `/tmp/journal-hang-focused2.xcresult`, `/tmp/journal-hang-regression.xcresult` and companion logs. The benchmark JSON is printed as `HANG_BENCHMARK` / `HANG_SYNC_BENCHMARK`; the snapshot benchmark is also an XCTest attachment.
 - Private reproducible summaries: `hang-investigation-20261107/benchmark-focused.json`, `benchmark-final.json` and `screenshot-access.json` in the separate task workspace. No private journal or audio was used as a benchmark fixture; raw reports/screenshots are not committed.
-- Signed candidate/build evidence is recorded in [Verification](VERIFICATION.md#recurring-backup-hang-fix) and [Status](STATUS.md#recurring-backup-hang-fix). Current installed build 4 is unchanged by this stage.
+- Signed candidate/build evidence is recorded in [Verification](VERIFICATION.md#recurring-backup-hang-fix) and [Status](STATUS.md#recurring-backup-hang-fix). The implementation stage left build 4 unchanged; build 5 was subsequently installed after authorization and backup verification.
 
-Before installation: review the candidate, verify a fresh consistent backup and idle/settled phone, notify the owner, install in place, then repeat foreground/no-change and active-Talk/offline checks with iPhone hang detection and technical logs. No phone launch/recording/install, live production write or retained-data deletion occurred in this fix stage.
+Build 5 installation on November 7 passed exact provenance/signature, fresh independent-backup, idle/unlocked and advance-notice gates, followed by successful in-place installation, normal launch and content-preservation checks. Four foreground no-change cycles measured 125–131 ms (median 127 ms) in the fixed-schema log, with no new related hang-report file during roughly 2½ minutes. These are elapsed event intervals, not main-thread CPU measurements or proof of universal responsiveness. No Talk/recording, uninstall/reset or paid AI test was initiated. Active-Talk/offline/lock and longer observation remain. See [verification](VERIFICATION.md#recurring-backup-hang-fix).
