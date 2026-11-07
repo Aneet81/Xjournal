@@ -52,7 +52,8 @@ import CryptoKit
         let expected_revision: Int
         init(_ checkpoint: TurnCheckpoint) throws {
             // Match the existing snapshot contract: numeric Foundation dates, regardless of the SDK's ISO encoder.
-            session_payload = try SupabaseRecord.make("daily_conversations", checkpoint.session_payload.dayKey,
+            session_payload = try SupabaseRecord.make("session_conversations", checkpoint.session_payload.conversationID.lowercased(),
+                day:checkpoint.session_payload.dayKey,conversation:checkpoint.session_payload.conversationID,
                 value: StoredConversation(checkpoint.session_payload)).payload
             expected_revision = checkpoint.expected_revision
         }

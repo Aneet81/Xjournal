@@ -38,7 +38,7 @@ This is **not end-to-end encryption**: project administrators retain database ac
 
 ## Historical voice retrieval
 
-[Single-day memory](DAY_MEMORY.md) reuses the signed-in owner client to SELECT one requested day across the original sources plus daily dialogue. Local reader code validates v2 proofs and uses their captions once, alongside original conversation/receipt metadata. Legacy sessions retain linked fragment pages; disagreements are explicit failures/coverage limits. No sync/restore call, historical write, local fallback, schema or RLS change. Installation acceptance is separate.
+[Single-day memory](DAY_MEMORY.md) reuses the signed-in owner client to SELECT compact sessions for a requested day, alongside retained original/daily compatibility sources. Local reader code validates v2 proofs and uses their captions once, alongside original conversation/receipt metadata. Legacy sessions retain linked fragment pages; disagreements are explicit failures/coverage limits. No sync/restore call, historical write, local fallback, schema or RLS change. Installation acceptance is separate.
 
 ## First upload and restoration
 
@@ -52,7 +52,7 @@ Cloud restore is explicit: review counts/sample → Restore missing records. A d
 
 - Run `SupabaseBackupTests`: literal strings, zero/null rating, intentional repeats, both speakers, no audio/development upload, restore/replay and conflict rollback.
 - Run `supabase/tests/owner_isolation.sql` against a test project, or via MCP on this empty project: all synthetic users/records are enclosed in a rollback. It checks anonymous/nonowner denial, spoofing, idempotence, stale/missing revisions, four-pillar restriction, foreign keys and batch rollback. Never add private fixtures.
-- Real acceptance: sign in, preview/approve, read back counts and exact source fields in Table Editor; submit a second talk and retry to confirm one day row; pause network and reconnect; restore into an isolated test store. Initial owner sign-in/preview approval/upload/readback passed November 2: 998 cloud records, 10,302 fields, zero mismatches against a fresh phone store. A newly recorded talk and separate physical-device restore remain acceptance checks.
+- Real acceptance: sign in, preview/approve, read back counts and exact source fields in Table Editor; submit a second talk and retry to confirm a second session row and the same organized journal day; pause network and reconnect; restore into an isolated test store. Initial owner sign-in/preview approval/upload/readback passed November 2: 998 cloud records, 10,302 fields, zero mismatches against a fresh phone store. A newly recorded talk and separate physical-device restore remain acceptance checks.
 - For content readback, `scripts/supabase_backup_manifest.py <private-store> <private-output.json> --timezone America/New_York` creates typed field fingerprints and numeric timestamps without exporting diary words. Compare all records/parent/date keys through owner-scoped SQL reads; metadata timestamps allow one microsecond of numeric tolerance. Output identifiers/hashes still belong under ignored private work paths.
 - To stop cloud writes, Pause Supabase backup or Sign out. Local saving and Sheets remain. Do not drop tables/reset the local store as rollback.
 
@@ -62,11 +62,11 @@ Owner email sign-in is confirmed. Automatic approval review initially blocked di
 
 After enrollment the Auth advisor reports [leaked-password protection disabled](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection). This app uses email links/codes, not password login; no password was provisioned by this work. Password-based protection/plan availability has not been changed. Do not claim the latest advisor run has zero findings.
 
-## Turn-based capture — client activation unfinished
+## Active compact sessions and retained compatibility
 
-The owner approved `daily_conversations` as the target permanent source. November 5 inspection confirms the original staged migration/RPC/compatibility trigger are installed, superseding the earlier absence record. The client remains behind an off-by-default flag; the production table is still derived and fragment uploads/readers remain active. The reviewed integrity and reconciliation repairs were deployed November 6 after exact owner approval; local filenames match hosted versions 20261106120749/20261106120805. Owner-approved activation work has verified private backups and an offline daily synthesis, and the resumed local safety stage adds validated daily readers/restoration. Hosted SQL verification passes; live client acceptance, historical reconciliation and device cutover remain pending. No source records were migrated or deleted. See [staging contract, isolated tests and next gate](TURN_CAPTURE_STAGE.md).
+The owner's session-per-row choice supersedes the daily raw-dialogue design. Schema 3 is deployed and installed in build 5; new backup excludes legacy raw snapshots. Old daily/fragment tables remain compatibility sources, and server privileges still permit older clients to write them. See [current session contract](TURN_CAPTURE_STAGE.md) and the [read-only inventory/reversible retirement plan](LEGACY_SESSION_RETIREMENT.md). No archival or deletion has been performed.
 
-## Daily conversation records
+## Historical daily conversation records
 
 `daily_conversations` is an additional owner-RLS table: **one owner/date row**, `payload.sessions[]` in session-start order, each with `turns[]` containing speaker, exact concatenated text and original fragment IDs. Same-time ties use stable IDs/sequence. Audio timestamps order captions; absent timestamps fall back to sequence as the ordering key. Original `conversations`, `transcript_fragments` and contribution receipts remain the recovery ledger; none were deleted or rewritten. Recovered audio text is separately labelled, not invented as original turns.
 
@@ -76,11 +76,13 @@ The local read/restore bridge requires exact proof validation and matching origi
 
 Original fragments and contribution payloads are immutable, and a session's identity/date/start and captured sequence cannot be replaced or reduced. New dialogue uses new stable event/session IDs. The new table is derived, so snapshot restore retains original metadata and can reconstruct fragments from verified v2 daily proofs. Legacy daily projections still require their originals. Voice retrieval selects one validated caption source per session; original fragments are not deleted. Dynamic recovery/organization metadata remains in original conversation/receipt rows during this bridge stage.
 
-Journal data remains **one `journal_entries` row per date**: reflective sections accumulate, scalars keep the latest clear chronological report/correction. Local receipt checkpoints protect manual edits/clears and intentional repeated statements. The new local HWMT stage keeps one daily_findings row with optional batch/source metadata; it counts 1,200 new user words, waits for genuine End and analyzes both speakers’ labeled dialogue. Short ended sessions combine; day-end catches up the remainder. A blank journal shell provides the existing findings FK parent without inventing journal content. Existing legacy findings remain; new batch/correction history is retained. This staged app behavior is not installed yet. [HWMT contract](HWMT_BATCHING.md).
+## Organized daily journal and HWMT
+
+Journal data remains **one `journal_entries` row per date**: reflective sections accumulate, scalars keep the latest clear chronological report/correction. Local receipt checkpoints protect manual edits/clears and intentional repeated statements. The new local HWMT stage keeps one daily_findings row with optional batch/source metadata; it counts 1,200 new user words, waits for genuine End and analyzes both speakers’ labeled dialogue. Short ended sessions combine; day-end catches up the remainder. A blank journal shell provides the existing findings FK parent without inventing journal content. Existing legacy findings remain; new batch/correction history is retained. This HWMT behavior is installed in build 5; physical Talk/overnight acceptance remains. [HWMT contract](HWMT_BATCHING.md).
 
 Verification: run both `supabase/tests/owner_isolation.sql` and `supabase/tests/daily_conversations.sql` (synthetic fixtures, rolled back). The daily test covers out-of-order captions/sessions, partial coverage, retries, immutable sources/date, one daily row, rollback and anonymous/nonowner denial. Additive migrations do not reset originals. To stop using the projection, keep its table/data and pause backup; do not drop source tables or uninstall the app.
 
-## Reviewed checkpoint contract and concurrency limits
+## Retained daily-v2 checkpoint contract and concurrency limits
 
 The local repair rejects negative times, non-maximal adjacent speaker runs, unreadable required native metadata, and non-string source identities. Six exact RPC-accepted/read-back synthetic documents round-trip through the native reader and restore. Numeric timestamp sorting uses Double precision to match the client; original proof bytes remain unchanged. Missing timestamps stay unknown and generate nonblocking inference warnings. This is tested contract coverage, not a proof over every possible JSON/OS timezone value.
 

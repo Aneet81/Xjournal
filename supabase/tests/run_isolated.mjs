@@ -38,7 +38,7 @@ try {
  const after=JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
  if(before!==after) throw new Error('Migration transaction rollback changed function definitions or ACLs');
  console.log('repair transaction rollback preserves function definitions/ACLs');
- for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql','reconcile_daily_turn_sources.sql','topic_memory.sql','session_conversations.sql','session_contributions.sql','hwmt_findings.sql']) {
+ for(const file of ['owner_isolation.sql','daily_conversations.sql','staged_turn_checkpoints.sql','reconcile_daily_turn_sources.sql','topic_memory.sql','session_conversations.sql','session_contributions.sql','hwmt_findings.sql','legacy_retirement_rehearsal.sql']) {
   const result=await db.exec(await fs.readFile(new URL(file,import.meta.url),'utf8'));
   const shared=result.flatMap(r=>r.rows??[]).find(r=>r.sql_reader_contract)?.sql_reader_contract;
   if(shared) {

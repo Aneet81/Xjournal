@@ -675,4 +675,69 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
             }
         }
     }
+    func testManyCaptionsTwoSameDaySessionsStayCompactAcrossCheckpointsEndAndOfflineRestart() async throws {
+        let fixture=try fixture(),folder=try directory(),db=try database(folder.appending(path:"two-sessions.store"))
+        let sdk=client(fixture,storageURL:folder.appending(path:"two-sessions-auth.json"));try await authorize(sdk,fixture:fixture)
+        let prefs=try defaults(fixture.ownerID),outbox=folder.appending(path:"two-session-capture")
+        var capture=ConversationTurnCapture(enabled:true,directory:outbox)
+        let backup=SupabaseBackup(defaults:prefs,client:sdk);backup.turnCapture=capture;await backup.configure(db)
+        let date=try XCTUnwrap(ISO8601DateFormatter().date(from:"2026-03-18T12:00:00Z"))
+        let talk=VoiceConversation(date:date);talk.isJournalSession=true;db.mainContext.insert(talk);try db.mainContext.save()
+        let day=try VoiceConversationStore.resolveDayKey(for:talk,context:db.mainContext)
+        capture.begin(id:talk.id,startedAt:date,dayKey:day)
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"two-session-recovery"),turnCapture:capture)
+        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence())
+        func piece(_ id:String,_ text:String,_ speaker:String,_ start:Double)throws->LiveVoiceEvent {
+            try LiveVoiceEvent(data:JSONSerialization.data(withJSONObject:["type":speaker=="user" ? "session.input_transcript.delta":"session.output_transcript.delta","event_id":id,"delta":text,"start_ms":start,"end_ms":start+50]),receivedAt:date)
+        }
+        func rows(_ table:String)async throws->[SupabaseBackup.RemoteRow] {
+            try await sdk.from(table).select("record_key,day_key,conversation_key,payload,revision").eq("user_id",value:fixture.ownerID.uuidString).eq("day_key",value:day).execute().value
+        }
+        for i in 0..<40 {try voice.captureCaption(piece("provider-caption-\(i)","word\(i) ","user",Double(i)*100),conversation:talk)}
+        await backup.syncTurnCheckpoints(drainClosed:false)
+        let active=try await rows("session_conversations");XCTAssertEqual(active.count,1)
+        XCTAssertEqual(try SupabaseRecord(table:"session_conversations",record_key:active[0].record_key,payload:active[0].payload).decode(StoredConversation.self).state,"capturing")
+        for i in 40..<120 {try voice.captureCaption(piece("provider-caption-\(i)",i==41 || i==42 ? "Again. ":"word\(i) ",i<60 ? "assistant":"user",Double(i)*100),conversation:talk)}
+        try voice.captureCaption(piece("provider-caption-late","Late earlier words. ","user",50),conversation:talk)
+        await voice.closed(confirmed:true,conversation:talk);await backup.syncTurnCheckpoints()
+        let first=StoredConversation(try XCTUnwrap(capture.snapshots.first))
+        XCTAssertEqual(first.state,"ended");XCTAssertFalse(capture.hasPending)
+        let ended=try await rows("session_conversations");XCTAssertEqual(ended.count,1);XCTAssertGreaterThan(ended[0].revision,active[0].revision)
+        XCTAssertEqual(try SupabaseRecord(table:"session_conversations",record_key:ended[0].record_key,payload:ended[0].payload).decode(StoredConversation.self),first)
+        let second=VoiceConversation(date:date.addingTimeInterval(3600));second.isJournalSession=true;db.mainContext.insert(second);try db.mainContext.save()
+        capture.begin(id:second.id,startedAt:second.startedAt,dayKey:day);try capture.setUploadsPaused(true)
+        for i in 0..<70 {try voice.captureCaption(piece("provider-offline-\(i)","offline\(i) ",i<30 ? "user":"assistant",Double(i)*100),conversation:second)}
+        await backup.syncTurnCheckpoints();let whileOffline=try await rows("session_conversations");XCTAssertEqual(whileOffline.count,1)
+        // Simulated process restart while offline keeps exact local caption evidence and marks incomplete capture honestly.
+        capture=ConversationTurnCapture(enabled:true,directory:outbox);backup.turnCapture=capture
+        XCTAssertTrue(capture.uploadsPaused);XCTAssertEqual(capture.snapshots.first{$0.conversationID==second.id.uuidString}?.state,"interrupted")
+        try capture.setUploadsPaused(false);await backup.syncTurnCheckpoints()
+        let final=try await rows("session_conversations");XCTAssertEqual(final.count,2)
+        for row in final {
+            let source=try SupabaseRecord(table:"session_conversations",record_key:row.record_key,payload:row.payload).decode(StoredConversation.self)
+            XCTAssertEqual(source,StoredConversation(try XCTUnwrap(capture.snapshots.first{$0.conversationID.lowercased()==row.record_key})))
+            let json=String(decoding:try JSONEncoder().encode(source),as:UTF8.self)
+            for forbidden in ["provider-caption","provider-offline","fragmentIDs","sourceEventIDs","sourcePieces","sourceHashes"] {XCTAssertFalse(json.contains(forbidden),forbidden)}
+        }
+        XCTAssertTrue(first.turns.map(\.text).joined().contains("Again. Again."))
+        let revisions=Dictionary(uniqueKeysWithValues:final.map{($0.record_key,$0.revision)})
+        await backup.syncTurnCheckpoints();let replay=try await rows("session_conversations")
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues:replay.map{($0.record_key,$0.revision)}),revisions)
+        let daily=try await rows("daily_conversations");XCTAssertTrue(daily.isEmpty)
+        for table in ["transcript_fragments","conversations"] {
+            let empty:[SupabaseBackup.RemoteRow]=try await sdk.from(table).select("record_key,day_key,conversation_key,payload,revision")
+                .eq("user_id",value:fixture.ownerID.uuidString)
+                .in(table=="conversations" ? "record_key":"conversation_key",values:[talk.id.uuidString,second.id.uuidString]).execute().value
+            XCTAssertTrue(empty.isEmpty,table) // Fragment day_key may be NULL; check session identity instead.
+        }
+        let memory=try await backup.readDayMemory(day);XCTAssertTrue(memory.sources().0.contains{$0.text.contains("Late earlier words.")})
+        let restore=try database(folder.appending(path:"two-session-restored.store"))
+        let documents=final.map{SupabaseRecord(table:"session_conversations",record_key:$0.record_key,day_key:$0.day_key,conversation_key:$0.conversation_key,payload:$0.payload,expected_revision:$0.revision)}
+        try SupabaseSnapshots.restore(documents,container:restore)
+        XCTAssertEqual(try restore.mainContext.fetchCount(FetchDescriptor<VoiceConversation>()),2)
+        let restored=try restore.mainContext.fetch(FetchDescriptor<VoiceTranscriptFragment>()).sorted{$0.sequence<$1.sequence}
+        XCTAssertEqual(restored.filter{$0.conversationID==talk.id}.map(\.text),first.turns.map(\.text))
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceTranscriptFragment>()),191)
+    }
+
 }

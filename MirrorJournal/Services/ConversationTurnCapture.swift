@@ -344,7 +344,10 @@ private struct TurnOutbox: Codable {
         for group in groups {
             let ids = group.map(\.id)
             let old = previous.first { !used.contains($0.id) && !$0.sourceEventIDs.filter(ids.contains).isEmpty }
-            let id = old?.id ?? session.conversationID + ":" + ids[0]
+            // A logical turn is not a provider caption event. Preserve existing identities,
+            // including older persisted ones referenced by HWMT/receipts, but allocate
+            // an opaque ID for every newly assembled run (not one ID per word).
+            let id = old?.id ?? session.conversationID + ":turn:" + UUID().uuidString.lowercased()
             used.insert(id)
             let start = group.compactMap(\.startMS).min(), end = group.compactMap(\.endMS).max()
             var turn = CapturedTurn(id: id, sessionID: session.conversationID, speaker: group[0].speaker,

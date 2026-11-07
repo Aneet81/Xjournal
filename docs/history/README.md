@@ -23,3 +23,5 @@ Original relative links resolve within this snapshot where their targets were Ma
 - [Superseded quote-based organization](2026-11-04-quote-organization.md): original exact-quote requirements, failures, diagnosis and section-recovery contract before sentence placement.
 
 - [Superseded owner/day dialogue source](2026-11-06-daily-source-superseded.md): preserved prior raw-dialogue decision before the compact per-session design.
+
+- [Daily-v2 rollout notes](daily-v2-rollout.md): superseded activation defaults, daily proof contract and dated backup/device gates before installed compact sessions.

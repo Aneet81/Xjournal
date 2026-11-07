@@ -79,7 +79,7 @@ struct SupabaseSettingsView: View {
                         if !value { Task { await backup.syncTurnCheckpoints() } }
                     } catch { controlError = "The upload setting could not be saved. The previous setting remains active." }
                 })).accessibilityIdentifier("turn-uploads-paused")
-                Text("Each new Talk uses one cloud session row. Captions save on this phone first; uploads run on speaker changes, about every 30 seconds and at End. Turning capture off keeps new talks local without uploading caption fragments. Existing checkpoints remain available. Resume uploads explicitly after a pause.").font(.caption)
+                Text("One Talk → End saves both speakers’ ordered text in one cloud session row. Further talks on the same day have their own session rows; the organized daily journal is separate. Caption recovery IDs stay on this phone. Captions save on this phone first; uploads run on speaker changes, about every 30 seconds and at End. Turning capture off keeps new talks local without uploading caption fragments. Existing checkpoints remain available. Resume uploads explicitly after a pause.").font(.caption)
                 Text("Pausing stops new checkpoint requests; an already sent request may finish and save its receipt. Organized journal and contribution backups continue under the separate Supabase backup control. Caption fragments are not uploaded as separate rows. Initial owner backup approval is still required.").font(.caption)
                 if backup.deferredReceiptCount > 0 { Text("Organization receipts stay on this phone until their closed conversation is backed up.").font(.caption) }
                 if backup.legacyReceiptHoldCount > 0 { Text("Older unverified conversation receipts stay on this phone for review.").font(.caption) }
@@ -88,7 +88,7 @@ struct SupabaseSettingsView: View {
             Group {
             if voice.turnCapture.enabled || voice.turnCapture.hasRetainedData {
                 Section("Session checkpoints") {
-                    Text("\(voice.turnCapture.pendingCheckpointCount) checkpoint(s) waiting · \(voice.turnCapture.pendingSourceEventCount) caption(s) on phone")
+                    Text("\(voice.turnCapture.pendingCheckpointCount) session checkpoint(s) waiting · \(voice.turnCapture.pendingSourceEventCount) local recovery caption(s), not cloud rows")
                         .accessibilityIdentifier("turn-pending-summary")
                     if let error = voice.turnCapture.localError {
                         Text(error).foregroundStyle(.red)
