@@ -147,7 +147,7 @@ import CryptoKit
         }
     }
     private func captureAvailable(_ context: ModelContext) throws -> [SupabaseRecord] {
-        let report = try SupabaseSnapshots.captureWithDayHolds(context)
+        let report = try SupabaseSnapshots.captureWithDayHolds(context,selection:.activeBackup)
         dayIdentityWarning = report.heldConversationIDs.isEmpty ? nil : "\(report.heldConversationIDs.count) conversation(s) need original journal-day review. They and their linked records stay on this phone; other records can back up."
         // A newly resolved local pin is durable before its envelope is sent; payload dates never change.
         try context.save()
@@ -155,7 +155,6 @@ import CryptoKit
         let known = try receipts()
         deferredReceiptCount = 0; legacyReceiptHoldCount = 0
         return try report.records.compactMap { row in
-            if row.table == "transcript_fragments" || row.table == "conversations" { return nil }
             if row.table == "daily_findings", let state = try row.decode(FindingBackup.self).hwmt,
                state.owner != self.profileScope { throw HWMT.Failure.owner }
             guard row.table == "journal_contributions" else { return row }
@@ -239,7 +238,7 @@ import CryptoKit
                     }
                 }
                 // Bootstrap only exact matching receipt copies; never adopt an unrelated cloud payload.
-                let local = try SupabaseSnapshots.captureWithDayHolds(container.mainContext).records
+                let local = try SupabaseSnapshots.captureWithDayHolds(container.mainContext,selection:.contributionReceipts).records
                 for original in local where original.table == "journal_contributions" {
                     for table in ["journal_contributions", "session_contributions"] {
                         var candidate = original; candidate.table = table

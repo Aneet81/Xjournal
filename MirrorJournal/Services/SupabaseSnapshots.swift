@@ -81,6 +81,12 @@ struct ContributionBackup: Codable {
 }
 
 @MainActor enum SupabaseSnapshots {
+    /// Full is the lossless restore/conflict contract; narrow modes never construct excluded raw rows.
+    enum CaptureSelection {
+        case full, activeBackup, contributionReceipts
+        var includesJournal: Bool {self != .contributionReceipts}
+        var includesRaw: Bool {self == .full}
+    }
     struct CaptureReport {
         var records: [SupabaseRecord]
         var heldConversationIDs: Set<UUID>
@@ -92,14 +98,19 @@ struct ContributionBackup: Codable {
     }
 
     /// Unknown legacy days are held without starving unrelated journal or newly pinned conversation uploads.
-    static func captureWithDayHolds(_ context: ModelContext, includeLocalOnly: Bool = false, calendar: Calendar = .current) throws -> CaptureReport {
+    static func captureWithDayHolds(_ context: ModelContext, includeLocalOnly: Bool = false, calendar: Calendar = .current,
+                                    selection: CaptureSelection = .full) throws -> CaptureReport {
         var records: [SupabaseRecord] = []
-        for e in try context.fetch(FetchDescriptor<DailyEntry>(sortBy: [SortDescriptor(\.date)])) {
-            records.append(try .make("journal_entries", e.dayKey, day: e.dayKey, value: JournalBackup(e)))
+        if selection.includesJournal {
+            for e in try context.fetch(FetchDescriptor<DailyEntry>(sortBy: [SortDescriptor(\.date)])) {
+                records.append(try .make("journal_entries", e.dayKey, day: e.dayKey, value: JournalBackup(e)))
+            }
+            for f in try context.fetch(FetchDescriptor<AIFinding>()) {
+                records.append(try .make("daily_findings", f.dayKey, day: f.dayKey, value: try FindingBackup(f)))
+            }
         }
-        for f in try context.fetch(FetchDescriptor<AIFinding>()) {
-            records.append(try .make("daily_findings", f.dayKey, day: f.dayKey, value: try FindingBackup(f)))
-        }
+        // Day validation and receipt eligibility still include every relevant conversation,
+        // even when its legacy payload is intentionally absent from active uploads.
         // Old development conversations remain local; only real journaling is backed up.
         let conversations = try context.fetch(FetchDescriptor<VoiceConversation>()).filter { includeLocalOnly || $0.isJournalSession }
         var ids = Set<UUID>(), held = Set<UUID>(), establishedPin = false
@@ -108,18 +119,20 @@ struct ContributionBackup: Codable {
             do {
                 let key = try VoiceConversationStore.resolveDayKey(for: conversation, context: context, establishPin: !includeLocalOnly)
                 establishedPin = establishedPin || before != conversation.journalDayKey
-                records.append(try .make("conversations", conversation.id.uuidString, day: key, value: ConversationBackup(conversation)))
+                if selection.includesRaw {records.append(try .make("conversations", conversation.id.uuidString, day: key, value: ConversationBackup(conversation)))}
                 ids.insert(conversation.id)
             } catch is VoiceConversationStore.DayIdentityError {
                 held.insert(conversation.id)
                 if includeLocalOnly {
-                    records.append(try .make("conversations", conversation.id.uuidString, day: nil, value: ConversationBackup(conversation)))
+                    if selection.includesRaw {records.append(try .make("conversations", conversation.id.uuidString, day: nil, value: ConversationBackup(conversation)))}
                     ids.insert(conversation.id)
                 }
             }
         }
-        for f in try context.fetch(FetchDescriptor<VoiceTranscriptFragment>(sortBy: [SortDescriptor(\.sequence)])) where includeLocalOnly || ids.contains(f.conversationID) {
-            records.append(try .make("transcript_fragments", f.id, conversation:f.conversationID.uuidString, value: FragmentBackup(f)))
+        if selection.includesRaw {
+            for f in try context.fetch(FetchDescriptor<VoiceTranscriptFragment>(sortBy: [SortDescriptor(\.sequence)])) where includeLocalOnly || ids.contains(f.conversationID) {
+                records.append(try .make("transcript_fragments", f.id, conversation:f.conversationID.uuidString, value: FragmentBackup(f)))
+            }
         }
         for r in try context.fetch(FetchDescriptor<VoiceJournalContribution>()) where includeLocalOnly || ids.contains(r.conversationID) {
             records.append(try .make("journal_contributions", r.conversationID.uuidString, day:r.dayKey, conversation:r.conversationID.uuidString, value: ContributionBackup(r)))

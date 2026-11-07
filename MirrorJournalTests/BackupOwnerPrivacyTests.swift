@@ -298,4 +298,23 @@ private final class PrivacyHTTP: URLProtocol {
         XCTAssertFalse(raw.contains("Durable synthetic words"));XCTAssertFalse(raw.contains(owner.uuidString))
     }
 
+    func testActualNoChangeSyncSyntheticArchiveRuntimeAndNoDispatch() async throws {
+        let (_,backup,db,defaults,transport,owner)=try await fixture()
+        defer {transport.invalidateAndCancel()}
+        try BackupArchiveFixture.populate(db)
+        defaults.set(owner.uuidString,forKey:"supabase.localOwner");defaults.set(true,forKey:"supabase.approved."+owner.uuidString)
+        let rows=try BackupArchiveFixture.snapshotWork(db,selection:.activeBackup)
+        var receipts:[String:SupabaseBackup.Receipt]=[:]
+        for row in rows {receipts[row.identity] = .init(digest:try SupabaseBackup.digest(row),revision:1)}
+        defaults.set(try JSONEncoder().encode(receipts),forKey:"supabase.receipts."+owner.uuidString)
+        var samples:[Double]=[]
+        for _ in 0..<5 {
+            let start=ProcessInfo.processInfo.systemUptime;await backup.sync();samples.append((ProcessInfo.processInfo.systemUptime-start)*1000)
+            XCTAssertEqual(backup.status,"Backed up to Supabase")
+        }
+        XCTAssertFalse(PrivacyHTTP.calls.contains{$0.hasSuffix("sync_journal_records")})
+        let summary=try JSONSerialization.data(withJSONObject:["actualSyncWithMockedAuthNoChangeMS":BackupArchiveFixture.measurements(samples)],options:.sortedKeys)
+        print("HANG_SYNC_BENCHMARK "+String(decoding:summary,as:UTF8.self))
+    }
+
 }

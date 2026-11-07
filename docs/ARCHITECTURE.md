@@ -132,3 +132,7 @@ Legacy caption failure recovery is separate from the disabled v2 cloud outbox. `
 ## App technical diagnostics
 
 `AppDiagnostics.swift` supplies fixed-schema owner-partitioned protected rolling logs with a bounded producer buffer and serial utility writer. Voice state/coordinator, outbox receipt callback, HWMT and Supabase backup record only technical metadata. `AppDiagnosticsSettingsView.swift` exposes current-owner controls/export; `scripts/read_app_diagnostics.py` validates private Mac copies before display. No remote transport or database change is present. [Coverage, privacy, retention and operator instructions](DIAGNOSTICS.md).
+
+## Active backup capture and responsiveness
+
+`SupabaseSnapshots.CaptureSelection` defaults to full lossless capture for restore/conflicts. `SupabaseBackup.captureAvailable` requests only journal/finding/contribution snapshots, and receipt bootstrap requests contributions only. Both preserve day/receipt holds and pin persistence while avoiding legacy raw payload construction and fragment fetching/sorting. Compact raw upload is unchanged. [Physical hang diagnosis, synthetic measurements and rollout limit](HANG_INVESTIGATION.md).
