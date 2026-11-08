@@ -731,6 +731,18 @@ final class VoiceJournalCoordinator {
         if !captionProjectionNeedsRetry { error = nil }
     }
 
+    /// Recheck previously failed projections after background sync without rerunning organization or audio.
+    func refreshCaptionSaveStatus() {
+        guard !isActive, !isProcessing, !isFinalizing, !recoveringAudio, let context,
+              !captionProjectionFailures.isEmpty else { return }
+        do {
+            let talks = try context.fetch(FetchDescriptor<VoiceConversation>())
+            for talk in talks where captionProjectionFailures.contains(talk.id) {
+                try? reconcileStagedCaptions(for: talk)
+            }
+        } catch { /* A failed read cannot prove a previous failure resolved. */ }
+    }
+
     func reconcileStagedCaptions(for conversation: VoiceConversation) throws {
         guard let context else { return }
         do {
@@ -842,7 +854,11 @@ final class VoiceJournalCoordinator {
                 } catch { self.error = error.localizedDescription }
             }
         }
-        for talk in allTalks where !talk.applied && needsTranscriptFallback(talk) && turnCapture.hasSession(talk.id) && organizeOverride == nil {
+        // Retained historical holds still need truthful status, but must not restart audio recovery.
+        for talk in allTalks where talk.state == "readOnly" && turnCapture.hasSession(talk.id) {
+            try? reconcileStagedCaptions(for: talk)
+        }
+        for talk in allTalks where !talk.applied && talk.state != "readOnly" && needsTranscriptFallback(talk) && turnCapture.hasSession(talk.id) && organizeOverride == nil {
             do { try await recoverTranscriptAudio(talk, context: context, now: now) }
             catch { self.error = error.localizedDescription }
         }

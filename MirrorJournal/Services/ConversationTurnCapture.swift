@@ -163,6 +163,9 @@ private struct TurnOutbox: Codable {
     var conflictingPieces: [TurnPiece] = []
     var acknowledgedRevision = 0
     var acknowledgedStorageVersion: Int?
+    // Exact, freshly inspected legacy acknowledgement used only for additive compact-table promotion.
+    // It never replaces the local capture or authorizes accepting changed words.
+    var legacyAcknowledgedSession: TurnSession?
     var acknowledgedSourceIDs: Set<String>? = []
     // Persist before sending. A lost acknowledgement must replay THIS snapshot before a newer one.
     var inFlight: TurnCheckpoint?
@@ -519,7 +522,7 @@ private struct TurnOutbox: Codable {
             guard SessionTranscript(session: proof) == package else { throw CaptureError.conflict }
             return proof
         }
-        for candidate in [effectiveSession(record), record.inFlight?.session_payload].compactMap({ $0 }) where StoredConversation(candidate) == stored { return candidate }
+        for candidate in [effectiveSession(record), record.inFlight?.session_payload, record.legacyAcknowledgedSession].compactMap({ $0 }) where StoredConversation(candidate) == stored { return candidate }
         guard stored.revision == record.acknowledgedRevision, stored.state == "capturing" else { throw CaptureError.conflict }
         let ids = record.acknowledgedSourceIDs ?? []
         var proof = record.session
@@ -669,7 +672,15 @@ private struct TurnOutbox: Codable {
                     attempts -= 1
                     guard archive.records[i].inFlight != nil || archive.records[i].session.revision > archive.records[i].acknowledgedRevision else { break }
                     if archive.records[i].inFlight == nil {
-                        archive.records[i].inFlight = .init(session_payload: archive.records[i].session, expected_revision: archive.records[i].acknowledgedRevision, storageVersion: immutableSessionStorage ? storageVersion : nil)
+                        let record = archive.records[i]
+                        if immutableSessionStorage, ![3, 4].contains(record.acknowledgedStorageVersion ?? 0),
+                           let legacy = record.legacyAcknowledgedSession {
+                            // Existing RPC safely copies this exact old acknowledgement into the compact table.
+                            // Freeze/replay it before the newer full-transcript request, including after lost ack.
+                            archive.records[i].inFlight = .init(session_payload: legacy, expected_revision: legacy.revision, storageVersion: 3)
+                        } else {
+                            archive.records[i].inFlight = .init(session_payload: record.session, expected_revision: record.acknowledgedRevision, storageVersion: immutableSessionStorage ? storageVersion : nil)
+                        }
                         try persist()
                     }
                     guard !uploadsPaused else { break }
@@ -678,6 +689,7 @@ private struct TurnOutbox: Codable {
                     guard ack == request.session_payload.revision else { throw CaptureError.invalid }
                     archive.records[i].acknowledgedRevision = ack
                     if immutableSessionStorage { archive.records[i].acknowledgedStorageVersion = request.storageVersion ?? 3 }
+                    if immutableSessionStorage, request.storageVersion == 4 { archive.records[i].legacyAcknowledgedSession = nil }
                     archive.records[i].acknowledgedSourceIDs = Set(request.session_payload.sourceHashes.keys)
                     // Retire only this acknowledged envelope; keep newer words and canonical local sources.
                     archive.records[i].inFlight = nil; archive.records[i].failure = nil
@@ -754,6 +766,25 @@ private struct TurnOutbox: Codable {
         guard record.pieces.allSatisfy({ byID[$0.id] == $0 }) else { throw CaptureError.conflict }
     }
 
+    /// A local-only completion flag can advance the local revision without changing cloud dialogue.
+    /// Compare the entire validated source, allowing only that explicitly identified metadata difference.
+    private func matchesAcknowledgedClosedSource(_ remote: TurnSession, record: TurnOutbox) throws -> Bool {
+        guard record.session.state != "capturing", remote.state != "capturing",
+              remote.revision == record.acknowledgedRevision, remote.revision <= record.session.revision,
+              record.acceptedServerDigest == nil, (record.serverCopies ?? []).isEmpty,
+              record.conflictingPieces.isEmpty else { return false }
+        if let pending = record.inFlight {
+            guard pending.storageVersion == 3, pending.session_payload == remote else { return false }
+        }
+        _ = try DailyConversationSource.validatedClosedPieces(remote)
+        let localPieces = try DailyConversationSource.validatedClosedPieces(record.session)
+        guard localPieces == record.pieces.sorted(by: { $0.sequence < $1.sequence }) else { return false }
+        var comparable = record.session
+        comparable.revision = remote.revision
+        if remote.transcriptFinalized == nil { comparable.transcriptFinalized = nil }
+        return comparable == remote
+    }
+
     private func inspectClosed(owner: String, fingerprints: inout [String: String], skippingImmutable: Bool,
                                inspect: ([ServerCheckTarget]) async throws -> [TurnSession]) async {
         while diskCurrent && archive.owner == owner {
@@ -787,6 +818,12 @@ private struct TurnOutbox: Codable {
                             guard server.revision >= highestSeen, server.revision >= record.acknowledgedRevision else { throw CaptureError.conflict }
                             if server == current && (record.acceptedServerDigest != nil || (record.inFlight == nil && record.acknowledgedRevision >= record.session.revision) || record.inFlight?.session_payload == server) {
                                 _ = try DailyConversationSource.validatedClosedPieces(server)
+                                archive.records[index].serverHold = nil
+                            } else if try matchesAcknowledgedClosedSource(server, record: record) {
+                                if ![3, 4].contains(record.acknowledgedStorageVersion ?? 0), record.legacyAcknowledgedSession != server {
+                                    archive.records[index].legacyAcknowledgedSession = server
+                                    changed = true
+                                }
                                 archive.records[index].serverHold = nil
                             } else if server.state == "capturing", record.acceptedServerDigest == nil, server.revision < current.revision {
                                 _ = try DailyConversationSource.validatedPieces(server)

@@ -4,6 +4,7 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 
 ## Experience
 
+- Routine journaling should require only Talk and End. Saving, organization, backup and safe retries are automatic; technical inspection controls are for owner testing/support, not required customer tasks. Unresolved evidence must be retained without inventing successful completion.
 - Exactly two tabs: **Let’s Talk** (default) and **Today’s Journal**. One prominent round Start/End control starts listening directly; no second recording tap, transcript screen or modal workflow.
 - Open naturally using the phone-local time and available saved context. Distinguish today's notes, prior evidence and unknown history without inventing shared events or declaring first-ever use from an empty store. Vary wording, greet once and yield if the person speaks first. Optional retrieval must not block audio or keep the conversation waiting indefinitely; late/superseded results must respect interruption and End.
 - Friendlike back-and-forth with a masculine voice: brief reactions, occasional useful questions from different angles, room for pauses/interruption, no clinical intake, repetitive questioning, diagnosis, moralizing or unsolicited lectures. Respect skip, wait, uncertainty and subject changes.

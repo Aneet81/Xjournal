@@ -200,6 +200,57 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         }
     }
 
+    func testLegacyClosedCompletionPromotesThroughActualSDKWithoutReviewOrHistoryRewrite() async throws {
+        let f = try fixture(), folder = try directory(), db = try database(folder.appending(path: "legacy-promotion.store"))
+        let sdk = client(f, storageURL: folder.appending(path: "auth.json")); try await authorize(sdk, fixture: f)
+        let id = UUID(), day = "2001-02-03", date = ISO8601DateFormatter().date(from: "2001-02-03T12:00:00Z")!
+        let captureFolder = folder.appending(path: "capture")
+        var capture = ConversationTurnCapture(enabled: true, directory: captureFolder)
+        capture.begin(id: id, startedAt: date, dayKey: day, timeZone: TimeZone(secondsFromGMT: 0)!)
+        let event = try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type":"session.output_transcript.delta", "event_id":"synthetic-a", "delta":"An exact synthetic greeting.","start_ms":0,"end_ms":100]), receivedAt: date)
+        capture.receive(event, sessionID: id); capture.finish(id: id, confirmed: false, at: date.addingTimeInterval(2))
+        let file = captureFolder.appending(path: "outbox.json")
+        var archive = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var records = try XCTUnwrap(archive["records"] as? [[String: Any]])
+        var session = try XCTUnwrap(records[0]["session"] as? [String: Any]); session.removeValue(forKey: "transcriptFinalized")
+        records[0]["session"] = session; archive["records"] = records
+        try JSONSerialization.data(withJSONObject: archive).write(to: file)
+        capture = ConversationTurnCapture(enabled: true, directory: captureFolder)
+        struct Receipt: Decodable { var revision: Int }
+        var fixtureFailure: String?
+        await capture.sync(owner: f.ownerID.uuidString) { request in
+            do {
+                struct LegacyRequest: Encodable { var session_payload: [String: AnyJSON]; var expected_revision: Int }
+                let payload = try SupabaseRecord.make("daily_conversations", day, day: day, value: request.session_payload).payload
+                let ack: Receipt = try await sdk.rpc("checkpoint_daily_conversation", params: LegacyRequest(session_payload: payload, expected_revision: request.expected_revision)).execute().value
+                return ack.revision
+            } catch let error as PostgrestError {
+                fixtureFailure = "Synthetic legacy fixture: \(error.code ?? "unknown") \(error.message)"; throw error
+            }
+        }
+        XCTAssertFalse(capture.hasPending, fixtureFailure ?? capture.syncError ?? "Missing legacy acknowledgment")
+        func daily() async throws -> [SupabaseBackup.RemoteRow] {
+            try await sdk.from("daily_conversations").select("record_key,day_key,conversation_key,payload,revision").eq("user_id",value:f.ownerID.uuidString).eq("record_key",value:day).execute().value
+        }
+        let before = try await daily()
+        XCTAssertEqual(before.count, 1, "The legacy daily fixture must exist before testing promotion")
+        try XCTUnwrap(before.first)
+        try capture.completeTranscriptRecovery(sessionID: id, append: nil)
+        let expected = try capture.transcriptPackage(sessionID: id)
+        let backup = SupabaseBackup(defaults: try defaults(f.ownerID), client: sdk); backup.turnCapture = capture; await backup.configure(db)
+        await backup.syncTurnCheckpoints()
+        XCTAssertFalse(capture.hasServerRecoveryHold(sessionID: id), backup.status)
+        XCTAssertTrue(capture.transcriptAcknowledged(sessionID: id, revision: expected.revision), capture.syncError ?? "Missing exact acknowledgment")
+        let rows: [SupabaseBackup.RemoteRow] = try await sdk.from("session_conversations").select("record_key,day_key,conversation_key,payload,revision").eq("user_id",value:f.ownerID.uuidString).eq("record_key",value:id.uuidString.lowercased()).execute().value
+        XCTAssertEqual(rows.count,1)
+        let row = try XCTUnwrap(rows.first)
+        let stored = try SupabaseRecord(table:"session_conversations",record_key:row.record_key,day_key:row.day_key,conversation_key:row.conversation_key,payload:row.payload).decode(StoredConversation.self)
+        XCTAssertEqual(stored.transcriptPackage,expected)
+        let after = try await daily(); XCTAssertEqual(after.map(\.payload),before.map(\.payload)); XCTAssertEqual(after.map(\.revision),before.map(\.revision))
+        let reopened = ConversationTurnCapture(enabled:true,directory:captureFolder); backup.turnCapture = reopened
+        await backup.syncTurnCheckpoints()
+        XCTAssertTrue(reopened.transcriptAcknowledged(sessionID:id,revision:expected.revision))
+    }
     func testFullTranscriptWaitsForRawAckThenBacksUpJournalReceiptAndRestores() async throws {
         let fixture = try fixture(), folder = try directory(), db = try database(folder.appending(path: "organization.store"))
         let sdk = client(fixture, storageURL: folder.appending(path: "organization-auth.json"))

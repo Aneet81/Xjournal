@@ -8,6 +8,10 @@ Capture is always enabled for new talks. Settings retains upload pause and exist
 
 An immutable pending request keeps its original format for lost-ack replay. Old schema-3 requests are acknowledged before a closed source advances to schema 4. Receipts must match both session and revision. New cloud writes do not create legacy conversation/fragment rows. Local transcripts are retained after acknowledgment.
 
+## Automatic legacy completion-marker compatibility
+
+An acknowledged daily-v2 closed source can acquire a local completion flag after the full-transcript upgrade. Inspection compares the entire validated source against the recorded acknowledgment, normalizing only that absent legacy flag and revision. Exact matches may automatically clear a compatibility hold; genuine source differences remain held. A retained local legacy acknowledgment supports the existing additive schema-3 bridge before schema 4, including lost-ack replay/relaunch. No old row is deleted or rewritten, and discovery alone never dispatches uploads. The foreground loop rechecks previously failed local caption projections after sync, without repeating organization or transcription. [Evidence and rollout](VERIFICATION.md#automatic-legacy-source-promotion).
+
 ## Reading, restoration and organization
 
 Owner-scoped session/date reads return the canonical script. Compatibility readers reconstruct turns from speaker labels and the recovery offset without inventing original caption IDs or timing. Same-phone restoration preserves original events. A plain script cannot reconstruct original event timing and a literal line beginning `User:` or `Assistant:` inside spoken text is inherently ambiguous; exact canonical text is retained. Historical schema-3/daily-v2 readers remain.

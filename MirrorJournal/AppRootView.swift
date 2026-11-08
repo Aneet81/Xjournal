@@ -95,6 +95,7 @@ struct AppRootView: View {
                     if !voice.isProcessing { profile.refresh() }
                     voice.maintainRecoveryAudio()
                     await supabase.syncTurnCheckpoints()
+                    voice.refreshCaptionSaveStatus()
                 }
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
             }
