@@ -18,4 +18,6 @@ Eligible closed legacy local sessions are adopted into the existing outbox. Old 
 
 The old chunk request/extract transport was removed after replacement tests passed. Historical checkpoint models, projection helpers and old source-choice readers remain because saved data still uses them. [Prior contract](history/2026-11-08-organization_recovery.md) is historical only. New interruption handling is described in [Recovery](INTERRUPTION_RECOVERY.md).
 
-Production and phone rollout are pending. Local ledgers are not a complete cloud backup; losing the phone before acknowledgment can lose unfinished work. No real model or physical voice acceptance is implied by simulator tests.
+Production rollout and build-10 installation, the real synthetic model test and physical normal-End/interruption evidence are recorded in [Status](STATUS.md) and [Verification](VERIFICATION.md). Local ledgers are not a complete cloud backup; losing the phone before acknowledgment can lose unfinished work. Simulator tests alone do not establish real model or physical acceptance.
+
+Talk distinguishes a completed local journal from unrelated source review. Known phone/cloud holds identify their journal dates and direct the owner to Supabase settings; actual caption-storage failures and current processing/network errors retain the retry path. A local saved result does not claim a journal cloud acknowledgment. Source holds remain intact and do not become eligible for cleanup merely because another conversation succeeds.

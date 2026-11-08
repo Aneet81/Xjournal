@@ -29,10 +29,33 @@ final class VoiceJournalCoordinator {
     private var captionProjectionFailures = Set<UUID>()
     private let legacyCaptions: LegacyCaptionRecovery
     var captionProjectionNeedsRetry: Bool { savesTalks && (!captionProjectionFailures.isEmpty || legacyCaptions.needsRetry) }
+    // A known cloud-source hold is not a failed caption write. Keep it visible, but
+    // route it to source review instead of suggesting a storage retry will repair it.
+    var captionProjectionIsSourceReview: Bool {
+        guard !legacyCaptions.needsRetry, !captionProjectionFailures.isEmpty else { return false }
+        let held = Set(turnCapture.recoveryRows.compactMap { row -> UUID? in
+            guard let id = UUID(uuidString: row.sessionID), turnCapture.hasServerRecoveryHold(sessionID: id) else { return nil }
+            return id
+        })
+        return captionProjectionFailures.isSubset(of: held)
+    }
+    private static let sourceReviewHoldMessage = "A changed or unreadable cloud checkpoint needs review. Both source copies are kept."
+    var conversationError: String? {
+        guard captionProjectionIsSourceReview else { return captionProjectionError ?? error }
+        return error == Self.sourceReviewHoldMessage ? nil : error
+    }
+    var idleMessage: String { savedDay == nil ? "Let’s talk" : "Journal organized and saved on this phone" }
     var captionProjectionError: String? {
         guard captionProjectionNeedsRetry else { return nil }
         if legacyCaptions.hasUnconfirmedWrites { return "Some captions may exist only in memory because retry storage failed. Keep the app open and retry; closing may lose unconfirmed words." }
         if legacyCaptions.loadFailed { return "Caption retry storage could not be opened. Existing files are kept for review; do not assume the transcript is complete." }
+        if captionProjectionIsSourceReview {
+            let dates = Set(turnCapture.recoveryRows.filter {
+                UUID(uuidString: $0.sessionID).map { captionProjectionFailures.contains($0) } ?? false
+            }.map(\.dayKey)).sorted()
+            let days = dates.prefix(3).joined(separator: ", ") + (dates.count > 3 ? " and other dates" : "")
+            return "Saved conversation source review needed for \(days). Saved phone text is kept. Review in Settings → Supabase."
+        }
         return "Caption storage needs review or retry. Keep the app open and retry the saved conversation."
     }
     private var turnCheckpointTask: Task<Void, Never>?
@@ -712,7 +735,7 @@ final class VoiceJournalCoordinator {
         guard let context else { return }
         do {
             guard !turnCapture.hasServerRecoveryHold(sessionID: conversation.id) else {
-                throw JournalRecordingError.message("A changed or unreadable cloud checkpoint needs review. Both source copies are kept.")
+                throw JournalRecordingError.message(Self.sourceReviewHoldMessage)
             }
             try replayLegacyCaptions(for: conversation)
             guard let pieces = turnCapture.retainedPieces(for: conversation.id) else { return }
@@ -740,8 +763,9 @@ final class VoiceJournalCoordinator {
             if repaired && captionProjectionFailures.isEmpty { error = nil }
         } catch {
             captionProjectionFailures.insert(conversation.id)
-            self.error = legacyCaptions.hasUnconfirmedWrites || legacyCaptions.loadFailed
-                ? captionProjectionError : "Saved caption storage needs review or retry. The original text and phone checkpoint are kept."
+            self.error = captionProjectionIsSourceReview ? Self.sourceReviewHoldMessage
+                : legacyCaptions.hasUnconfirmedWrites || legacyCaptions.loadFailed
+                    ? captionProjectionError : "Saved caption storage needs review or retry. The original text and phone checkpoint are kept."
             throw error
         }
     }

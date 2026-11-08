@@ -140,6 +140,58 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             try voice.captureCaption(event, conversation: talk)
         }
     }
+    func testOlderCloudHoldDoesNotMislabelSuccessfulInterruptedJournalAsCaptionStorageFailure() async throws {
+        let (db, talk, capture, folder) = try fixture()
+        let oldDate = Calendar.current.date(byAdding: .day, value: -3, to: Date())!
+        let older = VoiceConversation(date: oldDate); older.isJournalSession = true
+        older.endedAt = oldDate.addingTimeInterval(5); older.state = "readOnly"
+        db.mainContext.insert(older); try db.mainContext.save()
+        let day = try VoiceConversationStore.resolveDayKey(for: older, context: db.mainContext)
+        capture.begin(id: older.id, startedAt: older.startedAt, dayKey: day)
+        let event = try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type":"session.input_transcript.delta", "event_id":"older", "delta":"Original saved words."]), receivedAt: oldDate)
+        capture.receive(event, sessionID: older.id)
+        capture.finish(id: older.id, confirmed: false, at: older.endedAt!)
+        var remote = try XCTUnwrap(capture.snapshots.first { $0.conversationID == older.id.uuidString })
+        remote.revision += 10
+        remote.turns[0].text = "Conflicting cloud words." // Invalid proof must stay held, never silently replace local words.
+        await capture.sync(owner: "synthetic-owner", inspect: { _ in [remote] }, inspectOnly: true) { _ in XCTFail("Inspection must not upload"); return -1 }
+        XCTAssertTrue(capture.hasServerRecoveryHold(sessionID: older.id))
+        var online = false, calls = 0
+        let voice = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), transcribeAudio: { _,_ in "Recovered synthetic tail." }, turnCapture: capture, organizeTranscript: { _ in calls += 1; return self.fields("I tried. I tried. Recovered synthetic tail.") })
+        voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence(), syncTurns: { _ in
+            guard online else { return }
+            await capture.sync(owner: "synthetic-owner", drainClosed: true, immutableSessionStorage: true, storageVersion: 4) { $0.session_payload.revision }
+        })
+        try captions(voice, talk)
+        await voice.closed(confirmed: false, conversation: talk)
+        XCTAssertFalse(talk.applied); XCTAssertEqual(calls, 0)
+        XCTAssertTrue(voice.conversationError?.contains("Supabase confirmation") == true, "Older review must not mask the current offline failure")
+        online = true
+        await voice.recoverPending(explicitRetry: true)
+        XCTAssertTrue(talk.applied); XCTAssertEqual(calls, 1)
+        XCTAssertEqual(voice.status, "Saved"); XCTAssertNotNil(voice.savedDay)
+        XCTAssertEqual(voice.idleMessage, "Journal organized and saved on this phone")
+        XCTAssertTrue(voice.captionProjectionIsSourceReview)
+        XCTAssertNil(voice.conversationError)
+        XCTAssertTrue(voice.captionProjectionNeedsRetry, "The unrelated unresolved source must remain visible")
+        XCTAssertTrue(voice.captionProjectionError?.contains(day) == true, "Identify the held session's date rather than implying the new save failed")
+        XCTAssertFalse(voice.captionProjectionError?.contains("Caption storage") == true)
+        await voice.recoverPending(explicitRetry: true)
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
+        XCTAssertFalse(older.applied)
+        XCTAssertEqual(capture.retainedPieces(for: older.id)?.map(\.text), ["Original saved words."])
+        let reopened = ConversationTurnCapture(enabled: true, directory: folder.appending(path: "capture"))
+        XCTAssertTrue(reopened.hasServerRecoveryHold(sessionID: older.id))
+        let resumed = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), turnCapture: reopened)
+        resumed.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        XCTAssertThrowsError(try resumed.reconcileStagedCaptions(for: older))
+        XCTAssertTrue(resumed.captionProjectionIsSourceReview)
+        XCTAssertNil(resumed.conversationError)
+        XCTAssertTrue(resumed.captionProjectionError?.contains(day) == true)
+        XCTAssertEqual(resumed.idleMessage, "Let’s talk", "Relaunch must not invent a fresh save confirmation")
+        XCTAssertTrue(reopened.transcriptAcknowledged(sessionID: talk.id, revision: try capture.transcriptPackage(sessionID: talk.id).revision))
+    }
     func testNormalEndUsesOneExactAcknowledgedDialogueAndNeverTranscribesAudio() async throws {
         let (db, talk, capture, folder) = try fixture()
         var inputs: [String] = [], uploaded: [SessionTranscript] = []

@@ -168,6 +168,7 @@ final class CaptionProjectionRecoveryTests: XCTestCase {
         XCTAssertEqual(try VoiceConversationStore.userWords(for: healthy, context: c), "Independent words.")
         XCTAssertTrue(voice.captionProjectionNeedsRetry)
         XCTAssertNotNil(voice.captionProjectionError, "An independent success cannot hide the held source conflict")
+        XCTAssertFalse(voice.captionProjectionIsSourceReview, "A real local caption conflict still needs the storage retry path")
     }
 
     func testOrganizationReceivesBothRepairedCaptionsAndCreatesOneReceipt() async throws {

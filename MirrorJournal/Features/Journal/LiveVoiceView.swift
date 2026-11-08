@@ -12,7 +12,7 @@ struct LiveVoiceView: View {
             }
             .accessibilityLabel(voice.isActive ? "End conversation" : "Start conversation")
             .accessibilityIdentifier("live-voice-toggle")
-            Text(voice.isProcessing ? voice.status : voice.isActive ? voice.live.message : "Let’s talk")
+            Text(voice.isProcessing ? voice.status : voice.isActive ? voice.live.message : voice.idleMessage)
                 .font(.subheadline).foregroundStyle(.secondary)
             if voice.turnCapture.enabled || voice.turnCapture.hasRetainedData, let error = voice.turnCapture.localError {
                 Text(error).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
@@ -20,11 +20,15 @@ struct LiveVoiceView: View {
                     Button("Retry saving on phone") { voice.turnCapture.retryLocalSave() }.font(.caption)
                 }
             }
-            if let error = voice.captionProjectionError ?? voice.error {
+            if let error = voice.conversationError {
                 Text(error).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
                 if voice.savesTalks { Button("Retry saved conversation") { Task { await voice.recoverPending(explicitRetry: true) } }
                     .font(.caption).disabled(voice.isActive || voice.isProcessing)
                 }
+            }
+            if voice.captionProjectionIsSourceReview, let review = voice.captionProjectionError {
+                Text(review).font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center)
+                NavigationLink("Review saved conversation", value: JournalSettingsRoute.supabase).font(.caption)
             }
             if !voice.recoveryItems.isEmpty {
                 DisclosureGroup("Saved audio recovery") {
