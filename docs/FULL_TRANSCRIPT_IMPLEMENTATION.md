@@ -1,6 +1,6 @@
 # Full-transcript implementation
 
-Status: implemented locally; final review and rollout pending; not deployed or installed. Branch: `feature/full-transcript-organization`.
+Status: implemented, production functions deployed and build 10 installed; physical acceptance pending. Branch: `feature/full-transcript-organization`.
 
 ## Approved contract
 
@@ -25,7 +25,7 @@ Organizer: one `gpt-6-luna` Responses request, full transcript (at least 100,000
 
 ## Verification boundaries
 
-No production mutations, phone actions or paid calls yet. Prior existing compiled recovery tests establish the old behavior only, not this replacement. Record actual test outcomes here as stages finish. Old schemas/readers still needed by historical data are not unused solely because new writers change.
+The initial local stage made no production mutations, phone actions or paid calls; subsequent real-model and rollout evidence is recorded in Verification. Prior existing compiled recovery tests establish the old behavior only, not this replacement. Record actual test outcomes here as stages finish. Old schemas/readers still needed by historical data are not unused solely because new writers change.
 
 ## Current evidence and boundaries
 
@@ -36,4 +36,4 @@ No production mutations, phone actions or paid calls yet. Prior existing compile
 - Final offline run: **500 XCTest + 11 Swift Testing pass**. Three actual isolated Auth/PostgREST/Swift SDK cases pass, covering End/relaunch receipts, paused raw → organization → journal/receipt confirmation/restore, and many captions/two sessions/offline/retrieval without legacy raw rows. Four selected simulator UI cases pass (the pause case rerun after stale label assertions were corrected). Ten isolated SQL suites pass. Native PostgreSQL races exercise both source-first and receipt-first lock order. Detailed artifacts and earlier failures are in [Verification](VERIFICATION.md).
 - Numeric/null rating is retained, including fractional values, in local/cloud data and journal display. Manual controls/calendar colors retain the existing integer scale. Google Sheets is explicitly paused; its integer-only server contract would need a separately reviewed update before fractional ratings can sync there. No Sheets deployment or resume occurred.
 - A text-only script cannot recover original event timing. Literal speaker-label lines inside spoken text are ambiguous for compatibility parsing; exact canonical text stays intact. Recovery microphone text may repeat captions or contain echo. Local result/retry ledgers are not fully cloud-backed. Legacy-only sources colliding with existing cloud revisions stay held rather than overwriting them.
-- Rollout remains gated on review/approval of `20261108173839_full_transcript_session_packages.sql`, hosted synthetic verification, fresh phone backup/idle checks and advance installation notice. Preserve schema-4 support after any schema-4 row exists; do not use an older binary as an assumed lossless rollback. No production mutation, phone installation, real voice or paid API test in this stage.
+- The owner approved `20261108173839_full_transcript_session_packages.sql`; hosted deployment/tests, fresh backup/idle checks and advance-notice build 10 installation passed. Physical acceptance remains. Preserve schema-4 support after any schema-4 row exists; do not use an older binary as an assumed lossless rollback. One authorized synthetic real-model test, hosted rollback verification and protected build 10 installation have now passed; new-build physical voice acceptance remains pending.

@@ -15,9 +15,9 @@ SwiftData remains the immediate offline store. Supabase backs up journal snapsho
 - Raw session checkpoints run independently of extraction, including pending/read-only organization; new legacy conversation/fragment snapshot uploads are disabled. Approved, signed-in backup retries every 30 seconds while the app is active and is requested when a processed talk changes `savedDay`. Background/locked UI does not guarantee this foreground timer will run; the current nightly BG handler only drains Sheets. Do not claim guaranteed cloud delivery on End/background.
 - Sheets receives committed daily journal snapshots only (including supported partial progress), immediately after processing commits and through the existing foreground/manual/nightly retry queue. It never receives raw conversation dialogue. Its pending counter is about those daily snapshots, not failed/pending talks.
 
-## Schema-4 rollout pending
+## Schema-4 rollout
 
-`20261108173839_full_transcript_session_packages.sql` is locally tested, not deployed. It adds full-script validation/receipts and exact source-revision protection using a parent row lock. No new table or history rewrite. Pending old requests replay their old format before promotion; existing history readers remain. [Rollout and rollback](TURN_CAPTURE_STAGE.md#rollout-and-rollback). Production evidence below describes the previously deployed schema-3 baseline.
+`20261108173839_full_transcript_session_packages.sql` is deployed under hosted version `20261108190259` after explicit approval. Hosted synthetic rollback checks passed; do not reapply the tracked filename as a missing migration solely because the tool assigned a different timestamp. It adds full-script validation/receipts and exact source-revision protection using a parent row lock. No new table or history rewrite. Pending old requests replay their old format before promotion; existing history readers remain. [Rollout and rollback](TURN_CAPTURE_STAGE.md#rollout-and-rollback). Production evidence below describes the previously deployed schema-3 baseline.
 
 ## Schema and privacy
 

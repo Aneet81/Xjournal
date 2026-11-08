@@ -16,7 +16,7 @@ New organization is one full request, with a durable result and atomic once-per-
 
 ## Rollout and rollback
 
-Schema 4 is local and not installed/deployed. Production and the phone still use the previously verified schema-3 build; see [Status](STATUS.md). The new migration updates validation, checkpoint functions and receipt protection without rewriting/deleting history. Review/deploy it before installing this client. Verify hosted owner/anonymous isolation, same-revision replay and source/receipt contention with synthetic rollback checks, comparing existing data fingerprints.
+Schema 4 functions are deployed and build 10 is installed; physical acceptance and first launch remain pending. See [Status](STATUS.md). The new migration updates validation, checkpoint functions and receipt protection without rewriting/deleting history. Review/deploy it before installing this client. Verify hosted owner/anonymous isolation, same-revision replay and source/receipt contention with synthetic rollback checks, comparing existing data fingerprints.
 
 Before installation: current verified accessible-container backup, idle phone and advance notice. First acceptance must confirm normal End, interrupted/offline/retry, exact cloud text, organization and acknowledgment. Pause uploads if problems arise and preserve outboxes/results. Keep schema-4 readers/functions once schema-4 rows exist; an older binary alone is not a lossless rollback. Before any binary rollback, preserve a fresh full backup and test readers against those rows. No downgrade rewrite or table removal is authorized.
 
