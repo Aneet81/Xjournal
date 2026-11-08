@@ -15,7 +15,7 @@ The local repair permits only a fully validated acknowledged closed source whose
 
 Signed app/widget build 12 succeeds (`/tmp/journal-legacy-build12-20261108.log`); strict/deep signature verification passes. App version is 1.0/12. Main executable SHA-256: `2833fcafebb15ef52580b67b5c62342cf18ca0b814a1fe82f24dffc36958c8a0`. Candidate remains in the existing `work/SessionSavingDerivedData/Build/Products/Debug-iphoneos/MirrorJournal.app`. The owned synthetic gateway and backend were stopped with fixture data retained.
 
-No production migration or data deletion is required. Build 12 is prepared, not installed; current phone build remains 11. Fresh consistent backup, idle phone and advance notice precede installation. Physical automatic-repair acceptance remains pending.
+No production migration or data deletion is required. Build 12 is prepared, not installed; current phone build remains 11. Fresh consistent backup, idle phone and advance notice precede installation. Physical automatic-repair acceptance remains pending. The paired phone was reachable and had no Journal Voice app process, but the new container copy failed with CoreDevice 7000/POSIX 1 reading protected `Library/Application Support/AIUsage/usage.json`. The partial copy is not a verified backup and installation did not run. User unlock and a fresh successful consistent copy are required; pointer `/tmp/journal-build12-install-path` records private provenance and the failed-copy evidence.
 
 ## Talk status source-review correction
 
