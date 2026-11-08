@@ -11,6 +11,8 @@ import CryptoKit
     private(set) var deferredReceiptCount = 0
     private(set) var legacyReceiptHoldCount = 0
     private(set) var isBusy = false
+    private(set) var receiptVersion = 0
+    private var syncRequestedWhileBusy = false
     private(set) var preview: [SupabaseRecord] = []
     private(set) var restorePreview: [SupabaseRecord] = []
     private(set) var dayReview: SupabaseSnapshots.DayIdentityReview?
@@ -231,14 +233,29 @@ import CryptoKit
     func pause() {diagnostics.record(.backupPaused,context:diagnostics.context()); defaults.set(false,forKey:approvalKey); status="Supabase backup paused · local journal kept" }
     static func digest(_ record:SupabaseRecord) throws -> String {
         let encoder=JSONEncoder(); encoder.outputFormatting=[.sortedKeys]
-        return SHA256.hash(data:try encoder.encode(record.payload)).map { String(format:"%02x",$0) }.joined()
+        return SHA256.hash(data:try encoder.encode(record.comparablePayload)).map { String(format:"%02x",$0) }.joined()
+    }
+    func journalIsAcknowledged(_ entry: DailyEntry) -> Bool {
+        _ = receiptVersion // Observe persisted receipt changes in SwiftUI.
+        guard signedIn else { return false }
+        do {
+            let record = try SupabaseRecord.make("journal_entries", entry.dayKey, day: entry.dayKey, value: JournalBackup(entry))
+            return try receipts()[record.identity]?.digest == Self.digest(record)
+        } catch { return false }
     }
     private func receipts() throws -> [String:Receipt] {
         guard let data=defaults.data(forKey:receiptKey) else { return [:] }
         return try JSONDecoder().decode([String:Receipt].self,from:data)
     }
     func sync() async {
-        guard enabled, !isBusy, let client, let container, let userID else { return }
+        guard enabled, let client, let container, let userID else { return }
+        if isBusy { syncRequestedWhileBusy = true; return }
+        defer {
+            if syncRequestedWhileBusy {
+                syncRequestedWhileBusy = false
+                Task { await self.sync() }
+            }
+        }
         let token=generation,trace=diagnostics.context()
         diagnostics.record(.journalBackupStarted,context:trace)
         await perform(trace:trace) {
@@ -256,7 +273,7 @@ import CryptoKit
                 for r in snapshot {
                     if let prior=lookup[r.identity] {
                         if prior.payload != r.payload, r.table == "profile_decisions" { continue }
-                        guard prior.payload == r.payload else { throw SupabaseBackupError.conflict }
+                        guard prior.comparablePayload == r.comparablePayload else { throw SupabaseBackupError.conflict }
                         receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:prior.expected_revision)
                     }
                 }
@@ -272,6 +289,7 @@ import CryptoKit
                     }
                 }
                 self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+                self.receiptVersion += 1
                 snapshot = try self.captureAvailable(container.mainContext)
                 pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
             }
@@ -299,6 +317,7 @@ import CryptoKit
                     receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:receipt.revision)
                 }
                 self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+                self.receiptVersion += 1
                 for record in batch where record.table == "session_contributions" {
                     if let id=UUID(uuidString:record.record_key) {self.diagnostics.record(.contributionAccepted,context:trace?.linked(to:id),revision:receipts[record.identity]?.revision)}
                 }
@@ -607,6 +626,7 @@ import CryptoKit
             var receipts=try self.receipts()
             for r in self.restorePreview where SupabaseRecord.tables.contains(r.table) || r.table == "session_contributions" || r.table == "profile_decisions" { receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:r.expected_revision) }
             self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+            self.receiptVersion += 1
             self.defaults.set(userID.uuidString,forKey:"supabase.localOwner")
             self.restorePreview=[]; self.restorePreviewScope=nil; self.status="Restored · local audio was not backed up"
         }
@@ -637,6 +657,7 @@ import CryptoKit
             var receipts=try self.receipts()
             receipts[row.identity]=Receipt(digest:try Self.digest(row),revision:row.expected_revision)
             self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+            self.receiptVersion += 1
             self.status="Profile decisions restored · source evidence is rechecked before Talk"
         }
     }

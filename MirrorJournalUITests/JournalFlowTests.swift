@@ -1,6 +1,25 @@
 import XCTest
 
 final class JournalFlowTests: XCTestCase {
+    @MainActor
+    func testHomeRatingSavesWithoutPopupAndRemainsPendingWithoutCloud() {
+        let app = launch()
+        let rating = app.buttons["home-rating-4"]
+        XCTAssertTrue(rating.waitForExistence(timeout: 10))
+        rating.tap()
+        XCTAssertEqual(rating.value as? String, "Selected, waiting to save online")
+        XCTAssertTrue(app.staticTexts["Saved on phone · cloud backup unavailable"].exists)
+        XCTAssertEqual(app.alerts.count, 0)
+        XCTAssertEqual(app.sheets.count, 0)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(rating.waitForExistence(timeout: 10))
+        XCTAssertEqual(rating.value as? String, "Selected, waiting to save online")
+        XCTAssertTrue(app.staticTexts["Saved on phone · cloud backup unavailable"].exists)
+        app.buttons["home-rating-5"].tap()
+        XCTAssertEqual(app.buttons["home-rating-5"].value as? String, "Selected, waiting to save online")
+    }
+
     /// Read-only physical owner check; never changes canary or backup controls.
     @MainActor
     func testPhysicalOwnerReadbackWithoutActivation() throws {

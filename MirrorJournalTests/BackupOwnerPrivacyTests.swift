@@ -138,6 +138,42 @@ private final class PrivacyHTTP: URLProtocol {
         do { _ = try await backup.readJournal(.day("2026-11-05")); XCTFail("Changed owner day read") } catch {}
         XCTAssertFalse(PrivacyHTTP.calls.contains { $0.contains("/rest/v1/journal_entries") })
     }
+    func testManualRatingOnlyConfirmsMatchingAcknowledgementAndQueuesNewerTap() async throws {
+        let (_, backup, db, settings, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        settings.set(true, forKey: "supabase.approved." + owner.uuidString)
+        settings.set(try JSONEncoder().encode(["unrelated": SupabaseBackup.Receipt(digest: "old", revision: 1)]),
+                     forKey: "supabase.receipts." + owner.uuidString)
+        let entry = DailyEntry(date: .now)
+        entry.journal = "Unchanged synthetic journal."
+        entry.rating = 2
+        db.mainContext.insert(entry)
+        try db.mainContext.save()
+        XCTAssertFalse(backup.journalIsAcknowledged(entry))
+        PrivacyHTTP.uploadAck = [["table": "journal_entries", "record_key": entry.dayKey, "revision": 1]]
+        PrivacyHTTP.holdUpload = true
+        let first = Task { await backup.sync() }
+        defer { PrivacyHTTP.releaseUpload(); first.cancel() }
+        try await waitFor { PrivacyHTTP.uploadPending }
+        entry.rating = 5
+        entry.updatedAt = .now
+        try db.mainContext.save()
+        await backup.sync() // Queue the newer tap behind the in-flight request.
+        PrivacyHTTP.releaseUpload()
+        await first.value
+        XCTAssertFalse(backup.journalIsAcknowledged(entry), "An older rating receipt must not trigger confirmation")
+        try await waitFor { PrivacyHTTP.uploadPending }
+        PrivacyHTTP.uploadAck = [["table": "journal_entries", "record_key": entry.dayKey, "revision": 2]]
+        PrivacyHTTP.releaseUpload()
+        try await waitFor { !backup.isBusy }
+        XCTAssertTrue(backup.journalIsAcknowledged(entry))
+        XCTAssertEqual(entry.journal, "Unchanged synthetic journal.")
+        XCTAssertEqual(entry.rating, 5)
+        let count = PrivacyHTTP.calls.filter { $0.hasSuffix("sync_journal_records") }.count
+        await backup.sync()
+        XCTAssertEqual(PrivacyHTTP.calls.filter { $0.hasSuffix("sync_journal_records") }.count, count)
+    }
+
     func testProfileChoiceMadeDuringUploadRemainsPendingAfterOlderAcknowledgement() async throws {
         let (_,backup,db,settings,transport,owner)=try await fixture()
         defer { transport.invalidateAndCancel() }

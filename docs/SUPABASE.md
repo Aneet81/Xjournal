@@ -127,3 +127,7 @@ Active ordinary backup now uses `CaptureSelection.activeBackup`; receipt bootstr
 ## Durable profile decisions
 
 The additive `profile_decisions` row stores the approved decision subset for one owner, under the same Auth/allowlist and revision-checked sync RPC. It has no journal/day FK because decisions can outlive unavailable evidence; source validation still controls sharing. [Payload, grants, restore and rollout](PROFILE_BACKUP.md). No diagnostics, raw audio or derived timing/scan caches are sent.
+
+## Manual day rating
+
+New journal snapshots always contain `payload.rating` (number or JSON null). Existing JSONB and revision-checked `sync_journal_records` accept this without schema migration. Manual taps update the local entry and request this same authenticated writer; there is no OpenAI request or independent direct-table update. Confirmation requires the current snapshot digest to match its saved receipt. Missing/null rating is equivalent only for comparison, preserving historical receipts and missing-key restore without backfill. Existing numeric ratings, including legacy decimal companion values, remain supported.

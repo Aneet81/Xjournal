@@ -17,8 +17,15 @@ struct SupabaseRecord: Codable, Equatable {
     static let readTables = tables + ["daily_conversations", "session_conversations", "session_contributions"]
     static func make<T: Encodable>(_ table: String, _ key: String, day: String? = nil, conversation: String? = nil, value: T) throws -> Self {
         let data = try JSONEncoder().encode(value)
-        return Self(table: table, record_key: key, day_key: day, conversation_key: conversation,
-                    payload: try JSONDecoder().decode([String: AnyJSON].self, from: data))
+        var payload = try JSONDecoder().decode([String: AnyJSON].self, from: data)
+        if table == "journal_entries", payload["rating"] == nil { payload["rating"] = .null }
+        return Self(table: table, record_key: key, day_key: day, conversation_key: conversation, payload: payload)
+    }
+    // An explicit unrated key must not enqueue unchanged historical snapshots.
+    var comparablePayload: [String: AnyJSON] {
+        var value = payload
+        if table == "journal_entries", value["rating"] == .null { value.removeValue(forKey: "rating") }
+        return value
     }
     func decode<T: Decodable>(_ type: T.Type) throws -> T {
         try JSONDecoder().decode(type, from: JSONEncoder().encode(payload))
@@ -328,9 +335,9 @@ struct ContributionBackup: Codable {
         for record in records { try validateRestoreEnvelope(record) }
         let c=ModelContext(container); c.autosaveEnabled=false
         // Local-only development/held records are protected too; @unique must never silently upsert them.
-        let existing=Dictionary(uniqueKeysWithValues: try capture(c, includeLocalOnly: true, calendar: calendar).map { ($0.identity,$0.payload) })
+        let existing=Dictionary(uniqueKeysWithValues: try capture(c, includeLocalOnly: true, calendar: calendar).map { ($0.identity,$0.comparablePayload) })
         for r in records {
-            if let prior=existing[r.identity], prior != r.payload { throw SupabaseBackupError.conflict }
+            if let prior=existing[r.identity], prior != r.comparablePayload { throw SupabaseBackupError.conflict }
         }
         var conversations=Dictionary(uniqueKeysWithValues: try c.fetch(FetchDescriptor<VoiceConversation>()).map {($0.id,$0)})
         for r in records where r.table == "conversations" {

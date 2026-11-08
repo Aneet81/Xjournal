@@ -140,3 +140,7 @@ New Talk enables durable capture before starting the microphone; saved upload pa
 ## Shared reading and durable profile decisions
 
 `JournalReadResult.swift` defines a versioned date/session response using the same `SupabaseBackup.readJournalMemory` and `DayMemoryReader` as Talk. [Limits, attribution and native caller contract](JOURNAL_READING.md). `PersonalProfileStore.DecisionBackup` projects only durable choices; `SupabaseBackup` isolates profile writes from journal batches and offers conflict-strict profile restoration independently of unrelated journal conflicts. General restore validates choices first, then saves SwiftData and the atomic profile file; a failed file write leaves acknowledgement pending for safe retry. [Schema, cache boundary and cross-store limits](PROFILE_BACKUP.md).
+
+## Home-screen manual rating
+
+ `DayRatingControl.swift` uses DailyEntry and JournalPersistence, then requests the existing Supabase snapshot writer. A scoped persisted manual-selection marker distinguishes tap feedback from spoken ratings. Supabase exposes receipt matching for the current journal snapshot and queues another sync when a tap arrives during upload. Missing/null rating keys compare equivalently for legacy receipts/bootstrap/restore; newly serialized journal payloads include the key. No table migration or OpenAI call.

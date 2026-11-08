@@ -3,6 +3,33 @@ import SwiftData
 @testable import MirrorJournal
 
 @MainActor final class SupabaseBackupTests: XCTestCase {
+    func testUnratedPayloadIncludesNullWithoutInvalidatingLegacyReceipt() throws {
+        let entry = DailyEntry(date: .now)
+        entry.journal = "Keep these exact words."
+        let current = try SupabaseRecord.make("journal_entries", entry.dayKey, day: entry.dayKey, value: JournalBackup(entry))
+        XCTAssertEqual(current.payload["rating"], .null)
+        var legacy = current
+        legacy.payload.removeValue(forKey: "rating")
+        XCTAssertEqual(try SupabaseBackup.digest(current), try SupabaseBackup.digest(legacy))
+        XCTAssertEqual(current.comparablePayload, legacy.comparablePayload)
+        XCTAssertNil(try legacy.decode(JournalBackup.self).rating)
+        entry.rating = 4
+        let rated = try SupabaseRecord.make("journal_entries", entry.dayKey, day: entry.dayKey, value: JournalBackup(entry))
+        XCTAssertEqual(try rated.decode(JournalBackup.self).rating, 4)
+        XCTAssertNotEqual(try SupabaseBackup.digest(rated), try SupabaseBackup.digest(current))
+        XCTAssertEqual(rated.payload["journal"], current.payload["journal"])
+    }
+
+    func testLegacyMissingRatingRestoresRepeatedlyWithoutConflict() throws {
+        let db = try database()
+        let entry = DailyEntry(date: .now)
+        var record = try SupabaseRecord.make("journal_entries", entry.dayKey, day: entry.dayKey, value: JournalBackup(entry))
+        record.payload.removeValue(forKey: "rating")
+        try SupabaseSnapshots.restore([record], container: db)
+        try SupabaseSnapshots.restore([record], container: db)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 1)
+    }
+
     private func database() throws -> ModelContainer {
         try ModelContainer(for:VoiceDatabase.schema,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
     }
