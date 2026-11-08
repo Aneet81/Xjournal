@@ -15,7 +15,6 @@ struct FindingPayload: Codable, Equatable {
 }
 
 enum OpenAIClient {
-    private static let analysisModel = "gpt-5-mini"
     static func analyze(
         today: DailyEntry,
         history: [DailyEntry],
@@ -56,7 +55,7 @@ enum OpenAIClient {
         ]
 
         let payload: [String: Any] = [
-            "model": analysisModel,
+            "model": HWMTRequest.model.rawValue,
             "store": false,
             "instructions": "You are Mirror, a private reflection aid. Be specific, concise, non-clinical, and evidence-bound. Do not diagnose, moralize, or assign separate scores to Health, Wealth, Mood, or Time.",
             "input": input,
@@ -89,7 +88,7 @@ enum OpenAIClient {
     }
 
     private static func send(_ request: URLRequest, session: URLSession) async throws -> Data {
-        let (data, response) = try await AIUsageTransport.data(for: request, operation: .reflection, model: .reflection, session: session)
+        let (data, response) = try await AIUsageTransport.data(for: request, operation: .reflection, model: HWMTRequest.model, session: session)
         guard let http = response as? HTTPURLResponse else { throw OpenAIError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
             let message = (try? JSONDecoder().decode(APIErrorEnvelope.self, from: data).error.message)
