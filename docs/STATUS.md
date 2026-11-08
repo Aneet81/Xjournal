@@ -6,7 +6,7 @@ Current implementation and rollout evidence are recorded below. Requirements own
 
 `feature/full-transcript-organization` implements one schema-4 script for Supabase and the full-request gpt-6-luna organizer, conditional append-once recovery, direct fields, exact session/revision receipts and joint-result-confirmed audio cleanup. The owner approved recovery-start UTF-8 offset outside text. Old chunk transport is removed; historical models/readers remain. **500 XCTest + 11 Swift Testing, three actual local Auth/REST/SDK cases, ten isolated SQL suites and both native source/receipt race orders pass.** Simulator UI verification and final review are recorded in [Verification](VERIFICATION.md). [Contract, limits and rollout](FULL_TRANSCRIPT_IMPLEMENTATION.md).
 
-Production and installed build 9 remain unchanged. The schema-4 migration is not deployed, no phone build is installed, no existing recording/data was deleted and no paid model call was made. Hosted verification, backup/idle preflight and advance installation notice remain required. Google Sheets stays paused and retains an integer-only server rating contract.
+Production and installed build 9 remain unchanged. Automatic approval review rejected the schema-4 deployment pending explicit approval for that function change. The schema-4 migration is not deployed, no phone build is installed, no existing recording/data was deleted and one explicitly authorized synthetic gpt-6-luna call passed exact Journal wording checks. Hosted verification, backup/idle preflight and advance installation notice remain required. Google Sheets stays paused and retains an integer-only server rating contract.
 
 ## Latest-build review — approved profile backup and shared reading
 

@@ -2,6 +2,14 @@
 
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
+## Real organizer acceptance — November 8
+
+The owner explicitly authorized paid API calls using synthetic text only. `/tmp/journal-paid-organizer-20261108.xcresult` passes one actual `gpt-6-luna` request through `FullTranscriptOrganizer` (about 3.25 seconds for the test). The synthetic dialogue contains a repeated study sentence, a future plan, explicit rating and a correction after fabricated assistant suggestions. Independent exact equality confirms the Journal retains all original user wording/repetitions/correction; work/learned remain empty and rating is 4. This single small sample does not prove general model fidelity or 100k real-provider capacity. The study field retains an awkward repeated original stretch (`two hours. I studied two hours.`); no app normalization rewrote it.
+
+`/tmp/journal-paid-result-backup-20261108.xcresult` passes application of that saved actual model response twice with one contribution, then exports the real Swift session/journal/receipt DTOs for a rollback-only hosted check. This replay makes no additional paid request. Synthetic output stays outside Git.
+
+The new production migration attempt was explicitly rejected by automatic approval review: the testing/install request was not considered explicit approval for this specific persistent schema-4 function change. No retry or workaround was performed; exact deployment approval remains pending. Hosted acknowledgment of this result and phone installation have not passed. The connected phone’s old-build logs show the user’s November 8 1:57 p.m. New York session ended normally, saved its close, organized successfully, and received the contribution/journal backup acknowledgment. The last raw revision is 247. The user saw a Saved audio recovery disclosure without an obvious saved status; logs do not show this new call blocked on recovery. This is not acceptance of the new build. Signed build 10 succeeds at `/tmp/journal-full-build10-20261108.log`; strict deep signature checks and app/widget profiles authorize the paired phone. It is not installed. Fresh idle/closed confirmation and backup remain required.
+
 ## Full-transcript replacement — November 8 local stage
 
 - `/tmp/journal-full-final-offline-20261108.xcresult` and `.log`: **500 XCTest + 11 Swift Testing pass**, zero assertion failures. Paid Live and native-network suites explicitly excluded. This includes replacement requests, >100k input, recovery attempts/reopen, durable result/application retries, legacy-partial/manual preservation, old-format replay/promotion, restore, cleanup cadence and the existing archive-performance regression. Mocked model results do not prove semantic fidelity or physical voice behavior.
