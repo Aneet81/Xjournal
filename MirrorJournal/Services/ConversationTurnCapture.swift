@@ -782,6 +782,15 @@ private struct TurnOutbox: Codable {
         var comparable = record.session
         comparable.revision = remote.revision
         if remote.transcriptFinalized == nil { comparable.transcriptFinalized = nil }
+        if remote.recoveryAppend == nil, record.session.recoveryAppend != nil {
+            // Recovery adds a durable suffix after the old acknowledgment; it does not rewrite
+            // the acknowledged captions. Compare the original base, then upload the whole local
+            // package (including this suffix and its boundary) at the newer revision.
+            guard record.session.revision > remote.revision,
+                  record.session.transcriptFinalized == true else { return false }
+            try SessionTranscript(session: record.session).validate()
+            comparable.recoveryAppend = nil
+        }
         return comparable == remote
     }
 

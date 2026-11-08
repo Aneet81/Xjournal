@@ -34,7 +34,7 @@ final class ServerCheckpointRecoveryTests: XCTestCase {
     private func discover(_ capture: ConversationTurnCapture, _ remote: [TurnSession]) async {
         await capture.sync(owner: "owner", inspect: { _ in remote }, inspectOnly: true) { _ in XCTFail("Discovery is read-only"); return -1 }
     }
-    private func legacyCompletionFixture() async throws -> (URL, UUID, ConversationTurnCapture, TurnSession) {
+    private func legacyCompletionFixture(append: SessionTranscript.RecoveryAppend? = nil) async throws -> (URL, UUID, ConversationTurnCapture, TurnSession) {
         let directory = folder(), id = UUID()
         var capture = store(directory, id: id, events: [try event("a", "Original exact words.")])
         await capture.sync(owner: "owner") { $0.session_payload.revision }
@@ -47,8 +47,43 @@ final class ServerCheckpointRecoveryTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: archive).write(to: file)
         capture = ConversationTurnCapture(enabled: true, directory: directory)
         let remote = capture.snapshots[0]
-        try capture.completeTranscriptRecovery(sessionID: id, append: nil)
+        try capture.completeTranscriptRecovery(sessionID: id, append: append)
         return (directory, id, capture, remote)
+    }
+    func testLegacyRecoveryAppendPromotesWithoutDroppingRecoveredTextAcrossLostAcknowledgment() async throws {
+        let append = SessionTranscript.RecoveryAppend(operationID: UUID(), text: "Synthetic recovered words. I repeated this. I repeated this.")
+        let (directory, id, capture, remote) = try await legacyCompletionFixture(append: append)
+        let expected = try capture.transcriptPackage(sessionID: id)
+        var conflictingBase = remote
+        conflictingBase.recoveryAppend = .init(operationID: UUID(), text: "A different server recovery must stay held.")
+        await discover(capture, [conflictingBase])
+        XCTAssertTrue(capture.hasServerRecoveryHold(sessionID: id))
+        await discover(capture, [remote])
+        XCTAssertFalse(capture.hasServerRecoveryHold(sessionID: id), "A new recovery append is not a change to the acknowledged original captions")
+        var frozen: TurnCheckpoint?
+        await capture.sync(owner: "owner", drainClosed: true, immutableSessionStorage: true, storageVersion: 4, inspect: { _ in [remote] }) {
+            frozen = $0; throw URLError(.networkConnectionLost)
+        }
+        XCTAssertEqual(frozen?.storageVersion, 3)
+        let reopened = ConversationTurnCapture(enabled: true, directory: directory)
+        var sent: [TurnCheckpoint] = []
+        await reopened.sync(owner: "owner", drainClosed: true, immutableSessionStorage: true, storageVersion: 4,
+                            inspect: { _ in [try reopened.locallyProvenSnapshot(StoredConversation(remote))] }) {
+            sent.append($0); return $0.session_payload.revision
+        }
+        XCTAssertEqual(sent.first, frozen)
+        XCTAssertEqual(sent.map(\.storageVersion), [3,4])
+        XCTAssertEqual(sent.last?.session_payload.recoveryAppend, append)
+        XCTAssertEqual(try reopened.transcriptPackage(sessionID: id), expected)
+        XCTAssertTrue(expected.transcript.hasSuffix(append.text))
+        XCTAssertNotNil(expected.recoveryStartUTF8)
+        XCTAssertTrue(reopened.transcriptAcknowledged(sessionID: id, revision: expected.revision))
+        XCTAssertFalse(reopened.hasServerRecoveryHold(sessionID: id))
+        var conflicting = remote
+        conflicting.recoveryAppend = .init(operationID: UUID(), text: "Different server recovery must not be replaced.")
+        await discover(reopened, [conflicting])
+        XCTAssertTrue(reopened.hasServerRecoveryHold(sessionID: id))
+        XCTAssertEqual(try reopened.transcriptPackage(sessionID: id), expected)
     }
     func testLegacyCompletionMarkerAutomaticallyBridgesClosedAcknowledgmentWithoutChangingWords() async throws {
         let (directory, id, capture, remote) = try await legacyCompletionFixture()

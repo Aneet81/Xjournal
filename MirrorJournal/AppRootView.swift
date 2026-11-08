@@ -79,6 +79,10 @@ struct AppRootView: View {
                 try voice.audioRecovery.confirmOrganization(id: id, revision: revision)
             }
             await supabase.configure(modelContext.container)
+            // The foreground loop may have run before authentication finished. Retry retained
+            // checkpoints as soon as configuration is ready instead of waiting for its next tick.
+            await supabase.syncTurnCheckpoints()
+            voice.refreshCaptionSaveStatus()
             #if DEBUG
             if let day=ProcessInfo.processInfo.environment["JOURNAL_DAY_MEMORY_PROBE"] {
                 await DayMemoryProbe.run(day:day,backup:supabase)

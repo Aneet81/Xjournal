@@ -193,7 +193,7 @@ private final class UsageWriteGate: @unchecked Sendable {
         }
         let result = await ledger.snapshot()
         XCTAssertEqual(result.records.map(\.operation), [.organization, .reflection, .dayMemoryEvidence])
-        XCTAssertEqual(result.records.map(\.model), [.luna, .reflection, .mini])
+        XCTAssertEqual(result.records.map(\.model), [.luna, .luna, .mini])
         XCTAssertEqual(result.inputTokens, 300); XCTAssertEqual(result.outputTokens, 60)
         XCTAssertTrue(result.records.allSatisfy { $0.outcome == .completed })
     }

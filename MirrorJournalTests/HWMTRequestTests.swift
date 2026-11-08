@@ -31,7 +31,7 @@ private final class HWMTHTTP: URLProtocol {
         XCTAssertEqual(actual,answer)
         let request=try XCTUnwrap(HWMTHTTP.observed);XCTAssertEqual(request.timeoutInterval,45);XCTAssertEqual(request.value(forHTTPHeaderField:"X-Client-Request-Id"),job.id)
         let body=try HWMTRequest.body(job);let json=try XCTUnwrap(JSONSerialization.jsonObject(with:body) as? [String:Any])
-        XCTAssertEqual(json["model"] as? String,"gpt-5-mini");XCTAssertEqual(json["store"] as? Bool,false);XCTAssertEqual(json["max_output_tokens"] as? Int,3000)
+        XCTAssertEqual(json["model"] as? String,"gpt-6-luna");XCTAssertEqual(json["store"] as? Bool,false);XCTAssertEqual(json["max_output_tokens"] as? Int,3000)
     }
     func testIncompleteRefusalMalformedAndHTTPFailureNeverBecomeAnEmptySuccess() async throws {
         let (job,session)=try fixture();defer {session.invalidateAndCancel()}

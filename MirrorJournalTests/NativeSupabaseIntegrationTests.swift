@@ -212,7 +212,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let file = captureFolder.appending(path: "outbox.json")
         var archive = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         var records = try XCTUnwrap(archive["records"] as? [[String: Any]])
-        var session = try XCTUnwrap(records[0]["session"] as? [String: Any]); session.removeValue(forKey: "transcriptFinalized")
+        var session = try XCTUnwrap(records[0]["session"] as? [String: Any]); session.removeValue(forKey: "transcriptFinalized"); session.removeValue(forKey: "endedAt"); session["recoveryObservedAt"] = date.addingTimeInterval(2).timeIntervalSinceReferenceDate
         records[0]["session"] = session; archive["records"] = records
         try JSONSerialization.data(withJSONObject: archive).write(to: file)
         capture = ConversationTurnCapture(enabled: true, directory: captureFolder)
@@ -235,7 +235,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let before = try await daily()
         XCTAssertEqual(before.count, 1, "The legacy daily fixture must exist before testing promotion")
         try XCTUnwrap(before.first)
-        try capture.completeTranscriptRecovery(sessionID: id, append: nil)
+        try capture.completeTranscriptRecovery(sessionID: id, append: .init(operationID: UUID(), text: "Recovered synthetic words. Recovered synthetic words."))
         let expected = try capture.transcriptPackage(sessionID: id)
         let backup = SupabaseBackup(defaults: try defaults(f.ownerID), client: sdk); backup.turnCapture = capture; await backup.configure(db)
         await backup.syncTurnCheckpoints()
