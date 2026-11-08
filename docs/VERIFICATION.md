@@ -2,6 +2,10 @@
 
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
+## Build 10 physical normal-End acceptance — November 8
+
+The owner reports normal first launch and “organized and saved” after the prescribed short synthetic park/walk dialogue. Connected-phone fixed-schema logs show normal End, confirmed close, local close persistence, final schema-4 raw revision acknowledged and receipt persisted, organizationSaved (~2.7 seconds), contributionAccepted and journalBackupCompleted. Read-only hosted verification confirms one session row, matching source-revision contribution, original captured user wording in the organized contribution, the future-plan field, and no recovery append. Caption punctuation and “afterwards” differ from the typed test prompt; the organizer preserves the captured wording, not a claim of acoustic verbatim accuracy. Interruption/offline acceptance remains pending. The assistant greeted “good morning” during an afternoon test; time-appropriate greeting is a separate observed issue, not a saving failure. No extra model call or phone action was initiated by the agent for this check.
+
 ## Full-transcript production rollout — November 8
 
 Explicit owner approval resolved the prior automatic-review denial. Rechecked migration history before one approved retry; `full_transcript_session_packages` successfully deployed under hosted version `20261108190259`. Four changed validation/checkpoint/guard functions remain security-invoker with empty search path. The tracked migration filename is `20261108173839_full_transcript_session_packages.sql`; the hosted apply tool assigns its deployment timestamp.
