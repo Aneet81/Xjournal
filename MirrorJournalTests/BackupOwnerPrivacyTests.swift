@@ -27,7 +27,7 @@ private final class PrivacyHTTP: URLProtocol {
     }
     static func releaseCheckpoint() {
         pendingLock.lock();let held=pendingCheckpoint;pendingCheckpoint=nil;pendingLock.unlock()
-        held?.respond(["revision":checkpointRevision])
+        held?.respondCheckpoint()
     }
     private static var refreshResponse:[String:Any]=[:]
     static var holdUpload=false
@@ -58,7 +58,7 @@ private final class PrivacyHTTP: URLProtocol {
         }
         if path.hasSuffix("checkpoint_session_conversation") {
             if Self.holdCheckpoint { Self.pendingLock.lock();Self.pendingCheckpoint=self;Self.pendingLock.unlock();return }
-            respond(["revision":Self.checkpointRevision]);return
+            respondCheckpoint();return
         }
         let value:Any
         if path.hasSuffix("/user") {
@@ -67,6 +67,22 @@ private final class PrivacyHTTP: URLProtocol {
         else if path.hasSuffix("journal_entries") { value=Self.journalRows }
         else { value=[] }
         respond(value)
+    }
+    private func respondCheckpoint() {
+        var data = request.httpBody
+        if data == nil, let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }
+            var bytes = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                bytes.append(contentsOf: buffer.prefix(count))
+            }
+            data = bytes
+        }
+        let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let payload = object?["session_payload"] as? [String: Any]
+        respond(["revision": Self.checkpointRevision, "conversationID": payload?["conversationID"] as? String ?? "missing"])
     }
     private func respond(_ value:Any) {
         let data=try! JSONSerialization.data(withJSONObject:value,options:.fragmentsAllowed)

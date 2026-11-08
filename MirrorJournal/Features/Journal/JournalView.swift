@@ -16,7 +16,7 @@ struct JournalView: View {
     @State private var reflectionError: String?
 
     private var showsDayContent: Bool {
-        showsManualInput || !(selectedEntry?.labeledText.isEmpty ?? true) || selectedEntry?.rating != nil
+        showsManualInput || !(selectedEntry?.labeledText.isEmpty ?? true) || selectedEntry?.hasRating == true
     }
 
     private var selectedEntry: DailyEntry? {
@@ -33,7 +33,7 @@ struct JournalView: View {
                         ratings: Dictionary(
                             uniqueKeysWithValues: entries.compactMap { entry in entry.rating.map { (entry.dayKey, $0) }
                             }),
-                        entryKeys: Set(entries.filter { !$0.labeledText.isEmpty || $0.rating != nil }.map(\.dayKey)),
+                        entryKeys: Set(entries.filter { !$0.labeledText.isEmpty || $0.hasRating }.map(\.dayKey)),
                         isDateEnabled: { !DateEditPolicy.isFuture($0) },
                         canShowNextMonth: month < DateKeys.startOfMonth(for: .now),
                         onSelect: select, onPreviousMonth: { changeMonth(-1) },
@@ -126,7 +126,7 @@ struct JournalView: View {
             }.font(.caption).foregroundStyle(.secondary).padding(.vertical, 8)
             ForEach(
                 entries.sorted { $0.dayKey > $1.dayKey }.filter {
-                    $0.dayKey < DateKeys.dayKey(for: .now) && (!$0.labeledText.isEmpty || $0.rating != nil)
+                    $0.dayKey < DateKeys.dayKey(for: .now) && (!$0.labeledText.isEmpty || $0.hasRating)
                 }
             ) { entry in
                 Button {
@@ -135,7 +135,7 @@ struct JournalView: View {
                 } label: {
                     HStack(alignment: .top, spacing: 8) {
                         Text(entry.displayDate().formatted(date: .numeric, time: .omitted)).frame(width: 80, alignment: .leading)
-                        Text(entry.rating.map(String.init) ?? "—").frame(width: 28)
+                        Text(entry.hasRating ? entry.ratingText : "—").frame(width: 28)
                         Text(entry.journal.isEmpty ? entry.labeledText : entry.journal)
                             .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                     }.font(.caption).foregroundStyle(Color.primary).padding(.vertical, 10)
@@ -236,6 +236,7 @@ private struct InlineDayView: View {
                         get: { entry.rating ?? 0 },
                         set: {
                             guard DateEditPolicy.isEditable(dayKey: entry.dayKey) else { return }
+                            entry.ratingNumber = nil
                             entry.rating = $0 == 0 ? nil : $0
                             changed()
                         })
@@ -277,13 +278,13 @@ private struct InlineDayView: View {
     }
 
     private var ratingValue: some View {
-        Text(entry.rating.map(String.init) ?? "—")
+        Text(entry.hasRating ? entry.ratingText : "—")
             .font(.headline.monospacedDigit()).frame(minWidth: 44, minHeight: 44)
             .background(
                 entry.rating.flatMap(RatingLevel.storedLevel(for:))?.color.opacity(0.8) ?? Color.clear,
                 in: RoundedRectangle(cornerRadius: 10)
             )
-            .accessibilityLabel("Rating \(entry.rating.map(String.init) ?? "not set")")
+            .accessibilityLabel("Rating \(entry.hasRating ? entry.ratingText : "not set")")
     }
 
     private func time(_ title: String, field: String, path: ReferenceWritableKeyPath<DailyEntry, String>) -> some View {

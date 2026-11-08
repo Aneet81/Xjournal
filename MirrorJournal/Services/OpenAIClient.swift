@@ -30,13 +30,13 @@ enum OpenAIClient {
         let priorContext = history
             .filter { $0.date < today.date && !$0.labeledText.isEmpty }
             .suffix(7)
-            .map { "Date \($0.dayKey), rating \($0.rating.map(String.init) ?? "unrated"):\n\($0.labeledText)" }
+            .map { "Date \($0.dayKey), rating \($0.hasRating ? $0.ratingText : "unrated"):\n\($0.labeledText)" }
             .joined(separator: "\n\n")
 
         let input = """
         Analyze today's lived-day journal using only evidence in the entries.
 
-        TODAY (\(today.dayKey), overall rating \(today.rating.map(String.init) ?? "unrated")):
+        TODAY (\(today.dayKey), overall rating \(today.hasRating ? today.ratingText : "unrated")):
         \(today.labeledText)
 
         PRIOR LOCAL ENTRIES (context only; may be empty):

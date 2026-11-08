@@ -57,7 +57,7 @@ struct MirrorJournalApp: App {
                     today.journal = String(repeating: "A synthetic day for testing journal storage and reflection. ", count: 8)
                     context.insert(today)
                     try context.save()
-                    if ProcessInfo.processInfo.environment["JOURNAL_RECOVERY_CHOICE_PREVIEW"] == "1" {
+                    if ProcessInfo.processInfo.environment["JOURNAL_RECOVERY_CHOICE_PREVIEW"] == "1" || ProcessInfo.processInfo.environment["JOURNAL_FULL_TRANSCRIPT_RECOVERY_PREVIEW"] == "1" {
                         let talk = VoiceConversation(); talk.isJournalSession = true
                         talk.recoveredUserWords = "A separate recovered candidate."
                         talk.failure = AudioRecoveryLedger.choiceHoldMessage
@@ -70,6 +70,10 @@ struct MirrorJournalApp: App {
                             $0.attempts = [.init(at: .now, text: talk.recoveredUserWords, outcome: "synthetic")]
                             $0.pendingChoice = .init(previousRecovered: nil, selectedRecovered: talk.recoveredUserWords, previousFailure: nil, useRecovered: true)
                             $0.phase = "choiceConfirmed"
+                        }
+                        if ProcessInfo.processInfo.environment["JOURNAL_FULL_TRANSCRIPT_RECOVERY_PREVIEW"] == "1",
+                           let operation = try ledger.beginTranscriptRecovery(id: talk.id) {
+                            try ledger.finishTranscriptRecovery(id: talk.id, operation: operation, text: "A separate recovered candidate.")
                         }
                     }
                     if ProcessInfo.processInfo.environment["JOURNAL_PROFILE_HELD_PREVIEW"] == "1" {

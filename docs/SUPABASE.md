@@ -4,16 +4,20 @@ Owner-approved November 2, 2026. [Requirements](../REQUIREMENTS.md) owns behavio
 
 ## What syncs
 
-SwiftData remains the immediate offline store. Supabase backs up journal snapshots, **Health / Wealth / Mood / Time only**, one compact raw session per real Talk, both speakers’ ordered assembled turns, and per-conversation extraction receipts. Unmarked old development sessions, legacy drafts and all audio stay local. Existing Sheets journal-only sync remains independent.
+SwiftData remains the immediate offline store. Supabase backs up journal snapshots, **Health / Wealth / Mood / Time only**, one compact raw session per real Talk, both speakers’ complete speaker-labelled transcript, and per-session organization receipts. Unmarked old development sessions, legacy drafts and all audio stay local. Existing Sheets journal-only sync remains independent.
 
 `SupabaseBackup` owns email sign-in, preview/approval, immutable snapshots, revision receipts, pause/retry and restore. `SupabaseSnapshots` maps all fields without normalizing old time/hour strings. `SupabaseSettingsView` is pushed from Settings; no extra tab or normal-screen transcript display. Automatic backup runs every 30 seconds while active and after a saved talk; iOS background delivery is not guaranteed. In-flight changes remain different from the acknowledged hash for the next pass. Sheets success never acknowledges Supabase, or vice versa.
 
 ## Save and upload timing
 
 - Start and every received user/assistant caption fragment save immediately to SwiftData; microphone audio stays local. Local persistence protects against network loss/restart and is not proof of cloud receipt.
-- End marks the conversation locally. Independently validated organization sections now update the daily entry with a local retry checkpoint atomically; accepted changes can back up to Supabase/Sheets while failed sections stay pending. The immutable contribution receipt is created only on complete resolution. Private proposal/checkpoint drafts remain local; a restored partially saved session without its ledger blocks automatic append and requires review. [Recovery contract](ORGANIZATION_RECOVERY.md).
+- End freezes the final script locally. A matching raw session/revision acknowledgment precedes the full organizer request. The provider result persists before one atomic journal/receipt application; the joint cloud digest acknowledgment is recorded for audio cleanup. Older partial checkpoints remain compatibility data. [Recovery contract](ORGANIZATION_RECOVERY.md).
 - Raw session checkpoints run independently of extraction, including pending/read-only organization; new legacy conversation/fragment snapshot uploads are disabled. Approved, signed-in backup retries every 30 seconds while the app is active and is requested when a processed talk changes `savedDay`. Background/locked UI does not guarantee this foreground timer will run; the current nightly BG handler only drains Sheets. Do not claim guaranteed cloud delivery on End/background.
 - Sheets receives committed daily journal snapshots only (including supported partial progress), immediately after processing commits and through the existing foreground/manual/nightly retry queue. It never receives raw conversation dialogue. Its pending counter is about those daily snapshots, not failed/pending talks.
+
+## Schema-4 rollout pending
+
+`20261108173839_full_transcript_session_packages.sql` is locally tested, not deployed. It adds full-script validation/receipts and exact source-revision protection using a parent row lock. No new table or history rewrite. Pending old requests replay their old format before promotion; existing history readers remain. [Rollout and rollback](TURN_CAPTURE_STAGE.md#rollout-and-rollback). Production evidence below describes the previously deployed schema-3 baseline.
 
 ## Schema and privacy
 

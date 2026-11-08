@@ -12,28 +12,20 @@ final class VoiceLiveIntegrationTests: XCTestCase {
         }
         let words =
             "I woke up at 8 AM. I studied two hours. I studied two hours. Tomorrow I will call a customer. I rate my day 4 out of 5."
-        let sections = try await VoiceJournalExtractor.extract(
-            userWords: words,
-            conversation: "assistant: You worked eight hours and learned Spanish.\nuser: \(words)", key: key)
-        XCTAssertNil(sections.organization.workHours)
-        XCTAssertNil(sections.organization.learned)
-        XCTAssertEqual(sections.rating?.value, "4")
-        XCTAssertNotNil(sections.organization.studyHours)
-        let container = try ModelContainer(
-            for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let conversation = VoiceConversation()
-        container.mainContext.insert(conversation)
-        try VoiceConversationStore.receive(
-            .init(conversation: conversation, eventID: "test", speaker: "user", text: words),
-            conversation: conversation, context: container.mainContext)
-        conversation.endedAt = .now
-        let entry = try VoiceConversationStore.apply(
-            sections, conversation: conversation, context: container.mainContext)
-        _ = try VoiceConversationStore.apply(sections, conversation: conversation, context: container.mainContext)
-        XCTAssertNotNil(sections.journal)
-        XCTAssertFalse(entry.journal.contains("Spanish"))
-        XCTAssertEqual(try VoiceConversationStore.userWords(for: conversation, context: container.mainContext), words)
-        XCTAssertEqual(entry.rating, 4)
+        let fields = try await FullTranscriptOrganizer.organize("Assistant: You worked eight hours and learned Spanish.\nUser: " + words, key: key)
+        XCTAssertTrue(fields.workHours.isEmpty)
+        XCTAssertTrue(fields.learned.isEmpty)
+        XCTAssertEqual(fields.rating, 4)
+        XCTAssertFalse(fields.journal.contains("Spanish"))
+        XCTAssertTrue(fields.journal.contains("I studied two hours. I studied two hours."))
+        let container = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let talk = VoiceConversation(); talk.isJournalSession = true; talk.endedAt = .now; container.mainContext.insert(talk)
+        let day = try VoiceConversationStore.resolveDayKey(for: talk, context: container.mainContext)
+        let source = TurnSession(conversationID: talk.id.uuidString, dayKey: day, timeZone: "UTC", startedAt: talk.startedAt, endedAt: talk.endedAt, state: "ended", revision: 1)
+        let package = SessionTranscript(session: source)
+        _ = try VoiceOrganizationRecovery.applyFull(fields, package: package, talk: talk, context: container.mainContext)
+        _ = try VoiceOrganizationRecovery.applyFull(fields, package: package, talk: talk, context: container.mainContext)
         XCTAssertEqual(try container.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
+
     }
 }

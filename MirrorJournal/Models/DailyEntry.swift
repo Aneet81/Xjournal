@@ -15,6 +15,14 @@ final class DailyEntry {
     var didWrong: String
     var bedtime: String
     var rating: Int?
+    var ratingNumber: Double? = nil
+    var ratingText: String {
+        if let number = ratingNumber {
+            return number.rounded() == number && abs(number) < Double(Int.max) ? String(Int(number)) : String(number)
+        }
+        return rating.map { String($0) } ?? ""
+    }
+    var hasRating: Bool { rating != nil || ratingNumber != nil }
     var updatedAt: Date
     var lastCloudSyncAt: Date?
     // Legacy stores predate this field. Queue their existing records on upgrade;

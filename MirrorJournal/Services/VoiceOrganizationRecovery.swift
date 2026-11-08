@@ -195,7 +195,35 @@ struct VoiceOrganizationProgress: Codable {
         return .init(entry: try entry(), complete: state.complete, message: state.complete ? nil : summary(state, id:talk.id))
     }
 
-    private static func commit(state: inout VoiceOrganizationProgress, additions: [VoiceOrganizationOperation], talk: VoiceConversation, context: ModelContext, now: Date) throws {
+    static func applyFull(_ fields: FullJournalFields, package: SessionTranscript, talk: VoiceConversation,
+                          context: ModelContext, now: Date = .now) throws -> Outcome {
+        try package.validate()
+        let key = try VoiceConversationStore.resolveDayKey(for: talk, context: context)
+        guard UUID(uuidString: package.conversationID) == talk.id, package.dayKey == key,
+              package.state != "capturing", talk.endedAt != nil else { throw SupabaseBackupError.invalidRecord }
+        let id = talk.id
+        let receiptCount = try context.fetchCount(FetchDescriptor<VoiceJournalContribution>(predicate: #Predicate { $0.conversationID == id }))
+        if talk.applied || receiptCount > 0 {
+            let entry = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == key })).first
+            return .init(entry: entry, complete: true, message: nil)
+        }
+        try requireKnownOrganization(talk)
+        let previous = try progress(for: talk, context: context)
+        guard previous != nil || talk.state != "partiallySaved" else {
+            throw JournalRecordingError.message("This older partially saved session needs its original progress record before replacing its partial result. The full proposed result and existing journal are kept.")
+        }
+        let additions = fields.sections.items.sorted { $0.key < $1.key }.map { name, item in
+            VoiceOrganizationOperation(id: id.uuidString + ":full:" + name, chunk: 0, section: name, item: item)
+        }
+        var state = VoiceOrganizationProgress(sessionID: id, sourceHash: hash(package.transcript),
+            chunks: [.init(settled: names, operations: additions)])
+        do { try commit(state: &state, additions: additions, talk: talk, context: context, now: now, fullSourceRevision: package.revision) }
+        catch { context.rollback(); throw error }
+        let entry = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == key })).first
+        return .init(entry: entry, complete: true, message: nil)
+    }
+
+    private static func commit(state: inout VoiceOrganizationProgress, additions: [VoiceOrganizationOperation], talk: VoiceConversation, context: ModelContext, now: Date, fullSourceRevision: Int? = nil) throws {
         // Check again after a request that could span midnight or a day-lock change.
         let key = try VoiceConversationStore.resolveDayKey(for: talk, context: context), id = talk.id
         guard DateEditPolicy.isEditable(dayKey: key, now: now) else { throw JournalRecordingError.message("The journal date is now read-only. Conversation kept.") }
@@ -226,13 +254,24 @@ struct VoiceOrganizationProgress: Codable {
             if let projection=p.projection,let date=p.projectionDate { checkpoints.append((date,projection)) }
         }
         let entry = existing ?? DailyEntry(date:DateKeys.date(forDayKey:key) ?? talk.date)
+        if fullSourceRevision != nil, let projection = checkpoints.max(by: { $0.0 < $1.0 })?.1 {
+            let replacingFields = Set(parts.filter { $0.id == id.uuidString || $0.id.hasPrefix(id.uuidString + ":") }.flatMap { $0.sections.items.keys })
+            for (name, path) in DailyJournalProjection.paths where replacingFields.contains(name) {
+                guard entry[keyPath: path] == (projection.rendered[name] ?? "") else {
+                    throw JournalRecordingError.message("An older partial journal was edited manually. The complete proposed result is saved separately; review is needed before replacing those edited sections.")
+                }
+            }
+        }
         if !additions.isEmpty || state.complete {
             let projection = DailyJournalProjection.make(current:entry,previous:parts,
                 additions:additions.map { .init(id:$0.id,startedAt:talk.startedAt,sections:$0.sections) },
-                checkpoint:checkpoints.max(by:{$0.0 < $1.0})?.1)
+                checkpoint:checkpoints.max(by:{$0.0 < $1.0})?.1,
+                replacing: fullSourceRevision == nil ? [] : Set(parts.filter { $0.id == id.uuidString || $0.id.hasPrefix(id.uuidString + ":") }.map(\.id)))
             if existing == nil { context.insert(entry) }
             for (name,path) in DailyJournalProjection.paths { entry[keyPath:path] = projection.rendered[name] ?? "" }
-            entry.rating = projection.rendered["rating"].flatMap(Int.init)
+            let numericRating = projection.rendered["rating"].flatMap(Double.init)
+            entry.rating = projection.rendered["rating"].flatMap(Int.init).flatMap { (0...5).contains($0) ? $0 : nil }
+            entry.ratingNumber = fullSourceRevision != nil || entry.rating == nil ? numericRating : nil
             if !additions.isEmpty || existing == nil { entry.updatedAt=now; entry.needsCloudSync=true }
             state.projection=projection; state.projectionDate=now
         }
@@ -246,8 +285,8 @@ struct VoiceOrganizationProgress: Codable {
         talk.failure=state.complete ? nil : summary(state,id:id)
         if state.complete {
             var combined = VoiceJournalSections(organization:.empty)
-            let words = try VoiceConversationStore.userWords(for:talk,context:context)
-            let chunks = VoiceJournalExtractor.chunks(words)
+            let words = try fullSourceRevision == nil ? VoiceConversationStore.userWords(for:talk,context:context) : ""
+            let chunks = fullSourceRevision == nil ? VoiceJournalExtractor.chunks(words) : []
             for op in state.operations {
                 var sections = op.sections
                 if let ids = op.sourceSentenceIDs {
@@ -256,11 +295,12 @@ struct VoiceOrganizationProgress: Codable {
                 }
                 combined = VoiceJournalExtractor.merge(combined,sections)
             }
+            if let revision = fullSourceRevision { combined.sourceKind = "fullTranscript"; combined.organizationSourceRevision = revision }
             combined = try VoiceConversationStore.withSources(combined,conversation:talk,context:context)
             combined.dailyProjection=state.projection
             combined.organizationOperations=state.operations
             try combined.validate(userWords:words)
-            context.insert(VoiceJournalContribution(conversation:talk,sections:try JSONEncoder().encode(combined),userWords:words,dayKey:key))
+            context.insert(VoiceJournalContribution(conversation:talk,sections:try JSONEncoder().encode(combined),userWords:fullSourceRevision == nil ? words : "",dayKey:key))
         }
         do { try context.save() } catch { context.rollback(); throw error }
     }

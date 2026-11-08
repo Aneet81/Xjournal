@@ -445,17 +445,16 @@ import SwiftData
         store.begin(id:id,startedAt:date,dayKey:day)
         store.receive(try event("a","Exact received words."),sessionID:id)
         let snapshot=store.snapshots[0]
-        let upload=try SupabaseBackup.TurnUpload(.init(session_payload:snapshot,expected_revision:0))
+        let upload=try SupabaseBackup.TurnUpload(.init(session_payload:snapshot,expected_revision:0,storageVersion:4))
         let bytes=try PostgrestClient.Configuration.jsonEncoder.encode(upload)
         let body=try XCTUnwrap(JSONSerialization.jsonObject(with:bytes) as? [String:Any])
         let session=try XCTUnwrap(body["session_payload"] as? [String:Any])
         XCTAssertEqual((session["startedAt"] as? NSNumber)?.doubleValue,date.timeIntervalSinceReferenceDate)
         XCTAssertEqual(body["expected_revision"] as? Int,0)
-        XCTAssertEqual(session["schemaVersion"] as? Int,3)
+        XCTAssertEqual(session["schemaVersion"] as? Int,4)
         XCTAssertNil(session["sourcePieces"]); XCTAssertNil(session["sourceHashes"])
-        let turns=try XCTUnwrap(session["turns"] as? [[String:Any]])
-        XCTAssertNotNil(turns[0]["receivedAt"] as? NSNumber)
-        XCTAssertEqual(turns[0]["text"] as? String,"Exact received words.")
+        XCTAssertNil(session["turns"])
+        XCTAssertEqual(session["transcript"] as? String,"User: Exact received words.")
     }
     func testFailedSessionDoesNotBlockLaterSessionAndRetainsItsRetry() async throws {
         let folder = directory(), store = ConversationTurnCapture(enabled: true, directory: folder)

@@ -20,6 +20,7 @@ import CryptoKit
     private var userID: UUID?
     private var container: ModelContainer?
     private let diagnostics: AppDiagnostics
+    var organizationConfirmed: ((UUID, Int) throws -> Void)?
     private let defaults: UserDefaults
     private var receiptKey: String { "supabase.receipts." + (userID?.uuidString ?? "none") }
     private var approvalKey: String { "supabase.approved." + (userID?.uuidString ?? "none") }
@@ -54,9 +55,16 @@ import CryptoKit
         let expected_revision: Int
         init(_ checkpoint: TurnCheckpoint) throws {
             // Match the existing snapshot contract: numeric Foundation dates, regardless of the SDK's ISO encoder.
-            session_payload = try SupabaseRecord.make("session_conversations", checkpoint.session_payload.conversationID.lowercased(),
-                day:checkpoint.session_payload.dayKey,conversation:checkpoint.session_payload.conversationID,
-                value: StoredConversation(checkpoint.session_payload)).payload
+            if checkpoint.storageVersion == 4 {
+                session_payload = try SupabaseRecord.make("session_conversations", checkpoint.session_payload.conversationID.lowercased(),
+                    day:checkpoint.session_payload.dayKey,conversation:checkpoint.session_payload.conversationID,
+                    value: SessionTranscript(session: checkpoint.session_payload)).payload
+            } else {
+                // Only an already-persisted old request replays its original compact format.
+                session_payload = try SupabaseRecord.make("session_conversations", checkpoint.session_payload.conversationID.lowercased(),
+                    day:checkpoint.session_payload.dayKey,conversation:checkpoint.session_payload.conversationID,
+                    value: StoredConversation(checkpoint.session_payload)).payload
+            }
             expected_revision = checkpoint.expected_revision
         }
     }
@@ -240,7 +248,7 @@ import CryptoKit
             var snapshot=try self.captureAvailable(container.mainContext)
             var receipts=try self.receipts()
             var pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
-            guard !pending.isEmpty else {self.diagnostics.record(.journalBackupCompleted,context:trace,count:0);self.status=self.settledStatus;return}
+            guard !pending.isEmpty else {try self.confirmOrganizedBackups(snapshot, receipts: receipts);self.diagnostics.record(.journalBackupCompleted,context:trace,count:0);self.status=self.settledStatus;return}
             // On first upload/restore inspect cloud records before assigning baseline revisions.
             if receipts.isEmpty {
                 let remote=try await self.fetchRemote()
@@ -297,15 +305,34 @@ import CryptoKit
             }
             self.diagnostics.record(.journalBackupCompleted,context:trace,count:completed)
             let current=try self.captureAvailable(container.mainContext)
+            try self.confirmOrganizedBackups(current, receipts: receipts)
             let waiting=try current.contains { try receipts[$0.identity]?.digest != Self.digest($0) }
             self.status = !self.enabled ? "Supabase backup paused · local journal kept" : waiting ? "New changes waiting to back up" : self.settledStatus
         }
     }
+    static func confirmedOrganizations(_ snapshot: [SupabaseRecord], receipts: [String: Receipt]) throws -> [(UUID, Int)] {
+        var result: [(UUID, Int)] = []
+        for record in snapshot where record.table == "session_contributions" {
+            let source = try record.decode(ContributionBackup.self)
+            guard let revision = source.sourceRevision, revision > 0,
+                  let journal = snapshot.first(where: { $0.table == "journal_entries" && $0.day_key == record.day_key }),
+                  receipts[record.identity]?.digest == (try digest(record)),
+                  receipts[journal.identity]?.digest == (try digest(journal)) else { continue }
+            result.append((source.conversationID, revision))
+        }
+        return result
+    }
+    private func confirmOrganizedBackups(_ snapshot: [SupabaseRecord], receipts: [String: Receipt]) throws {
+        for (id, revision) in try Self.confirmedOrganizations(snapshot, receipts: receipts) {
+            try organizationConfirmed?(id, revision)
+        }
+    }
+
     func syncTurnCheckpoints(drainClosed: Bool = true, inspectOnly: Bool = false) async {
         guard enabled || inspectOnly, let client, let owner = userID, let turnCapture else { return }
         let token = generation,trace=diagnostics.context()
         if inspectOnly { closedCheckpointCache = [:] }
-        await turnCapture.sync(owner: owner.uuidString, drainClosed: drainClosed, immutableSessionStorage: true, inspect: { targets in
+        await turnCapture.sync(owner: owner.uuidString, drainClosed: drainClosed, immutableSessionStorage: true, storageVersion: 4, inspect: { targets in
             try await self.readClosedCheckpoints(targets, owner: owner, token: token)
         }, inspectOnly: inspectOnly, receiptObserved: { id,revision,saved in
             guard let id=UUID(uuidString:id) else{return}
@@ -315,7 +342,7 @@ import CryptoKit
             guard self.enabled, !turnCapture.uploadsPaused else { throw ConversationTurnCapture.CaptureError.paused }
             let requestTrace=UUID(uuidString:checkpoint.session_payload.conversationID).flatMap{trace?.linked(to:$0)}
             let began=ProcessInfo.processInfo.systemUptime
-            struct Receipt: Decodable { let revision: Int }
+            struct Receipt: Decodable { let conversationID: UUID; let revision: Int }
             let receipt: Receipt
             do {
                 let sdkOwner = try await client.auth.session.user.id
@@ -327,6 +354,8 @@ import CryptoKit
             }
             catch let error as PostgrestError where error.code == "40001" {self.diagnostics.record(.checkpointFailed,context:requestTrace,failure:.conflict,elapsed:ProcessInfo.processInfo.systemUptime-began);throw ConversationTurnCapture.CaptureError.conflict}
             catch {self.diagnostics.record(.checkpointFailed,context:requestTrace,failure:.category(error),elapsed:ProcessInfo.processInfo.systemUptime-began);throw error}
+            guard receipt.conversationID == UUID(uuidString: checkpoint.session_payload.conversationID),
+                  receipt.revision == checkpoint.session_payload.revision else { throw SupabaseBackupError.invalidRecord }
             self.diagnostics.record(.checkpointAccepted,context:requestTrace,elapsed:ProcessInfo.processInfo.systemUptime-began,revision:receipt.revision)
             try await self.requireOwner(owner,token:token)
             return receipt.revision

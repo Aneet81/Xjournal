@@ -31,19 +31,21 @@ struct JournalBackup: Codable, Equatable {
     var wakeUp: String; var studyHours: String; var workHours: String
     var didRight: String; var learned: String; var forTomorrow: String; var journal: String
     var didWrong: String; var bedtime: String; var rating: Int?
+    var ratingNumber: Double? = nil
     var updatedAt: Date; var archiveImportVersion: Int
     init(_ e: DailyEntry) {
         dayKey=e.dayKey; date=e.date; wakeUp=e.wakeUp; studyHours=e.studyHours; workHours=e.workHours
         didRight=e.didRight; learned=e.learned; forTomorrow=e.forTomorrow; journal=e.journal
-        didWrong=e.didWrong; bedtime=e.bedtime; rating=e.rating; updatedAt=e.updatedAt; archiveImportVersion=e.archiveImportVersion
+        didWrong=e.didWrong; bedtime=e.bedtime; rating=e.rating; ratingNumber=e.ratingNumber; updatedAt=e.updatedAt; archiveImportVersion=e.archiveImportVersion
     }
     func restore(_ c: ModelContext, calendar: Calendar = .current) throws {
         guard DateKeys.isValidDayKey(dayKey), date.timeIntervalSinceReferenceDate.isFinite, rating == nil || (0...5).contains(rating!) else { throw SupabaseBackupError.invalidRecord }
+        guard ratingNumber.map({ $0.isFinite }) ?? true else { throw SupabaseBackupError.invalidRecord }
         let e=DailyEntry(date: date, calendar: calendar)
         e.dayKey=dayKey; e.date=date // Preserve both explicit identity and original absolute source timestamp.
         e.wakeUp=wakeUp; e.studyHours=studyHours; e.workHours=workHours; e.didRight=didRight
         e.learned=learned; e.forTomorrow=forTomorrow; e.journal=journal; e.didWrong=didWrong
-        e.bedtime=bedtime; e.rating=rating; e.updatedAt=updatedAt; e.archiveImportVersion=archiveImportVersion
+        e.bedtime=bedtime; e.rating=rating; e.ratingNumber=ratingNumber; e.updatedAt=updatedAt; e.archiveImportVersion=archiveImportVersion
         e.needsCloudSync=true; c.insert(e)
     }
 }
@@ -77,7 +79,18 @@ struct FragmentBackup: Codable {
 }
 struct ContributionBackup: Codable {
     var conversationID: UUID; var dayKey: String; var createdAt: Date; var sections: Data; var userWords: String
-    init(_ r: VoiceJournalContribution) { conversationID=r.conversationID; dayKey=r.dayKey; createdAt=r.createdAt; sections=r.sections; userWords=r.userWords }
+    var sourceRevision: Int?
+    init(_ r: VoiceJournalContribution) throws {
+        conversationID=r.conversationID; dayKey=r.dayKey; createdAt=r.createdAt; sections=r.sections; userWords=r.userWords
+        sourceRevision = nil
+        // Historical sections were opaque backup bytes; do not newly require their modern schema.
+        if let object = try? JSONSerialization.jsonObject(with: r.sections) as? [String: Any],
+           object["sourceKind"] as? String == "fullTranscript" {
+            let parsed = try JSONDecoder().decode(VoiceJournalSections.self, from: r.sections)
+            guard let revision = parsed.organizationSourceRevision, revision > 0 else { throw SupabaseBackupError.invalidRecord }
+            sourceRevision = revision
+        }
+    }
 }
 
 @MainActor enum SupabaseSnapshots {
@@ -289,10 +302,23 @@ struct ContributionBackup: Codable {
                     if groups.last?.last?.speaker == piece.speaker { groups[groups.count - 1].append(piece) }
                     else { groups.append([piece]) }
                 }
-                guard groups.count == session.turns.count else { throw SupabaseBackupError.conflict }
-                for (group, turn) in zip(groups, session.turns) {
-                    guard group[0].speaker == turn.speaker, group.map(\.text).joined() == turn.text,
-                          group.compactMap(\.startMS).min() == turn.startMS, group.compactMap(\.endMS).max() == turn.endMS else { throw SupabaseBackupError.conflict }
+                if let package = session.transcriptPackage {
+                    let localTalk = try localContext.fetch(FetchDescriptor<VoiceConversation>()).first { $0.id == original.id }
+                    let saved = try localTalk?.hwmtRestoredSession.map { try JSONDecoder().decode(StoredConversation.self, from: $0) }
+                    let localScript = groups.map { ($0[0].speaker == "user" ? "User: " : "Assistant: ") + $0.map(\.text).joined() }.joined(separator: "\n")
+                    if let offset = package.recoveryStartUTF8 {
+                        let live = offset == 0 ? "" : String(decoding: package.transcript.utf8.prefix(offset - 1), as: UTF8.self)
+                        let recovered = String(decoding: package.transcript.utf8.dropFirst(offset), as: UTF8.self)
+                        guard saved?.transcriptPackage == package || original.recoveredUserWords == recovered else { throw SupabaseBackupError.conflict }
+                        let restoredProjection = groups.count == session.turns.count && zip(groups, session.turns).allSatisfy { group,turn in group[0].speaker == turn.speaker && group.map(\.text).joined() == turn.text }
+                        guard localScript == live || restoredProjection else { throw SupabaseBackupError.conflict }
+                    } else { guard localScript == package.transcript else { throw SupabaseBackupError.conflict } }
+                } else {
+                    guard groups.count == session.turns.count else { throw SupabaseBackupError.conflict }
+                    for (group, turn) in zip(groups, session.turns) {
+                        guard group[0].speaker == turn.speaker, group.map(\.text).joined() == turn.text,
+                              group.compactMap(\.startMS).min() == turn.startMS, group.compactMap(\.endMS).max() == turn.endMS else { throw SupabaseBackupError.conflict }
+                    }
                 }
                 records.removeAll { ($0.table == "conversations" && $0.record_key.lowercased() == session.conversationID.lowercased()) || ($0.table == "transcript_fragments" && $0.conversation_key?.lowercased() == session.conversationID.lowercased()) }
                 records.append(metadata)

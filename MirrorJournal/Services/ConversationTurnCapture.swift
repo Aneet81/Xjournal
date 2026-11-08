@@ -44,6 +44,8 @@ struct TurnSession: Codable, Equatable {
     var sourcePieces: [String: String]? = [:]
     var playback = TurnPlayback()
     var integrityWarning: String?
+    var recoveryAppend: SessionTranscript.RecoveryAppend?
+    var transcriptFinalized: Bool?
 }
 
 /// Compact cloud document. Exact caption pieces/hashes remain only in the phone outbox.
@@ -61,6 +63,7 @@ struct StoredConversation: Codable, Equatable {
         }
     }
     var schemaVersion = 3
+    var transcriptPackage: SessionTranscript?
     var conversationID: String; var dayKey: String; var timeZone: String
     var startedAt: Date; var endedAt: Date?; var recoveryObservedAt: Date?
     var state: String; var revision: Int; var turns: [Turn]; var playback: TurnPlayback
@@ -69,7 +72,45 @@ struct StoredConversation: Codable, Equatable {
         startedAt = session.startedAt; endedAt = session.endedAt; recoveryObservedAt = session.recoveryObservedAt
         state = session.state; revision = session.revision; turns = session.turns.map(Turn.init); playback = session.playback
     }
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, conversationID, dayKey, timeZone, startedAt, endedAt, recoveryObservedAt, state, revision, turns, playback
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if try c.decode(Int.self, forKey: .schemaVersion) == 4 {
+            let package = try SessionTranscript(from: decoder)
+            self.init(try package.readerSession())
+            schemaVersion = 4; transcriptPackage = package
+            return
+        }
+        self.init(TurnSession(conversationID: try c.decode(String.self, forKey: .conversationID),
+            dayKey: try c.decode(String.self, forKey: .dayKey), timeZone: try c.decode(String.self, forKey: .timeZone),
+            startedAt: try c.decode(Date.self, forKey: .startedAt)))
+        schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        conversationID = try c.decode(String.self, forKey: .conversationID)
+        dayKey = try c.decode(String.self, forKey: .dayKey)
+        timeZone = try c.decode(String.self, forKey: .timeZone)
+        startedAt = try c.decode(Date.self, forKey: .startedAt)
+        endedAt = try c.decodeIfPresent(Date.self, forKey: .endedAt)
+        recoveryObservedAt = try c.decodeIfPresent(Date.self, forKey: .recoveryObservedAt)
+        state = try c.decode(String.self, forKey: .state)
+        revision = try c.decode(Int.self, forKey: .revision)
+        turns = try c.decode([Turn].self, forKey: .turns)
+        playback = try c.decode(TurnPlayback.self, forKey: .playback)
+    }
+    func encode(to encoder: Encoder) throws {
+        if let transcriptPackage { try transcriptPackage.encode(to: encoder); return }
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(schemaVersion, forKey: .schemaVersion)
+        try c.encode(conversationID, forKey: .conversationID)
+        try c.encode(dayKey, forKey: .dayKey); try c.encode(timeZone, forKey: .timeZone)
+        try c.encode(startedAt, forKey: .startedAt); try c.encodeIfPresent(endedAt, forKey: .endedAt)
+        try c.encodeIfPresent(recoveryObservedAt, forKey: .recoveryObservedAt)
+        try c.encode(state, forKey: .state); try c.encode(revision, forKey: .revision)
+        try c.encode(turns, forKey: .turns); try c.encode(playback, forKey: .playback)
+    }
     func validate() throws {
+        if let transcriptPackage { try transcriptPackage.validate(); return }
         guard schemaVersion == 3, UUID(uuidString: conversationID) != nil, DateKeys.isValidDayKey(dayKey),
               TimeZone(identifier: timeZone) != nil || timeZone == "legacy_unrecorded",
               revision > 0, ["capturing", "ended", "interrupted"].contains(state), (state != "ended" || endedAt != nil), startedAt.timeIntervalSinceReferenceDate.isFinite,
@@ -96,6 +137,8 @@ struct StoredConversation: Codable, Equatable {
 struct TurnCheckpoint: Codable, Equatable {
     var session_payload: TurnSession
     var expected_revision: Int
+    // Persist the request format so upgrading cannot change a lost-ack replay.
+    var storageVersion: Int? = nil
 }
 
 /// Local event pieces are recovery evidence during staging, never new cloud rows in this protocol.
@@ -284,6 +327,19 @@ private struct TurnOutbox: Codable {
         save()
     }
 
+    /// Adopt retained local captions without rewriting/deleting the legacy store.
+    func adoptClosedSession(_ session: TurnSession, pieces: [TurnPiece]) throws {
+        guard !loadFailed, diskCurrent, !localConflict, session.state != "capturing",
+              session.endedAt != nil, UUID(uuidString: session.conversationID) != nil,
+              Set(pieces.map(\.id)).count == pieces.count,
+              pieces.map(\.sequence).sorted() == Array(0..<pieces.count) else { throw CaptureError.invalid }
+        if hasSession(UUID(uuidString: session.conversationID)!) { return }
+        let previous = archive
+        archive.records.append(.init(session: session, pieces: pieces))
+        rebuild(archive.records.count - 1)
+        do { try persist() } catch { archive = previous; throw error }
+    }
+
     func receive(_ event: LiveVoiceEvent, sessionID: UUID) {
         guard !loadFailed, let speaker = event.speaker, let text = event.text,
               let i = archive.records.firstIndex(where: { $0.session.conversationID == sessionID.uuidString }),
@@ -306,6 +362,51 @@ private struct TurnOutbox: Codable {
         rebuild(i); save()
     }
 
+    func completeTranscriptRecovery(sessionID: UUID, append: SessionTranscript.RecoveryAppend?) throws {
+        guard !loadFailed, diskCurrent,
+              let i = archive.records.firstIndex(where: { $0.session.conversationID == sessionID.uuidString }),
+              archive.records[i].session.state != "capturing" else { throw CaptureError.invalid }
+        if let prior = archive.records[i].session.recoveryAppend {
+            guard prior == append else { throw CaptureError.conflict }
+            return
+        }
+        if archive.records[i].session.transcriptFinalized == true && append == nil { return }
+        let previous = archive
+        archive.records[i].session.recoveryAppend = append
+        archive.records[i].session.transcriptFinalized = true
+        archive.records[i].session.revision += 1
+        do { try persist() } catch { archive = previous; throw error }
+    }
+    func transcriptPackage(sessionID: UUID) throws -> SessionTranscript {
+        guard !loadFailed, diskCurrent,
+              let record = archive.records.first(where: { $0.session.conversationID == sessionID.uuidString }),
+              record.session.integrityWarning == nil else { throw CaptureError.invalid }
+        let result = SessionTranscript(session: record.session)
+        try result.validate()
+        return result
+    }
+
+    func prepareFullTranscriptUpload(sessionID: UUID) throws {
+        guard !loadFailed, diskCurrent, !localConflict,
+              let i = archive.records.firstIndex(where: { $0.session.conversationID == sessionID.uuidString }),
+              archive.records[i].session.state != "capturing" else { throw CaptureError.invalid }
+        let record = archive.records[i]
+        let oldAcknowledgment = record.acknowledgedRevision >= record.session.revision && record.acknowledgedStorageVersion != 4
+        let oldPending = record.inFlight.map { $0.storageVersion != 4 && $0.session_payload.revision == record.session.revision } ?? false
+        guard oldAcknowledgment || oldPending else { return }
+        let previous = archive
+        archive.records[i].session.revision += 1
+        do { try persist() } catch { archive = previous; throw error }
+    }
+
+    func transcriptAcknowledged(sessionID: UUID, revision: Int) -> Bool {
+        guard !loadFailed, diskCurrent, !localConflict,
+              let record = archive.records.first(where: { $0.session.conversationID == sessionID.uuidString }) else { return false }
+        return record.serverHold == nil && record.acceptedServerDigest == nil && record.inFlight == nil
+            && record.session.revision == revision && record.acknowledgedRevision == revision
+            && record.acknowledgedStorageVersion == 4
+    }
+
     func observePlayback(_ playback: TurnPlayback, sessionID: UUID) {
         guard !loadFailed, let i = archive.records.firstIndex(where: { $0.session.conversationID == sessionID.uuidString }),
               archive.records[i].session.state == "capturing", archive.records[i].session.playback != playback else { return }
@@ -321,6 +422,7 @@ private struct TurnOutbox: Codable {
         guard !loadFailed, let i = archive.records.firstIndex(where: { $0.session.conversationID == id.uuidString }),
               archive.records[i].session.state == "capturing" else { return }
         archive.records[i].session.state = confirmed ? "ended" : "interrupted"
+        archive.records[i].session.transcriptFinalized = confirmed
         archive.records[i].session.endedAt = at
         archive.records[i].session.revision += 1
         rebuild(i); save()
@@ -388,6 +490,35 @@ private struct TurnOutbox: Codable {
     func locallyProvenSnapshot(_ stored: StoredConversation) throws -> TurnSession {
         try stored.validate()
         guard let record = archive.records.first(where: { $0.session.conversationID.lowercased() == stored.conversationID.lowercased() }) else { throw CaptureError.conflict }
+        if let package = stored.transcriptPackage {
+            for candidate in [effectiveSession(record), record.inFlight?.session_payload].compactMap({ $0 }) {
+                if SessionTranscript(session: candidate) == package { return candidate }
+            }
+            guard package.revision == record.acknowledgedRevision else { throw CaptureError.conflict }
+            let ids = record.acknowledgedSourceIDs ?? []
+            let pieces = record.pieces.filter { ids.contains($0.id) }.sorted {
+                let a = $0.startMS ?? Double($0.sequence), b = $1.startMS ?? Double($1.sequence)
+                return a == b ? $0.sequence < $1.sequence : a < b
+            }
+            var groups: [[TurnPiece]] = []
+            for piece in pieces {
+                if groups.last?.last?.speaker == piece.speaker { groups[groups.count - 1].append(piece) }
+                else { groups.append([piece]) }
+            }
+            var proof = record.session
+            proof.state = package.state; proof.revision = package.revision; proof.endedAt = package.endedAt
+            if package.recoveryStartUTF8 == nil { proof.recoveryAppend = nil }
+            proof.sourceHashes = proof.sourceHashes.filter { ids.contains($0.key) }
+            proof.sourcePieces = proof.sourcePieces?.filter { ids.contains($0.key) }
+            proof.turns = groups.enumerated().map { index, group in
+                CapturedTurn(id: package.conversationID + ":ack:" + String(index), sessionID: package.conversationID,
+                    speaker: group[0].speaker, startMS: group.compactMap(\.startMS).min(), endMS: group.compactMap(\.endMS).max(),
+                    receivedAt: group[0].receivedAt, text: group.map(\.text).joined(), sourceEventIDs: group.map(\.id),
+                    interrupted: false, completion: package.state == "capturing" ? "provisional" : "session_closed", changedAtRevision: package.revision)
+            }
+            guard SessionTranscript(session: proof) == package else { throw CaptureError.conflict }
+            return proof
+        }
         for candidate in [effectiveSession(record), record.inFlight?.session_payload].compactMap({ $0 }) where StoredConversation(candidate) == stored { return candidate }
         guard stored.revision == record.acknowledgedRevision, stored.state == "capturing" else { throw CaptureError.conflict }
         let ids = record.acknowledgedSourceIDs ?? []
@@ -426,14 +557,14 @@ private struct TurnOutbox: Codable {
               let i = archive.records.firstIndex(where: { $0.session.conversationID == sessionID.uuidString }),
               archive.records[i].session.state != "capturing", archive.records[i].session.integrityWarning == nil,
               archive.records[i].serverHold == nil, archive.records[i].acceptedServerDigest == nil else { return false }
-        if archive.records[i].acknowledgedStorageVersion != 3,
+        if ![3, 4].contains(archive.records[i].acknowledgedStorageVersion ?? 0),
            archive.records[i].inFlight == nil, archive.records[i].acknowledgedRevision >= archive.records[i].session.revision {
             let previous = archive
             archive.records[i].inFlight = .init(session_payload: archive.records[i].session,
                 expected_revision: archive.records[i].acknowledgedRevision)
             do { try persist() } catch { archive = previous; throw error }
         }
-        return archive.records[i].acknowledgedStorageVersion == 3 && archive.records[i].inFlight == nil
+        return [3, 4].contains(archive.records[i].acknowledgedStorageVersion ?? 0) && archive.records[i].inFlight == nil
             && archive.records[i].acknowledgedRevision >= archive.records[i].session.revision
     }
 
@@ -482,7 +613,7 @@ private struct TurnOutbox: Codable {
         archive.generation = next.generation
     }
 
-    func sync(owner: String, drainClosed: Bool = false, immutableSessionStorage: Bool = false,
+    func sync(owner: String, drainClosed: Bool = false, immutableSessionStorage: Bool = false, storageVersion: Int = 3,
               inspect: (([ServerCheckTarget]) async throws -> [TurnSession])? = nil,
               inspectOnly: Bool = false, receiptObserved: ((String,Int,Bool)->Void)? = nil, upload: (TurnCheckpoint) async throws -> Int) async {
         guard !loadFailed, diskCurrent, inspectOnly || !uploadsPaused else { return }
@@ -538,7 +669,7 @@ private struct TurnOutbox: Codable {
                     attempts -= 1
                     guard archive.records[i].inFlight != nil || archive.records[i].session.revision > archive.records[i].acknowledgedRevision else { break }
                     if archive.records[i].inFlight == nil {
-                        archive.records[i].inFlight = .init(session_payload: archive.records[i].session, expected_revision: archive.records[i].acknowledgedRevision)
+                        archive.records[i].inFlight = .init(session_payload: archive.records[i].session, expected_revision: archive.records[i].acknowledgedRevision, storageVersion: immutableSessionStorage ? storageVersion : nil)
                         try persist()
                     }
                     guard !uploadsPaused else { break }
@@ -546,7 +677,7 @@ private struct TurnOutbox: Codable {
                     let ack = try await upload(request)
                     guard ack == request.session_payload.revision else { throw CaptureError.invalid }
                     archive.records[i].acknowledgedRevision = ack
-                    if immutableSessionStorage { archive.records[i].acknowledgedStorageVersion = 3 }
+                    if immutableSessionStorage { archive.records[i].acknowledgedStorageVersion = request.storageVersion ?? 3 }
                     archive.records[i].acknowledgedSourceIDs = Set(request.session_payload.sourceHashes.keys)
                     // Retire only this acknowledged envelope; keep newer words and canonical local sources.
                     archive.records[i].inFlight = nil; archive.records[i].failure = nil
@@ -628,7 +759,7 @@ private struct TurnOutbox: Codable {
         while diskCurrent && archive.owner == owner {
             let targets = archive.records.compactMap { record -> (ServerCheckTarget, String)? in
                 guard record.session.state != "capturing",
-                      !(skippingImmutable && record.acknowledgedStorageVersion == 3 && record.serverHold == nil && record.inFlight == nil && record.acknowledgedRevision >= record.session.revision),
+                      !(skippingImmutable && [3, 4].contains(record.acknowledgedStorageVersion ?? 0) && record.serverHold == nil && record.inFlight == nil && record.acknowledgedRevision >= record.session.revision),
                       let fingerprint = try? baseFingerprint(record),
                       fingerprints[record.session.conversationID] != fingerprint else { return nil }
                 return (ServerCheckTarget(sessionID: record.session.conversationID, dayKey: record.session.dayKey), fingerprint)

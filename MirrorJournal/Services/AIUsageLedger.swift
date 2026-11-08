@@ -5,7 +5,7 @@ import CryptoKit
 /// Fixed labels and numeric fields only. Never serialize a provider body, error message or prompt.
 actor AIUsageLedger {
     enum Operation: String, Codable, CaseIterable { case voice, organization, reflection, dayMemoryEvidence, legacyOrganization }
-    enum Model: String, Codable, Hashable { case live = "gpt-live-1", mini = "gpt-4o-mini", reflection = "gpt-5-mini" }
+    enum Model: String, Codable, Hashable { case live = "gpt-live-1", mini = "gpt-4o-mini", reflection = "gpt-5-mini", luna = "gpt-6-luna" }
     enum Outcome: String, Codable { case inFlight, completed, incomplete, refused, failed, httpError, transportError, invalidResponse, cancelled, interrupted }
     struct Tokens: Codable, Equatable, Hashable {
         var input: Int?, output: Int?, total: Int?, cachedInput: Int?, reasoningOutput: Int?

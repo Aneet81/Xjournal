@@ -74,6 +74,10 @@ struct AppRootView: View {
             AppDiagnostics.shared.bindOwner(supabase.diagnosticsScope)
             AppDiagnostics.shared.record(.appOpened,context:AppDiagnostics.shared.context())
             supabase.turnCapture = voice.turnCapture
+            supabase.organizationConfirmed = { id, revision in
+                guard voice.audioRecovery.record(id)?.transcriptWorkflow == true else { return }
+                try voice.audioRecovery.confirmOrganization(id: id, revision: revision)
+            }
             await supabase.configure(modelContext.container)
             #if DEBUG
             if let day=ProcessInfo.processInfo.environment["JOURNAL_DAY_MEMORY_PROBE"] {

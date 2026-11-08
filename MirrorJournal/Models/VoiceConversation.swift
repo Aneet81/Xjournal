@@ -91,6 +91,7 @@ struct VoiceJournalSections: Codable, Equatable {
     var evidenceBySection: [String: [String]]? = nil
     var fragmentIDsBySection: [String: [String]]? = nil
     var sourceKind: String? = nil
+    var organizationSourceRevision: Int? = nil
     // A reversible projection checkpoint, not model-generated journal content.
     var dailyProjection: DailyJournalProjection? = nil
     var organizationOperations: [VoiceOrganizationOperation]? = nil
@@ -123,6 +124,7 @@ struct VoiceJournalSections: Codable, Equatable {
     }
 
     func validate(userWords: String) throws {
+        if sourceKind == "fullTranscript" { return } // Typed direct fields; no sentence/quote matching.
         try organization.validate(transcript: userWords)
         for quotes in (evidenceBySection ?? [:]).values {
             guard !quotes.isEmpty, quotes.allSatisfy({ !$0.isEmpty && userWords.contains($0) }) else {
@@ -310,6 +312,7 @@ enum VoiceConversationStore {
         if existing == nil { context.insert(entry) }
         for (name, path) in DailyJournalProjection.paths { entry[keyPath: path] = projection.rendered[name] ?? "" }
         entry.rating = projection.rendered["rating"].flatMap(Int.init)
+        entry.ratingNumber = entry.rating == nil ? projection.rendered["rating"].flatMap(Double.init) : nil
         entry.updatedAt = now
         entry.needsCloudSync = true
         let receipt = VoiceJournalContribution(
@@ -327,6 +330,7 @@ enum VoiceConversationStore {
 
     static func withSources(_ sections: VoiceJournalSections, conversation: VoiceConversation, context: ModelContext) throws -> VoiceJournalSections {
         var result = sections
+        if sections.sourceKind == "fullTranscript" { return result }
         let quotes = sections.evidenceBySection ?? sections.items.mapValues { [$0.evidence] }
         result.evidenceBySection = quotes
         result.sourceKind = conversation.recoveredUserWords == nil ? "transcriptFragments" : "recoveredAudio"
@@ -375,9 +379,9 @@ struct DailyJournalProjection: Codable, Equatable {
         make(current: current, previous: previous, additions: [incoming], checkpoint: nil)
     }
 
-    @MainActor static func make(current: DailyEntry, previous: [Part], additions: [Part], checkpoint: Self?) -> Self {
+    @MainActor static func make(current: DailyEntry, previous: [Part], additions: [Part], checkpoint: Self?, replacing: Set<String> = []) -> Self {
         var values = paths.mapValues { current[keyPath: $0] }
-        values["rating"] = current.rating.map(String.init) ?? ""
+        values["rating"] = current.ratingText
         let seed = checkpoint ?? previous.last?.sections.dailyProjection
         var state = seed ?? Self(baseline: values, excluded: [:], rendered: values)
         let oldIDs = previous.map(\.id)
@@ -411,7 +415,7 @@ struct DailyJournalProjection: Codable, Equatable {
                 state.excluded[name]?.append(contentsOf: additions.filter { $0.startedAt < current.updatedAt }.map(\.id))
             }
         }
-        let parts = (previous + additions).sorted(by: chronological)
+        let parts = (previous.filter { !replacing.contains($0.id) } + additions).sorted(by: chronological)
         for name in values.keys {
             let additions = parts.filter {
                 !(state.excluded[name] ?? []).contains($0.id)
