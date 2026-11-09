@@ -136,6 +136,7 @@ struct JournalView: View {
                     HStack(alignment: .top, spacing: 8) {
                         Text(entry.displayDate().formatted(date: .numeric, time: .omitted)).frame(width: 80, alignment: .leading)
                         Text(entry.hasRating ? entry.ratingText : "—").frame(width: 28)
+                            .foregroundStyle(entry.hasRating ? (entry.rating.flatMap(RatingLevel.storedLevel(for:))?.color ?? Color.primary) : Color.primary)
                         Text(entry.journal.isEmpty ? entry.labeledText : entry.journal)
                             .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                     }.font(.caption).foregroundStyle(Color.primary).padding(.vertical, 10)
