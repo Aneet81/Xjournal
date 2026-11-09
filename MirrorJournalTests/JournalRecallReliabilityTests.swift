@@ -14,6 +14,12 @@ import Supabase
         XCTAssertTrue(reply.contains("never invent AM/PM")); XCTAssertNil(m.readout)
         let exact = try await m.reply(to: "Read my sleep time")
         XCTAssertTrue(exact.contains("around eleven")); XCTAssertNotNil(m.readout)
+        let numeric = DayMemory(day: "2026-08-03", records: [.init(table: "journal_entries", record_key: "2026-08-03", day_key: "2026-08-03", payload: ["wakeUp": .integer(6), "studyHours": .double(1.5)])], issues: [])
+        XCTAssertTrue(numeric.sources().0.contains { $0.text == "6" })
+        XCTAssertTrue(numeric.sources().0.contains { $0.text == "1.5" })
+        let numericRead = try DayMemoryReadout.make(day: numeric.day, fields: ["wakeUp", "studyHours"], records: numeric.records)
+        XCTAssertEqual(numericRead.sections.map(\.text), ["6", "1.5"])
+
     }
     func testCloudMonthFieldLookupThenDaySwitchAndOwnerChange() async throws {
         var owner: String? = "a", queries: [String] = []
