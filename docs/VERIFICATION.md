@@ -2,6 +2,14 @@
 
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
+## Personal dashboard
+
+Eight browser contract checks pass against the final dashboard modules: every read owner-filtered, metadata-only bounded projections, absent counts and provider errors rejected, malformed lists rejected, missing/paused/invalid schedule, exact civil schedule and date formatting. The actual pinned Supabase JS 2.119.0 SDK synthetic Auth/PostgREST fixture verifies no user creation, owner gate, successful projected counts/lists/settings, working interrupted filter, retained stale data on 503, and immediate sign-out clearing during a pending refresh. Nonowner sign-in stays on the denied login screen. Desktop and 390×844 mobile layouts inspected; no application console errors before intentional network-failure injection. The fixture request assertions passed; this does not prove live owner authentication or genuine cross-user backend access.
+
+Production anonymous REST reads on session_conversations, journal_entries, daily_findings, hwmt_backend_jobs and hwmt_backend_settings all returned 401. No data/schema/permission mutation or real OTP was performed against Supabase. Vendored SDK matches the registry SHA-512-verified package byte-for-byte; only public publishable configuration is bundled. Python fixture compiles. Native tests were not rerun because no native app code changed. Upstream vendored JS contains existing trailing whitespace; authored files pass diff whitespace checks.
+
+Dashboard code `335843cec83a66238e88e914a998e8a271d36bc2` was pushed and remote-verified. Vercel dashboard-only zip upload contains nine files / 242.2 KB; project name xjournal-admin, Hobby. Publishing stopped for Vercel's six-digit email identity check; the owner must complete it in the retained browser tab. No successful deployment or live owner acceptance yet. No paid service/trial, model call, phone install or private-content upload.
+
 ## Scheduled backend HWMT — backend deployed; phone/activation pending
 
 - `/tmp/hwmt-backend-final2.xcresult`: 35 focused native tests pass (HWMT, request, backend payload/restore and Supabase backup). `/tmp/hwmt-backend-handover.xcresult`: three backend tests pass, including the additional production-mode ownership/relaunch gate. Two payload/settings cases overlap the earlier 35; do not sum these as 38 unique tests.

@@ -2,9 +2,9 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
-## Personal dashboard — local checks passed; hosting and owner sign-in pending
+## Personal dashboard — verified code pushed; Vercel identity check pending
 
-`admin/` implements a free static read-only owner overview using existing Supabase Auth/RLS. Eight browser contract checks pass; actual vendored SDK synthetic OTP/owner gate/metadata reads/filter/stale snapshot/sign-out pass, with desktop/mobile inspection. Anonymous hosted reads are denied (401) for all five used tables. No database or phone change, paid call, remote diagnostic upload or fake online count. Hosting and real authenticated owner readback are not yet verified. Existing ConversationGuide edits are unrelated and preserved. [Contract and reproduction](PERSONAL_DASHBOARD.md).
+`admin/` implements a free static read-only owner overview using existing Supabase Auth/RLS. Eight browser contract checks pass; actual vendored SDK synthetic OTP/owner gate/metadata reads/filter/stale snapshot/sign-out pass, with desktop/mobile inspection. Anonymous hosted reads are denied (401) for all five used tables. No database or phone change, paid call, remote diagnostic upload or fake online count. Code is pushed at `335843c`. Vercel Drop accepted the dashboard-only nine-file package for `xjournal-admin` in the Hobby workspace; publishing is paused at its email identity verification. No live URL/deployment success is claimed. Git import defaulted to main (which lacks admin), so this candidate uses an exact static upload; automatic Git deployments are not configured. Real authenticated owner readback is also pending. Existing ConversationGuide edits are unrelated and preserved. [Contract and reproduction](PERSONAL_DASHBOARD.md).
 
 ## Build 22 journal recall — installed; physical recall acceptance pending
 
