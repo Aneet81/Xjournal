@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Personal dashboard — local checks passed; hosting and owner sign-in pending
+
+`admin/` implements a free static read-only owner overview using existing Supabase Auth/RLS. Eight browser contract checks pass; actual vendored SDK synthetic OTP/owner gate/metadata reads/filter/stale snapshot/sign-out pass, with desktop/mobile inspection. Anonymous hosted reads are denied (401) for all five used tables. No database or phone change, paid call, remote diagnostic upload or fake online count. Hosting and real authenticated owner readback are not yet verified. Existing ConversationGuide edits are unrelated and preserved. [Contract and reproduction](PERSONAL_DASHBOARD.md).
+
 ## Build 22 journal recall — installed; physical recall acceptance pending
 
 Build 21 uses the shared local/cloud day reader, but lacks a whole-month route; closely spaced user captions can remain one logical question without an assistant caption between them. New code separates consumed lookup questions, adds bounded owner-scoped month journal retrieval, preserves month/field on year correction, and keeps day/topic replacement and stale-result checks. Mixed string/numeric time fields are delivered as complete labelled values without requiring clock parsing or an additional quote-selector request for factual time/hour questions. Pending transfer, lookup failure and confirmed-empty date results remain distinct in guidance. No schema, saving, organization or voice/model change is introduced.

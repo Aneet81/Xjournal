@@ -76,9 +76,9 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 ## Scope and non-goals
 
 - Personal use, simple UI, one agent, targeted fixes and meaningful tests; preserve working features. No general productivity/goal-planning system, extra tabs, third-party dependency expansion or App Store deployment in current scope.
-- Supabase email sign-in and one pinned official Swift client dependency are explicitly approved. Only the confirmed owner accesses cloud records. No general multiuser sharing or admin dashboard. Initial import stays gated by preview approval; shipping schema/code does not establish a successful real-data upload.
-- Beyond the approved single-day recall, full-history semantic memory, spoken End, “Hey Journal” launch and a feedback/admin dashboard are requested/deferred. Do not claim ratings retrain model weights or that the app remembers unprovided history. Outside explicit single-day recall, existing journals remain placement/style examples, not evidence of today's facts.
-- Dashboard work was explicitly deferred to restore real journaling. Separate test feedback from real diary facts; proposed guide versioning/retesting/rollback is not implemented. See [Decisions](docs/DECISIONS.md).
+- Supabase email sign-in and one pinned official Swift client dependency are explicitly approved. Only the confirmed owner accesses cloud records. No general multiuser sharing. A separate personal read-only dashboard is now approved; see [contract](docs/PERSONAL_DASHBOARD.md). Initial import stays gated by preview approval; shipping schema/code does not establish a successful real-data upload.
+- Beyond the approved single-day recall, full-history semantic memory, spoken End, “Hey Journal” launch and a feedback dashboard are requested/deferred. Do not claim ratings retrain model weights or that the app remembers unprovided history. Outside explicit single-day recall, existing journals remain placement/style examples, not evidence of today's facts.
+- The earlier dashboard deferral is superseded only for a free personal read-only overview, using existing owner access. No paid services, new telemetry or global user administration. Separate test feedback from real diary facts; proposed guide versioning/retesting/rollback is not implemented. See [Decisions](docs/DECISIONS.md).
 
 ## Personal understanding and reviewed profile foundation
 

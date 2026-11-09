@@ -174,3 +174,7 @@ A genuine interruption suspends audio and drops incoming speech rather than grow
 
 ## Source-review toast
 LiveVoiceView observes VoiceJournalCoordinator.sourceReviewNoticeKey instead of rendering the permanent source-review text/link. The key includes affected session IDs and phone/cloud revisions; it does not clear any hold. AppFeedback hashes it into a bounded 32-entry UserDefaults acknowledgment list and uses the existing six-second informational toast. Same-key syncs/relaunch remain quiet; a changed held revision can notify again. Existing Supabase review controls and persistent local-storage errors remain.
+
+## Personal web overview
+
+`admin/` is a standalone static owner-authenticated read-only dashboard. It reuses current cloud tables without app/schema changes; metadata-only polling and tab-scoped Auth are independent of native capture. [Access, projections, tests and deployment](PERSONAL_DASHBOARD.md).

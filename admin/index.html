@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="light">
+<title>Journal Voice · Personal dashboard</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="styles.css">
+<script defer src="vendor/supabase.js"></script><script type="module" src="app.js"></script>
+</head>
+<body>
+<header><a class="brand" href="./"><span class="mark" aria-hidden="true">▥</span>Journal Voice<span class="personal">Personal dashboard</span></a><span class="readonly">Read only</span></header>
+<main>
+<section id="login" class="login">
+<p class="eyebrow">YOUR PRIVATE OVERVIEW</p><h1>A clear view of<br>what’s saved.</h1>
+<p class="intro">Check your conversations, journal backups and reflections in one place.</p>
+<form id="email-form"><label for="email">Your Journal Voice email</label><input id="email" type="email" autocomplete="email" required placeholder="you@example.com"><button type="submit">Send sign-in code <span aria-hidden="true">→</span></button></form>
+<form id="code-form" hidden><label for="code">Code from your email</label><input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" required minlength="6" maxlength="12"><button type="submit">Open dashboard →</button><button type="button" id="change-email" class="text-button">Use another email</button></form>
+<p id="auth-message" role="status" aria-live="polite"></p><p class="fine">Uses your existing account. No new account is created. Your session stays in this browser tab until you sign out or close it.</p>
+</section>
+<section id="dashboard" hidden>
+<div class="heading"><div><p class="eyebrow">PERSONAL OVERVIEW</p><h1>Your journal, at a glance.</h1><p id="account" class="muted"></p></div><div class="actions"><button id="refresh" class="secondary">↻ Refresh</button><button id="signout" class="text-button">Sign out</button></div></div>
+<div class="sync-line"><span class="dot" aria-hidden="true"></span><span id="sync-status" role="status" aria-live="polite">Loading saved data…</span><span class="poll-note">Refreshes every 15 seconds while open</span></div>
+<div class="metrics">
+<article><span>Saved conversations</span><strong id="sessions-count">—</strong><small>One record per Talk session</small></article>
+<article><span>Journal days</span><strong id="journals-count">—</strong><small>Saved in Supabase</small></article>
+<article><span>HWMT reflections</span><strong id="findings-count">—</strong><small>Days with a findings record</small></article>
+<article><span>Jobs needing attention</span><strong id="attention-count">—</strong><small>Failed or held backend jobs</small></article>
+</div>
+<div class="content-grid"><section class="panel"><div class="panel-heading"><div><h2>Recent conversations</h2><p>Latest 50 server saves · newest first</p></div><label class="filter-label">Status<select id="session-filter"><option value="all">All sessions</option><option value="ended">Ended</option><option value="interrupted">Interrupted</option><option value="capturing">Capturing</option></select></label></div><div class="table-scroll"><table><thead><tr><th>Journal date</th><th>Status</th><th>Revision</th><th>Last server save</th></tr></thead><tbody id="sessions"></tbody></table></div></section>
+<aside><section class="panel compact"><p class="eyebrow">PHONE ACTIVITY</p><h2>Not reported</h2><p>This dashboard sees server saves, not whether your phone is online or recording. Offline work appears after it syncs.</p></section><section class="panel compact"><p class="eyebrow">ANALYSIS SCHEDULE</p><h2 id="schedule-title">—</h2><p id="schedule-detail">Loading your backend settings…</p><p class="fine">Change this in the iPhone app’s Settings.</p></section></aside></div>
+<section class="panel jobs-panel"><div class="panel-heading"><div><h2>Analysis jobs</h2><p>Latest 50 backend jobs · this does not include local-only work</p></div></div><div class="table-scroll"><table><thead><tr><th>Journal date</th><th>State</th><th>Attempts</th><th>Created</th><th>Completed</th></tr></thead><tbody id="jobs"></tbody></table></div></section>
+<p class="fine footer-note">Only save and job metadata is requested. Journal wording, transcripts, audio and profile statements are not loaded here. Counts are independent reads, not one atomic database snapshot.</p>
+</section>
+</main><footer>Journal Voice <span>Private account access · Existing Supabase permissions</span></footer>
+</body></html>
