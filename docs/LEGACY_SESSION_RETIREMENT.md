@@ -1,6 +1,18 @@
 # Compact sessions and reversible legacy retirement
 
-## Current versus historical
+## Renewed retirement scope — not executed
+
+The owner now requests removal of obsolete cloud fragment storage and unnecessary historical formats, keeping the database required by the latest build. Repository installation evidence identifies build 14, not build 12. Preserve organized journal/history and useful raw words while eliminating obsolete representation; no broad journal reset is authorized. The prior inventory below is historical.
+
+The November 8 live review found 4,722 fragments, 21 old conversation parents, seven daily projections and 18 old receipts; seven compact sessions comprise four schema-3 and three schema-4 records. Six session receipts, 393 journal entries, six findings and one profile decision remain active; import_batches is empty. Recheck counts at execution.
+
+Session contributions are not redundant: current client backup/restore, the session source guard and receipt trigger require them. They link the journal day and exact session revision and prevent repeat application. Retain this active relationship unless a tested replacement is delivered. No artificial child table is required for an independent entity.
+
+Execution brief: first reconcile retained legacy words and receipt/source references into the supported session contract, then test actual SDK reads/restoration and current writes without legacy table dependencies. Block obsolete authenticated table/RPC writes, test direct and RPC bypasses, and prepare dependency-ordered removal with a verified private export and rollback. Preserve local pending caption evidence until its distinct durability consumers are replaced. Convert existing schema-3 rows only after source/receipt/HWMT/profile references have been reconciled. Do not deploy a cutoff that breaks current acknowledged legacy receipt uploads or the compatibility promotion bridge. No deletion, migration, cutoff or installation has occurred in this step.
+
+Acceptance requires exact text preservation, no duplicate organization after retry/relaunch, owner isolation, current session/journal/receipt saving, historical read/restore, old-writer rejection and matching hosted inventory. A new binary alone is not completion.
+
+## Historical inventory
 
 The current installed build 9 (following the initial build-5 cutover) uses one compact `session_conversations` row for each Talk-to-End session, both speakers included. Multiple sessions can share a day; there is no daily session limit. `StoredConversation` omits caption proof arrays. `SupabaseBackup` dispatches the session RPC and its active snapshot selection skips old raw construction, preserving the hang repair. Day memory and missing-only restore prefer compact sessions while still reading compatibility tables. Local restored turns use explicitly derived identities, not original caption IDs. HWMT/source references and final session receipts retain their existing links.
 

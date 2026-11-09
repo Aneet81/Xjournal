@@ -131,3 +131,7 @@ The additive `profile_decisions` row stores the approved decision subset for one
 ## Manual day rating
 
 New journal snapshots always contain `payload.rating` (number or JSON null). Existing JSONB and revision-checked `sync_journal_records` accept this without schema migration. Manual taps update the local entry and request this same authenticated writer; there is no OpenAI request or independent direct-table update. Confirmation requires the current snapshot digest to match its saved receipt. Missing/null rating is equivalent only for comparison, preserving historical receipts and missing-key restore without backfill. Existing numeric ratings, including legacy decimal companion values, remain supported.
+
+## Relationship and retirement discipline
+
+Follow AGENTS.md's database relationship checklist for every schema change. The active session receipt joins session source to journal day; it is not an empty duplicate of either. Tables may be independent entities without children. Historical retirement is tracked in [the retirement plan](LEGACY_SESSION_RETIREMENT.md); the renewed removal request is not yet deployed.

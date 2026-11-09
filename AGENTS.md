@@ -40,6 +40,14 @@
 - Use the latest explicit owner decision for intent. Keep superseded decisions in History; mark unverified claims and proposals clearly. Never turn a proposed integration into an implemented feature in prose.
 - After compaction, read this file and Status first, then the relevant document/file-map row. Work with one agent unless the owner authorizes delegation.
 
+## Database relationships and retirement
+
+- Before adding or changing a table, document its purpose, owner, stable key, real parent/child relationships, readers/writers, retry semantics and deletion behavior in docs/SUPABASE.md. Use owner-scoped foreign keys where the relationship is real; document JSON/application-only references explicitly. Independent entities do not require artificial children.
+- A replacement is not complete merely because its new writer works. Track old-writer cutoff, retained-data conversion/removal, reader/restore cutover, obsolete code removal and production verification separately in docs/STATUS.md.
+- Keep cloud session transcripts plain and speaker-labelled; session metadata belongs outside the text. Do not reintroduce per-caption cloud rows or turn metadata into the schema-4 transcript.
+- Do not remove receipt/relationship records because they look like IDs: verify their duplicate-prevention, source-revision and restoration roles first. Preserve those guarantees if their representation changes.
+- Prepare and verify exact backup, dependency-ordered migration and rollback before production retirement. Permanent deletion requires the existing exact-scope action-time approval; do not treat a paused retirement as completed or silently carry it into unrelated feature work.
+
 ## Storage upkeep
 
 - Keep Xjournal as the active build focus. Avoid retaining obsolete generated exports, duplicate build products, temporary dependency installs and disposable caches after their task is complete.
