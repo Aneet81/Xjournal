@@ -4,7 +4,7 @@ Owner intent: wait for at least **1,200 new, unanalyzed user words**, then analy
 
 ## Server clock runner — backend deployed; client pending
 
-The owner superseded phone-only day-end scheduling with a selected Settings clock and backend execution. [Backend contract and gates](HWMT_BACKEND.md) records the new implementation. The backend and minute scheduler are deployed/idle with no owner schedule yet; client build 18 is prepared but not installed. The local path below still describes installed build 16. The existing word threshold remains unchanged.
+The owner superseded phone-only day-end scheduling with a selected Settings clock and backend execution. [Backend contract and gates](HWMT_BACKEND.md) records the new implementation. The backend and minute scheduler are deployed/idle with no owner schedule yet; client build 18 is installed but owner schedule activation is pending. The local path below describes the retained local mode before server handover. The existing word threshold remains unchanged.
 
 ## Implemented local path
 

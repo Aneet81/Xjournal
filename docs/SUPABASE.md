@@ -17,7 +17,7 @@ SwiftData remains the immediate offline store. Supabase backs up journal snapsho
 
 ## Scheduled HWMT backend — deployed, user activation pending
 
-The deployed migration adds three owner-scoped tables: one schedule per Auth owner, durable analysis jobs belonging to a journal day, and source links with composite FKs to both job and session. Existing daily_findings retains native-format results; guard/lease/revision checks separate worker ownership from mobile uploads. No new per-caption rows or transcript duplicates are stored in these tables. The worker/cron/secret activation is separate from migration and phone installation; the Edge worker and minute cron are verified active/idle, while compatible client installation and owner schedule activation remain pending. [Complete table purpose, stable keys, parent/child map, readers/writers, retries, JSON references and deletion contract](HWMT_BACKEND.md).
+The deployed migration adds three owner-scoped tables: one schedule per Auth owner, durable analysis jobs belonging to a journal day, and source links with composite FKs to both job and session. Existing daily_findings retains native-format results; guard/lease/revision checks separate worker ownership from mobile uploads. No new per-caption rows or transcript duplicates are stored in these tables. The worker/cron/secret activation is separate from migration and phone installation; the Edge worker and minute cron are verified active/idle, while client build 18 is installed and owner schedule activation remains pending. [Complete table purpose, stable keys, parent/child map, readers/writers, retries, JSON references and deletion contract](HWMT_BACKEND.md).
 
 ## Manual journal input
 

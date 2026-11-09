@@ -15,6 +15,7 @@ do $$declare c jsonb;again jsonb;begin
  if c is null or (c->>'due')::boolean then raise exception 'Before selected time must wait';end if;
  again:=public.claim_hwmt_backend('2026-11-10 03:00:00+00');if again is not null then raise exception 'Concurrent lease accepted';end if;
  perform public.finish_hwmt_backend((c#>>'{job,user_id}')::uuid,c#>>'{job,id}',(c#>>'{job,lease}')::uuid,'waiting');
+ if exists(select 1 from public.hwmt_backend_jobs where state='waiting' and lease_until>now()+interval '1 second') then raise exception 'Ordinary waiting delays the selected clock';end if;
  -- Expire backoff only in this synthetic transaction.
  update public.hwmt_backend_jobs set lease_until='2026-11-10 03:00:00+00';
  c:=public.claim_hwmt_backend('2026-11-10 03:01:00+00');if not (c->>'due')::boolean then raise exception 'After selected time not due';end if;

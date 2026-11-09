@@ -14,6 +14,9 @@ do $$declare c jsonb;p jsonb;begin
  c:=public.claim_hwmt_backend('2026-11-10 03:01:00+00');
  if not (c->>'due')::boolean then raise exception 'Selected time not eligible';end if;
  if public.claim_hwmt_backend('2026-11-10 03:01:00+00') is not null then raise exception 'Concurrent lease accepted';end if;
+ perform public.finish_hwmt_backend('77777777-7777-4777-8777-777777777777',c#>>'{job,id}',(c#>>'{job,lease}')::uuid,'waiting');
+ if exists(select 1 from public.hwmt_backend_jobs where user_id='77777777-7777-4777-8777-777777777777' and lease_until>now()+interval '1 second') then raise exception 'Clock wait inherits failure backoff';end if;
+ c:=public.claim_hwmt_backend('2026-11-10 03:01:00+00');
  p:=jsonb_build_object('date',815000000,'createdAt',815000020,'health','','wealth','','mood','','time','',
  'hwmt',jsonb_build_object('version',1,'owner','account:77777777-7777-4777-8777-777777777777','epoch',0,'displayEpoch',0,'enrolledSessions','[]'::jsonb,
  'legacy',jsonb_build_object('health','','wealth','','mood','','time',''),'heldJobs','[]'::jsonb,'reviewRequired',false,

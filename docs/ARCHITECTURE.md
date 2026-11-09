@@ -10,7 +10,7 @@ On activation, pending real sessions recover before eligible completed-day refle
 
 ## Backend HWMT schedule
 
-`supabase/functions/hwmt-runner` is a secret-authenticated worker; the deployed scheduled-backend migration owns settings, leases and source FKs. `AIUsageSettingsView` saves owner clock/zone/threshold via `SupabaseBackup`, which receives canonical findings and excludes managed-day findings uploads. `HWMTAnalysis` gates local inference after managed handover. Cron/private secrets are deployed and idle; a compatible phone install and owner schedule activation remain separate gates. [Actual status and design](HWMT_BACKEND.md).
+`supabase/functions/hwmt-runner` is a secret-authenticated worker; the deployed scheduled-backend migration owns settings, leases and source FKs. `AIUsageSettingsView` saves owner clock/zone/threshold via `SupabaseBackup`, which receives canonical findings and excludes managed-day findings uploads. `HWMTAnalysis` gates local inference after managed handover. Cron/private secrets are deployed and idle; build 18 is installed and owner schedule activation remains a separate gate. [Actual status and design](HWMT_BACKEND.md).
 
 ## Session storage integration
 
