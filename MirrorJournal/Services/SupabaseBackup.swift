@@ -556,6 +556,22 @@ import CryptoKit
 
     /// The memory feature can only SELECT this signed-in owner's requested date.
     /// It never calls restore, sync, or accesses SwiftData.
+    func readJournalMonth(_ month: String) async throws -> [DayMemory] {
+        guard let bounds = JournalMonthRequest.bounds(month), let client, let owner = userID else { throw SupabaseBackupError.invalidRecord }
+        let token = generation
+        try await requireOwner(owner, token: token)
+        let rows: [RemoteRow] = try await client.from("journal_entries")
+            .select("record_key,day_key,conversation_key,payload,revision")
+            .eq("user_id", value: owner.uuidString).gte("day_key", value: bounds.0).lt("day_key", value: bounds.1)
+            .order("day_key").limit(32).execute().value
+        try Task.checkCancellation()
+        try await requireOwner(owner, token: token)
+        guard rows.count <= 31, Set(rows.compactMap(\.day_key)).count == rows.count else { throw SupabaseBackupError.invalidRecord }
+        return try rows.map { row in
+            guard let day = row.day_key, day >= bounds.0, day < bounds.1 else { throw SupabaseBackupError.invalidRecord }
+            return DayMemory(day: day, records: [.init(table: "journal_entries", record_key: row.record_key, day_key: day, payload: row.payload)], issues: [])
+        }
+    }
     func readDayMemory(_ day:String, journalOnly:Bool = false) async throws -> DayMemory {
         try await readJournalMemory(.day(day),journalOnly:journalOnly)
     }

@@ -32,6 +32,7 @@ struct DayMemory {
                 guard let value=r.payload[field], !value.isNil else { continue }
                 if let text=value.stringValue { add(r.identity+":"+field,r.table == "daily_findings" ? "AI interpretation" : "user journal field",text) }
                 else if field == "rating", let n=value.intValue { add(r.identity+":"+field,"user explicit rating",String(n)) }
+                else if ["wakeUp","bedtime","studyHours","workHours"].contains(field), let number = value.doubleValue, number.isFinite { add(r.identity+":"+field,"user journal field",String(number)) }
                 else { issues.append("Unreadable \(r.table).\(field)") }
             }
         }
@@ -151,6 +152,8 @@ struct DayMemory {
     private let read:(String) async throws -> DayMemory
     private let journalRead: ((String) throws -> DayMemory?)?
     private var selectedLocal = false
+    private let monthRead: ((String) async throws -> [DayMemory])?
+    private var selectedMonth: String?
     private let answer:Answer
     private var selected:DayMemory?
     private var selectedDay:String?
@@ -165,21 +168,40 @@ struct DayMemory {
     private(set) var readout:DayMemoryReadout?
     var topic: TopicMemory?
     private var topicActive = false
-    init(read:@escaping (String) async throws -> DayMemory,scope:@escaping ()->String? = { "fixture" },journalRead: ((String) throws -> DayMemory?)? = nil,answer:@escaping Answer) { self.read=read; self.scope=scope; self.journalRead=journalRead; self.answer=answer }
+    init(read:@escaping (String) async throws -> DayMemory,scope:@escaping ()->String? = { "fixture" },journalRead: ((String) throws -> DayMemory?)? = nil,monthRead: ((String) async throws -> [DayMemory])? = nil,answer:@escaping Answer) { self.read=read; self.scope=scope; self.journalRead=journalRead; self.monthRead=monthRead; self.answer=answer }
     func reply(to question:String,now:Date = .now,timeZone:TimeZone = .current,priorRequests:[String] = []) async throws -> String {
         let request=UUID(); requestID=request
         topic?.cancel()
         readout=nil
         guard let identity=scope() else {
-            selected=nil;selectedDay=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
+            selected=nil;selectedDay=nil;selectedMonth=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
             throw JournalRecordingError.message("Sign in to Supabase in Settings to recall a saved day.")
         }
         if let cacheScope, cacheScope != identity {
-            selected=nil;selectedDay=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
+            selected=nil;selectedDay=nil;selectedMonth=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
             throw JournalRecordingError.message("Supabase sign-in changed. Restart this conversation before recalling a day.")
         }
         cacheScope=identity
-        if case .noDate = MemoryDateResolver.resolve(DayMemoryReadout.dateText(question), now: now, timeZone: timeZone) {
+        let dateQuestion = DayMemoryReadout.dateText(question)
+        let plainResolution = MemoryDateResolver.resolve(dateQuestion, now: now, timeZone: timeZone)
+        let monthQuestion = JournalMonthRequest.parse(question, now: now, timeZone: timeZone, selected: selectedMonth ?? selectedDay)
+        if monthQuestion == nil, case .noDate = plainResolution, JournalMonthRequest.hasMonthReference(question) {
+            return "Ask which single month and year to look up. This request has not established missing data; do not substitute the previously selected day."
+        }
+        let monthFollowup: Bool
+        if case .notTopic = TopicMemoryQuery.parse(question) { monthFollowup = true } else { monthFollowup = false }
+        if let month = monthQuestion ?? (plainResolution == .noDate && monthFollowup ? selectedMonth : nil) {
+            guard let monthRead else { return "A month lookup is not available in this session. Ask for a specific day; this does not mean the month has no saved records." }
+            let fields = DayMemoryReadout.sections(in: question)
+            if fields.count == 1 { focusedSection = fields[0] }
+            selectedMonth = month; selected = nil; selectedDay = nil; priorAnswers = ""; pending = nil; pendingQuestion = ""; topicActive = false
+            let rows = try await monthRead(month)
+            try Task.checkCancellation()
+            guard requestID == request, scope() == identity else { throw CancellationError() }
+            return try JournalMonthRequest.context(month: month, question: question, days: rows, focus: focusedSection)
+        }
+        selectedMonth = nil
+        if case .noDate = plainResolution {
             switch TopicMemoryQuery.parse(question) {
             case .query(let query):
                 pending = nil; pendingQuestion = ""; topicActive = true
@@ -197,7 +219,6 @@ struct DayMemory {
                 if topicActive { return "No single day is selected by topic search. Ask which exact date including year to explore, or request a new topic search." }
             }
         } else { topicActive = false }
-        let dateQuestion=DayMemoryReadout.dateText(question)
         var resolution=MemoryDateResolver.resolve(dateQuestion,now:now,timeZone:timeZone,pending:pending,selected:selectedDay)
         // A live clarification can precede delegation on ANY lookup, not just the first.
         // Resolve a bare year against the latest dated request before falling back to selection.
@@ -268,11 +289,16 @@ struct DayMemory {
             if fields.count==1 {focusedSection=fields[0]}
             priorAnswers=String((priorAnswers+"\nExact reading requested for: "+original.sections.map(\.title).joined(separator:", ")+". This does not establish playback completion.").suffix(4000))
             return original.context
-        case .discuss:break
+        case .discuss:
+            let fields = DayMemoryReadout.sections(in: fullQuestion)
+            if !fields.isEmpty, fields.allSatisfy({ ["wakeUp", "bedtime", "studyHours", "workHours"].contains($0) }), selected.records.contains(where: { $0.table == "journal_entries" }) {
+                let original = try DayMemoryReadout.make(day: day, fields: fields, records: selected.records)
+                return "Selected historical day: \(day). Answer naturally from these complete labelled fields. Mixed numbers and words are valid saved text, not a failed lookup. Preserve uncertainty: never invent AM/PM or interpret an ambiguous number as a confirmed time. Do not treat a later sleep mentioned in Wake-up as a separate verified bedtime.\n" + original.naturalContext
+            }
         }
         let (sources,issues)=selected.sources()
         if sources.isEmpty {
-            return "Selected day \(day). \(selectedLocal ? "Committed local journal checked; cloud was not queried." : "Supabase was checked.") \(selected.records.isEmpty ? "No records were found for that day." : "A date/session record exists but there is no readable journal or dialogue content.") Do not invent details. \(issues.joined(separator:"; "))"
+            return "Selected day \(day). \(selectedLocal ? "Committed local journal checked; cloud was not queried." : "Supabase was checked.") \(selected.records.isEmpty ? "No records were found for that day." : "A record exists, but this lookup could not read its content. Offer to retry; do not say the archive is missing.") Do not invent details. \(issues.joined(separator:"; "))"
         }
         let response: String
         if selectedLocal {
@@ -297,6 +323,17 @@ struct MemoryDialogue {
     private var fragments:[Fragment]=[]
     private var seen=Set<String>()
     private var arrival=0
+    private var requestBoundary=0
+    private var requestedQuestions:[String]=[]
+    mutating func takeRequest() -> (question:String, prior:[String]) {
+        let fresh = fragments.filter { $0.arrival >= requestBoundary && $0.speaker == "user" }.map(\.text).joined()
+        let question = fresh.isEmpty ? self.question : String(fresh.suffix(10000))
+        let prior = requestedQuestions.isEmpty ? priorUserQuestions : Array(requestedQuestions.suffix(12))
+        requestBoundary = arrival
+        requestedQuestions.append(question)
+        if requestedQuestions.count > 12 { requestedQuestions.removeFirst() }
+        return (question, prior)
+    }
     mutating func receive(_ event:LiveVoiceEvent) {
         guard let speaker=event.speaker,let text=event.text,seen.insert(event.id).inserted else { return }
         fragments.append(.init(speaker:speaker,text:text,start:event.startMS,end:event.endMS,arrival:arrival))

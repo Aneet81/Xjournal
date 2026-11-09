@@ -70,6 +70,7 @@ final class VoiceJournalCoordinator {
     private(set) var savedDay: String?
     private(set) var organizationNeedsRetry = false
     private var current: VoiceConversation?
+    private var monthRead: ((String) async throws -> [DayMemory])?
     private var memoryRead: ((String) async throws -> DayMemory)?
     private var topicSearch: ((TopicMemoryQuery) async throws -> [String])?
     private var topicRead: ((String) async throws -> DayMemory)?
@@ -251,13 +252,14 @@ final class VoiceJournalCoordinator {
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
-    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, journalRead: ((String) throws -> DayMemory?)? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil, reflectionScope: @escaping () -> String? = { nil }) {
+    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, journalRead: ((String) throws -> DayMemory?)? = nil, monthRead: ((String) async throws -> [DayMemory])? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil, reflectionScope: @escaping () -> String? = { nil }) {
         hwmt.configure(container: context.container, scope: reflectionScope, permit: { [weak self] in self?.memoryScope() ?? reflectionScope() }, sources: { [weak self] in
             guard let self else { throw HWMT.Failure.held }; return try self.hwmtSources(owner: reflectionScope())
         }, activity: { [weak self] in self?.isActive ?? true })
         self.profileContext = profileContext
         self.startupContext = startupContext
         self.journalRead = journalRead
+        self.monthRead = monthRead
         self.syncTurns = syncTurns
         if savesTalks && legacyCaptions.needsRetry {
             captionProjectionFailures.formUnion(legacyCaptions.sessionIDs)
@@ -318,7 +320,7 @@ final class VoiceJournalCoordinator {
                 throw JournalRecordingError.message("Add your OpenAI key in Settings.")
             }
             if let memoryRead {
-                live.memory=SingleDayMemory(read:memoryRead,scope:memoryScope,journalRead:journalRead) { question,sources,issues,previous in
+                live.memory=SingleDayMemory(read:memoryRead,scope:memoryScope,journalRead:journalRead,monthRead:monthRead) { question,sources,issues,previous in
                     try await DayMemoryAnswerer.answer(question:question,sources:sources,issues:issues,previous:previous,key:key)
                 }
                 if let topicSearch, let topicRead {

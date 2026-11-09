@@ -40,12 +40,14 @@ private final class PrivacyHTTP: URLProtocol {
     }
     static var owner=UUID()
     static var calls:[String]=[]
+    static var lastJournalURL: URL?
     static var journalRows:[[String:Any]]=[]
     override class func canInit(with request:URLRequest)->Bool { true }
     override class func canonicalRequest(for request:URLRequest)->URLRequest { request }
     override func startLoading() {
         let path=request.url!.path
         Self.calls.append(path)
+        if path.hasSuffix("/journal_entries") { Self.lastJournalURL = request.url }
         if path.hasSuffix("sync_journal_records"), Self.holdUpload {
             Self.pendingLock.lock(); Self.pending=self; Self.pendingLock.unlock(); return
         }
@@ -422,6 +424,26 @@ private final class PrivacyHTTP: URLProtocol {
         XCTAssertFalse(PrivacyHTTP.calls.contains{$0.hasSuffix("sync_journal_records")})
         let summary=try JSONSerialization.data(withJSONObject:["actualSyncWithMockedAuthNoChangeMS":BackupArchiveFixture.measurements(samples)],options:.sortedKeys)
         print("HANG_SYNC_BENCHMARK "+String(decoding:summary,as:UTF8.self))
+    }
+
+    func testMonthReaderUsesActualSDKOwnerAndDateBoundsAndRejectsWrongMonth() async throws {
+        let (_, backup, _, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        _ = defaults
+        PrivacyHTTP.journalRows = [["record_key":"2026-06-15", "day_key":"2026-06-15", "payload":["wakeUp":"6 then sleep at 8"], "revision":1]]
+        let rows = try await backup.readJournalMonth("2026-06")
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(try JournalMonthRequest.context(month: "2026-06", question: "wake up", days: rows).contains("6 then sleep at 8"))
+        let url = try XCTUnwrap(PrivacyHTTP.lastJournalURL)
+        let items = try XCTUnwrap(URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems)
+        XCTAssertTrue(items.contains { $0.name == "user_id" && $0.value == "eq." + owner.uuidString })
+        XCTAssertTrue(items.contains { $0.name == "day_key" && $0.value == "gte.2026-06-01" })
+        XCTAssertTrue(items.contains { $0.name == "day_key" && $0.value == "lt.2026-07-01" })
+        XCTAssertTrue(items.contains { $0.name == "limit" && $0.value == "32" })
+        PrivacyHTTP.journalRows[0]["day_key"] = "2026-07-01"
+        do { _ = try await backup.readJournalMonth("2026-06"); XCTFail("Wrong month escaped") } catch {}
+        await backup.signOut()
+        do { _ = try await backup.readJournalMonth("2026-06"); XCTFail("Signed out read") } catch {}
     }
 
 }

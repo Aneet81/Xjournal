@@ -143,6 +143,7 @@ struct AppRootView: View {
                             memoryScope: { supabase.memoryScope },
                             startupContext: { day, calendar in profile.startupContext(today: day, calendar: calendar) },
                             journalRead: { day in try profile.readTalkJournal(day: day) },
+                            monthRead: { month in try await supabase.readJournalMonth(month) },
                             topicSearch: { query in try await supabase.searchTopicDays(query) },
                             topicRead: { day in try await supabase.readDayMemory(day, journalOnly: true) },
                             syncTurns: { drainClosed in await supabase.syncTurnCheckpoints(drainClosed: drainClosed) },
