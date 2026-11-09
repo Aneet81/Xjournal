@@ -1,4 +1,4 @@
--- NOT DEPLOYED. Requires verified export, replacement client, idle/clean outbox,
+-- Deployment evidence is tracked in docs/STATUS.md. Requires verified export, replacement client, idle/clean outbox,
 -- and exact-scope action-time approval. Preserve all journal/findings/profile rows.
 -- Run transactionally. No CASCADE and no empty compatibility views.
 lock table public.conversations, public.transcript_fragments, public.daily_conversations,
