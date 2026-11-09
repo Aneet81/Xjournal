@@ -100,6 +100,7 @@ struct AppRootView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            profile.prepareTalkHistory(today: DateKeys.dayKey(for: .now), calendar: .current)
             while !Task.isCancelled {
                 await supabase.sync()
                 await voice.hwmt.pump()
@@ -124,12 +125,18 @@ struct AppRootView: View {
             // Restore normal Auto-Lock on completion or backgrounding; manual lock still works.
             UIApplication.shared.isIdleTimerDisabled = syncing && scenePhase == .active
         }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
+            if !voice.isActive {
+                profile.prepareTalkHistory(today: DateKeys.dayKey(for: .now), calendar: .current)
+            }
+        }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .task {
             #if DEBUG
                 if ProcessInfo.processInfo.environment["JOURNAL_LOCK_SCREEN_PREVIEW"] == "1" { return }
             #endif
             profile.configure(container: modelContext.container, scope: { supabase.profileScope })
+            profile.prepareTalkHistory(today: DateKeys.dayKey(for: .now), calendar: .current)
             supabase.profile = profile
             voice.configure(context: modelContext, cloud: cloud, persistence: persistence,
                             memoryRead: { day in try await supabase.readDayMemory(day) },

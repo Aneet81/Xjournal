@@ -154,3 +154,6 @@ New Talk enables durable capture before starting the microphone; saved upload pa
 ## Brief action feedback
 
 `AppFeedback` owns replaceable transient notices, rendered by `FeedbackToast` at the root and relevant modal surfaces. Only explicit saves and blocked time edits produce notices; background sync and navigation remain quiet. Time saves retain one correction after a blank first entry. `ManualTimeEditRepair` is a DEBUG-only operator import with owner, date, expected marker and value-hash guards; it does not infer repair eligibility from a present-day value.
+
+## Adaptive Talk sampling
+PersonalProfileStore owns a RAM-only owner/day sample, prepared on foreground/configure and idle refresh. Talk consumes it and queues a new random sample. TalkHistorySample selects Journal/For tomorrow independently of profile receipt eligibility. Inactive unorganized user captions form a bounded separate block; recovery projections are never read. RecentJournalContextDelivery retains generation/scope cancellation and conservative 256-byte transport. Profile/timing validation and requested cloud memory remain separate. ConversationGuideController now gives a brief 210-second opportunity cue between exchanges instead of a three-exchange paragraph.

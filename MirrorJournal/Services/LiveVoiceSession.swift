@@ -493,7 +493,7 @@ final class LiveVoiceSession {
                 do {
                     try await self.send([
                         "type": "session.commentary.append", "event_id": id, "delegation_id": NSNull(),
-                        "content": "There has been a quiet spell. If the person has not asked you to wait or finished, offer at most one brief natural continuation. If a story has had two or three useful exchanges, gently widen toward another part of their day rather than mining the same topic. If you just asked a question, leave room rather than stacking another. Respect thinking time and goodbyes. Then listen; do not start a monologue."
+                        "content": "The conversation has gone quiet. If the person is open to continuing, offer one natural invitation about a relevant uncovered topic. Consider this conversation as well as saved notes; an empty saved field may already have been discussed. Otherwise leave space. Then listen."
                     ])
                 } catch { self.fail("Voice disconnected. Try again."); return }
             }

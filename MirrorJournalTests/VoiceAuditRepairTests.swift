@@ -145,8 +145,8 @@ final class VoiceAuditRepairTests: XCTestCase {
         }
         XCTAssertNil(guide.guidance(now: 30, microphoneActivity: 21, outputActive: true))
         XCTAssertNil(guide.guidance(now: 30, microphoneActivity: 29.5, outputActive: false))
-        XCTAssertNotNil(guide.guidance(now: 32, microphoneActivity: 29.5, outputActive: false))
-        XCTAssertNil(guide.guidance(now: 100, microphoneActivity: 29.5, outputActive: false))
+        XCTAssertNotNil(guide.guidance(now: 212, microphoneActivity: 29.5, outputActive: false))
+        XCTAssertNil(guide.guidance(now: 300, microphoneActivity: 29.5, outputActive: false))
     }
 
     func testLateAndDuplicateCaptionsCannotCreateExtraGuideChecks() throws {

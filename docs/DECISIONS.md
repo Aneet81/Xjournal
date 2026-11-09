@@ -110,3 +110,7 @@ A launch-only flag cannot support ordinary canary relaunch or safe rollback of p
 ## Contextual HWMT after End
 
 The owner replaced the exploratory 100-word proposal with a configurable 1,200-new-user-word minimum. A pause or reaching the count is not an End. Normal eligible ended dialogue goes together, both speakers labeled; small sessions accumulate within the day and day-end attempts the remainder. Optional pillars and source-linked model wording replace mandatory once/day journal-only reflection. Existing raw capture, sentence placement, GPT voice and model remain. The local implementation uses atomic local batch receipts plus existing daily_findings JSON/CAS, with conservative capacity-linked continuation and explicit correction review. No learned-bedtime or About User work is included. Background execution is best effort, not a closed-phone guarantee. [Contract, costs and release limits](HWMT_BATCHING.md).
+
+## Adaptive Talk context
+
+Owner approved seven randomly selected historical dates in the previous 28 days, Journal/For tomorrow sources, imported/typed notes without voice receipts, foreground preparation, and separate supplemental saved user speech. A shorter purpose-led guide and soft elapsed-time/quiet cues replace repeated procedural steering. Existing GPT voice, requested memory accuracy, source controls and persistence receipts remain. Per-user conversation scripts remain deferred. See [verification and implementation limits](VERIFICATION.md#adaptive-talk-context-and-guide).
