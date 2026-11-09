@@ -38,7 +38,7 @@ final class ManualJournalEditTests: XCTestCase {
         do {
             let container = try ModelContainer(for: DailyEntry.self, configurations: config)
             let c = ModelContext(container)
-            let e = DailyEntry(date: .now); c.insert(e)
+            let e = DailyEntry(date: .now); e.wakeUp = "7 AM"; c.insert(e)
             XCTAssertTrue(ManualJournalEdit.saveTime("8:15 AM", wake: true, entry: e, save: { (try? c.save()) != nil }))
             payload = try JSONEncoder().encode(JournalBackup(e))
         }
@@ -55,6 +55,44 @@ final class ManualJournalEditTests: XCTestCase {
         old.removeValue(forKey: "wakeEditedAt"); old.removeValue(forKey: "sleepEditedAt")
         let legacy = try JSONDecoder().decode(JournalBackup.self, from: JSONSerialization.data(withJSONObject: old))
         XCTAssertNil(legacy.wakeEditedAt)
+    }
+
+    func testBlankFirstEntryLeavesOneCorrectionAndSameValueDoesNotConsumeIt() {
+        let e = DailyEntry(date: .now)
+        XCTAssertTrue(ManualJournalEdit.saveTime("11 PM", wake: false, entry: e, save: { true }))
+        XCTAssertNil(e.sleepEditedAt)
+        XCTAssertTrue(ManualJournalEdit.saveTime("11 PM", wake: false, entry: e, save: { true }))
+        XCTAssertNil(e.sleepEditedAt)
+        XCTAssertFalse(ManualJournalEdit.saveTime("10 PM", wake: false, entry: e, save: { false }))
+        XCTAssertEqual(e.bedtime, "11 PM"); XCTAssertNil(e.sleepEditedAt)
+        XCTAssertTrue(ManualJournalEdit.saveTime("10 PM", wake: false, entry: e, save: { true }))
+        XCTAssertNotNil(e.sleepEditedAt)
+        XCTAssertFalse(ManualJournalEdit.saveTime("9 PM", wake: false, entry: e, save: { XCTFail(); return true }))
+    }
+
+    func testFeedbackReplacementCannotBeDismissedByPreviousTimer() {
+        let feedback = AppFeedback()
+        feedback.show(.timeSaved); let first = feedback.current!.id
+        feedback.show(.editUsed); feedback.dismiss(id: first)
+        XCTAssertEqual(feedback.current?.message, .editUsed)
+        feedback.dismiss(id: feedback.current!.id); XCTAssertNil(feedback.current)
+        feedback.show(.saveFailed); feedback.clear(); XCTAssertNil(feedback.current)
+    }
+
+    func testVerifiedRepairIsOwnerAndValueBoundAndCannotUnlockLaterCorrection() throws {
+        let c = ModelContext(try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+        let e = DailyEntry(date: .now); e.bedtime = "11 PM"; e.sleepEditedAt = .now; c.insert(e); try c.save()
+        let owner = UUID()
+        let item = ManualTimeEditRepair.Item(owner: owner, dayKey: e.dayKey, wake: false, expectedUsedAt: e.sleepEditedAt!, expectedValueSHA256: ManualTimeEditRepair.hash(e.bedtime))
+        XCTAssertThrowsError(try ManualTimeEditRepair.apply(item, owner: UUID(), context: c))
+        e.bedtime = "10 PM"
+        XCTAssertThrowsError(try ManualTimeEditRepair.apply(item, owner: owner, context: c))
+        e.bedtime = "11 PM"
+        XCTAssertTrue(try ManualTimeEditRepair.apply(item, owner: owner, context: c))
+        XCTAssertEqual(e.bedtime, "11 PM"); XCTAssertNil(e.sleepEditedAt)
+        XCTAssertFalse(try ManualTimeEditRepair.apply(item, owner: owner, context: c))
+        XCTAssertTrue(ManualJournalEdit.saveTime("10 PM", wake: false, entry: e, save: { (try? c.save()) != nil }))
+        XCTAssertThrowsError(try ManualTimeEditRepair.apply(item, owner: owner, context: c))
     }
 
     func testAppendPreservesExactTextAndFailureAndLockedDates() {

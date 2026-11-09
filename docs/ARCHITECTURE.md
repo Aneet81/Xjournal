@@ -150,3 +150,7 @@ New Talk enables durable capture before starting the microphone; saved upload pa
 ## Home-screen manual rating
 
  `DayRatingControl.swift` uses DailyEntry and JournalPersistence, then requests the existing Supabase snapshot writer. A scoped persisted manual-selection marker distinguishes tap feedback from spoken ratings. Supabase exposes receipt matching for the current journal snapshot and queues another sync when a tap arrives during upload. Missing/null rating keys compare equivalently for legacy receipts/bootstrap/restore; newly serialized journal payloads include the key. No table migration or OpenAI call.
+
+## Brief action feedback
+
+`AppFeedback` owns replaceable transient notices, rendered by `FeedbackToast` at the root and relevant modal surfaces. Only explicit saves and blocked time edits produce notices; background sync and navigation remain quiet. Time saves retain one correction after a blank first entry. `ManualTimeEditRepair` is a DEBUG-only operator import with owner, date, expected marker and value-hash guards; it does not infer repair eligibility from a present-day value.

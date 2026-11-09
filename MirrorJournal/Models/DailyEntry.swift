@@ -107,8 +107,11 @@ enum ManualJournalEdit {
               (wake ? entry.wakeEditedAt : entry.sleepEditedAt) == nil else { return false }
         let path: ReferenceWritableKeyPath<DailyEntry, String> = wake ? \.wakeUp : \.bedtime
         let old = entry[keyPath: path], updated = entry.updatedAt, pending = entry.needsCloudSync
+        if old == value { return save() } // Opening/saving the same value is not a correction.
         entry[keyPath: path] = value
-        if wake { entry.wakeEditedAt = .now } else { entry.sleepEditedAt = .now }
+        if !old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if wake { entry.wakeEditedAt = .now } else { entry.sleepEditedAt = .now }
+        }
         entry.updatedAt = .now; entry.needsCloudSync = true
         if save() { return true }
         entry[keyPath: path] = old; entry.updatedAt = updated; entry.needsCloudSync = pending

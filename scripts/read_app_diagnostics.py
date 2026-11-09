@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import uuid
 
-EVENTS = set('appOpened appActive appBackground talkTapped startBlocked sessionCreated startFailed voiceState captionSaved captionSaveFailed outboxSaveFailed endRequested captureClosed captureCloseSaved finalizationFailed organizationStarted organizationSaved organizationPartial organizationFailed hwmtStarted hwmtSaved hwmtFailed checkpointDispatch checkpointAccepted checkpointFailed checkpointReceiptPersisted checkpointReceiptSaveFailed backupPaused journalBackupStarted journalBackupCompleted journalBackupFailed contributionAccepted eventsDropped'.split())
+EVENTS = set('appOpened appActive appBackground talkTapped startBlocked sessionCreated startFailed voiceState captionSaved captionSaveFailed outboxSaveFailed endRequested captureClosed captureCloseSaved finalizationFailed organizationStarted organizationSaved organizationPartial organizationFailed hwmtStarted hwmtSaved hwmtFailed checkpointDispatch checkpointAccepted checkpointFailed checkpointReceiptPersisted checkpointReceiptSaveFailed backupPaused journalBackupStarted journalBackupCompleted journalBackupFailed contributionAccepted wakeTimeEditOpened sleepTimeEditOpened wakeTimeEditBlocked sleepTimeEditBlocked wakeTimeSaved sleepTimeSaved eventsDropped'.split())
 STATES = set('idle connecting listening closing ended failed unknown'.split())
 FAILURES = set('cancelled network timeout storage conflict permission validation audio paused operation'.split())
 FIELDS = {'id','launchID','traceID','sessionID','at','event','state','failure','elapsedMS','count','revision','confirmed'}

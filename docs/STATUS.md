@@ -2,6 +2,12 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Time correction and action feedback — verified locally; not installed
+
+The first manual save into a blank Wake/Sleep field previously consumed its one correction. The November 8 Sleep field was blank in the verified pre-build16 backup and populated with an edit marker in the pre-build18 backup; this proves the first-fill case for the reported record. Current code leaves the correction available after initial entry; unchanged values, failed saves and Cancel do not consume it. Today/yesterday restrictions remain. Blocked controls now respond with a brief toast and fixed technical events instead of becoming plain, silent text. Explicit time/addition saves report local persistence; server schedule feedback reports its RPC acknowledgment. No OS notification request or automatic spoken feedback is added.
+
+519 XCTest + 11 Swift Testing, one isolated Simulator UI case and four diagnostic-reader tests pass. A DEBUG-only, owner/day/value-hash/expected-marker guarded repair can restore the proven accidentally consumed allowance without changing time text. It requires a private operator manifest and has not been applied to the phone or cloud. Build 18 remains installed; phone acceptance and affected-record repair are pending. Existing logs confirm successful journal backups, but old blocked taps were not instrumented and cannot be independently reconstructed.
+
 ## Scheduled backend HWMT — deployed and installed; schedule acceptance pending
 
 The automatic clock runner is implemented and deployed: owner clock/time zone/word threshold, secret-authenticated Edge worker, minute cron, owner/day leased jobs and source revisions, compatible atomic findings, bounded retries and visible holds. Phone handover suppresses local paid analysis and receives canonical findings. Three tables retain real owner/day/session FKs, not caption rows. [Contract, limitations and deployment/pause steps](HWMT_BACKEND.md).

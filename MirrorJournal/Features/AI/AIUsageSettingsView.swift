@@ -4,6 +4,7 @@ struct AIUsageSettingsView: View {
     @Environment(VoiceJournalCoordinator.self) private var voice
     @AppStorage(HWMTAnalysis.thresholdKey) private var hwmtThreshold = 1200
     @AppStorage(HWMTAnalysis.enabledKey) private var hwmtEnabled = true
+    @Environment(AppFeedback.self) private var feedback
     @Environment(SupabaseBackup.self) private var backup
     @State private var analysisTime = Calendar.current.date(bySettingHour: 23, minute: 59, second: 0, of: .now)!
     @State private var serverEnabled = true
@@ -32,7 +33,8 @@ struct AIUsageSettingsView: View {
                     savesSchedule = true
                     Task {
                         let parts = Calendar.current.dateComponents([.hour, .minute], from: analysisTime)
-                        await backup.saveHWMTSchedule(enabled: serverEnabled, minute: (parts.hour ?? 23) * 60 + (parts.minute ?? 59), threshold: hwmtThreshold)
+                        let saved = await backup.saveHWMTSchedule(enabled: serverEnabled, minute: (parts.hour ?? 23) * 60 + (parts.minute ?? 59), threshold: hwmtThreshold)
+                        feedback.show(saved ? .scheduleSaved : .scheduleFailed)
                         savesSchedule = false
                     }
                 }.disabled(savesSchedule || voice.hwmt.isRunning || voice.isActive || voice.isProcessing)
@@ -78,6 +80,7 @@ struct AIUsageSettingsView: View {
                 Link("Current OpenAI pricing", destination: URL(string: "https://developers.openai.com/api/docs/pricing")!)
             }.font(.footnote)
         }
+        .modifier(FeedbackToast())
         .navigationTitle("AI usage").navigationBarTitleDisplayMode(.inline)
         .task {
             await refresh(); await backup.refreshHWMTBackend()

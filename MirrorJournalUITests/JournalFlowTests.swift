@@ -316,7 +316,17 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(wake.exists)
         wake.tap()
         app.buttons["save-time"].tap()
-        XCTAssertFalse(wake.exists)
+        XCTAssertTrue(wake.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["action-toast"].waitForExistence(timeout: 3))
+        wake.tap()
+        let hour = app.pickerWheels.element(boundBy: 0)
+        XCTAssertTrue(hour.waitForExistence(timeout: 3))
+        let original = hour.value as? String
+        hour.adjust(toPickerWheelValue: original == "8" ? "9" : "8")
+        app.buttons["save-time"].tap()
+        wake.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["action-toast"].label.contains("already been corrected once"))
+        XCTAssertFalse(app.buttons["save-time"].exists)
         let plus = app.buttons["add-to-journal"]
         reveal(plus, in: app, upwards: true)
         plus.tap()
@@ -327,7 +337,7 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["read-journal-\(dateKey(.now))"].label.contains("Typed exactly: a quiet afternoon."))
         app.terminate(); app.launch()
         XCTAssertTrue(app.buttons["add-to-journal"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Wake time"].exists)
+        XCTAssertTrue(app.buttons["Wake time"].exists)
     }
 
     @MainActor

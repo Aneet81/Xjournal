@@ -198,6 +198,7 @@ private struct InlineDayView: View {
     @Environment(JournalPersistence.self) private var persistence
     @Environment(CloudSyncCoordinator.self) private var cloud
     @Environment(SupabaseBackup.self) private var backup
+    @Environment(AppFeedback.self) private var feedback
     @State private var timeDraft = Date()
     @State private var showsAddition = false
     @State private var addition = ""
@@ -237,9 +238,11 @@ private struct InlineDayView: View {
                     Button("Save") {
                         if ManualJournalEdit.saveTime(EntryValueFormatter.timeString(from: timeDraft),
                             wake: expandedTime == "wake", entry: entry, save: { persistence.save(context) }) {
+                            AppDiagnostics.shared.record(expandedTime == "wake" ? .wakeTimeSaved : .sleepTimeSaved, context: AppDiagnostics.shared.context())
                             self.expandedTime = nil; saveError = nil
+                            feedback.show(.timeSaved)
                             Task { await backup.sync() }
-                        } else { saveError = persistence.errorMessage ?? "This time could not be saved." }
+                        } else { saveError = persistence.errorMessage ?? "This time could not be saved."; feedback.show(.saveFailed) }
                     }.accessibilityIdentifier("save-time")
                 }
             }
@@ -284,6 +287,7 @@ private struct InlineDayView: View {
                     TextEditor(text: $addition).accessibilityIdentifier("journal-addition-text")
                     if let saveError { Text(saveError).foregroundStyle(.red).font(.caption) }
                 }.padding().navigationTitle("Add to journal")
+                .modifier(FeedbackToast())
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Cancel") { showsAddition = false; saveError = nil }
@@ -293,8 +297,9 @@ private struct InlineDayView: View {
                             if ManualJournalEdit.append(addition, to: additionSection, entry: entry,
                                 save: { persistence.save(context) }) {
                                 showsAddition = false; addition = ""; saveError = nil
+                                feedback.show(.journalSaved)
                                 Task { await backup.sync() }
-                            } else { saveError = persistence.errorMessage ?? "This addition could not be saved." }
+                            } else { saveError = persistence.errorMessage ?? "This addition could not be saved."; feedback.show(.saveFailed) }
                         }.disabled(addition.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("save-journal-addition")
                     }
@@ -324,20 +329,24 @@ private struct InlineDayView: View {
     private func time(_ title: String, field: String, path: ReferenceWritableKeyPath<DailyEntry, String>) -> some View {
         VStack(spacing: 4) {
             Text(title).font(.caption).foregroundStyle(.secondary)
-            if DateEditPolicy.isEditable(dayKey: entry.dayKey) && (field == "wake" ? entry.wakeEditedAt : entry.sleepEditedAt) == nil {
-                Button {
-                    timeDraft = EntryValueFormatter.time(from: entry[keyPath: path], relativeTo: entry.displayDate())
-                    saveError = nil
-                    expandedTime = expandedTime == field ? nil : field
-                    showsRating = false
-                } label: {
-                    Text(entry[keyPath: path].isEmpty ? "—" : entry[keyPath: path]).font(.headline.monospacedDigit())
-                        .frame(minHeight: 44)
-                }.buttonStyle(.plain).accessibilityLabel(title + " time")
-            } else {
-                Text(entry[keyPath: path].isEmpty ? "—" : entry[keyPath: path]).font(.headline.monospacedDigit()).frame(
-                    minHeight: 44)
-            }
+            Button {
+                let editableDay = DateEditPolicy.isEditable(dayKey: entry.dayKey)
+                let used = (field == "wake" ? entry.wakeEditedAt : entry.sleepEditedAt) != nil
+                guard editableDay, !used else {
+                    feedback.show(editableDay ? .editUsed : .readOnlyDay)
+                    AppDiagnostics.shared.record(field == "wake" ? .wakeTimeEditBlocked : .sleepTimeEditBlocked,
+                        context: AppDiagnostics.shared.context(), failure: editableDay ? .validation : .permission)
+                    return
+                }
+                AppDiagnostics.shared.record(field == "wake" ? .wakeTimeEditOpened : .sleepTimeEditOpened, context: AppDiagnostics.shared.context())
+                timeDraft = EntryValueFormatter.time(from: entry[keyPath: path], relativeTo: entry.displayDate())
+                saveError = nil
+                expandedTime = expandedTime == field ? nil : field
+                showsRating = false
+            } label: {
+                Text(entry[keyPath: path].isEmpty ? "—" : entry[keyPath: path]).font(.headline.monospacedDigit())
+                    .frame(minHeight: 44)
+            }.buttonStyle(.plain).accessibilityLabel(title + " time")
         }.frame(maxWidth: .infinity)
     }
 

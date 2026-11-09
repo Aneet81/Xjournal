@@ -323,15 +323,15 @@ import CryptoKit
             } else { hwmtScheduleStatus = "Server schedule/results unavailable · retry when connected" }
         }
     }
-    func saveHWMTSchedule(enabled: Bool, minute: Int, threshold: Int) async {
-        guard let client, let owner = userID, let container else { hwmtScheduleStatus = "Sign in to Supabase before saving a server schedule"; return }
-        guard !isBusy, !hwmtScheduleBusy else { hwmtScheduleStatus = "Wait for the current backup, then save the schedule"; return }
+    func saveHWMTSchedule(enabled: Bool, minute: Int, threshold: Int) async -> Bool {
+        guard let client, let owner = userID, let container else { hwmtScheduleStatus = "Sign in to Supabase before saving a server schedule"; return false }
+        guard !isBusy, !hwmtScheduleBusy else { hwmtScheduleStatus = "Wait for the current backup, then save the schedule"; return false }
         let token = generation
         do {
             // Do not discard an uncommitted local model job during handover.
             for f in try container.mainContext.fetch(FetchDescriptor<AIFinding>()) where f.dayKey >= DateKeys.dayKey(for: .now) {
                 if let data = f.hwmtState, let state = try? JSONDecoder().decode(HWMT.State.self, from: data), state.pending != nil {
-                    hwmtScheduleStatus = "Finish or resolve pending local HWMT before switching"; return
+                    hwmtScheduleStatus = "Finish or resolve pending local HWMT before switching"; return false
                 }
             }
             struct Params: Encodable { var p_enabled: Bool; var p_minute: Int; var p_zone: String; var p_threshold: Int }
@@ -341,7 +341,8 @@ import CryptoKit
             try await requireOwner(owner, token: token)
             defaults.set(true, forKey: "hwmt.backendManaged.account:" + owner.uuidString)
             await refreshHWMTBackend()
-        } catch { hwmtScheduleStatus = "Schedule not saved · reconnect and retry" }
+            return true
+        } catch { hwmtScheduleStatus = "Schedule not saved · reconnect and retry"; return false }
     }
     func sync() async {
         await refreshHWMTBackend()

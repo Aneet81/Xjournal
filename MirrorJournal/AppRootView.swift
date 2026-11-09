@@ -7,6 +7,7 @@ struct AppRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(JournalPersistence.self) private var persistence
     @Environment(CloudSyncCoordinator.self) private var cloud
+    @State private var feedback = AppFeedback()
     @State private var voice = VoiceJournalCoordinator()
     @State private var profile = PersonalProfileStore()
     @State private var supabase = SupabaseBackup()
@@ -60,6 +61,9 @@ struct AppRootView: View {
             }
 
         }
+        .modifier(FeedbackToast())
+        .environment(feedback)
+        .onChange(of: scenePhase) { _, phase in if phase != .active { feedback.clear() } }
         .environment(voice)
         .environment(supabase)
         .environment(profile)
@@ -79,6 +83,11 @@ struct AppRootView: View {
                 try voice.audioRecovery.confirmOrganization(id: id, revision: revision)
             }
             await supabase.configure(modelContext.container)
+            #if DEBUG
+            do {
+                if try ManualTimeEditRepair.importIfPresent(ownerScope: supabase.profileScope, context: modelContext) { await supabase.sync() }
+            } catch { archiveImportError = "Time correction allowance needs review; saved time is kept." }
+            #endif
             // The foreground loop may have run before authentication finished. Retry retained
             // checkpoints as soon as configuration is ready instead of waiting for its next tick.
             await supabase.syncTurnCheckpoints()
