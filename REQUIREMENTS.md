@@ -29,6 +29,11 @@ Personal app: **Journal Voice**. Make the real day legible through optional jour
 
 - During Talk, support explicit topic requests without a known date using a bounded literal-keyword baseline over saved cloud journal fields. Discover only candidate dates first, return small dated source-attributed excerpts, disclose limited coverage and ask for a date/topic clarification when needed. Preserve authenticated exact-date recall and keep historical discussion separate from today's evidence. Embeddings, trends/comparisons and full-transcript topic search are outside this stage.
 
+## Automatic backend HWMT schedule
+
+- Settings must offer a local clock time for automatic backend execution, not a reminder. Preserve the existing user-word threshold (default 1,200), End requirement and optional categories. At the chosen time process the shorter saved remainder; do not rely on the phone remaining open. Save the IANA time zone with the clock, keep the original journal date and disclose completion delays/API cost in small text. Cloud-unsaved speech is unavailable to the runner.
+- Use owner-scoped durable jobs, source revisions, duplicate-free result commit, visible retry/review states and safe client/backend handover. Receiving backend results must preserve journals and earlier findings. Do not run both paid analyzers for a managed owner. [Backend implementation and deployment status](docs/HWMT_BACKEND.md).
+
 ## Personal timing understanding
 
 - Interpret saved sleep/wake reports in the person's own stated work, day-off and life context; never assume a universal schedule. Use dates, original sources and imports where available. Keep missing AM/PM, invalid clocks, multiple sleeps, contradictions and unverified date pairings explicit; no default times or sleep-duration inference.

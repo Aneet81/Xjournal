@@ -1,0 +1,1 @@
+{"compilerOptions":{"strict":true,"noImplicitAny":false},"tasks":{"check":"deno check index.ts"}}

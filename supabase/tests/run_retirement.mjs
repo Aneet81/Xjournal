@@ -7,7 +7,7 @@ const root=new URL('../migrations/',import.meta.url);
 const name='20261109015246_retire_legacy_voice_storage.sql';
 const require=(ok,msg)=>{if(!ok)throw new Error(msg)};
 try {
- await db.exec(`create role anon;create role authenticated;create schema auth;
+ await db.exec(`create role anon;create role authenticated; create role service_role bypassrls;create schema auth;
  create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
  create function auth.uid() returns uuid language sql stable as $$ select (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid $$;
  grant usage on schema auth,public to authenticated,anon;`);

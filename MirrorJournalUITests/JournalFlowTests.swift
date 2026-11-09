@@ -131,17 +131,28 @@ final class JournalFlowTests: XCTestCase {
         app.buttons["Settings"].tap()
         app.buttons["AI usage"].tap()
         XCTAssertTrue(app.navigationBars["AI usage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["hwmt-server-time"].firstMatch.waitForExistence(timeout: 5))
+        func scrollUntilVisible(_ element: XCUIElement) {
+            for _ in 0..<10 where !element.exists {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+            }
+        }
+        scrollUntilVisible(app.buttons["save-hwmt-server-schedule"])
+        XCTAssertTrue(app.buttons["save-hwmt-server-schedule"].exists)
+        scrollUntilVisible(app.staticTexts["usage-attempt-count"])
         XCTAssertTrue(app.staticTexts["Reported voice minutes"].waitForExistence(timeout: 5))
         let attempts = app.staticTexts["usage-attempt-count"]
         XCTAssertTrue(attempts.exists); XCTAssertEqual(attempts.label, "Attempts, 0")
         XCTAssertTrue(app.staticTexts["Reported input tokens"].exists)
         XCTAssertTrue(app.staticTexts["Reported output tokens"].exists)
-        XCTAssertTrue(app.staticTexts["Incomplete usage"].exists)
         app.buttons["Refresh"].tap()
         XCTAssertTrue(app.staticTexts["Reported voice minutes"].exists)
         XCTAssertEqual(attempts.label, "Attempts, 0")
         XCTAssertEqual(app.sheets.count, 0)
         let image = XCTAttachment(screenshot: app.screenshot())
+        scrollUntilVisible(app.staticTexts["Incomplete usage"])
+        XCTAssertTrue(app.staticTexts["Incomplete usage"].exists)
         image.name = "AI usage summary (synthetic Simulator)"; image.lifetime = .keepAlways; add(image)
     }
 

@@ -8,6 +8,10 @@ Core source audit: November 1, 2026; Supabase integration November 2 and single-
 
 On activation, pending real sessions recover before eligible completed-day reflection. Initial live context includes the last 12,000 characters of today's notes. Requested historical days use the separate authenticated Supabase reader described below. Runtime conversation and post-End extraction use distinct instructions.
 
+## Backend HWMT schedule
+
+`supabase/functions/hwmt-runner` is a secret-authenticated worker; the deployed scheduled-backend migration owns settings, leases and source FKs. `AIUsageSettingsView` saves owner clock/zone/threshold via `SupabaseBackup`, which receives canonical findings and excludes managed-day findings uploads. `HWMTAnalysis` gates local inference after managed handover. Cron/private secrets are deployed and idle; a compatible phone install and owner schedule activation remain separate gates. [Actual status and design](HWMT_BACKEND.md).
+
 ## Session storage integration
 
 `ConversationTurnCapture.swift` keeps local pieces/proofs and the serial acknowledged outbox. `SessionTranscript` is the active schema-4 cloud package: plain speaker-labelled text, with session metadata outside it. `SupabaseBackup` dispatches `checkpoint_session_conversation`; active snapshots skip historical raw construction (the hang repair). Organization receipts use `session_contributions` after exact closed-source acknowledgment and link to the organized journal day. `DailyConversationBridge` adapts retained session scripts into existing local readers/models; matching phone restore preserves original local evidence.

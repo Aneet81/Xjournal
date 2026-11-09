@@ -66,6 +66,14 @@ import SwiftData
         guard owner.hasPrefix("account:"), UUID(uuidString:String(owner.dropFirst(8))) != nil else {
             status="HWMT waits for a verified journal account · conversations stay saved locally";return
         }
+        if !syntheticAnalysis {
+            guard defaults.bool(forKey: "hwmt.backendKnown." + owner) else {
+                status = "Checking server analysis ownership · saved conversations kept"; return
+            }
+            if defaults.bool(forKey: "hwmt.backendManaged." + owner) {
+                status = "HWMT runs on the server at your selected time or word threshold"; return
+            }
+        }
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil && !syntheticAnalysis { return }
         #endif

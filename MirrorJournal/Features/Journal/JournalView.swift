@@ -7,6 +7,7 @@ struct JournalView: View {
     @Environment(JournalPersistence.self) private var persistence
     @Environment(CloudSyncCoordinator.self) private var cloud
     @Environment(VoiceJournalCoordinator.self) private var voice
+    @Environment(SupabaseBackup.self) private var backend
     @Query(sort: \DailyEntry.date) private var entries: [DailyEntry]
     @Query(sort: \AIFinding.date) private var findings: [AIFinding]
     @State private var selectedDate: Date? = DateKeys.startOfDay(for: .now)
@@ -61,12 +62,14 @@ struct JournalView: View {
                                 }
                                 if let warning = state.warning { Text(warning).font(.caption).foregroundStyle(.orange) }
                                 if state.reviewRequired {
-                                    Button("Reanalyze changed source · uses OpenAI") {
+                                    if backend.hwmtSchedule?.managed == true {
+                                        Text("Saved conversation changed. Earlier findings are kept; review the status in Settings.").font(.caption).foregroundStyle(.secondary)
+                                    } else { Button("Reanalyze changed source · uses OpenAI") {
                                         Task {
                                             do { try voice.hwmt.reviewChangedSource(day: day); await voice.hwmt.pump() }
                                             catch { reflectionError = error.localizedDescription }
                                         }
-                                    }.disabled(voice.isActive || voice.hwmt.isRunning)
+                                    }.disabled(voice.isActive || voice.hwmt.isRunning) }
                                 }
                             }
                             if finding.hwmtState == nil, let entry = selectedEntry, entry.dayKey < DateKeys.dayKey(for: .now), finding.sourceUpdatedAt != entry.updatedAt {

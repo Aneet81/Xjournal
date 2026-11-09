@@ -96,6 +96,7 @@ import CryptoKit
         catch { if userID == nil { status="Sign in to Supabase" } }
     }
     private func invalidateOwnerView() {
+        hwmtSchedule=nil
         retiredSessionIDs=[]
         generation=UUID(); userID=nil; email=nil; preview=[]; restorePreview=[]; restorePreviewScope=nil
         diagnostics.bindOwner(diagnosticsScope)
@@ -130,6 +131,7 @@ import CryptoKit
         }
         self.userID=id; self.email=email; status=enabled ? "Ready" : "Review existing records before backup"
         diagnostics.bindOwner(diagnosticsScope)
+        await refreshHWMTBackend()
     }
     func sendCode(_ address:String) async {
         await perform {
@@ -169,7 +171,8 @@ import CryptoKit
         // New capture keeps exact pieces locally; cloud receives the assembled session only.
         let known = try receipts()
         deferredReceiptCount = 0; legacyReceiptHoldCount = 0
-        var records = try report.records.compactMap { row in
+        var records = try report.records.compactMap { row -> SupabaseRecord? in
+            if row.table == "daily_findings", let schedule = hwmtSchedule, schedule.managed, let day = row.day_key, day >= schedule.first_day { return nil }
             if row.table == "daily_findings", let state = try row.decode(FindingBackup.self).hwmt,
                state.owner != self.profileScope { throw HWMT.Failure.owner }
             guard row.table == "journal_contributions" else { return row }
@@ -250,7 +253,98 @@ import CryptoKit
         guard let data=defaults.data(forKey:receiptKey) else { return [:] }
         return try JSONDecoder().decode([String:Receipt].self,from:data)
     }
+    struct HWMTBackendSchedule: Codable {
+        var enabled: Bool
+        var managed: Bool
+        var minute_of_day: Int
+        var time_zone: String
+        var word_threshold: Int
+        var first_day: String
+    }
+    private(set) var hwmtSchedule: HWMTBackendSchedule?
+    private(set) var hwmtScheduleStatus = "Checking server schedule…"
+    private var hwmtScheduleBusy = false
+    func refreshHWMTBackend() async {
+        guard let client, let owner = userID, let container, !hwmtScheduleBusy else { return }
+        hwmtScheduleBusy = true; defer { hwmtScheduleBusy = false }
+        let token = generation, scope = "account:" + owner.uuidString
+        do {
+            try await requireOwner(owner, token: token)
+            let rows: [HWMTBackendSchedule] = try await client.from("hwmt_backend_settings").select().eq("user_id", value: owner.uuidString).limit(1).execute().value
+            try await requireOwner(owner, token: token)
+            hwmtSchedule = rows.first
+            defaults.set(true, forKey: "hwmt.backendKnown." + scope)
+            defaults.set(rows.first?.managed ?? false, forKey: "hwmt.backendManaged." + scope)
+            guard let schedule = rows.first, schedule.managed else { hwmtScheduleStatus = "Server schedule not enabled"; return }
+            var result: [RemoteRow] = []; var offset = 0
+            while true {
+                let page: [RemoteRow] = try await client.from("daily_findings").select().eq("user_id", value: owner.uuidString)
+                    .gte("day_key", value: schedule.first_day).order("day_key").range(from: offset, to: offset + 499).execute().value
+                try await requireOwner(owner, token: token)
+                result += page; if page.count < 500 { break }; offset += 500
+            }
+            let c = ModelContext(container); c.autosaveEnabled = false
+            let all = try c.fetch(FetchDescriptor<AIFinding>())
+            var updates: [(SupabaseRecord, Int)] = []
+            for row in result {
+                let record = SupabaseRecord(table: "daily_findings", record_key: row.record_key, day_key: row.day_key,
+                    payload: row.payload, expected_revision: row.revision)
+                let d = try record.decode(FindingBackup.self)
+                guard let state = d.hwmt, state.owner.lowercased() == scope.lowercased(), row.record_key == row.day_key else { throw SupabaseBackupError.invalidRecord }
+                try HWMT.validateBackup(state, day: row.record_key, payload: .init(health: d.health, wealth: d.wealth, mood: d.mood, time: d.time))
+                let f = all.first { $0.dayKey == row.record_key } ?? AIFinding(dayKey: row.record_key, date: d.date, payload: HWMT.empty)
+                if !all.contains(where: { $0.dayKey == row.record_key }) { c.insert(f) }
+                f.health = d.health; f.wealth = d.wealth; f.mood = d.mood; f.time = d.time
+                f.date = d.date; f.createdAt = d.createdAt; f.sourceUpdatedAt = d.sourceUpdatedAt
+                f.hwmtState = try JSONEncoder().encode(state)
+                updates.append((record, row.revision))
+            }
+            guard generation == token, userID == owner else { throw SupabaseBackupError.differentOwner }
+            try c.save()
+            var acknowledged = try receipts()
+            for (record, revision) in updates { acknowledged[record.identity] = Receipt(digest: try Self.digest(record), revision: revision) }
+            defaults.set(try JSONEncoder().encode(acknowledged), forKey: receiptKey)
+            hwmtScheduleStatus = schedule.enabled ? "Automatic server analysis enabled" : "Server analysis paused"
+            struct JobStatus: Decodable { var state: String; var error_code: String? }
+            let jobs: [JobStatus] = try await client.from("hwmt_backend_jobs").select("state,error_code").eq("user_id", value: owner.uuidString)
+                .order("created_at", ascending: false).limit(20).execute().value
+            try await requireOwner(owner, token: token)
+            if jobs.contains(where: { $0.state == "held" || $0.error_code == "source_changed" }) {
+                hwmtScheduleStatus = "Some saved conversations need analysis review · earlier findings are kept"
+            } else if jobs.contains(where: { $0.state == "failed" }) {
+                hwmtScheduleStatus = "Server analysis needs a retry · saved conversations are kept"
+            }
+
+        } catch {
+            // A pre-deployment client can retain its existing local route; a managed owner never silently reverts.
+            if let error = error as? PostgrestError, error.code == "PGRST205", !defaults.bool(forKey: "hwmt.backendManaged." + scope) {
+                defaults.set(true, forKey: "hwmt.backendKnown." + scope)
+                hwmtScheduleStatus = "Server runner is not deployed yet"
+            } else { hwmtScheduleStatus = "Server schedule/results unavailable · retry when connected" }
+        }
+    }
+    func saveHWMTSchedule(enabled: Bool, minute: Int, threshold: Int) async {
+        guard let client, let owner = userID, let container else { hwmtScheduleStatus = "Sign in to Supabase before saving a server schedule"; return }
+        guard !isBusy, !hwmtScheduleBusy else { hwmtScheduleStatus = "Wait for the current backup, then save the schedule"; return }
+        let token = generation
+        do {
+            // Do not discard an uncommitted local model job during handover.
+            for f in try container.mainContext.fetch(FetchDescriptor<AIFinding>()) where f.dayKey >= DateKeys.dayKey(for: .now) {
+                if let data = f.hwmtState, let state = try? JSONDecoder().decode(HWMT.State.self, from: data), state.pending != nil {
+                    hwmtScheduleStatus = "Finish or resolve pending local HWMT before switching"; return
+                }
+            }
+            struct Params: Encodable { var p_enabled: Bool; var p_minute: Int; var p_zone: String; var p_threshold: Int }
+            try await requireOwner(owner, token: token)
+            let _: HWMTBackendSchedule = try await client.rpc("set_hwmt_schedule", params: Params(p_enabled: enabled, p_minute: minute,
+                p_zone: TimeZone.current.identifier, p_threshold: threshold)).execute().value
+            try await requireOwner(owner, token: token)
+            defaults.set(true, forKey: "hwmt.backendManaged.account:" + owner.uuidString)
+            await refreshHWMTBackend()
+        } catch { hwmtScheduleStatus = "Schedule not saved · reconnect and retry" }
+    }
     func sync() async {
+        await refreshHWMTBackend()
         guard enabled, let client, let container, let userID else { return }
         if isBusy { syncRequestedWhileBusy = true; return }
         defer {

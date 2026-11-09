@@ -6,7 +6,7 @@ const modulePath=process.env.PGLITE_MODULE;
 const {PGlite}=await import(modulePath ? pathToFileURL(modulePath).href : '@electric-sql/pglite');
 const db=new PGlite();
 try {
- await db.exec(`create role anon; create role authenticated;
+ await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
   create schema auth;
   create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
   create function auth.uid() returns uuid language sql stable as $$ select (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid $$;

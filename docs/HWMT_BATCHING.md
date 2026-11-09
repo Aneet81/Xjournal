@@ -2,6 +2,10 @@
 
 Owner intent: wait for at least **1,200 new, unanalyzed user words**, then analyze the full accumulated ended dialogue with both speakers labeled. End is a lifecycle gate, not a word-count cut: a 1,500-word continuing story stays one story. Short completed sessions combine within their pinned journal day. Any/all Health, Wealth, Mood and Time findings may be empty. Assistant speech is context, never evidence of the user's actions. This supersedes the earlier 100-word proposal and once-per-completed-day/50-word journal-only policy. Journal sentence placement remains separate and unchanged.
 
+## Server clock runner — backend deployed; client pending
+
+The owner superseded phone-only day-end scheduling with a selected Settings clock and backend execution. [Backend contract and gates](HWMT_BACKEND.md) records the new implementation. The backend and minute scheduler are deployed/idle with no owner schedule yet; client build 18 is prepared but not installed. The local path below still describes installed build 16. The existing word threshold remains unchanged.
+
 ## Implemented local path
 
 Analysis waits for a verified journal account; unbound/signed-out devices keep raw speech locally for later catch-up rather than creating ownerless paid findings. `HWMTAnalysis` runs from the existing foreground retry loop, End, activation/reopen and existing app-refresh handler. While Talk is active or a raw session is still capturing, it may persist enrollment only: **no model request, threshold consumption or day-end forced analysis**. New sessions keep capturing and using the existing independent local/Supabase raw checkpoint route. The default minimum is 1,200, adjustable upward to 20,000 in Settings → AI usage; it is experimental, not an empirically optimal threshold. Earlier unshipped settings below 1,200 are raised to the new minimum.
