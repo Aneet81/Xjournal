@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Build warning cleanup — verified locally
+
+The three reported Xcode issues are resolved: suspended-upload test captures its current store by value, the SDK fixture unwrap keeps its fail-fast check with an explicit discard, and reviewed Xcode 27.2 recommended build settings are applied. A typed SDK response also resolves effect-marker warnings exposed by the fresh compile. Final checks pass 42 focused cases, **519 XCTest + 11 Swift Testing**, and optimized Release app/widget build, with no compiler warnings/errors in the final full/Release logs. Xcode's Issue Navigator is empty. No app runtime logic, backend or phone data changed; installed build 19 remains appropriate. [Exact changes and verification limits](VERIFICATION.md#xcode-warning-cleanup).
+
 ## Time correction and action feedback — build 19 installed; correction acceptance pending
 
 The first manual save into a blank Wake/Sleep field previously consumed its one correction. The November 8 Sleep field was blank in the verified pre-build16 backup and populated with an edit marker in the pre-build18 backup; this proves the first-fill case for the reported record. Current code leaves the correction available after initial entry; unchanged values, failed saves and Cancel do not consume it. Today/yesterday restrictions remain. Blocked controls now respond with a brief toast and fixed technical events instead of becoming plain, silent text. Explicit time/addition saves report local persistence; server schedule feedback reports its RPC acknowledgment. No OS notification request or automatic spoken feedback is added.

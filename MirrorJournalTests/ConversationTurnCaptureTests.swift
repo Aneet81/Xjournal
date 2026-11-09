@@ -662,7 +662,7 @@ import SwiftData
         store!.begin(id: id, startedAt: date, dayKey: day)
         store!.receive(try event("restart-first", "First "), sessionID: id)
         var suspended: CheckedContinuation<Int, Error>?, original: TurnCheckpoint?
-        let task = Task {
+        let task = Task { [store] in
             await store!.sync(owner: "owner") { request in
                 original = request
                 return try await withCheckedThrowingContinuation { suspended = $0 }

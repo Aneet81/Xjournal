@@ -230,11 +230,14 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         }
         XCTAssertFalse(capture.hasPending, fixtureFailure ?? capture.syncError ?? "Missing legacy acknowledgment")
         func daily() async throws -> [SupabaseBackup.RemoteRow] {
-            try await sdk.from("daily_conversations").select("record_key,day_key,conversation_key,payload,revision").eq("user_id",value:f.ownerID.uuidString).eq("record_key",value:day).execute().value
+            let response: PostgrestResponse<[SupabaseBackup.RemoteRow]> = try await sdk.from("daily_conversations")
+                .select("record_key,day_key,conversation_key,payload,revision")
+                .eq("user_id", value: f.ownerID.uuidString).eq("record_key", value: day).execute()
+            return response.value
         }
         let before = try await daily()
         XCTAssertEqual(before.count, 1, "The legacy daily fixture must exist before testing promotion")
-        try XCTUnwrap(before.first)
+        _ = try XCTUnwrap(before.first)
         try capture.completeTranscriptRecovery(sessionID: id, append: .init(operationID: UUID(), text: "Recovered synthetic words. Recovered synthetic words."))
         let expected = try capture.transcriptPackage(sessionID: id)
         let backup = SupabaseBackup(defaults: try defaults(f.ownerID), client: sdk); backup.turnCapture = capture; await backup.configure(db)
