@@ -34,6 +34,8 @@ struct SupabaseRecord: Codable, Equatable {
 }
 
 struct JournalBackup: Codable, Equatable {
+    var wakeEditedAt: Date? = nil
+    var sleepEditedAt: Date? = nil
     var dayKey: String
     var date: Date
     var wakeUp: String; var studyHours: String; var workHours: String
@@ -42,6 +44,7 @@ struct JournalBackup: Codable, Equatable {
     var ratingNumber: Double? = nil
     var updatedAt: Date; var archiveImportVersion: Int
     init(_ e: DailyEntry) {
+        wakeEditedAt=e.wakeEditedAt; sleepEditedAt=e.sleepEditedAt
         dayKey=e.dayKey; date=e.date; wakeUp=e.wakeUp; studyHours=e.studyHours; workHours=e.workHours
         didRight=e.didRight; learned=e.learned; forTomorrow=e.forTomorrow; journal=e.journal
         didWrong=e.didWrong; bedtime=e.bedtime; rating=e.rating; ratingNumber=e.ratingNumber; updatedAt=e.updatedAt; archiveImportVersion=e.archiveImportVersion
@@ -51,6 +54,7 @@ struct JournalBackup: Codable, Equatable {
         guard ratingNumber.map({ $0.isFinite }) ?? true else { throw SupabaseBackupError.invalidRecord }
         let e=DailyEntry(date: date, calendar: calendar)
         e.dayKey=dayKey; e.date=date // Preserve both explicit identity and original absolute source timestamp.
+        e.wakeEditedAt=wakeEditedAt; e.sleepEditedAt=sleepEditedAt
         e.wakeUp=wakeUp; e.studyHours=studyHours; e.workHours=workHours; e.didRight=didRight
         e.learned=learned; e.forTomorrow=forTomorrow; e.journal=journal; e.didWrong=didWrong
         e.bedtime=bedtime; e.rating=rating; e.ratingNumber=ratingNumber; e.updatedAt=updatedAt; e.archiveImportVersion=archiveImportVersion

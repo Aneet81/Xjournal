@@ -296,6 +296,30 @@ final class JournalFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testManualAdditionAndOneTimeClockSave() {
+        let app = launch(journal: true)
+        let wake = app.buttons["Wake time"]
+        reveal(wake, in: app, upwards: true)
+        wake.tap()
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(wake.exists)
+        wake.tap()
+        app.buttons["save-time"].tap()
+        XCTAssertFalse(wake.exists)
+        let plus = app.buttons["add-to-journal"]
+        reveal(plus, in: app, upwards: true)
+        plus.tap()
+        let editor = app.textViews["journal-addition-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.tap(); editor.typeText("Typed exactly: a quiet afternoon.")
+        app.buttons["save-journal-addition"].tap()
+        XCTAssertTrue(app.staticTexts["read-journal-\(dateKey(.now))"].label.contains("Typed exactly: a quiet afternoon."))
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.buttons["add-to-journal"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Wake time"].exists)
+    }
+
+    @MainActor
     func testJournalRatingHistoryAndCloudSettingsStayAvailable() {
         let app = launch(journal: true)
         let today = app.buttons["day-\(dateKey(.now))"]
