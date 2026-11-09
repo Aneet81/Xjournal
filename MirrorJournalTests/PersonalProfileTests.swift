@@ -21,6 +21,20 @@ import XCTest
     private func accept(_ store: PersonalProfileStore, _ item: PersonalProfileStore.Item, text: String? = nil) throws { try store.confirm(item.id, expectedRevision: item.revision, text: text, now: now) }
 
     private func automatic(_ store: PersonalProfileStore) -> String { store.prepareTalkHistory(today: "2026-11-06", calendar: calendar); return store.startupContext(today: "2026-11-06", calendar: calendar) }
+    func testArchiveOverviewAndFreshLocalLookupReachBeyondTwentyEightDays() throws {
+        let (db, store, _) = try fixture()
+        let old = try entry(db, day: "2020-07-05", text: "I learned to play the guitar.")
+        let context = automatic(store)
+        XCTAssertTrue(context.contains("2020-07-05"))
+        XCTAssertTrue(context.contains("play the guitar"))
+        let saved = try XCTUnwrap(store.readTalkJournal(day: "2020-07-05"))
+        XCTAssertEqual(saved.day, "2020-07-05")
+        old.journal = "UNSAVED PRIVATE EDIT"
+        let committed = try XCTUnwrap(store.readTalkJournal(day: "2020-07-05"))
+        XCTAssertFalse(committed.sources().0.contains { $0.text.contains("UNSAVED") })
+        db.mainContext.rollback()
+        XCTAssertNil(try store.readTalkJournal(day: "2020-07-06"))
+    }
     func testRandomSamplerUsesSevenDistinctDaysAndPreservesPlansAndBounds() {
         var rng = SystemRandomNumberGenerator()
         let records = (1...28).flatMap { day in

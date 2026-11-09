@@ -3,6 +3,24 @@ import Supabase
 @testable import MirrorJournal
 
 @MainActor final class SingleDayMemoryTests: XCTestCase {
+    func testLocalJournalDiscussionAndReadbackSkipCloudAndSelector() async throws {
+        let row = DailyEntry(date: DateKeys.date(forDayKey: "2020-07-05")!)
+        row.journal = "I visited the park."
+        let record = try SupabaseRecord.make("journal_entries", "2020-07-05", day: "2020-07-05", value: JournalBackup(row))
+        var cloud = 0, selector = 0
+        let memory = SingleDayMemory(read: { day in
+            cloud += 1
+            return DayMemory(day: day, records: [record], issues: [])
+        }, journalRead: { day in DayMemory(day: day, records: [record], issues: []) }, answer: { _,_,_,_ in selector += 1; return "cloud evidence" })
+        let response = try await memory.reply(to: "What happened on July 5 2020?")
+        XCTAssertTrue(response.contains("visited the park"))
+        XCTAssertEqual(cloud, 0); XCTAssertEqual(selector, 0)
+        let original = try await memory.reply(to: "Read the journal exactly")
+        XCTAssertTrue(original.contains("visited the park"))
+        XCTAssertEqual(cloud, 0); XCTAssertEqual(selector, 0)
+        _ = try await memory.reply(to: "What did we talk about in that conversation?")
+        XCTAssertEqual(cloud, 1); XCTAssertEqual(selector, 1)
+    }
     let ny=TimeZone(identifier:"America/New_York")!
     var now:Date { ISO8601DateFormatter().date(from:"2026-11-03T02:30:00Z")! } // Nov 2 locally
     func row(_ table:String,_ key:String,day:String?="2026-04-12",parent:String?=nil,text:String="Cloud only") -> SupabaseRecord {

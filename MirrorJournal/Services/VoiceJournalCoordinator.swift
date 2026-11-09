@@ -74,6 +74,7 @@ final class VoiceJournalCoordinator {
     private var topicSearch: ((TopicMemoryQuery) async throws -> [String])?
     private var topicRead: ((String) async throws -> DayMemory)?
     private var profileContext: () -> String = { "" }
+    private var journalRead: ((String) throws -> DayMemory?)?
     private var startupContext: ((String, Calendar) -> String)?
     private var memoryScope: () -> String? = { nil }
     private var context: ModelContext?
@@ -250,18 +251,31 @@ final class VoiceJournalCoordinator {
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
-    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil, reflectionScope: @escaping () -> String? = { nil }) {
+    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, journalRead: ((String) throws -> DayMemory?)? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil, reflectionScope: @escaping () -> String? = { nil }) {
         hwmt.configure(container: context.container, scope: reflectionScope, permit: { [weak self] in self?.memoryScope() ?? reflectionScope() }, sources: { [weak self] in
             guard let self else { throw HWMT.Failure.held }; return try self.hwmtSources(owner: reflectionScope())
         }, activity: { [weak self] in self?.isActive ?? true })
         self.profileContext = profileContext
         self.startupContext = startupContext
+        self.journalRead = journalRead
         self.syncTurns = syncTurns
         if savesTalks && legacyCaptions.needsRetry {
             captionProjectionFailures.formUnion(legacyCaptions.sessionIDs)
             error = "Saved caption retry storage needs review or retry. Existing words are kept."
         }
-        self.memoryRead=memoryRead
+        self.memoryRead = memoryRead.map { reader in
+            { [weak self] day in
+                let began = ProcessInfo.processInfo.systemUptime
+                do {
+                    let result = try await reader(day)
+                    AppDiagnostics.shared.record(.lookupReadCompleted, context: self?.diagnosticContext(self?.current?.id), elapsed: ProcessInfo.processInfo.systemUptime - began, count: result.records.count)
+                    return result
+                } catch {
+                    AppDiagnostics.shared.record(.lookupReadFailed, context: self?.diagnosticContext(self?.current?.id), failure: .category(error), elapsed: ProcessInfo.processInfo.systemUptime - began)
+                    throw error
+                }
+            }
+        }
         self.topicSearch=topicSearch; self.topicRead=topicRead
         self.memoryScope=memoryScope
         self.context = context
@@ -304,7 +318,7 @@ final class VoiceJournalCoordinator {
                 throw JournalRecordingError.message("Add your OpenAI key in Settings.")
             }
             if let memoryRead {
-                live.memory=SingleDayMemory(read:memoryRead,scope:memoryScope) { question,sources,issues,previous in
+                live.memory=SingleDayMemory(read:memoryRead,scope:memoryScope,journalRead:journalRead) { question,sources,issues,previous in
                     try await DayMemoryAnswerer.answer(question:question,sources:sources,issues:issues,previous:previous,key:key)
                 }
                 if let topicSearch, let topicRead {
@@ -343,6 +357,7 @@ final class VoiceJournalCoordinator {
             let today = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == dayKey }))
                 .first
             let calendar = Calendar.current
+            live.diagnosticSessionID = current?.id
             await live.start(
                 key: key, today: today?.labeledText ?? "",
                 audioURL: audioURL, contextScope: memoryScope,

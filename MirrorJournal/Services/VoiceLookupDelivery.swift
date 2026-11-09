@@ -13,6 +13,8 @@ struct VoiceLookupReply {
 
 /// A deadline releases conversational steering without awaiting a cancellation-insensitive loader.
 @MainActor final class VoiceLookupDelivery {
+    enum Stage { case failed(AppDiagnostics.Failure), timedOut }
+    var onStage: ((Stage) -> Void)?
     private var token = UUID()
     var requestIdentity: UUID { token }
     private var work: Task<Void, Never>?
@@ -51,21 +53,21 @@ struct VoiceLookupReply {
                     if self.token == request { self.isLoading = false; self.outcome = "cancelled"; self.deadline?.cancel() }
                     return
                 }
-                catch { reply = .init(text: "Historical lookup failed. No verified answer is available; failure does not mean no records. Offer a retry only if still relevant; do not interrupt a new topic or goodbye.") }
+                catch { if origin() { self.onStage?(.failed(.category(error))) }; reply = .init(text: "Historical lookup failed. No verified answer is available; failure does not mean no records. Offer a retry only if still relevant; do not interrupt a new topic or goodbye.") }
                 guard valid() else { return }
                 try await send(reply, origin)
                 guard valid() else { return }
                 self.outcome = "delivered"
             } catch {
                 guard valid() else { return }
-                self.outcome = "unavailable"
+                self.outcome = "unavailable"; self.onStage?(.failed(.category(error)))
             }
         }
         deadline = Task { [weak self] in
             do { try await Task.sleep(for: timeout) } catch { return }
             guard let self, self.token == request, self.isLoading else { return }
             guard valid() else { self.cancel(); return }
-            self.work?.cancel(); self.work = nil; self.isLoading = false; self.outcome = "timedOut"
+            self.work?.cancel(); self.work = nil; self.isLoading = false; self.outcome = "timedOut"; self.onStage?(.timedOut)
             // Retire this request before sending the failure, so a late success cannot escape.
             self.token = UUID()
             let expired = self.token

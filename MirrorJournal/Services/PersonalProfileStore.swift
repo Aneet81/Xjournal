@@ -417,6 +417,7 @@ enum PersonalProfileError: LocalizedError {
         guard automaticEnabled, accessible, archive.owner == scope(), let owner = scope(), let container,
               let date = DateKeys.date(forDayKey: today, calendar: calendar),
               let first = calendar.date(byAdding: .day, value: -28, to: date) else { return }
+        _ = archiveContext(today: today)
         do {
             let oldest = DateKeys.dayKey(for: first, calendar: calendar)
             let db = ModelContext(container); db.autosaveEnabled = false
@@ -471,19 +472,78 @@ enum PersonalProfileError: LocalizedError {
         if talkHistory?.owner != scope() || talkHistory?.day != today { prepareTalkHistory(today: today, calendar: calendar) }
         let text = talkHistory?.text ?? ""
         talkHistory = nil
-        // Prepare a fresh random sample for the next Talk without delaying this delivery.
-        Task { @MainActor [weak self] in
-            await Task.yield()
-            self?.prepareTalkHistory(today: today, calendar: calendar)
-        }
+        // Foreground/idle refresh prepares the next sample. Do not rescan during audio playback.
         return text
+    }
+
+    @ObservationIgnored private var archiveContextCache: (owner: String, fingerprint: String, text: String)?
+
+    /// Read a fresh committed indexed date; never return an empty local result as cloud absence.
+    func readTalkJournal(day: String) throws -> DayMemory? {
+        guard accessible, archive.owner == scope(), let container, DateKeys.isValidDayKey(day) else { return nil }
+        let db = ModelContext(container); db.autosaveEnabled = false
+        var query = FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == day })
+        query.includePendingChanges = false; query.fetchLimit = 2
+        let rows = try db.fetch(query)
+        guard rows.count == 1, let row = rows.first else { return nil }
+        let record = try SupabaseRecord.make("journal_entries", day, day: day, value: JournalBackup(row))
+        AppDiagnostics.shared.record(.journalCacheHit, context: AppDiagnostics.shared.context(), count: 1)
+        return DayMemory(day: day, records: [record], issues: ["Committed local journal; no cloud freshness or voice-transcript completeness is asserted."])
+    }
+
+    /// A bounded extractive overview across the whole local archive, not a synthesized identity.
+    private func archiveContext(today: String) -> String {
+        guard automaticEnabled, accessible, archive.owner == scope(), let owner = scope(), let container else { return "" }
+        do {
+            let db = ModelContext(container); db.autosaveEnabled = false
+            var query = FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey < today }, sortBy: [SortDescriptor(\.dayKey)])
+            query.includePendingChanges = false; query.fetchLimit = 10001
+            let rows = try db.fetch(query)
+            guard rows.count <= 10000 else { return "Historical overview unavailable: local archive exceeds the indexing bound. Exact dates remain retrievable." }
+            guard !rows.isEmpty else { return "" }
+            let decisions = try JSONEncoder().encode(archive.automaticOverrides)
+            let fingerprint = ProfileDigest.make([today, String(decoding: decisions, as: UTF8.self)] + rows.map { $0.dayKey + String($0.updatedAt.timeIntervalSinceReferenceDate) } + archive.items.map { $0.original + $0.text + $0.status.rawValue })
+            if let cache = archiveContextCache, cache.owner == owner, cache.fingerprint == fingerprint { return cache.text }
+            let grouped = Dictionary(grouping: rows.filter { DateKeys.isValidDayKey($0.dayKey) }, by: { String($0.dayKey.prefix(7)) })
+            var text = "Archive overview: partial original dated journal reports across the available local history, not a complete biography or current facts. Dates outside the recent sample remain addressable by exact-day lookup.\n"
+            let dates = rows.map(\.dayKey)
+            text += "Saved journal days: \(rows.count); range: \(dates.first ?? "unknown") through \(dates.last ?? "unknown").\n"
+            // Allocate a fair per-month share so recent months cannot crowd out older history.
+            let months = grouped.keys.sorted()
+            let allowance = min(1800, max(180, 17500 / max(1, months.count)))
+            var excerptCount = 0
+            for month in months {
+                var block = "Month: \(month)\n"
+                let entries = grouped[month] ?? []
+                // Evenly spaced dates, not always the first sentence of the newest journal.
+                let indices = Array(Set([0, entries.count / 2, max(0, entries.count - 1)])).sorted()
+                for index in indices {
+                    let entry = entries[index]
+                    for (field, value) in [("Journal", entry.journal), ("For tomorrow", entry.forTomorrow)] {
+                        let key = entry.dayKey + ":" + (field == "Journal" ? "journal" : "forTomorrow")
+                        let control = archive.automaticOverrides?[key]
+                        if control?.dismissed == true { continue }
+                        for original in TalkHistorySample.sentences(value) {
+                            if archive.items.contains(where: { ($0.status == .dismissed || $0.edited) && ProfileDigest.canonical($0.original) == ProfileDigest.canonical(original) }) { continue }
+                            let sentence = control?.quote == original ? (control?.correction ?? original) : original
+                            let line = "\(entry.dayKey) [\(field)]: \(sentence)\n"
+                            if block.utf8.count + line.utf8.count <= allowance { block += line; excerptCount += 1; break }
+                        }
+                    }
+                }
+                if text.utf8.count + block.utf8.count <= 18000 { text += block }
+            }
+            if excerptCount == 0 { text = "" }
+            archiveContextCache = (owner, fingerprint, text)
+            return text
+        } catch { return "" }
     }
 
     func startupContext(today: String, calendar: Calendar) -> String {
         guard accessible, archive.owner == scope() else { return "" }
         let automatic = automaticEnabled ? consumeTalkHistory(today: today, calendar: calendar) : ""
         let now = DateKeys.date(forDayKey: today, calendar: calendar) ?? .now
-        return [automatic, talkContext(now: now), timingContext(today:today)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return [archiveContext(today: today), automatic, talkContext(now: now), timingContext(today:today)].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
     var timingOverview: String {
         guard accessible else { return "Timing context is held for its journal owner." }
@@ -599,7 +659,7 @@ enum TalkHistorySample {
                 guard seen.insert(sentence).inserted else { continue }
                 let line = "[\(field)] \(sentence)"
                 guard count + line.count <= 780 else { continue }
-                lines.append(line); count += line.count + 1
+                lines.append(day + " " + line); count += line.count + day.count + 2
                 if lines.count == 3 { break }
             }
             guard !lines.isEmpty else { continue }

@@ -149,6 +149,8 @@ struct DayMemory {
 @MainActor final class SingleDayMemory {
     typealias Answer = (String,[DayMemorySource],[String],String) async throws -> String
     private let read:(String) async throws -> DayMemory
+    private let journalRead: ((String) throws -> DayMemory?)?
+    private var selectedLocal = false
     private let answer:Answer
     private var selected:DayMemory?
     private var selectedDay:String?
@@ -163,7 +165,7 @@ struct DayMemory {
     private(set) var readout:DayMemoryReadout?
     var topic: TopicMemory?
     private var topicActive = false
-    init(read:@escaping (String) async throws -> DayMemory,scope:@escaping ()->String? = { "fixture" },answer:@escaping Answer) { self.read=read; self.scope=scope; self.answer=answer }
+    init(read:@escaping (String) async throws -> DayMemory,scope:@escaping ()->String? = { "fixture" },journalRead: ((String) throws -> DayMemory?)? = nil,answer:@escaping Answer) { self.read=read; self.scope=scope; self.journalRead=journalRead; self.answer=answer }
     func reply(to question:String,now:Date = .now,timeZone:TimeZone = .current,priorRequests:[String] = []) async throws -> String {
         let request=UUID(); requestID=request
         topic?.cancel()
@@ -238,14 +240,20 @@ struct DayMemory {
         lastQuestion=fullQuestion
         pendingQuestion=""
         let refresh=question.range(of:#"\b(refresh|look again|check again|updated)\b"#,options:[.regularExpression,.caseInsensitive]) != nil
-        if selected?.day != day || refresh {
+        let dialogueFollowup = fullQuestion.range(of: #"\b(conversation|dialogue|transcript|talked|spoke|you said|findings|reflection)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        if selected?.day != day || refresh || (selectedLocal && dialogueFollowup) {
             selected=nil; selectedDay=day; priorAnswers=""; focusedSection="journal"
-            let loaded=try await read(day)
+            let wantsDialogue = fullQuestion.range(of: #"\b(conversation|dialogue|transcript|talked|spoke|said to|you said|findings|reflection)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+            let local = (!refresh && !wantsDialogue) ? try journalRead?(day) : nil
+            let loaded: DayMemory
+            if let local { loaded = local }
+            else { loaded = try await read(day) }
             try Task.checkCancellation()
             guard requestID==request else { throw CancellationError() }
             guard scope()==identity else { selected=nil; throw SupabaseBackupError.differentOwner }
             guard loaded.day==day else { selected=nil; throw SupabaseBackupError.invalidRecord }
             selected=loaded
+            selectedLocal = local != nil
         }
         guard let selected else { throw SupabaseBackupError.invalidRecord }
         let requestMode=DayMemoryReadout.request(fullQuestion,focus:focusedSection)
@@ -264,9 +272,15 @@ struct DayMemory {
         }
         let (sources,issues)=selected.sources()
         if sources.isEmpty {
-            return "Selected day \(day). Supabase was checked. \(selected.records.isEmpty ? "No records were found for that day." : "A date/session record exists but there is no readable journal or dialogue content.") Do not invent details. \(issues.joined(separator:"; "))"
+            return "Selected day \(day). \(selectedLocal ? "Committed local journal checked; cloud was not queried." : "Supabase was checked.") \(selected.records.isEmpty ? "No records were found for that day." : "A date/session record exists but there is no readable journal or dialogue content.") Do not invent details. \(issues.joined(separator:"; "))"
         }
-        let response=try await answer(fullQuestion,sources,issues,priorAnswers)
+        let response: String
+        if selectedLocal {
+            // Complete structured source data; no second model call just to select journal wording.
+            let data = try JSONEncoder().encode(sources)
+            guard data.count <= 48_000 else { throw JournalRecordingError.message("This saved journal is large. Ask to read a named section.") }
+            response = "Selected day \(day). Committed local journal snapshot; cloud and voice dialogue were not searched. Answer only from these user reports; plans are intentions. Ask for an explicit conversation lookup if dialogue is needed. Missing details stay unknown. Source data: " + String(decoding: data, as: UTF8.self)
+        } else { response = try await answer(fullQuestion,sources,issues,priorAnswers) }
         try Task.checkCancellation()
         guard requestID==request else { throw CancellationError() }
         guard scope()==identity else { self.selected=nil;throw SupabaseBackupError.differentOwner }

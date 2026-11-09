@@ -100,7 +100,7 @@ struct AppRootView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
-            profile.prepareTalkHistory(today: DateKeys.dayKey(for: .now), calendar: .current)
+            if !voice.isActive { profile.prepareTalkHistory(today: DateKeys.dayKey(for: .now), calendar: .current) }
             while !Task.isCancelled {
                 await supabase.sync()
                 await voice.hwmt.pump()
@@ -142,6 +142,7 @@ struct AppRootView: View {
                             memoryRead: { day in try await supabase.readDayMemory(day) },
                             memoryScope: { supabase.memoryScope },
                             startupContext: { day, calendar in profile.startupContext(today: day, calendar: calendar) },
+                            journalRead: { day in try profile.readTalkJournal(day: day) },
                             topicSearch: { query in try await supabase.searchTopicDays(query) },
                             topicRead: { day in try await supabase.readDayMemory(day, journalOnly: true) },
                             syncTurns: { drainClosed in await supabase.syncTurnCheckpoints(drainClosed: drainClosed) },
