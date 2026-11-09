@@ -135,3 +135,7 @@ New journal snapshots always contain `payload.rating` (number or JSON null). Exi
 ## Relationship and retirement discipline
 
 Follow AGENTS.md's database relationship checklist for every schema change. The active session receipt joins session source to journal day; it is not an empty duplicate of either. Tables may be independent entities without children. Historical retirement is tracked in [the retirement plan](LEGACY_SESSION_RETIREMENT.md); the renewed removal request is not yet deployed.
+
+## Administrator journal display
+
+`public.journal_entries_readable` is a deployed security-invoker view extracting dated journal fields and rating from the existing payload. It stores no duplicate records and excludes technical IDs, revisions and update timestamps. All grants to PUBLIC, anon and authenticated are revoked; use the administrator Dashboard to view it. App writes, original table and RLS are unchanged. This is a browsing view, not a journal editor or multiuser registration rollout. Migration: `20261109011446_journal_entries_readable_admin_view.sql`.
