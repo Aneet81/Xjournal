@@ -13,7 +13,7 @@ class DiagnosticsReaderTests(unittest.TestCase):
     def test_valid_metadata(self):
         self.assertEqual(self.parse(self.fixture())['records'][0]['event'],'talkTapped')
     def test_time_edit_events_are_fixed_metadata_only(self):
-        for event in ["startupContextPrepared","startupContextSent","startupContextAccepted","startupContextFailed","lookupStarted","lookupLoaded","lookupDelivered","lookupFailed","lookupTimedOut","lookupAppendAccepted","lookupReadCompleted","lookupReadFailed","contextAppendRejected","playbackStarted","playbackQueueEmpty","journalCacheHit","wakeTimeEditOpened","sleepTimeEditBlocked","wakeTimeSaved","sleepTimeSaved"]:
+        for event in ["audioRouteObserved","audioRouteChannels","audioRouteChanged","audioRouteRecovered","audioRouteFailed","startupContextPrepared","startupContextSent","startupContextAccepted","startupContextFailed","lookupStarted","lookupLoaded","lookupDelivered","lookupFailed","lookupTimedOut","lookupAppendAccepted","lookupReadCompleted","lookupReadFailed","contextAppendRejected","playbackStarted","playbackQueueEmpty","journalCacheHit","wakeTimeEditOpened","sleepTimeEditBlocked","wakeTimeSaved","sleepTimeSaved"]:
             row=self.fixture();row["records"][0]["event"]=event
             self.assertEqual(self.parse(row)["records"][0]["event"],event)
     def test_unknown_fields_and_labels_fail_closed(self):

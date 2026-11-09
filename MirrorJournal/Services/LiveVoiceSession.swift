@@ -136,7 +136,6 @@ final class LiveVoiceSession {
     private var silenceTask: Task<Void, Never>?
     private var silence = ConversationSilencePolicy(now: 0)
     private var guide = ConversationGuideController()
-    private var interruptionObserver: NSObjectProtocol?
     private var pendingContext = Set<String>()
     var isGuideWaitingForContext: Bool { !pendingContext.isEmpty }
     // Optional facts never gate conversational steering, even if their acknowledgment is lost.
@@ -308,13 +307,8 @@ final class LiveVoiceSession {
                         if let audio = self.audio { self.onPlaybackObservation?(audio.playbackSnapshot) }
                         self.lockScreen.update(speaking ? "Speaking" : "Listening")
                     }
-                    interruptionObserver = NotificationCenter.default.addObserver(
-                        forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
-                    ) { [weak self] notification in
-                        guard (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
-                            == AVAudioSession.InterruptionType.began.rawValue else { return }
-                        Task { @MainActor [weak self] in self?.fail("Phone audio interrupted the talk. Tap the microphone to start again.") }
-                    }
+                    audio.onFailure = { [weak self] in self?.fail("Audio could not recover after the device changed. Tap Talk to reconnect.") }
+                    audio.onRouteGap = { [weak self] observation in self?.onPlaybackObservation?(observation) }
                     let stream = try audio.startCapture()
                     message = "Starting microphone…"
                     deadline = Task { [weak self] in
@@ -573,8 +567,6 @@ final class LiveVoiceSession {
         deadline?.cancel()
         silenceTask?.cancel()
         silenceTask = nil
-        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
-        interruptionObserver = nil
         writeDiagnostics()
         if let audio {
             var observation = audio.playbackSnapshot
@@ -640,9 +632,21 @@ final class LiveVoiceSession {
 /// Owns microphone input and ordered speaker playback; no third-party audio library.
 @MainActor
 private final class LiveVoiceAudio {
-    private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
-    private let captureMixer = AVAudioMixerNode()
+    private var engine = AVAudioEngine()
+    private var observers: [NSObjectProtocol] = []
+    private var recoveryTask: Task<Void, Never>?
+    private var recoveryEpoch = UUID()
+    private var playbackEpoch = UUID()
+    private var activeRoute = ""
+    private var recovering = false
+    private var interrupted = false
+    private var captureEnded = false
+    private var waitingAudio: [Data] = []
+    var onFailure: (() -> Void)?
+    var onRouteGap: ((TurnPlayback) -> Void)?
+    private var player = AVAudioPlayerNode()
+    private var captureMixer = AVAudioMixerNode()
+    private let voiceProcessing: Bool
     private let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
     private let audioURL: URL?
     private var continuation: AsyncThrowingStream<Data, Error>.Continuation?
@@ -664,6 +668,7 @@ private final class LiveVoiceAudio {
 
     init(audioURL: URL?, voiceProcessing: Bool = false, diagnosticContext: AppDiagnostics.Context? = nil) throws {
         self.diagnosticContext = diagnosticContext
+        self.voiceProcessing = voiceProcessing
         self.audioURL = audioURL
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: voiceProcessing ? .voiceChat : .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
@@ -678,38 +683,146 @@ private final class LiveVoiceAudio {
         // Keep input rendered even before the assistant has scheduled any output.
         engine.connect(engine.inputNode, to: captureMixer, format: hardware)
         engine.connect(captureMixer, to: engine.mainMixerNode, fromBus: 0, toBus: 1, format: hardware)
-        if session.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) {
-            try session.overrideOutputAudioPort(.speaker)
-        }
+
     }
 
     func startCapture() throws -> AsyncThrowingStream<Data, Error> {
         let pipe = AsyncThrowingStream<Data, Error>.makeStream(bufferingPolicy: .bufferingOldest(150))
         continuation = pipe.continuation
         let hardware = engine.inputNode.outputFormat(forBus: 0)
-        let converter = try VoicePCMConverter(format: hardware)
-        var file: AVAudioFile?
-        if let audioURL {
-            file = try ProtectedAudioFile.create(at: audioURL, settings: hardware.settings)
-        }
-        let writer = VoiceAudioCapture(
-            file: file, converter: converter)
-        captureWriter = writer
-        engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: hardware) { buffer, _ in
-            do {
-                let data = try writer.accept(buffer)
-                if case .dropped = pipe.continuation.yield(data) {
-                    pipe.continuation.finish(throwing: VoiceInputError.message("Audio upload fell behind."))
-                }
-            } catch { pipe.continuation.finish(throwing: error) }
-        }
+        let canonical = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
+        let file = try audioURL.map { try ProtectedAudioFile.create(at: $0, settings: canonical.settings) }
+        captureWriter = VoiceAudioCapture(file: file, converter: try VoicePCMConverter(format: hardware))
+        installCaptureTap(format: hardware)
         hasTap = true
         engine.prepare()
         try engine.start()
+        activeRoute = routeSignature()
+        observeRoutes()
         return pipe.stream
     }
 
+    private func installCaptureTap(format: AVAudioFormat) {
+        guard let writer = captureWriter, let continuation else { return }
+        engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
+            do {
+                let data = try writer.accept(buffer)
+                if case .dropped = continuation.yield(data) {
+                    continuation.finish(throwing: VoiceInputError.message("Audio upload fell behind."))
+                }
+            } catch { continuation.finish(throwing: error) }
+        }
+        hasTap = true
+    }
+
+    private func observeRoutes() {
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        for name in [AVAudioSession.routeChangeNotification, .AVAudioEngineConfigurationChange, AVAudioSession.mediaServicesWereResetNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
+                Task { @MainActor [weak self] in
+                    guard let self, !self.stopped, !self.captureEnded else { return }
+                    AppDiagnostics.shared.record(.audioRouteObserved, context: self.diagnosticContext, count: Int(reason))
+                    self.requestRecovery()
+                }
+            })
+        }
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let kind = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) ?? 0
+            let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+            Task { @MainActor [weak self] in
+                guard let self, !self.stopped, !self.captureEnded else { return }
+                if kind == AVAudioSession.InterruptionType.began.rawValue {
+                    self.interrupted = true; self.suspendForRecovery()
+                    self.recoveryTask?.cancel()
+                    self.recoveryTask = Task { [weak self] in
+                        do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                        guard let self, self.interrupted, !self.stopped else { return }
+                        self.onFailure?()
+                    }
+                } else {
+                    self.interrupted = false; self.recoveryTask?.cancel(); self.recoveryTask = nil
+                    if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) { self.requestRecovery() }
+                    else { self.onFailure?() }
+                }
+            }
+        })
+    }
+
+    private func suspendForRecovery() {
+        guard !recovering else { return }
+        recovering = true
+        var gap = playbackSnapshot; gap.interrupted = true
+        onRouteGap?(gap)
+        playbackEpoch = UUID() // Old stop/flush completions cannot claim frames were heard.
+        playbackWarmup?.cancel(); playbackWarmup = nil
+        if hasTap { engine.inputNode.removeTap(onBus: 0); hasTap = false }
+        player.stop(); engine.stop()
+        pendingBuffers = 0; queuedFrames = 0
+        onPlaybackChanged?(false)
+        AppDiagnostics.shared.record(.audioRouteChanged, context: diagnosticContext)
+    }
+
+    private func routeSignature() -> String {
+        let session = AVAudioSession.sharedInstance()
+        let input = engine.inputNode.outputFormat(forBus: 0)
+        return ([String(input.sampleRate), String(input.channelCount)] + session.currentRoute.inputs.map { $0.portType.rawValue } + session.currentRoute.outputs.map { $0.portType.rawValue }).joined(separator: ":")
+    }
+
+    private func requestRecovery() {
+        guard !stopped, !captureEnded, !interrupted, recoveryTask == nil else { return }
+        if engine.isRunning, !recovering, activeRoute == routeSignature() { return }
+        suspendForRecovery()
+        let epoch = UUID(); recoveryEpoch = epoch
+        recoveryTask = Task { [weak self] in
+            for delay in [100, 200, 400, 800, 1600] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, !self.stopped, !self.captureEnded, !self.interrupted, self.recoveryEpoch == epoch else { return }
+                do {
+                    let session = AVAudioSession.sharedInstance()
+                    try session.setActive(true)
+                    // New nodes also recover media-services resets; never tear down an
+                    // engine on its internal notification queue. This task runs on MainActor.
+                    self.engine = AVAudioEngine(); self.player = AVAudioPlayerNode(); self.captureMixer = AVAudioMixerNode()
+                    self.engine.isAutoShutdownEnabled = false
+                    if self.voiceProcessing { try self.engine.inputNode.setVoiceProcessingEnabled(true) }
+                    self.engine.attach(self.player); self.engine.attach(self.captureMixer)
+                    self.captureMixer.outputVolume = 0
+                    let hardware = self.engine.inputNode.outputFormat(forBus: 0)
+                    guard hardware.sampleRate > 0, hardware.channelCount > 0 else { continue }
+                    self.engine.connect(self.player, to: self.engine.mainMixerNode, fromBus: 0, toBus: 0, format: self.format)
+                    self.engine.connect(self.engine.inputNode, to: self.captureMixer, format: hardware)
+                    self.engine.connect(self.captureMixer, to: self.engine.mainMixerNode, fromBus: 0, toBus: 1, format: hardware)
+                    self.installCaptureTap(format: hardware)
+                    self.engine.prepare(); try self.engine.start()
+                    self.activeRoute = self.routeSignature()
+                    self.recovering = false
+                    let waiting = self.waitingAudio; self.waitingAudio = []
+                    for data in waiting { try self.play(data) }
+                    self.recoveryTask = nil
+                    AppDiagnostics.shared.record(.audioRouteChannels, context: self.diagnosticContext, count: Int(hardware.channelCount))
+                    AppDiagnostics.shared.record(.audioRouteRecovered, context: self.diagnosticContext, count: Int(hardware.sampleRate))
+                    return
+                } catch {
+                    self.recovering = true
+                    if self.hasTap { self.engine.inputNode.removeTap(onBus: 0); self.hasTap = false }
+                    self.engine.stop()
+                }
+            }
+            guard let self, !self.stopped else { return }
+            self.recoveryTask = nil
+            AppDiagnostics.shared.record(.audioRouteFailed, context: self.diagnosticContext, failure: .audio)
+            self.onFailure?()
+        }
+    }
+
     func play(_ data: Data) throws {
+        if interrupted { return } // Do not accumulate speech during a genuine phone interruption.
+        if recovering || !engine.isRunning {
+            guard waitingAudio.count < 250 else { throw VoiceInputError.message("Audio route recovery fell behind.") }
+            waitingAudio.append(data); requestRecovery(); return
+        }
         guard data.count % 2 == 0, pendingBuffers < 250,
             let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(data.count / 2)),
             let channel = buffer.floatChannelData?[0]
@@ -727,9 +840,10 @@ private final class LiveVoiceAudio {
         pendingBuffers += 1
         let frames = Int64(buffer.frameLength)
         queuedFrames += frames
+        let epoch = playbackEpoch
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             Task { @MainActor in
-                guard let self, !self.stopped else { return }
+                guard let self, !self.stopped, self.playbackEpoch == epoch else { return }
                 self.pendingBuffers -= 1
                 self.queuedFrames -= frames
                 self.playedFrames += frames
@@ -769,6 +883,9 @@ private final class LiveVoiceAudio {
     }
 
     func stopCapture() {
+        captureEnded = true
+        recoveryTask?.cancel(); recoveryTask = nil
+        observers.forEach { NotificationCenter.default.removeObserver($0) }; observers = []
         if hasTap {
             engine.inputNode.removeTap(onBus: 0)
             hasTap = false
@@ -779,6 +896,10 @@ private final class LiveVoiceAudio {
 
     func stop() {
         stopped = true
+        recoveryEpoch = UUID(); playbackEpoch = UUID()
+        recoveryTask?.cancel(); recoveryTask = nil
+        observers.forEach { NotificationCenter.default.removeObserver($0) }; observers = []
+        waitingAudio = []
         playbackWarmup?.cancel()
         playbackWarmup = nil
         stopCapture()
@@ -788,9 +909,10 @@ private final class LiveVoiceAudio {
     }
 }
 
-private final class VoiceAudioCapture: @unchecked Sendable {
+final class VoiceAudioCapture: @unchecked Sendable {
     let file: AVAudioFile?
-    let converter: VoicePCMConverter
+    private var converter: VoicePCMConverter
+    private var inputFormat: AVAudioFormat?
     private let lock = NSLock()
     private var frameCount: Int64 = 0
     private var activityTime: TimeInterval = 0
@@ -801,7 +923,24 @@ private final class VoiceAudioCapture: @unchecked Sendable {
         self.converter = converter
     }
     func accept(_ buffer: AVAudioPCMBuffer) throws -> Data {
-        try file?.write(from: buffer)
+        lock.lock(); defer { lock.unlock() }
+        if inputFormat != buffer.format {
+            converter = try VoicePCMConverter(format: buffer.format)
+            inputFormat = buffer.format
+        }
+        let data = try converter.convert(buffer)
+        if let file, !data.isEmpty {
+            guard let output = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(data.count / 2)),
+                  let channel = output.floatChannelData?[0] else { throw VoiceInputError.message("Recording format unavailable.") }
+            output.frameLength = output.frameCapacity
+            data.withUnsafeBytes { bytes in
+                for index in 0..<Int(output.frameLength) {
+                    let value = UInt16(bytes[index * 2]) | UInt16(bytes[index * 2 + 1]) << 8
+                    channel[index] = Float(Int16(bitPattern: value)) / 32768
+                }
+            }
+            try file.write(from: output)
+        }
         var audible = false
         if let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 {
             var power = 0.0
@@ -813,10 +952,8 @@ private final class VoiceAudioCapture: @unchecked Sendable {
             }
             audible = power / Double(max(1, count)) > 0.000225 // RMS > 0.015; not transcript arrival timing.
         }
-        lock.lock()
-        frameCount += Int64(buffer.frameLength)
+        frameCount += Int64(data.count / 2)
         if audible { activityTime = ProcessInfo.processInfo.systemUptime }
-        lock.unlock()
-        return try converter.convert(buffer)
+        return data
     }
 }

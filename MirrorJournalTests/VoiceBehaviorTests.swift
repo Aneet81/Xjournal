@@ -1,9 +1,35 @@
 import Foundation
+import AVFoundation
 import SwiftData
 import XCTest
 @testable import MirrorJournal
 
 @MainActor final class VoiceBehaviorTests: XCTestCase {
+    func testCaptureAdaptsToMicrophoneRateAndChannelChangesInOneRecording() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let fixed = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
+        let file = try ProtectedAudioFile.create(at: url, settings: fixed.settings)
+        let initial = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+        let capture = VoiceAudioCapture(file: file, converter: try VoicePCMConverter(format: initial))
+        var samples = 0
+        for (rate, channels) in [(48000.0, 2), (16000.0, 1), (44100.0, 1), (48000.0, 2)] {
+            let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: AVAudioChannelCount(channels))!
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate / 10))!
+            buffer.frameLength = buffer.frameCapacity
+            for channel in 0..<channels {
+                for frame in 0..<Int(buffer.frameLength) { buffer.floatChannelData![channel][frame] = 0.1 }
+            }
+            let bytes = try capture.accept(buffer)
+            XCTAssertFalse(bytes.isEmpty); XCTAssertEqual(bytes.count % 2, 0)
+            samples += bytes.count / 2
+        }
+        XCTAssertEqual(capture.frames, Int64(samples))
+        XCTAssertEqual(file.length, Int64(samples))
+        XCTAssertEqual(file.processingFormat.sampleRate, 24000)
+        XCTAssertEqual(file.processingFormat.channelCount, 1)
+        XCTAssertGreaterThan(capture.lastActivity, 0)
+    }
     func clock(_ zone:String) -> Calendar { var c=Calendar(identifier:.gregorian); c.timeZone=TimeZone(identifier:zone)!; return c }
     let instant=ISO8601DateFormatter().date(from:"2026-04-12T15:30:00Z")!
     func testLocalClockAndUnknownHistoryDoNotInventFirstUseOrPastFacts() {
