@@ -74,6 +74,7 @@ def main():
     parser.add_argument('--disposable', action='store_true', help='Confirm this is a disposable synthetic-only local stack')
     parser.add_argument('--status', type=Path, required=True)
     parser.add_argument('--psql', type=Path, required=True)
+    parser.add_argument('--retirement', action='store_true', help='Apply final retirement after historical synthetic fixtures, before SDK serving')
     parser.add_argument('--reuse-disposable', action='store_true', help='Reuse only this marked synthetic stack with an unchanged migration fingerprint')
     parser.add_argument('--rest-url', help='Optional already-running direct loopback PostgREST URL')
     parser.add_argument('--rest-binary', type=Path, help='Optional checksummed native PostgREST binary under /tmp; owned child stops automatically')
@@ -83,6 +84,8 @@ def main():
     parser.add_argument('--sdk-fixture-out', type=Path, help='Private /tmp credentials and native-shaped synthetic fixture for SDK integration')
     args = parser.parse_args()
     require(args.disposable, 'Explicit --disposable is required')
+    if args.retirement:
+        require(args.serve_sdk, '--retirement requires --serve-sdk for authenticated final-schema checks')
     if args.serve_sdk:
         require(args.rest_binary is not None, 'SDK serving must own its direct REST child')
         require(args.sdk_fixture_out is not None and args.sdk_fixture_out.resolve().is_relative_to(Path('/tmp').resolve()), 'SDK fixture must be private under /tmp')
@@ -148,7 +151,7 @@ def main():
 
     # Refuse an existing application dataset. This harness never clears data to make tests pass.
     existing = sql("select coalesce((select count(*)::text from information_schema.tables where table_schema='public' and table_name='journal_entries'),'0')")
-    migrations = sorted((ROOT / 'supabase/migrations').glob('*.sql'))
+    migrations = sorted(m for m in (ROOT / 'supabase/migrations').glob('*.sql') if not m.name.endswith('_retire_legacy_voice_storage.sql'))
     fingerprint = {m.name: hashlib.sha256(m.read_bytes()).hexdigest() for m in migrations}
     marker = project / '.journal-gate-migrations.json'
     if existing == '0':
@@ -416,6 +419,21 @@ def main():
             stored.extend(dict(table=table,record_key=row['record_key'],day_key=row['day_key'],conversation_key=row['conversation_key'],
                 payload=row['payload'],expected_revision=row['revision']) for row in rows)
         assert len(stored)==4 and next(r['payload'] for r in stored if r['table']=='daily_conversations')['sessions']==[item]
+        if args.retirement:
+            migration = next((ROOT / 'supabase/migrations').glob('*_retire_legacy_voice_storage.sql'))
+            sql('begin;'+migration.read_text()+'commit;')
+            sql("notify pgrst, 'reload schema'")
+            for attempt in range(30):
+                code, retired = http('/rest/v1/rpc/retired_voice_session_ids', {}, sdk_token)
+                if code == 200: break
+                time.sleep(0.1)
+            assert code == 200 and item['conversationID'].lower() in retired, 'Retirement RPC did not expose owner tombstone'
+            code, forbidden = http('/rest/v1/rpc/retired_voice_session_ids', {}, other_token)
+            assert code == 403, 'Nonowner retirement RPC was not denied'
+            for table in ['conversations','transcript_fragments','daily_conversations','journal_contributions','import_batches']:
+                code,_ = http('/rest/v1/'+table+'?select=record_key',token=sdk_token)
+                assert code == 404, 'Retired REST table still exposed: '+table
+            print('PASS: committed native retirement, authenticated owner tombstone, nonowner rejection and removed REST tables',flush=True)
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self,*unused): return None
         forwarding=urllib.request.build_opener(NoRedirect)

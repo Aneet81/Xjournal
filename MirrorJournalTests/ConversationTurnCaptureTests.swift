@@ -18,6 +18,36 @@ import SwiftData
     private let day="2026-11-04"
     private let date=Date(timeIntervalSince1970:1793797200)
 
+    func testRetiredCloudSourceNeverUploadsOrCreatesMissingHoldAndKeepsLocalTextAcrossReopen() async throws {
+        let folder=directory(), old=UUID(), current=UUID()
+        let store=ConversationTurnCapture(enabled:true,directory:folder)
+        for (id,text) in [(old,"Historical test."),(current,"Current conversation.")] {
+            store.begin(id:id,startedAt:date,dayKey:day)
+            store.receive(try event(id.uuidString,text),sessionID:id)
+            store.finish(id:id,confirmed:true)
+        }
+        await store.sync(owner:"owner") { _ in throw URLError(.notConnectedToInternet) }
+        let reopened=ConversationTurnCapture(enabled:true,directory:folder)
+        try reopened.setUploadsPaused(true)
+        await reopened.sync(owner:"owner",retiredSessionIDs:[old.uuidString]) { _ in XCTFail("Paused sources must not upload");return -1 }
+        XCTAssertEqual(reopened.pendingCheckpointCount,1) // retirement status updates even while uploads are paused
+        XCTAssertTrue(reopened.rows.contains {$0.status=="Historical cloud test retired · local copy kept"})
+        try reopened.setUploadsPaused(false)
+        var sent:[String]=[], inspected:[String]=[]
+        await reopened.sync(owner:"owner",drainClosed:true,immutableSessionStorage:true,storageVersion:4,retiredSessionIDs:[old.uuidString.lowercased()],inspect:{ targets in
+            inspected += targets.map(\.sessionID);return []
+        }) { request in sent.append(request.session_payload.conversationID);return request.session_payload.revision }
+        XCTAssertEqual(sent,[current.uuidString]);XCTAssertFalse(inspected.contains(old.uuidString))
+        XCTAssertFalse(reopened.hasPending);XCTAssertNil(reopened.syncError)
+        XCTAssertEqual(reopened.retainedPieces(for:old)?.first?.text,"Historical test.")
+        XCTAssertTrue(reopened.rows.contains {$0.status=="Historical cloud test retired · local copy kept"})
+        let again=ConversationTurnCapture(enabled:true,directory:folder)
+        await again.sync(owner:"owner",drainClosed:true,immutableSessionStorage:true,storageVersion:4,retiredSessionIDs:[old.uuidString]) { _ in XCTFail("No source needs upload");return -1 }
+        XCTAssertFalse(again.hasPending);XCTAssertEqual(again.retainedPieces(for:old)?.first?.text,"Historical test.")
+        await again.sync(owner:"other",retiredSessionIDs:[]) { _ in XCTFail("Owner mismatch");return -1 }
+        XCTAssertNotNil(again.syncError)
+    }
+
     func testSessionCaptureDefaultsOnAndExplicitRollbackSurvivesOrdinaryLaunch() throws {
         let folder=directory(), store=ConversationTurnCapture(directory:folder)
         XCTAssertTrue(store.enabled); XCTAssertFalse(store.uploadsPaused)

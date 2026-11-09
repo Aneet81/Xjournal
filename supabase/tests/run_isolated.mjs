@@ -12,7 +12,7 @@ try {
   create function auth.uid() returns uuid language sql stable as $$ select (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid $$;
   grant usage on schema auth,public to authenticated,anon;`);
  const root=new URL('../migrations/',import.meta.url);
- for(const file of (await fs.readdir(root)).filter(x=>x.endsWith('.sql')).sort()) {
+ for(const file of (await fs.readdir(root)).filter(x=>x.endsWith('.sql')&&!x.endsWith('_retire_legacy_voice_storage.sql')).sort()) {
   if(['20261106120749_harden_daily_turn_integrity.sql','20261106120805_reconcile_daily_conversation_sources.sql','20261106143137_session_conversation_checkpoints.sql'].includes(file) || file.endsWith('_profile_decision_backup.sql')) {
    const snapshot=async()=>JSON.stringify((await db.query("select proname,md5(pg_get_functiondef(oid)) as hash,proacl::text from pg_proc where pronamespace='public'::regnamespace order by proname")).rows);
    const original=await snapshot();
@@ -74,7 +74,7 @@ try {
   }
   console.log(file,JSON.stringify(result.at(-1).rows));
  }
- console.log('PASS: all fixtures rolled back; isolated database only.');
+ console.log('PASS: historical pre-retirement contracts; all fixtures rolled back. Run run_retirement.mjs for the final schema.');
 } catch(error) {
  console.error('FAIL:',error.message,error.detail??'',error.where??''); process.exitCode=1;
 } finally { await db.close(); }

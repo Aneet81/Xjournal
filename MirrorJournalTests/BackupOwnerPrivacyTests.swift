@@ -16,6 +16,7 @@ private final class PrivacyHTTP: URLProtocol {
     private static var pending:PrivacyHTTP?
     private static var pendingRefresh:PrivacyHTTP?
     private static var pendingCheckpoint:PrivacyHTTP?
+    static var retirementIDs:[String]=[]
     static var holdRefresh=false
     static var holdCheckpoint=false
     static var checkpointRevision=0
@@ -64,6 +65,7 @@ private final class PrivacyHTTP: URLProtocol {
         if path.hasSuffix("/user") {
             value=["id":Self.owner.uuidString,"aud":"authenticated","role":"authenticated","email":"synthetic@example.invalid","app_metadata":[:],"user_metadata":[:],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"] as [String:Any]
         } else if path.hasSuffix("is_journal_owner") { value=true }
+        else if path.hasSuffix("retired_voice_session_ids") { value=Self.retirementIDs }
         else if path.hasSuffix("journal_entries") { value=Self.journalRows }
         else { value=[] }
         respond(value)
@@ -100,6 +102,7 @@ private final class PrivacyHTTP: URLProtocol {
     }
 
     private func fixture(diagnostics:AppDiagnostics = .shared) async throws -> (SupabaseClient,SupabaseBackup,ModelContainer,UserDefaults,URLSession,UUID) {
+        PrivacyHTTP.retirementIDs=[]
         PrivacyHTTP.calls=[]; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]; PrivacyHTTP.holdRefresh=false;PrivacyHTTP.holdCheckpoint=false
         let config=URLSessionConfiguration.ephemeral; config.protocolClasses=[PrivacyHTTP.self]
         let transport=URLSession(configuration:config)
@@ -128,6 +131,22 @@ private final class PrivacyHTTP: URLProtocol {
         while !ready() && ContinuousClock.now < deadline { try await Task.sleep(for:.milliseconds(10)) }
         XCTAssertTrue(ready())
     }
+    func testInvalidRetirementResponseHoldsUploadsWithoutLosingPendingTextThenRetries() async throws {
+        let (_,backup,_,defaults,transport,owner)=try await fixture()
+        let (capture,folder)=try checkpoint(backup,defaults:defaults,owner:owner)
+        defer { transport.invalidateAndCancel();try? FileManager.default.removeItem(at:folder) }
+        PrivacyHTTP.retirementIDs=["invalid identity"]
+        PrivacyHTTP.calls=[]
+        await backup.syncTurnCheckpoints()
+        XCTAssertTrue(capture.hasPending)
+        XCTAssertEqual(capture.snapshots.first?.turns.first?.text,"Durable synthetic words.")
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("checkpoint_session_conversation") })
+        XCTAssertEqual(backup.status,"Conversation retirement status unavailable · local text kept")
+        PrivacyHTTP.retirementIDs=[]
+        await backup.syncTurnCheckpoints()
+        XCTAssertFalse(capture.hasPending);XCTAssertNil(capture.syncError)
+    }
+
     func testUnifiedReaderRejectsChangedSDKOwnerBeforeSessionOrDayDispatch() async throws {
         let (client,backup,_,_,transport,_) = try await fixture()
         defer { transport.invalidateAndCancel() }

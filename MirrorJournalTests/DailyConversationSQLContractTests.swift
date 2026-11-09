@@ -48,10 +48,9 @@ final class DailyConversationSQLContractTests: XCTestCase {
     }
     private func memory(_ rows: [SupabaseRecord]) async throws -> DayMemory {
         let day = try XCTUnwrap(rows.first { $0.table == "daily_conversations" }?.day_key)
-        return try await DayMemoryReader.read(day: day) { table, field, value, offset in
-            XCTAssertEqual(offset, 0)
-            return rows.filter { $0.table == table && (field == "day_key" ? $0.day_key == value : $0.conversation_key == value) }
-        }
+        // Legacy fixtures remain a local backup/restore contract, no longer a cloud read route.
+        let normalized=try DailyConversationBridge.normalize(rows)
+        return DayMemory(day:day,records:normalized.records,issues:normalized.issues)
     }
     private func payloads(_ rows: [SupabaseRecord]) -> [String: [String: AnyJSON]] {
         Dictionary(uniqueKeysWithValues: rows.map { ($0.identity, $0.payload) })

@@ -139,3 +139,12 @@ Follow AGENTS.md's database relationship checklist for every schema change. The 
 ## Administrator journal display
 
 `public.journal_entries_readable` is a deployed security-invoker view extracting dated journal fields and rating from the existing payload. It stores no duplicate records and excludes technical IDs, revisions and update timestamps. All grants to PUBLIC, anon and authenticated are revoked; use the administrator Dashboard to view it. App writes, original table and RLS are unchanged. This is a browsing view, not a journal editor or multiuser registration rollout. Migration: `20261109011446_journal_entries_readable_admin_view.sql`.
+
+
+## Retirement candidate contract (not deployed)
+
+The owner has selected deletion of historical raw test conversations, preserving all organized journals/findings. The [retirement plan](LEGACY_SESSION_RETIREMENT.md) owns scope and rollout. The candidate's only raw cloud source is schema-4 `session_conversations`; only current `session_contributions` link exact closed source revisions to `journal_entries`. Their owner-scoped foreign keys and unique owner/session constraint remain. `daily_findings` belongs to its owner/day journal; `profile_decisions` belongs directly to its Auth owner. Independent entities need no artificial child.
+
+The draft private `journal_internal.retired_voice_sessions` table has one `(user_id, session_id)` stable key and an Auth-owner FK. It contains deletion identities and retirement time only, no words. Only the operator retirement migration writes it; authenticated owners have SELECT under RLS through the gated `retired_voice_session_ids()` RPC. Current checkpoint/direct-write guards reject these IDs. The app retains local evidence but does not re-upload retired sources or their receipts. Repeated reads are idempotent; the table is retained for as long as stale offline copies can return. Account deletion must remove these dependent identities explicitly (no automatic cascade added). It is not a public REST table.
+
+Removed cloud readers/writers are distinct from required local compatibility models. Full snapshot capture and historical decoders still support private backups and pre-existing phone stores. Missing old raw sources after this deliberate deletion are not a reason to erase journal or HWMT records; their surviving JSON evidence references may no longer resolve to a retained raw session. Current receipts remain fully linked. Do not describe this draft as production-complete.

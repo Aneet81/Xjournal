@@ -325,10 +325,12 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let memory = try await backup.readDayMemory(day)
         XCTAssertTrue(memory.sources().0.contains { $0.id.hasPrefix("journal_entries:") && $0.text == "Again. Again." })
         XCTAssertFalse(memory.sources().1.contains { $0.contains("unreadable") || $0.contains("Incomplete contribution") })
+        // The retired schema exposes no obsolete raw tables. Reads use only retained tables.
         for table in ["conversations", "transcript_fragments", "journal_contributions"] {
-            let missing: [SupabaseBackup.RemoteRow] = try await sdk.from(table).select("record_key,day_key,conversation_key,payload,revision")
-                .eq("user_id", value: fixture.ownerID.uuidString).eq(table == "conversations" ? "record_key" : "conversation_key", value: talk.id.uuidString).execute().value
-            XCTAssertTrue(missing.isEmpty)
+            do {
+                _ = try await sdk.from(table).select("record_key").execute()
+                XCTFail("Retired table remains exposed: \(table)")
+            } catch let error as PostgrestError { XCTAssertEqual(error.code,"PGRST205") }
         }
         // HWMT uses the same captured source and daily row, with no paid AI in this integration gate.
         let hwmtDefaults = try defaults(fixture.ownerID)

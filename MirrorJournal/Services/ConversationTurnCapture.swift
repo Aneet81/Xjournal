@@ -213,16 +213,17 @@ private struct TurnOutbox: Codable {
     private(set) var syncError: String?
     private(set) var syncing = false
     private var closedDrainRequested = false
+    private var retiredCloudSessions = Set<String>()
     private var requestedRevisions: [String: Int] = [:]
     var canRetryLocalSave: Bool { !loadFailed && !localConflict }
     var snapshots: [TurnSession] { loadFailed ? [] : archive.records.map { effectiveSession($0) } }
     var hasPending: Bool { pendingCheckpointCount > 0 }
     var pendingCheckpointCount: Int {
-        archive.records.filter { $0.acceptedServerDigest == nil && ($0.inFlight != nil || $0.acknowledgedRevision < $0.session.revision) }.count
+        archive.records.filter { !retiredCloudSessions.contains($0.session.conversationID.lowercased()) && $0.acceptedServerDigest == nil && ($0.inFlight != nil || $0.acknowledgedRevision < $0.session.revision) }.count
     }
     var pendingSourceEventCount: Int {
         archive.records.reduce(0) { count, record in
-            guard record.acceptedServerDigest == nil, record.acknowledgedRevision < record.session.revision else { return count }
+            guard !retiredCloudSessions.contains(record.session.conversationID.lowercased()), record.acceptedServerDigest == nil, record.acknowledgedRevision < record.session.revision else { return count }
             return count + Set(record.pieces.map(\.id)).subtracting(record.acknowledgedSourceIDs ?? []).count
         }
     }
@@ -230,7 +231,8 @@ private struct TurnOutbox: Codable {
         guard !loadFailed else { return [] }
         return archive.records.flatMap { record in effectiveSession(record).turns.map { turn in
             let status: String
-            if !diskCurrent { status = "Not saved · retry" }
+            if retiredCloudSessions.contains(record.session.conversationID.lowercased()) { status = "Historical cloud test retired · local copy kept" }
+            else if !diskCurrent { status = "Not saved · retry" }
             else if let hold = record.serverHold { status = hold.status }
             else if record.acceptedServerDigest != nil {
                 status = record.recoveryProjectionState == "saved" ? "Server recovery saved on phone" : "Server recovery saved · journal source review needed"
@@ -245,6 +247,7 @@ private struct TurnOutbox: Codable {
     var recoveryRows: [ServerRecoveryRow] {
         guard !loadFailed else { return [] }
         return archive.records.compactMap { record in
+            guard !retiredCloudSessions.contains(record.session.conversationID.lowercased()) else { return nil }
             let digest = record.serverHold?.candidateDigest ?? record.acceptedServerDigest
             let copy = record.serverCopies?.first { $0.digest == digest }
             guard record.serverHold != nil || record.acceptedServerDigest != nil else { return nil }
@@ -616,10 +619,10 @@ private struct TurnOutbox: Codable {
         archive.generation = next.generation
     }
 
-    func sync(owner: String, drainClosed: Bool = false, immutableSessionStorage: Bool = false, storageVersion: Int = 3,
+    func sync(owner: String, drainClosed: Bool = false, immutableSessionStorage: Bool = false, storageVersion: Int = 3, retiredSessionIDs: Set<String> = [],
               inspect: (([ServerCheckTarget]) async throws -> [TurnSession])? = nil,
               inspectOnly: Bool = false, receiptObserved: ((String,Int,Bool)->Void)? = nil, upload: (TurnCheckpoint) async throws -> Int) async {
-        guard !loadFailed, diskCurrent, inspectOnly || !uploadsPaused else { return }
+        guard !loadFailed, diskCurrent, inspectOnly || !uploadsPaused || !retiredSessionIDs.isEmpty else { return }
         if syncing {
             if !inspectOnly, archive.owner == owner {
                 closedDrainRequested = closedDrainRequested || drainClosed
@@ -637,6 +640,7 @@ private struct TurnOutbox: Codable {
             save()
             return
         }
+        retiredCloudSessions = Set(retiredSessionIDs.map { $0.lowercased() })
         var inspected: [String: String] = [:]
         var failures: [String] = []
         // Start with this pass's snapshot, then discover closed sessions arriving during awaits.
@@ -650,7 +654,7 @@ private struct TurnOutbox: Codable {
             guard !uploadsPaused, !inspectOnly || closedDrainRequested || !requestedRevisions.isEmpty else { break }
             guard let next = archive.records.first(where: { record in
             let id = record.session.conversationID
-            guard !failedIDs.contains(id), record.acceptedServerDigest == nil, record.serverHold == nil else { return false }
+            guard !retiredCloudSessions.contains(id.lowercased()), !failedIDs.contains(id), record.acceptedServerDigest == nil, record.serverHold == nil else { return false }
             if initialIDs.contains(id), attemptedRevision[id] == nil { return true }
             let pending = record.inFlight != nil || record.session.revision > record.acknowledgedRevision
             let requested = (requestedRevisions[id] ?? 0) > (attemptedRevision[id] ?? 0)
@@ -714,7 +718,7 @@ private struct TurnOutbox: Codable {
                 save()
             }
         }
-        syncError = failures.first ?? archive.records.compactMap { $0.serverHold?.status }.first
+        syncError = failures.first ?? archive.records.filter { !retiredCloudSessions.contains($0.session.conversationID.lowercased()) }.compactMap { $0.serverHold?.status }.first
     }
 
     private struct RecoveryBaseline: Encodable {
@@ -798,7 +802,7 @@ private struct TurnOutbox: Codable {
                                inspect: ([ServerCheckTarget]) async throws -> [TurnSession]) async {
         while diskCurrent && archive.owner == owner {
             let targets = archive.records.compactMap { record -> (ServerCheckTarget, String)? in
-                guard record.session.state != "capturing",
+                guard !retiredCloudSessions.contains(record.session.conversationID.lowercased()), record.session.state != "capturing",
                       !(skippingImmutable && [3, 4].contains(record.acknowledgedStorageVersion ?? 0) && record.serverHold == nil && record.inFlight == nil && record.acknowledgedRevision >= record.session.revision),
                       let fingerprint = try? baseFingerprint(record),
                       fingerprints[record.session.conversationID] != fingerprint else { return nil }

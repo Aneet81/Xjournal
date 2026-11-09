@@ -2,6 +2,14 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Database retirement — implementation under verification, not deployed
+
+The owner chose removal of old raw test conversations while preserving every organized journal and HWMT finding. The candidate removes cloud dependencies on old conversation/fragment/daily/receipt tables and reads only current tables. A private owner-scoped retired-ID list prevents retained phone outboxes from resurrecting deleted test sources; local evidence remains. The draft migration removes the obsolete public tables and schema-3 test sessions/receipts, keeps schema-4 sessions/current receipts, and closes old server write routes. [Exact scope, relationships, rollback and rollout](LEGACY_SESSION_RETIREMENT.md).
+
+Verification passes **510 XCTest + 11 Swift Testing**, ten historical SQL suites, the final retirement SQL gate, native Auth/REST committed retirement and one actual Swift SDK end-to-end saving/HWMT/restore case. An exact private export was rechecked against live rows, committed deletion/restore was rehearsed, and a fresh stable 71-file phone backup was verified. Signed build 15 is prepared and signature-verified, not installed. [Evidence and limits](VERIFICATION.md#database-retirement-candidate--november-9).
+
+Production remains unchanged: 393 journals, six findings, one profile decision, seven raw sessions (four old/three current), six current-table receipts and the four legacy data tables. Build 14 remains installed. Exact-scope deletion confirmation, current phone backup/idle state, coordinated migration/install and production/physical acceptance are still pending. No retirement completion is claimed.
+
 ## Full-transcript replacement — local verification
 
 `feature/full-transcript-organization` implements one schema-4 script for Supabase and the full-request gpt-6-luna organizer, conditional append-once recovery, direct fields, exact session/revision receipts and joint-result-confirmed audio cleanup. The owner approved recovery-start UTF-8 offset outside text. Old chunk transport is removed; historical models/readers remain. **500 XCTest + 11 Swift Testing, three actual local Auth/REST/SDK cases, ten isolated SQL suites and both native source/receipt race orders pass.** Simulator UI verification and final review are recorded in [Verification](VERIFICATION.md). [Contract, limits and rollout](FULL_TRANSCRIPT_IMPLEMENTATION.md).
