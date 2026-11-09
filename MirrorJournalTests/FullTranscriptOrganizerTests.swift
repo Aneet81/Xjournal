@@ -172,6 +172,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         XCTAssertEqual(voice.status, "Saved"); XCTAssertNotNil(voice.savedDay)
         XCTAssertEqual(voice.idleMessage, "Journal organized and saved on this phone")
         XCTAssertTrue(voice.captionProjectionIsSourceReview)
+        XCTAssertNotNil(voice.sourceReviewNoticeKey)
         XCTAssertNil(voice.conversationError)
         XCTAssertTrue(voice.captionProjectionNeedsRetry, "The unrelated unresolved source must remain visible")
         XCTAssertTrue(voice.captionProjectionError?.contains(day) == true, "Identify the held session's date rather than implying the new save failed")

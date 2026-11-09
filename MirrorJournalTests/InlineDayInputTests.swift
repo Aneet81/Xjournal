@@ -3,6 +3,21 @@ import SwiftData
 @testable import MirrorJournal
 
 final class InlineDayInputTests: XCTestCase {
+    @MainActor func testSourceReviewToastIsOncePerHeldRevisionAcrossReopen() throws {
+        let suite = "review-toast-test-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let feedback = AppFeedback(defaults: defaults)
+        feedback.showSourceReviewIfNeeded(key: nil); XCTAssertNil(feedback.current)
+        feedback.showSourceReviewIfNeeded(key: "synthetic-session:231:230")
+        XCTAssertEqual(feedback.current?.message, .sourceReview)
+        feedback.clear()
+        feedback.showSourceReviewIfNeeded(key: "synthetic-session:231:230"); XCTAssertNil(feedback.current)
+        let reopened = AppFeedback(defaults: defaults)
+        reopened.showSourceReviewIfNeeded(key: "synthetic-session:231:230"); XCTAssertNil(reopened.current)
+        reopened.showSourceReviewIfNeeded(key: "synthetic-session:232:230")
+        XCTAssertEqual(reopened.current?.message, .sourceReview)
+    }
     func testHoursAcceptNumbersAndBlankButRejectTextAndInvalidDurations() {
         for value in ["", ".", "0", "0.5", "12", "24"] {
             XCTAssertTrue(EntryValueFormatter.isValidHourInput(value), value)

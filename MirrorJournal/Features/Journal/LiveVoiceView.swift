@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LiveVoiceView: View {
     @Environment(VoiceJournalCoordinator.self) private var voice
+    @Environment(AppFeedback.self) private var feedback
 
     var body: some View {
         VStack(spacing: 18) {
@@ -26,10 +27,6 @@ struct LiveVoiceView: View {
                 if voice.savesTalks { Button("Retry saved conversation") { Task { await voice.recoverPending(explicitRetry: true) } }
                     .font(.caption).disabled(voice.isActive || voice.isProcessing)
                 }
-            }
-            if voice.captionProjectionIsSourceReview, let review = voice.captionProjectionError {
-                Text(review).font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center)
-                NavigationLink("Review saved conversation", value: JournalSettingsRoute.supabase).font(.caption)
             }
             if !voice.recoveryItems.isEmpty {
                 DisclosureGroup("Saved audio recovery") {
@@ -75,6 +72,9 @@ struct LiveVoiceView: View {
             Spacer()
         }
         .padding(24).frame(maxWidth: .infinity)
+        .onChange(of: voice.sourceReviewNoticeKey, initial: true) { _, key in
+            feedback.showSourceReviewIfNeeded(key: key)
+        }
         .navigationTitle("Journal Voice").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             NavigationLink(value: JournalSettingsRoute.settings) {

@@ -110,3 +110,6 @@ Calendar-month journal recall and rapid switches: read original labelled fields 
 
 ## Live audio route continuity
 Ordinary speaker/headset/Bluetooth route changes should retain the Live connection and conversation. Re-read the current iOS input format and rebuild audio nodes as needed; new recordings retain a stable format across hardware changes. Respect the selected route, do not force speaker output over a chosen headset, and never substitute a system voice. Recovery must stop on End and remain bounded. A short transition gap is possible; uncertain playback must not be represented as heard or replayed automatically. Genuine audio interruptions respect iOS resume permission and may end if recovery cannot proceed.
+
+## Saved-source review feedback
+A retained cloud/source review hold must not occupy the Talk screen with a persistent orange banner or generic Supabase review link. Show brief automatically dismissing feedback once for the held source revision; routine syncs and relaunch should not repeat it. Keep the actual hold, saved copies and Settings recovery controls intact. Real failures to persist current speech retain their existing retry/error presentation.

@@ -1,9 +1,10 @@
 import Observation
 import SwiftUI
 
-/// Short feedback for explicit actions only. Never announces background sync or navigation.
+/// Short action feedback and once-per-source review notices. Routine sync/navigation stay quiet.
 @MainActor @Observable final class AppFeedback {
     enum Message: String {
+        case sourceReview = "A saved conversation needs review. Its phone copy is kept."
         case timeSaved = "Time saved on this phone"
         case journalSaved = "Added to your journal on this phone"
         case editUsed = "This time has already been corrected once"
@@ -14,6 +15,18 @@ import SwiftUI
         var success: Bool { self == .timeSaved || self == .journalSaved || self == .scheduleSaved }
     }
     struct Notice: Identifiable { let id = UUID(); let message: Message }
+    private let defaults: UserDefaults
+    private let reviewKey = "journal.sourceReviewToast.seen.v1"
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    func showSourceReviewIfNeeded(key: String?) {
+        guard let key, !key.isEmpty else { return }
+        let digest = ProfileDigest.make([key])
+        var seen = defaults.stringArray(forKey: reviewKey) ?? []
+        guard !seen.contains(digest) else { return }
+        seen.append(digest)
+        defaults.set(Array(seen.suffix(32)), forKey: reviewKey)
+        show(.sourceReview)
+    }
     private(set) var current: Notice?
     func show(_ message: Message) { current = Notice(message: message) }
     func dismiss(id: UUID) { if current?.id == id { current = nil } }

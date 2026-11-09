@@ -44,6 +44,14 @@ final class VoiceJournalCoordinator {
         guard captionProjectionIsSourceReview else { return captionProjectionError ?? error }
         return error == Self.sourceReviewHoldMessage ? nil : error
     }
+    /// UI acknowledgment identity only; never clears the underlying source hold.
+    var sourceReviewNoticeKey: String? {
+        guard captionProjectionIsSourceReview else { return nil }
+        let keys = turnCapture.recoveryRows.filter { row in
+            UUID(uuidString: row.sessionID).map { captionProjectionFailures.contains($0) } ?? false
+        }.map { "\($0.sessionID):\($0.localRevision):\($0.remoteRevision ?? 0)" }.sorted()
+        return keys.isEmpty ? nil : keys.joined(separator: "|")
+    }
     var idleMessage: String { savedDay == nil ? "Let’s talk" : "Journal organized and saved on this phone" }
     var captionProjectionError: String? {
         guard captionProjectionNeedsRetry else { return nil }
