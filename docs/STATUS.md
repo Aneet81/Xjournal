@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Conversation guide review — duplicate paste removed; focused tests pass
+
+The previously preserved local guide edit contained 28 extra identical opening/context blocks (29 ROLE sections, 88,251 bytes), with no unique instruction beyond the committed 6,071-byte guide. Removing those exact repetitions restores byte-identical intended wording; no prompt semantics are changed. A bundled-resource regression now requires each major section once and verifies instructions plus the maximum current-day notes stay below the conservative 16,384-byte budget. All 43 focused VoiceConversation/VoiceAuditRepair/RecentJournalContext tests pass. No paid voice/model call, phone installation or physical conversation acceptance. [Evidence](VERIFICATION.md#conversation-guide-duplicate-paste-review).
+
 ## Mac duplicate app inspection — no apps/data removed
 
 Read-only November 10 inspection found no matching standalone app in /Applications, ~/Applications or Downloads and no running matching app/booted Simulator. macOS registration points to six existing Journal Voice build products (four Simulator, two iPhone), two UI-test runners and 19 stale registered paths; all app products use com.aneet.mirrorjournal. The Debug iPhone artifact is build 23, not evidence of a separate Mac installation or current phone version. No separately named Media Journal was found in the inspected app locations/registrations. Three Simulator data containers remain, including databases; unique content was not inspected and must not be assumed disposable. Preserve them. Future work reuses one app identity and updates in place; root project and canonical build location remain unchanged. No app, registration, cache or data removal was performed.

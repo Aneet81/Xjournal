@@ -147,6 +147,16 @@ final class VoiceConversationTests: XCTestCase {
         XCTAssertLessThanOrEqual(unicode.utf8.count, 1500)
         XCTAssertFalse(unicode.contains("�"))
     }
+    func testBundledGuideHasSingleSectionsAndLeavesRoomForTodayNotes() throws {
+        let session = try XCTUnwrap(JournalVoicePrompt.configuration(today: String(repeating: "x", count: 8000))["session"] as? [String: Any])
+        let instructions = try XCTUnwrap(session["instructions"] as? String)
+        for heading in ["ROLE AND PURPOSE\n", "CONVERSATION METHOD\n", "CONTEXT AND MEMORY\n", "Delegation policy:\n", "JOURNAL CAPTURE AND PRIVACY\n"] {
+            XCTAssertEqual(instructions.components(separatedBy: heading).count - 1, 1, heading)
+        }
+        XCTAssertLessThan(instructions.utf8.count, 16_384)
+        XCTAssertTrue(instructions.hasSuffix(String(repeating: "x", count: 8000)))
+    }
+
     func testConversationMethodIsBundledAndBackgroundAudioIsEnabled() throws {
         let session = try XCTUnwrap(JournalVoicePrompt.configuration(today: "")["session"] as? [String: Any])
         let guide = try XCTUnwrap(session["instructions"] as? String)
