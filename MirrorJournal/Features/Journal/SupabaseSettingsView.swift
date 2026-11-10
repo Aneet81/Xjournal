@@ -4,7 +4,6 @@ struct SupabaseSettingsView: View {
     @Environment(SupabaseBackup.self) private var backup
     @Environment(VoiceJournalCoordinator.self) private var voice
     @State private var email=""
-    @State private var code=""
     @State private var controlError: String?
     var body: some View {
         Form {
@@ -59,11 +58,9 @@ struct SupabaseSettingsView: View {
                     }
                 }
             } else {
-                Section("Owner sign-in") {
+                Section("Email sign-in") {
                     TextField("Email",text:$email).textInputAutocapitalization(.never).keyboardType(.emailAddress).autocorrectionDisabled()
                     Button("Send sign-in email") { Task { await backup.sendCode(email) } }.disabled(!backup.configured || !email.contains("@"))
-                    TextField("Email code (if provided)",text:$code).keyboardType(.numberPad).textContentType(.oneTimeCode)
-                    Button("Verify code") { Task { await backup.verifyCode(code,email:email) } }.disabled(code.isEmpty)
                 }
             }
             }.disabled(backup.isBusy)

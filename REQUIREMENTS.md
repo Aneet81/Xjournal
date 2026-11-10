@@ -113,3 +113,7 @@ Ordinary speaker/headset/Bluetooth route changes should retain the Live connecti
 
 ## Saved-source review feedback
 A retained cloud/source review hold must not occupy the Talk screen with a persistent orange banner or generic Supabase review link. Show brief automatically dismissing feedback once for the held source revision; routine syncs and relaunch should not repeat it. Keep the actual hold, saved copies and Settings recovery controls intact. Real failures to persist current speech retain their existing retry/error presentation.
+
+## Public-account preparation (development only)
+
+Passwordless email links are the selected sign-in method. Keep production signup disabled during development and preserve current owner data, per-user access guards and separate owner-only dashboard access. Public-user backend authorization and local account storage must be proven before enrollment is enabled; current owner-only access remains enforced until a separately approved rollout. Sign-out visibility and account switching are undecided and must not be inferred from this preparation task. [Implementation and remaining gates](docs/PUBLIC_ACCOUNTS.md).
