@@ -10,3 +10,13 @@ test('waiting never calls provider; failure retained; stale finish not called co
 test('source order and exact repetitions preserved; stale completion reported held',async()=>{const c=make();c.sessions[0].payload.transcript='User: I went home.\nAssistant: And then?\nUser: I went home.';const p=await prepare(c);assert.equal(p.excerpts.filter(x=>x.text==='I went home.').length,2);let completed=0;const rpc=async(name,args)=>name==='claim_hwmt_backend'?c: (completed++,false);assert.equal((await runOne({rpc,respond:async()=>({findings:[]})})).state,'held');assert.equal(completed,1);});
 
 test('native owner casing is retained across backend append',async()=>{const c=make();c.job.user_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';c.finding={health:'',wealth:'',mood:'',time:'',hwmt:{version:1,owner:'account:AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',epoch:0,displayEpoch:0,enrolledSessions:[],legacy:{health:'',wealth:'',mood:'',time:''},batches:[],heldJobs:[],reviewRequired:false}};const p=await prepare(c);assert.equal(commit(c,p,{findings:[]}).hwmt.owner,c.finding.hwmt.owner);});
+
+test('empty and assistant-only jobs stop waiting without a provider call',async()=>{
+ for(const transcript of ['', 'Assistant: How was your day?']){
+  const c=make();c.sessions[0].payload.transcript=transcript;let pending=true,calls=0,finished;
+  const rpc=async(n,p)=>n==='claim_hwmt_backend'?(pending?c:null):(pending=false,finished=p,true);
+  assert.equal((await runOne({rpc,respond:async()=>{calls++;}})).state,'held');
+  assert.equal(finished.p_error,'no_user_speech');assert.equal(calls,0);
+  assert.equal((await runOne({rpc,respond:async()=>{calls++;}})).state,'idle');
+ }
+});

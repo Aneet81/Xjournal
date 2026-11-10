@@ -59,10 +59,10 @@ struct DayMemoryReadout: Equatable {
         let sections=try requested.map { field -> Section in
             guard let definition=fields.first(where:{$0.0==field}) else {throw SupabaseBackupError.invalidRecord}
             let text:String
-            if let value=journal?.payload[field], !value.isNil {
+            if let value=(field == "rating" ? journal?.payload["ratingNumber"].flatMap { $0.isNil ? nil : $0 } ?? journal?.payload[field] : journal?.payload[field]), !value.isNil {
                 if let string=value.stringValue {text=string}
                 else if ["wakeUp","bedtime","studyHours","workHours","rating"].contains(field),let number=value.intValue {text=String(number)}
-                else if ["wakeUp","bedtime","studyHours","workHours"].contains(field),let number=value.doubleValue,number.isFinite {text=String(number)}
+                else if ["wakeUp","bedtime","studyHours","workHours","rating"].contains(field),let number=value.doubleValue,number.isFinite {text=String(number)}
                 else {throw JournalRecordingError.message("The saved \(definition.1) section couldn't be read. Your journal is unchanged.")}
             } else {text=""}
             return Section(field:field,title:definition.1,text:text)

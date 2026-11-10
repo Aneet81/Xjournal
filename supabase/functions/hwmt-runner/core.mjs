@@ -72,6 +72,7 @@ export async function runOne({rpc,respond,now}) {
   const params={p_owner:claim.job.user_id,p_id:claim.job.id,p_lease:claim.job.lease};
   try {
     const prepared=await prepare(claim);
+    if(prepared.words===0){await rpc('finish_hwmt_backend',{...params,p_state:'held',p_error:'no_user_speech'});return {state:'held'};}
     if(!prepared.eligible){await rpc('finish_hwmt_backend',{...params,p_state:'waiting'});return {state:'waiting'};}
     const answer=await respond(prepared.body,claim.job.id);
     const payload=commit(claim,prepared,answer,now?.()??new Date());

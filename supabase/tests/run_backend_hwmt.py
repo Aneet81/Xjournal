@@ -16,7 +16,8 @@ try:
  for file in sorted((root/'supabase/migrations').glob('*.sql')):sql('begin;'+file.read_text()+';commit;')
  print('MIGRATIONS PASS')
  sql((root/'supabase/tests/backend_hwmt.sql').read_text())
- print('SQL TESTS PASS')
+ sql((root/'supabase/tests/backend_hwmt_readiness.sql').read_text())
+ print('SQL TESTS PASS (including interrupted recovery readiness)')
  import json,base64,hmac,hashlib,time
  fixture=(root/'supabase/tests/backend_hwmt.sql').read_text().split('do $$declare')[0].replace('begin;','')
  sql(fixture)

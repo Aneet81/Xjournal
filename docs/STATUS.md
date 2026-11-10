@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## PR #1 review fixes — local verification; rollout pending
+
+Three confirmed defects are corrected locally: empty/assistant-only backend jobs no longer wait forever and starve later days; interrupted cloud sessions wait for their exact organization receipt before HWMT claim/commit; both historical recall readers now use `ratingNumber` (including fractional values) with legacy `rating` fallback, matching journal display precedence. Raw capture, organizer, owner isolation and source-change review remain intact. The additive readiness migration and Edge worker need production review/deployment; the native recall correction needs the usual verified build/backup/idle/notice installation. No production mutation, install, paid call or PR merge in this stage. [Verification](VERIFICATION.md#pr-1-review-regressions), [backend contract](HWMT_BACKEND.md#pr-1-readiness-corrections--local-candidate).
+
 ## Conversation guide review — duplicate paste removed; focused tests pass
 
 The previously preserved local guide edit contained 28 extra identical opening/context blocks (29 ROLE sections, 88,251 bytes), with no unique instruction beyond the committed 6,071-byte guide. Removing those exact repetitions restores byte-identical intended wording; no prompt semantics are changed. A bundled-resource regression now requires each major section once and verifies instructions plus the maximum current-day notes stay below the conservative 16,384-byte budget. All 43 focused VoiceConversation/VoiceAuditRepair/RecentJournalContext tests pass. No paid voice/model call, phone installation or physical conversation acceptance. [Evidence](VERIFICATION.md#conversation-guide-duplicate-paste-review).

@@ -29,9 +29,10 @@ struct DayMemory {
         for r in records where r.table == "journal_entries" || r.table == "daily_findings" {
             let fields=r.table == "daily_findings" ? ["health","wealth","mood","time"] : paths
             for field in fields {
-                guard let value=r.payload[field], !value.isNil else { continue }
+                guard let value=(field == "rating" ? r.payload["ratingNumber"].flatMap { $0.isNil ? nil : $0 } ?? r.payload[field] : r.payload[field]), !value.isNil else { continue }
                 if let text=value.stringValue { add(r.identity+":"+field,r.table == "daily_findings" ? "AI interpretation" : "user journal field",text) }
                 else if field == "rating", let n=value.intValue { add(r.identity+":"+field,"user explicit rating",String(n)) }
+                else if field == "rating", let n=value.doubleValue, n.isFinite { add(r.identity+":"+field,"user explicit rating",String(n)) }
                 else if ["wakeUp","bedtime","studyHours","workHours"].contains(field), let number = value.intValue { add(r.identity+":"+field,"user journal field",String(number)) }
                 else if ["wakeUp","bedtime","studyHours","workHours"].contains(field), let number = value.doubleValue, number.isFinite { add(r.identity+":"+field,"user journal field",String(number)) }
                 else { issues.append("Unreadable \(r.table).\(field)") }
