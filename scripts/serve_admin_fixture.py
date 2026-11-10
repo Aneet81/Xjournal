@@ -39,6 +39,7 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or '{}')
         path = urlsplit(self.path).path
         if path.endswith('/otp'):
+            assert parse_qs(urlsplit(self.path).query).get('redirect_to') == [f'http://127.0.0.1:{self.server.server_port}/'], self.path
             assert body.get('create_user') is False, body
             requests.append({'operation': 'otp', 'create_user': body.get('create_user')}); return self.reply({})
         if path.endswith('/verify'):
@@ -49,12 +50,14 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply({'error': 'unexpected_mutation'}, 400)
     def do_GET(self):
         url = urlsplit(self.path); path = url.path
+        if path == '/__magic.html':
+            self.send_response(200); self.send_header('Content-Type','text/html'); self.end_headers(); self.wfile.write(('<a href="/#access_token='+token()+'&refresh_token=synthetic-refresh&expires_in=3600&token_type=bearer&type=magiclink">Open synthetic sign-in link</a>').encode()); return
         if path == '/__tests.html':
             self.send_response(200); self.send_header('Content-Type','text/html'); self.end_headers(); self.wfile.write((ROOT.parent/'scripts/admin_contract_tests.html').read_bytes()); return
         if path == '/__report': return self.reply(requests)
         if path == '/config.js':
             self.send_response(200); self.send_header('Content-Type','text/javascript'); self.end_headers()
-            self.wfile.write(f'export const config = {{url:"http://127.0.0.1:{self.server.server_port}",key:"sb_publishable_synthetic"}};'.encode()); return
+            self.wfile.write(f'export const config = {{url:"http://127.0.0.1:{self.server.server_port}",key:"sb_publishable_synthetic",redirectUrl:"http://127.0.0.1:{self.server.server_port}/"}};'.encode()); return
         if path == '/auth/v1/user':
             if not self.headers.get('Authorization', '').endswith('.synthetic'): return self.reply({'msg': 'not signed in'}, 401)
             return self.reply(user())

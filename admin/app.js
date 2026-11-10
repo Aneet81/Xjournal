@@ -1,8 +1,10 @@
 import { config } from './config.js';
 import { loadOverview, journalDate, timestamp, schedule } from './data.js';
 const $ = id => document.getElementById(id);
+const callbackError = new URLSearchParams(location.hash.slice(1)).has('error');
+if (callbackError) history.replaceState(null, '', location.pathname);
 const client = window.supabase.createClient(config.url, config.key, {
-  auth: { storage: sessionStorage, storageKey: 'journal-admin-auth-v1', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+  auth: { storage: sessionStorage, storageKey: 'journal-admin-auth-v1', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 let generation = 0, owner = null, controller = null, snapshot = null, checkedAt = null, email = '';
 let accessTask = 0;
@@ -63,27 +65,20 @@ async function authorize() {
     if (ticket !== accessTask || scope !== generation) return;
     if (access.error || access.data !== true) { $('auth-message').textContent = 'This account does not have access to this personal dashboard.'; await client.auth.signOut({ scope: 'local' }); return; }
     owner = data.user.id; $('account').textContent = data.user.email || 'Your account';
-    $('login').hidden = true; $('dashboard').hidden = false; $('auth-message').textContent = ''; $('code').value = ''; await refresh();
+    $('login').hidden = true; $('dashboard').hidden = false; $('auth-message').textContent = ''; await refresh();
   } catch { if (ticket === accessTask) $('auth-message').textContent = 'Could not verify access. Please sign in again.'; }
 }
 $('email-form').addEventListener('submit', async e => {
   e.preventDefault(); const button = e.submitter; button.disabled = true; email = $('email').value.trim();
-  $('auth-message').textContent = 'Requesting your code…';
+  $('auth-message').textContent = 'Sending your sign-in link…';
   try {
-    const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+    const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: config.redirectUrl } });
     if (error) throw error;
-    $('email-form').hidden = true; $('code-form').hidden = false; $('auth-message').textContent = 'Check your email for the sign-in code.'; $('code').focus();
-  } catch { $('auth-message').textContent = 'Could not send a code. Use your existing Journal Voice email, check your connection, or try again later.'; }
+    $('auth-message').textContent = 'Check your email and open the newest sign-in link. It will bring you back to this dashboard. You can close this tab after the new one opens.';
+  } catch { $('auth-message').textContent = 'Could not send a sign-in link. Use your existing Journal Voice email, check your connection, or try again later.'; }
   finally { button.disabled = false; }
 });
-$('code-form').addEventListener('submit', async e => {
-  e.preventDefault(); const button = e.submitter; button.disabled = true; $('auth-message').textContent = 'Verifying…';
-  try { const { error } = await client.auth.verifyOtp({ email, token: $('code').value.trim(), type: 'email' }); if (error) throw error; await authorize(); }
-  catch { $('auth-message').textContent = 'The code could not be verified. Check the code or request another one.'; }
-  finally { button.disabled = false; }
-});
-$('change-email').addEventListener('click', () => { $('code-form').hidden = true; $('email-form').hidden = false; $('code').value = ''; $('auth-message').textContent = ''; });
-$('signout').addEventListener('click', async () => { ++accessTask; clear(); await client.auth.signOut({ scope: 'local' }); $('code-form').hidden = true; $('email-form').hidden = false; $('auth-message').textContent = 'Signed out of this dashboard.'; });
+$('signout').addEventListener('click', async () => { ++accessTask; clear(); await client.auth.signOut({ scope: 'local' }); $('auth-message').textContent = 'Signed out of this dashboard.'; });
 $('refresh').addEventListener('click', refresh); $('session-filter').addEventListener('change', renderSessions);
 client.auth.onAuthStateChange((event) => {
   if (event === 'SIGNED_OUT') { ++accessTask; clear(); }
@@ -92,3 +87,5 @@ client.auth.onAuthStateChange((event) => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 setInterval(() => { if (!document.hidden) refresh(); }, 15000);
 await authorize();
+
+if (callbackError && !owner) $('auth-message').textContent = 'That sign-in link is invalid or expired. Request a new link and open only the newest email.';
