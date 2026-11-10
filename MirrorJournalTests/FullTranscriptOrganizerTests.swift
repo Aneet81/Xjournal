@@ -121,10 +121,12 @@ final class FullTranscriptOrganizerTests: XCTestCase {
 @MainActor final class FullTranscriptCoordinatorTests: XCTestCase {
     private var folders: [URL] = []
     override func tearDown() { folders.forEach { try? FileManager.default.removeItem(at: $0) }; folders = [] }
-    private func fixture() throws -> (ModelContainer, VoiceConversation, ConversationTurnCapture, URL) {
+    private func fixture(persistent: Bool = false) throws -> (ModelContainer, VoiceConversation, ConversationTurnCapture, URL) {
         let folder = FileManager.default.temporaryDirectory.appending(path: "full-coordinator-" + UUID().uuidString)
         folders.append(folder)
-        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let config = persistent ? ModelConfiguration(url:folder.appending(path:"journal.store")) : ModelConfiguration(isStoredInMemoryOnly:true)
+        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: config)
         let talk = VoiceConversation(date: .now); talk.isJournalSession = true
         db.mainContext.insert(talk); try db.mainContext.save()
         let capture = ConversationTurnCapture(enabled: true, directory: folder.appending(path: "capture"))
@@ -192,6 +194,152 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         XCTAssertTrue(resumed.captionProjectionError?.contains(day) == true)
         XCTAssertEqual(resumed.idleMessage, "Let’s talk", "Relaunch must not invent a fresh save confirmation")
         XCTAssertTrue(reopened.transcriptAcknowledged(sessionID: talk.id, revision: try capture.transcriptPackage(sessionID: talk.id).revision))
+    }
+    private let resumeOwner = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+    private func resumeConfigure(_ voice:VoiceJournalCoordinator,_ db:ModelContainer,_ capture:ConversationTurnCapture,
+                                 upload:@escaping (TurnCheckpoint) async throws -> Int) {
+        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence(),
+                        memoryScope:{"verified-runtime"},syncTurns:{ _ in
+            await capture.sync(owner:self.resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4,upload:upload)
+        },reflectionScope:{"account:"+self.resumeOwner})
+    }
+    func testOfflineNormalEndResumesAfterAckWithoutAudioQueueOrActivationAndReplaysOnce() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        var requests:[String]=[]
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),transcribeAudio:{_,_ in XCTFail("Normal End must not transcribe");return ""},turnCapture:capture,organizeTranscript:{ text in requests.append(text);return self.fields("I tried. I tried.") })
+        resumeConfigure(voice,db,capture) {_ in throw URLError(.notConnectedToInternet)}
+        try captions(voice,talk);await voice.closed(confirmed:true,conversation:talk)
+        XCTAssertFalse(talk.applied);XCTAssertEqual(talk.state,"awaitingTranscriptAck")
+        XCTAssertFalse(voice.hasQueuedAudioRecovery)
+        XCTAssertEqual(voice.audioRecovery.record(talk.id)?.phase,"resolved")
+        await voice.resumeAcknowledgedOrganization();XCTAssertTrue(requests.isEmpty)
+        await capture.sync(owner:resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4) {$0.session_payload.revision}
+        // Reproduce the old foreground condition: it skips resolved normal-End audio,
+        // even though backup has now acknowledged the transcript.
+        if voice.hasQueuedAudioRecovery {await voice.recoverPending()}
+        XCTAssertFalse(talk.applied);XCTAssertTrue(requests.isEmpty)
+        await voice.resumeAcknowledgedOrganization()
+        XCTAssertTrue(talk.applied,voice.error ?? "")
+        XCTAssertEqual(requests,["User: I tried. I tried.\nAssistant: Tell me more."])
+        await voice.resumeAcknowledgedOrganization();await voice.recoverPending(explicitRetry:true)
+        XCTAssertEqual(requests.count,1)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
+    }
+    func testWaitingStateSurvivesPersistentReopenAndNoProviderTimerRetryAfterFailure() async throws {
+        let (db,talk,capture,folder)=try fixture(persistent:true)
+        let first=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,organizeTranscript:{_ in XCTFail("Offline");return self.fields("")})
+        resumeConfigure(first,db,capture) {_ in throw URLError(.notConnectedToInternet)}
+        try captions(first,talk);await first.closed(confirmed:true,conversation:talk)
+        XCTAssertEqual(talk.state,"awaitingTranscriptAck")
+        // New SwiftData context/container and outbox/ledger instances, not an in-memory flag.
+        let reopenedDB=try ModelContainer(for:VoiceDatabase.schema,configurations:ModelConfiguration(url:folder.appending(path:"journal.store")))
+        let reopenedTalk=try XCTUnwrap(reopenedDB.mainContext.fetch(FetchDescriptor<VoiceConversation>()).first)
+        let reopened=ConversationTurnCapture(enabled:true,directory:folder.appending(path:"capture"))
+        var calls=0
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:reopened,organizeTranscript:{_ in calls += 1;throw URLError(.badServerResponse)})
+        resumeConfigure(voice,reopenedDB,reopened) {$0.session_payload.revision}
+        await reopened.sync(owner:resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4) {$0.session_payload.revision}
+        await voice.resumeAcknowledgedOrganization()
+        XCTAssertEqual(calls,1);XCTAssertFalse(reopenedTalk.applied)
+        XCTAssertEqual(reopenedTalk.state,"pending")
+        await voice.resumeAcknowledgedOrganization();await voice.resumeAcknowledgedOrganization()
+        XCTAssertEqual(calls,1,"Backup recovery must not introduce paid timer retries after provider failure")
+        XCTAssertEqual(try reopenedDB.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),0)
+    }
+    func testEndDuringCapturingUploadWaitsForClosedRevisionAndOrganizesOnce() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        var calls=0,release:CheckedContinuation<Int,Never>?,firstRevision=0
+        var holdFirst=true
+        let uploadStarted=expectation(description:"First checkpoint upload suspended")
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,organizeTranscript:{_ in calls += 1;return self.fields("I tried. I tried.")})
+        // Speaker-change capture can itself start the first upload. Every route uses
+        // this same suspended sender so the test does not assume which task wins.
+        let upload:(TurnCheckpoint) async throws -> Int = { request in
+            if holdFirst {
+                holdFirst=false;firstRevision=request.session_payload.revision
+                return await withCheckedContinuation {release=$0;uploadStarted.fulfill()}
+            }
+            return request.session_payload.revision
+        }
+        resumeConfigure(voice,db,capture,upload:upload)
+        try captions(voice,talk)
+        let inFlight=Task {
+            guard !Task.isCancelled else {return}
+            await capture.sync(owner:self.resumeOwner,immutableSessionStorage:true,storageVersion:4,upload:upload)
+        }
+        defer {release?.resume(returning:-1);release=nil;inFlight.cancel()}
+        await fulfillment(of:[uploadStarted],timeout:3)
+        guard release != nil else {return}
+        await voice.closed(confirmed:true,conversation:talk)
+        XCTAssertEqual(talk.state,"awaitingTranscriptAck");XCTAssertEqual(calls,0)
+        // End asks an already-running sync to drain its newer closed request too.
+        let held=release;release=nil;held?.resume(returning:firstRevision)
+        await inFlight.value
+        let finalRevision=try capture.transcriptPackage(sessionID:talk.id).revision
+        for _ in 0..<100 where !capture.transcriptAcknowledged(sessionID:talk.id,revision:finalRevision) {
+            try await Task.sleep(for:.milliseconds(10))
+        }
+        XCTAssertTrue(capture.transcriptAcknowledged(sessionID:talk.id,revision:finalRevision))
+        await voice.resumeAcknowledgedOrganization();await voice.resumeAcknowledgedOrganization()
+        XCTAssertTrue(talk.applied,voice.error ?? "");XCTAssertEqual(calls,1)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
+    }
+    func testWrongOwnerOrUnsignedScopeCannotAutomaticallyOrganizeAcknowledgedText() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        var calls=0
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,organizeTranscript:{_ in calls += 1;return self.fields("")})
+        resumeConfigure(voice,db,capture) {_ in throw URLError(.notConnectedToInternet)}
+        try captions(voice,talk);await voice.closed(confirmed:true,conversation:talk)
+        await capture.sync(owner:resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4) {$0.session_payload.revision}
+        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence(),memoryScope:{"another-scope"},reflectionScope:{"account:BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB"})
+        await voice.resumeAcknowledgedOrganization();XCTAssertEqual(calls,0)
+        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence())
+        await voice.resumeAcknowledgedOrganization();XCTAssertEqual(calls,0)
+        XCTAssertFalse(talk.applied)
+    }
+    func testLegacyPartialWithoutProgressKeepsItsHoldThroughOfflineAndAcknowledgedRetry() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        var calls=0
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,organizeTranscript:{_ in calls += 1;return self.fields("I tried. I tried.")})
+        resumeConfigure(voice,db,capture) {_ in throw URLError(.notConnectedToInternet)}
+        try captions(voice,talk)
+        capture.finish(id:talk.id,confirmed:true)
+        talk.endedAt = .now;talk.closeConfirmed=true;talk.state="partiallySaved"
+        let entry=DailyEntry(date:talk.date);entry.journal="Keep existing partial wording.";db.mainContext.insert(entry);try db.mainContext.save()
+        XCTAssertNil(try VoiceOrganizationRecovery.progress(for:talk,context:db.mainContext))
+        await voice.recoverPending()
+        XCTAssertEqual(talk.state,"partiallySaved");XCTAssertFalse(talk.applied);XCTAssertEqual(calls,0)
+        await capture.sync(owner:resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4) {$0.session_payload.revision}
+        await voice.resumeAcknowledgedOrganization()
+        XCTAssertEqual(talk.state,"partiallySaved");XCTAssertEqual(calls,0)
+        await voice.recoverPending(explicitRetry:true)
+        XCTAssertEqual(talk.state,"partiallySaved");XCTAssertFalse(talk.applied)
+        XCTAssertEqual(entry.journal,"Keep existing partial wording.")
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),0)
+    }
+    func testScopeChangeDuringResumedSyncCannotOrganizeOrCommit() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        var calls=0,runtime:String?="verified-runtime"
+        var didSuspend=false
+        var release:CheckedContinuation<Void,Never>?
+        let suspended=expectation(description:"Resumed sync suspended")
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,organizeTranscript:{_ in calls += 1;return self.fields("")})
+        resumeConfigure(voice,db,capture) {_ in throw URLError(.notConnectedToInternet)}
+        try captions(voice,talk);await voice.closed(confirmed:true,conversation:talk)
+        await capture.sync(owner:resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4) {$0.session_payload.revision}
+        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence(),memoryScope:{runtime},syncTurns:{ [weak voice] _ in
+            guard voice?.isProcessing == true,!didSuspend else {return}
+            didSuspend=true
+            await withCheckedContinuation {release=$0;suspended.fulfill()}
+        },reflectionScope:{"account:"+self.resumeOwner})
+        let resume=Task {await voice.resumeAcknowledgedOrganization()}
+        defer {release?.resume();release=nil;resume.cancel()}
+        await fulfillment(of:[suspended],timeout:3)
+        guard let held=release else {return};release=nil
+        runtime=nil;held.resume();await resume.value
+        XCTAssertEqual(calls,0);XCTAssertFalse(talk.applied)
+        XCTAssertEqual(talk.state,"awaitingTranscriptAck")
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),0)
     }
     func testNormalEndUsesOneExactAcknowledgedDialogueAndNeverTranscribesAudio() async throws {
         let (db, talk, capture, folder) = try fixture()

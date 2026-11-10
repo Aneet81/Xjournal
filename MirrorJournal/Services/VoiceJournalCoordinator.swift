@@ -86,6 +86,7 @@ final class VoiceJournalCoordinator {
     private var journalRead: ((String) throws -> DayMemory?)?
     private var startupContext: ((String, Calendar) -> String)?
     private var memoryScope: () -> String? = { nil }
+    private var organizationOwner: () -> String? = { nil }
     private var context: ModelContext?
     private var cloud: CloudSyncCoordinator?
     private var persistence: JournalPersistence?
@@ -287,6 +288,11 @@ final class VoiceJournalCoordinator {
             }
         }
         self.topicSearch=topicSearch; self.topicRead=topicRead
+        self.organizationOwner = {
+            guard let scope=reflectionScope(),scope.hasPrefix("account:"),
+                  let id=UUID(uuidString:String(scope.dropFirst(8))) else {return nil}
+            return id.uuidString
+        }
         self.memoryScope=memoryScope
         self.context = context
         self.cloud = cloud
@@ -481,6 +487,27 @@ final class VoiceJournalCoordinator {
             }
             if let message = try VoiceOrganizationRecovery.pendingMessage(context: context, now: now) {
                 error = message; organizationNeedsRetry = true
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    /// A normal End can wait for backup without having any queued audio recovery.
+    /// The existing local conversation state is the durable, session-scoped retry marker.
+    func resumeAcknowledgedOrganization() async {
+        guard savesTalks, !isActive, !isProcessing, !recoveringAudio, let context,
+              let scope=memoryScope(),let owner=organizationOwner() else { return }
+        do {
+            let pending = try context.fetch(FetchDescriptor<VoiceConversation>(
+                predicate: #Predicate { !$0.applied && $0.isJournalSession && $0.state == "awaitingTranscriptAck" },
+                sortBy: [SortDescriptor(\.startedAt)]))
+            for conversation in pending {
+                guard !isActive, !isProcessing, !recoveringAudio,
+                      memoryScope() == scope,organizationOwner() == owner else { return }
+                guard let package = try? turnCapture.transcriptPackage(sessionID: conversation.id),
+                      turnCapture.transcriptAcknowledged(sessionID: conversation.id, revision: package.revision),
+                      (try? turnCapture.prepareContributionUpload(sessionID: conversation.id, owner:owner)) == true else { continue }
+                do { try await process(conversation) }
+                catch { self.error = error.localizedDescription }
             }
         } catch { self.error = error.localizedDescription }
     }
@@ -1111,7 +1138,19 @@ final class VoiceJournalCoordinator {
         await syncTurns?(true)
         guard memoryScope() == scope else { throw SupabaseBackupError.differentOwner }
         guard turnCapture.transcriptAcknowledged(sessionID: conversation.id, revision: package.revision) else {
+            // Legacy partial-save states carry provenance holds; never replace them
+            // with the new full-transcript wait marker.
+            if ["pending","interrupted","awaitingTranscriptAck"].contains(conversation.state) {
+                conversation.state = "awaitingTranscriptAck"
+                try context.save()
+            }
             throw JournalRecordingError.message("Conversation is saved on this phone and waiting for Supabase confirmation. Organization will retry after backup.")
+        }
+        // Stop the backup-only automatic retry before any provider request. Provider/save
+        // failures keep their existing explicit/activation recovery behavior, not a paid timer loop.
+        if conversation.state == "awaitingTranscriptAck" {
+            conversation.state = "pending"
+            try context.save()
         }
         status = "Organizing complete conversation…"
         let fields: FullJournalFields

@@ -91,6 +91,7 @@ struct AppRootView: View {
             // The foreground loop may have run before authentication finished. Retry retained
             // checkpoints as soon as configuration is ready instead of waiting for its next tick.
             await supabase.syncTurnCheckpoints()
+            await voice.resumeAcknowledgedOrganization()
             voice.refreshCaptionSaveStatus()
             #if DEBUG
             if let day=ProcessInfo.processInfo.environment["JOURNAL_DAY_MEMORY_PROBE"] {
@@ -109,6 +110,7 @@ struct AppRootView: View {
                     if !voice.isProcessing { profile.refresh() }
                     voice.maintainRecoveryAudio()
                     await supabase.syncTurnCheckpoints()
+                    await voice.resumeAcknowledgedOrganization()
                     voice.refreshCaptionSaveStatus()
                 }
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
