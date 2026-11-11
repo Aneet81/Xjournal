@@ -1070,3 +1070,12 @@ Isolated branch `feature/private-release-resources`, based on PR #1; separate fr
 - Actual Simulator Release source fixtures in app/extension were excluded. Completed artifact contains 18 approved files; guide, Live Activity, dependency privacy manifest and deep/strict signature pass. Unexpected synthetic incremental-product fixture rejects the build wrapper; removing only that owned fixture restores passing verification.
 - Independent review found executable-presence and unreadable-directory holes; both fixed and covered. Pre-sign sandbox/recursive-input experiments failed; the final wrapper intentionally checks after Xcode finishes. Plain Xcode success alone is not clearance.
 - No hosted mutation, deployment, merge, phone install, archive deletion or real voice. Final signed device/archive/export scan and physical startup remain pending; no overall public-release readiness claim.
+
+## App Store privacy declarations and audit
+
+`feature/app-privacy-manifest` adds resources/validation/docs only, based on PR #6 and not combined with PR #4/#5. [Evidence, draft labels, primary references and gates](APP_STORE_PRIVACY.md).
+
+- All 25 script tests pass, including 3 manifest contract tests + 11 synthetic artifact checker tests. Missing/changed main manifest rejects; reason/data-type/purpose sets and nontracking booleans are checked.
+- Actual canonical Simulator Release build, final source-matched manifest inventory (19 approved files) and deep/strict signature pass. SDK Crypto manifest retained; private packaging exclusions unchanged.
+- No new native executable behavior; native/full/provider tests not rerun for declarations. No paid calls, production changes, archive export, labels/policy publication, phone installation or App Store Connect submission.
+- Independent read-only review confirms current reason codes and final local changes, with no remaining local blocker after unsupported Sensitive/Financial declarations were removed. Audio-retention reconciliation, Supabase Storage API/SDK-manifest concern and final signed-device aggregate privacy report/provider/host checks remain release blockers/gates, not covered by passing local schema tests.

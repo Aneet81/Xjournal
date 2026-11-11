@@ -33,7 +33,7 @@ def digest(path):
             value.update(block)
     return value.digest()
 
-def validate(bundle, guide):
+def validate(bundle, guide, manifest=ROOT / "MirrorJournal/PrivacyInfo.xcprivacy"):
     bundle = Path(bundle)
     if bundle.suffix == '.xcarchive':
         require(bundle.is_dir() and not bundle.is_symlink())
@@ -43,6 +43,7 @@ def validate(bundle, guide):
         bundle = bundle / 'MirrorJournal.app'
     require(bundle.suffix == '.app' and bundle.is_dir() and not bundle.is_symlink())
     require(guide.is_file() and not guide.is_symlink())
+    require(manifest.is_file() and not manifest.is_symlink())
     count = 0
     def check_unit(folder, executable, identifier, kind):
         nonlocal count
@@ -58,6 +59,7 @@ def validate(bundle, guide):
             raise Rejected('Release metadata rejected.') from None
         saw_executable = False
         saw_guide = False
+        saw_manifest = False
         saw_extension = False
         saw_privacy_bundle = False
         for current, dirs, files in os.walk(folder, followlinks=False, onerror=walk_error):
@@ -83,6 +85,8 @@ def validate(bundle, guide):
                     with path.open('rb') as stream:
                         require(stream.read(4) in MACHO)
                     saw_executable = True
+                elif kind == 'app' and rel == 'PrivacyInfo.xcprivacy':
+                    require(digest(path) == digest(manifest)); saw_manifest = True
                 elif kind == 'app' and rel == 'ConversationGuide.txt':
                     require(digest(path) == digest(guide)); saw_guide = True
                 else:
@@ -90,7 +94,7 @@ def validate(bundle, guide):
                             or (rel.startswith('_CodeSignature/') and name in SIGNATURES))
         require(saw_executable)
         if kind == 'app':
-            require(saw_guide and saw_extension and saw_privacy_bundle)
+            require(saw_guide and saw_manifest and saw_extension and saw_privacy_bundle)
     def check_privacy_bundle(folder):
         nonlocal count
         # Pinned swift-crypto resource bundle has only its manifest/platform signing metadata.

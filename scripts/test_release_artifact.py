@@ -15,6 +15,7 @@ class ReleaseArtifactTests(unittest.TestCase):
         self.app = self.root / 'MirrorJournal.app'; self.app.mkdir()
         self.guide = self.root / 'approved-guide.txt'; self.guide.write_text('Synthetic approved guide.')
         (self.app / 'ConversationGuide.txt').write_bytes(self.guide.read_bytes())
+        (self.app / 'PrivacyInfo.xcprivacy').write_bytes((m.ROOT / 'MirrorJournal/PrivacyInfo.xcprivacy').read_bytes())
         self.unit(self.app, 'MirrorJournal', 'com.aneet.mirrorjournal')
         self.ext = self.app / 'PlugIns/MirrorJournalLiveActivity.appex'; self.ext.mkdir(parents=True)
         self.unit(self.ext, 'MirrorJournalLiveActivity', 'com.aneet.mirrorjournal.liveactivity')
@@ -84,6 +85,15 @@ class ReleaseArtifactTests(unittest.TestCase):
         with self.assertRaises(m.Rejected): m.validate(self.app, self.guide)
         path.unlink()
         with self.assertRaises(m.Rejected): m.validate(self.app, self.guide)
+    def testMissingOrChangedAppManifestRejected(self):
+        path = self.app / 'PrivacyInfo.xcprivacy'; original = path.read_bytes()
+        path.write_bytes(plistlib.dumps({'NSPrivacyTracking': True}))
+        with self.assertRaises(m.Rejected): m.validate(self.app, self.guide)
+        path.unlink()
+        with self.assertRaises(m.Rejected): m.validate(self.app, self.guide)
+        path.write_bytes(original)
+        self.assertGreater(m.validate(self.app, self.guide), 0)
+
     def testArchiveEntryPointAndRequiredExtension(self):
         archive = self.root / 'Synthetic.xcarchive'; target = archive / 'Products/Applications'; target.mkdir(parents=True)
         self.app.rename(target / self.app.name)
