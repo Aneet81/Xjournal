@@ -1,0 +1,10 @@
+{
+  "name": "Journal Voice",
+  "subtitle": "Talk. Reflect. Keep your day.",
+  "promotionalText": "Make room for your day. Talk with an AI voice companion, then return to your journal to read, reflect or add a thought of your own.",
+  "description": "Some days are easier to talk about than to type. Journal Voice gives you a place to speak with an AI voice companion and turn your conversation into a daily journal.\n\nTALK ABOUT YOUR DAY\nStart a voice conversation and tell your story in your own way. When you end the conversation, Journal Voice organizes your words into journal sections you can return to later.\n\nSEE YOUR DAYS TOGETHER\nBrowse your journal by date, revisit past entries and give your day a rating. Keep track of wake and sleep times alongside what you did, what you learned and what you want to do tomorrow.\n\nADD A THOUGHT YOURSELF\nAdd a thought to a recent journal entry without starting a conversation. Saving a typed addition does not send it for AI organization. Saved journal content may be used later for AI conversation context and reflection.\n\nREFLECT WITH CONTEXT\nAsk about saved journal information during a conversation. AI reflections can help you look at Health, Wealth, Mood and Time, with empty sections when there is nothing supported to add. AI can make mistakes; review its responses.\n\nVoice conversation and AI features need an internet connection and share relevant audio or text with an external AI service. Journal backup uses your configured account. Journal Voice is for personal journaling and reflection, not medical advice, diagnosis or emergency support.",
+  "keywords": "diary,reflection,conversation,daily,notes,calendar,thoughts,memories,spoken,personal",
+  "primaryCategoryProposal": "Lifestyle",
+  "secondaryCategoryProposal": "Productivity",
+  "primaryLanguageProposal": "English (U.S.)"
+}
