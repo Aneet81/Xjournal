@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Private Release resources — isolated packaging candidate
+
+Separate from PR #4/#5: Release excludes the ignored owner archive and raw fixtures, retains the conversation guide/Live Activity/dependency privacy resources, and skips personal seed import without a missing-resource error. A completed-build wrapper and strict final-artifact allowlist checker pass on the fresh Simulator Release app; real app/extension synthetic JSON exclusion and unchanged-source incremental wrapper rejection are verified. Original archive bytes/metadata and all user stores are preserved; no phone/deployment/merge. Signed/exported device artifact verification and the separate credential, account and consent work remain release gates. [Proof and limits](RELEASE_RESOURCE_PRIVACY.md).
+
 ## PR #1 acknowledgment recovery — local follow-up
 
 Confirmed: normal End can wait for a raw checkpoint while the audio ledger is already resolved, so audio-only foreground recovery never resumes organization after a later acknowledgment. A durable `awaitingTranscriptAck` local state and a separate post-sync foreground pass now resume exact acknowledged, same-owner sessions while idle. The wait marker clears before provider work to avoid new automatic paid timer retries after model failure. New source holds, owner checks, journal edit policy and duplicate-free receipts remain; no production/schema/auth/public-account change. Physical offline-End/reconnect acceptance and installation remain pending. [Contract](ORGANIZATION_RECOVERY.md), [verification](VERIFICATION.md#checkpoint-acknowledgment-organization-resumption).

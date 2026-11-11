@@ -1059,3 +1059,14 @@ Final `/tmp/journal-ack-resume-full.log` and `.xcresult`: **541 XCTest pass**, 1
 Independent read-only review found an initial marker overwrite could erase legacy partiallySaved provenance. Restricting eligible states preserves that hold, with journal/state/receipt regression proof; reviewer rechecked and found no further confirmed blocker. Review also led to scope-race coverage and bounded upload-test cleanup. Markdown links/scope and `git diff --check` pass. Separate public-account branch remains unchanged at `6030244`.
 
 No paid provider call, production mutation/migration/deployment, phone installation or merge. A compatible client build still needs the established fresh-backup, idle-phone and advance-notice installation workflow, then physical normal End offline → reconnect while foregrounded, overlapping upload and restart acceptance with technical logs/save confirmations. The normal idle foreground maintenance cadence is approximately 30 seconds, not a background or exact-time guarantee. Earlier pre-fix pending sessions without this marker still use existing activation/manual recovery; legacy partial holds are never auto-cleared.
+
+## Private Release resource packaging
+
+Isolated branch `feature/private-release-resources`, based on PR #1; separate from PR #4/#5. See [contract, reproduction and limits](RELEASE_RESOURCE_PRIVACY.md).
+
+- Release source exclusion and disabled non-Debug personal bootstrap preserve the original archive and existing stores. Private before/after digest/stat comparison matched; no original data removed.
+- Final offline native run: 542 XCTest cases, one intentional private-metadata skip, zero failures; 11 Swift Testing cases passed. Live/native-network classes excluded; no paid calls.
+- Ten synthetic Python artifact checks passed, including missing executables, unreadable directories, nested/private/renamed fixtures and symlinks.
+- Actual Simulator Release source fixtures in app/extension were excluded. Completed artifact contains 18 approved files; guide, Live Activity, dependency privacy manifest and deep/strict signature pass. Unexpected synthetic incremental-product fixture rejects the build wrapper; removing only that owned fixture restores passing verification.
+- Independent review found executable-presence and unreadable-directory holes; both fixed and covered. Pre-sign sandbox/recursive-input experiments failed; the final wrapper intentionally checks after Xcode finishes. Plain Xcode success alone is not clearance.
+- No hosted mutation, deployment, merge, phone install, archive deletion or real voice. Final signed device/archive/export scan and physical startup remain pending; no overall public-release readiness claim.
