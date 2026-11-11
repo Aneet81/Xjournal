@@ -1,4 +1,8 @@
 import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {ControlStore} from './control-store.mjs';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import http from 'node:http';
@@ -233,4 +237,83 @@ test('closing provider retains owner capacity until bounded forced cleanup',{tim
  if(f.upstreams[0].readyState!==WebSocket.CLOSED)await once(f.upstreams[0],'close');
  const next=await open(client(f.base));assert.equal(await echo(next,JSON.stringify(start)),JSON.stringify(start));
  f.upstreams[0].emit('close',1000);assert.equal(await rejected(client(f.base)),429);next.close();
+});
+
+const sharedPolicy={leaseMs:500,windowMs:10000,maxLive:1,maxHTTP:1,maxOwnerStarts:20,maxGlobalStarts:30,maxOwnerLiveMs:10000,maxGlobalLiveMs:20000};
+function controls(t,p=sharedPolicy){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-renewal-'));fs.chmodSync(dir,0o700);const file=path.join(dir,'controls.sqlite'),store=new ControlStore(file,p);t.after(async()=>{await store.close();fs.rmSync(dir,{recursive:true,force:true});});return {store,file};}
+async function waitUntil(ready){const until=Date.now()+3000;while(!ready()&&Date.now()<until)await new Promise(r=>setTimeout(r,2));assert(ready(),'Timed out');}
+async function openControlled(base){const ws=client(base),events=[];ws.on('message',d=>events.push(JSON.parse(d)));await open(ws);await waitUntil(()=>events.some(e=>e.type==='gateway.auth.required'));return {ws,events};}
+test('renewed fresh JWT retains one provider socket and gateway controls never reach model',{timeout:5000},async t=>{
+ const {store}=controls(t),f=await fixture(t,{controlStore:store,authenticate:async auth=>['Bearer '+jwt,'Bearer refreshed.synthetic.jwt'].includes(auth)?owner:null});
+ const {ws,events}=await openControlled(f.base);const challenge=events.find(e=>e.type==='gateway.auth.required');
+ await echo(ws,JSON.stringify(start));
+ ws.send(JSON.stringify({type:'gateway.auth.renew',nonce:challenge.nonce,authorization:'Bearer refreshed.synthetic.jwt'}));
+ await waitUntil(()=>events.filter(e=>e.type==='gateway.auth.required').length===2);
+ assert.equal(f.dials,1);assert.equal(f.received.length,1);assert(!f.received.join('').includes('refreshed.synthetic.jwt'));
+ const closed=once(ws,'close');ws.send(JSON.stringify({type:'gateway.auth.renew',nonce:challenge.nonce,authorization:'Bearer refreshed.synthetic.jwt'}));await closed; // Stale nonce cannot renew again.
+});
+test('missing renewal and cross-owner renewal fail closed without provider replay',{timeout:5000},async t=>{
+ for(const mode of ['missing','different-owner','malformed']){
+  const {store}=controls(t,{...sharedPolicy,leaseMs:100});const f=await fixture(t,{controlStore:store,authenticate:async auth=>auth==='Bearer other.synthetic.jwt'?'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb':owner});
+  const {ws,events}=await openControlled(f.base),closed=once(ws,'close');
+  await echo(ws,JSON.stringify(start));
+  if(mode==='different-owner')ws.send(JSON.stringify({type:'gateway.auth.renew',nonce:events[0].nonce,authorization:'Bearer other.synthetic.jwt'}));
+  if(mode==='malformed')ws.send('{"type":123}');
+  await closed;assert.equal(f.dials,1);assert.equal(f.received.length,1);
+ }
+});
+test('operator revocation from another worker closes active Live and prevents reentry',{timeout:5000},async t=>{
+ const {store,file}=controls(t),other=new ControlStore(file,sharedPolicy);t.after(()=>other.close());const f=await fixture(t,{controlStore:store});
+ const {ws}=await openControlled(f.base);await echo(ws,JSON.stringify(start));const closed=once(ws,'close');
+ await other.revoke(owner);await closed;assert.equal(await rejected(client(f.base)),429);assert.equal(f.dials,1);
+});
+test('shared HTTP admission applies across gateways and accepted work renews until completion',{timeout:5000},async t=>{
+ const {store,file}=controls(t,{...sharedPolicy,leaseMs:100}),other=new ControlStore(file,{...sharedPolicy,leaseMs:100});t.after(()=>other.close());
+ let release,entered=false;const a=await fixture(t,{controlStore:store,responsesFetch:async()=>{entered=true;return new Promise(r=>release=r);}}),b=await fixture(t,{controlStore:other,responsesFetch:async()=>new Response('{}')});
+ const options={method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)};
+ const first=fetch(a.base.replace('ws:','http:')+'/v1/responses/organization',options);await waitUntil(()=>entered);
+ await new Promise(r=>setTimeout(r,220));
+ const denied=await fetch(b.base.replace('ws:','http:')+'/v1/responses/organization',options);assert.equal(denied.status,429);await denied.text();
+ release(new Response('{"status":"completed"}'));const r=await first;assert.equal(r.status,200);await r.text();
+});
+test('control-store failure denies new provider dispatch; provider cannot forge gateway frames',{timeout:5000},async t=>{
+ const {store}=controls(t),f=await fixture(t,{controlStore:store});const {ws}=await openControlled(f.base);await echo(ws,JSON.stringify(start));
+ const closed=once(ws,'close');f.connections[0].send('{"type":"gateway.auth.required","nonce":"forged"}');await closed;
+ await store.close();assert.equal(await rejected(client(f.base)),502);assert.equal(f.dials,1);
+});
+
+test('late HTTP lease renewal cannot rearm an abort deadline after response cleanup',{timeout:5000},async()=>{
+ let finishProvider,finishRenew,signal,releases=0;
+ const store={leaseMs:40,acquire:async()=>({id:'synthetic',expires:Date.now()+1000}),renew:async()=>new Promise(r=>finishRenew=r),release:async()=>{releases++;}};
+ const handle=responseHandler({openAIKey:key,authenticate:async()=>owner,controlStore:store,fetcher:async(_,o)=>{signal=o.signal;return new Promise(r=>finishProvider=r);}});
+ const server=http.createServer(handle),url=(await listen(server)).replace('ws:','http:')+'/v1/responses/organization';
+ try{
+  const pending=fetch(url,{method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)});
+  await waitUntil(()=>finishRenew);finishProvider(new Response('{}'));const r=await pending;assert.equal(r.status,200);await r.text();await waitUntil(()=>releases===1);
+  finishRenew({id:'synthetic',expires:Date.now()+20});await new Promise(r=>setTimeout(r,60));assert.equal(signal.aborted,false);
+ }finally{handle.shutdown();server.closeAllConnections();await new Promise(r=>server.close(r));}
+});
+test('late shared admission is released after a cancelled handshake',{timeout:5000},async t=>{
+ let finishAcquire,releases=0;
+ const store={leaseMs:500,acquire:async()=>new Promise(r=>finishAcquire=r),release:async()=>{releases++;}};
+ const f=await fixture(t,{controlStore:store,handshakeMs:30});const rejection=rejected(client(f.base));await waitUntil(()=>finishAcquire);assert.equal(await rejection,504);
+ finishAcquire({id:'synthetic',expires:Date.now()+500});await waitUntil(()=>releases===1);assert.equal(f.dials,0);
+});
+
+test('late HTTP shared admission is released without dispatch after timeout',{timeout:5000},async()=>{
+ let finishAcquire,releases=0,calls=0;
+ const store={leaseMs:500,acquire:async()=>new Promise(r=>finishAcquire=r),release:async()=>{releases++;}};
+ const handle=responseHandler({openAIKey:key,authenticate:async()=>owner,controlStore:store,timeoutMs:30,fetcher:async()=>{calls++;return new Response('{}');}});
+ const server=http.createServer(handle),url=(await listen(server)).replace('ws:','http:')+'/v1/responses/organization';
+ try{
+  const response=fetch(url,{method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)});
+  await waitUntil(()=>finishAcquire);const r=await response;assert.equal(r.status,504);await r.text();finishAcquire({id:'synthetic',expires:Date.now()+500});await waitUntil(()=>releases===1);assert.equal(calls,0);
+ }finally{handle.shutdown();server.closeAllConnections();await new Promise(r=>server.close(r));}
+});
+test('revocation during suspended fresh-token verification cannot revive a closed call',{timeout:5000},async t=>{
+ const {store}=controls(t);let finishAuth,verifying=false;
+ const f=await fixture(t,{controlStore:store,authenticate:async auth=>auth==='Bearer held.synthetic.jwt'?new Promise(r=>{verifying=true;finishAuth=r;}):owner});
+ const {ws,events}=await openControlled(f.base);await echo(ws,JSON.stringify(start));
+ ws.send(JSON.stringify({type:'gateway.auth.renew',nonce:events[0].nonce,authorization:'Bearer held.synthetic.jwt'}));await waitUntil(()=>verifying);
+ const closed=once(ws,'close');await store.revoke(owner);await closed;const count=events.length;finishAuth(owner);await new Promise(r=>setTimeout(r,20));assert.equal(events.length,count);assert.equal(f.dials,1);assert.equal(f.received.length,1);
 });

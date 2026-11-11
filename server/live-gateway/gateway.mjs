@@ -1,4 +1,6 @@
 import http from 'node:http';
+import {randomUUID} from 'node:crypto';
+import {renewableAccess} from './renewal.mjs';
 import {responseHandler} from './responses.mjs';
 import WebSocket,{WebSocketServer} from 'ws';
 
@@ -17,13 +19,13 @@ export function validEvent(bytes,started) {
 // Local candidate, not a public release gateway. No database writes,
 // recording, arbitrary destination, model substitution or automatic reconnect/replay.
 export function createLiveGateway({authenticate,openAIKey,connectUpstream,
-  responsesFetch, maxConnections=16,maxPending=16,maxPayload=1024*1024,maxBuffer=4*1024*1024,handshakeMs=5000,startMs=10000,heartbeatMs=30000,heartbeatTimeoutMs=10000,closeMs=2000,shutdownMs=30000}={}) {
+  responsesFetch,controlStore, maxConnections=16,maxPending=16,maxPayload=1024*1024,maxBuffer=4*1024*1024,handshakeMs=5000,startMs=10000,heartbeatMs=30000,heartbeatTimeoutMs=10000,closeMs=2000,shutdownMs=30000}={}) {
   if(typeof authenticate!=='function' || !openAIKey || ![maxConnections,maxPending,maxPayload,maxBuffer,handshakeMs,startMs,heartbeatMs,heartbeatTimeoutMs,closeMs,shutdownMs].every(x=>Number.isSafeInteger(x)&&x>0)) throw Error('Invalid gateway configuration');
   const dial=connectUpstream ?? (()=>new WebSocket('wss://api.openai.com/v1/live/sessions',{
     headers:{Authorization:`Bearer ${openAIKey}`},maxPayload,perMessageDeflate:false,handshakeTimeout:handshakeMs}));
   const wss=new WebSocketServer({noServer:true,maxPayload,perMessageDeflate:false});
   const owners=new Set(),pairs=new Set(),pending=new Map();let stopping=false,shutdownPromise;const drainWaiters=new Set();
-  const handleResponse=responseHandler({authenticate,openAIKey,fetcher:responsesFetch});
+  const handleResponse=responseHandler({authenticate,openAIKey,fetcher:responsesFetch,controlStore});
   const server=http.createServer(handleResponse);
   server.headersTimeout=10000;server.requestTimeout=300000;server.keepAliveTimeout=5000;server.maxHeadersCount=32;
   const reject=(socket,status)=>{if(!socket.destroyed&&!socket.writableEnded){socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);}};
@@ -32,7 +34,7 @@ export function createLiveGateway({authenticate,openAIKey,connectUpstream,
     if(stopping || req.url!=='/v1/live/sessions' || req.headers.origin || req.rawHeaders.filter((x,i)=>i%2===0&&x.toLowerCase()==='authorization').length!==1) return reject(socket,401);
     if(pending.size>=maxPending || owners.size>=maxConnections) return reject(socket,503);
     const controller=new AbortController();pending.set(controller,socket);
-    let owner,upstream,reserved=false,upgraded=false;
+    let owner,upstream,accessLease,reserved=false,upgraded=false,handshakeFinished=false;
     const timer=setTimeout(()=>{controller.abort();if(!upgraded){upstream?.terminate();reject(socket,504);}},handshakeMs);timer.unref();
     const disconnected=()=>controller.abort();socket.once('close',disconnected);
     try {
@@ -46,22 +48,29 @@ export function createLiveGateway({authenticate,openAIKey,connectUpstream,
       if(!owner) return reject(socket,401);
       if(owners.has(owner) || owners.size>=maxConnections) return reject(socket,429);
       owners.add(owner);reserved=true;
+      if(controlStore){
+        const acquiring=controlStore.acquire(owner,'live',randomUUID()).then(result=>{accessLease=result;if(handshakeFinished&&!upgraded&&result)void controlStore.release(result.id,owner).catch(()=>{});return result;});
+        accessLease=await bounded(acquiring);
+        if(!accessLease)return reject(socket,429);
+        if(controller.signal.aborted||socket.destroyed||stopping)return;
+      }
       // The caller's JWT/headers/path never flow to the provider connection.
       upstream=dial(openAIKey);
       await bounded(new Promise((resolve,reject)=>{upstream.once('open',resolve);upstream.once('error',()=>reject(Error('Upstream unavailable')));upstream.once('close',()=>reject(Error('Upstream closed')));}));
       if(controller.signal.aborted || socket.destroyed || stopping){upstream.terminate();return;}
       wss.handleUpgrade(req,socket,head,client=>{
-        upgraded=true;const pair={client,upstream};pairs.add(pair);let started=false,closed=false,cleaned=false,closeTimer;
+        upgraded=true;const pair={client,upstream};pairs.add(pair);let started=false,closed=false,cleaned=false,closeTimer,access;
         const timers=new Set();
         const clearTimers=()=>{for(const t of timers){clearTimeout(t);clearInterval(t);}timers.clear();};
         const cleanup=()=>{
           if(cleaned||client.readyState!==WebSocket.CLOSED||upstream.readyState!==WebSocket.CLOSED)return;
           cleaned=true;
-          clearTimers();clearTimeout(closeTimer);owners.delete(owner);pairs.delete(pair);
+          access?.stop();clearTimers();clearTimeout(closeTimer);owners.delete(owner);pairs.delete(pair);
+          if(accessLease)void controlStore.release(accessLease.id,owner).catch(()=>{});
           if(!pairs.size)for(const resolve of drainWaiters)resolve();
         };
         const close=(code=1011)=>{
-          if(closed)return;closed=true;clearTimers();
+          if(closed)return;closed=true;access?.stop();clearTimers();
           closeTimer=setTimeout(()=>{client.terminate();upstream.terminate();},closeMs);closeTimer.unref();
           for(const ws of [client,upstream])if(ws.readyState===WebSocket.OPEN)ws.close(code);else if(ws.readyState!==WebSocket.CLOSED)ws.terminate();
           cleanup();
@@ -79,19 +88,27 @@ export function createLiveGateway({authenticate,openAIKey,connectUpstream,
           },heartbeatMs);heartbeat.unref();timers.add(heartbeat);
         }
         const forward=(target,data,isBinary)=>{
+          if(access&&!access.valid()){close(1008);client.terminate();upstream.terminate();return;}
           if(target.readyState!==WebSocket.OPEN || target.bufferedAmount+data.length>maxBuffer){close(1013);return;}
           target.send(data,{binary:isBinary},error=>{if(error)close();});
         };
+        if(accessLease)access=renewableAccess({owner,lease:accessLease,store:controlStore,authenticate,
+          send:event=>forward(client,Buffer.from(JSON.stringify(event)),false),
+          deny:()=>{close(1008);client.terminate();upstream.terminate();}});
         client.on('message',(data,binary)=>{
+          if(!binary&&access?.consume(data.toString('utf8')))return;
           if(binary || !validEvent(data,started)){close(1008);return;}
           started=true;clearTimeout(startTimer);timers.delete(startTimer);forward(upstream,data,false);
         });
-        upstream.on('message',(data,binary)=>forward(client,data,binary));
+        upstream.on('message',(data,binary)=>{
+          if(access&&!binary){try{if(JSON.parse(data).type?.startsWith('gateway.')){close(1008);return;}}catch{}}
+          forward(client,data,binary);
+        });
         client.on('error',()=>close());upstream.on('error',()=>close());
         client.on('close',()=>{close(1000);cleanup();});upstream.on('close',()=>{close(1000);cleanup();});
       });
     }catch{if(!upgraded){upstream?.terminate();reject(socket,502);}}
-    finally{clearTimeout(timer);pending.delete(controller);socket.off('close',disconnected);if(!upgraded)upstream?.terminate();if(reserved&&!upgraded)owners.delete(owner);}
+    finally{handshakeFinished=true;clearTimeout(timer);pending.delete(controller);socket.off('close',disconnected);if(!upgraded)upstream?.terminate();if(reserved&&!upgraded)owners.delete(owner);if(accessLease&&!upgraded)void controlStore.release(accessLease.id,owner).catch(()=>{});}
   });
   return {server,shutdown(){
     if(shutdownPromise)return shutdownPromise;
