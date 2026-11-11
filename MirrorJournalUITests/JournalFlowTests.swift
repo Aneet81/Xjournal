@@ -1,6 +1,44 @@
 import XCTest
 
 final class JournalFlowTests: XCTestCase {
+    @MainActor func testTalkRequiresExplicitAIChoiceAndNotNowKeepsJournalUsable() {
+        let app = launch()
+        app.buttons["live-voice-toggle"].tap()
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["OpenAI on this phone"].exists)
+        let proof = XCTAttachment(screenshot: app.screenshot()); proof.lifetime = .keepAlways; add(proof)
+        app.buttons["Not now"].tap()
+        XCTAssertTrue(app.buttons["live-voice-toggle"].exists)
+        XCTAssertFalse(app.staticTexts["Connecting…"].exists)
+        app.buttons["Today’s Journal"].tap()
+        XCTAssertTrue(app.navigationBars["Today’s Journal"].exists)
+        app.terminate(); app.launch()
+        app.buttons["live-voice-toggle"].tap()
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
+    }
+    @MainActor func testSettingsConsentPersistsAndWithdrawalSurvivesRelaunch() {
+        let app = launch()
+        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5)); app.buttons["allow-ai-sharing"].tap()
+        app.terminate(); app.launch()
+        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
+        XCTAssertTrue(app.buttons["stop-ai-sharing"].waitForExistence(timeout: 5)); app.buttons["stop-ai-sharing"].tap()
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].exists)
+        app.terminate(); app.launch(); app.buttons["live-voice-toggle"].tap()
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
+    }
+    @MainActor func testServerScheduleNeedsSeparateExplicitPermission() {
+        let app = launch()
+        app.buttons["Settings"].tap(); app.buttons["AI usage"].tap()
+        XCTAssertTrue(app.navigationBars["AI usage"].waitForExistence(timeout: 5))
+        let save = app.buttons["save-hwmt-server-schedule"]; reveal(save, in: app, upwards: true); save.tap()
+        let review = app.alerts["Allow scheduled OpenAI sharing?"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertTrue(review.buttons["Allow OpenAI and save"].exists)
+        review.buttons["Cancel"].tap()
+        XCTAssertFalse(review.exists)
+    }
+
     @MainActor
     func testHomeRatingSavesWithoutPopupAndRemainsPendingWithoutCloud() {
         let app = launch()

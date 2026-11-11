@@ -165,6 +165,13 @@ final class LiveVoiceSession {
         usageRecorder.observe(seconds: reported, elapsed: usageElapsed, final: final)
     }
 
+    private var sharingPermission: AISharingConsent.Lease?
+    private var sharingConsent: AISharingConsent?
+    func sharingPermissionChanged() {
+        guard let sharingPermission, let sharingConsent else { return }
+        do { try sharingConsent.validate(sharingPermission) } catch { fail(error.localizedDescription) }
+    }
+
     func start(key: String, today: String, audioURL: URL? = nil,
                contextScope: @escaping () -> String? = { nil },
                recentContext: (() async throws -> String)? = nil, opening: String? = nil) async {
@@ -190,6 +197,8 @@ final class LiveVoiceSession {
         let token = UUID()
         generation = token
         do {
+            let consent = AISharingContext.consent ?? AISharingConsent.shared
+            sharingPermission = try consent.requirePermission(); sharingConsent = consent
             guard await AVAudioApplication.requestRecordPermission() else {
                 throw VoiceInputError.message("Allow microphone access in iPhone Settings.")
             }
@@ -222,6 +231,8 @@ final class LiveVoiceSession {
                 await usageLedger.finish(attempt, outcome: .cancelled, elapsed: ProcessInfo.processInfo.systemUptime - began); return
             }
             usageRecorder = VoiceUsageRecorder(ledger: usageLedger, id: attempt)
+            guard let sharingPermission else { throw AISharingConsent.Failure.permission }
+            try consent.validate(sharingPermission)
             let socket = URLSession.shared.webSocketTask(with: request)
             self.socket = socket
             socket.resume()
@@ -266,6 +277,8 @@ final class LiveVoiceSession {
     }
 
     private func send(_ event: [String: Any]) async throws {
+        guard let sharingPermission, let sharingConsent else { throw AISharingConsent.Failure.permission }
+        try sharingConsent.validate(sharingPermission)
         guard let socket else { throw URLError(.notConnectedToInternet) }
         let data = try JSONSerialization.data(withJSONObject: event)
         try await socket.send(.string(String(decoding: data, as: UTF8.self)))

@@ -13,7 +13,7 @@ final class VoiceLiveIntegrationTests: XCTestCase {
         let words =
             "I woke up at 8 AM. I studied two hours. I studied two hours. Tomorrow I will call a customer. I rate my day 4 out of 5."
         let transcript = "Assistant: How was your day?\nUser: " + words + "\nAssistant: You worked eight hours and learned Spanish.\nUser: No, I did not say that."
-        let fields = try await FullTranscriptOrganizer.organize(transcript, key: key)
+        let fields = try await withSyntheticAIConsent { try await FullTranscriptOrganizer.organize(transcript, key: key) }
         if let path = ProcessInfo.processInfo.environment["JOURNAL_SYNTHETIC_RESULT_PATH"] {
             struct Result: Encodable { let transcript: String; let fields: FullJournalFields }
             try JSONEncoder().encode(Result(transcript: transcript, fields: fields)).write(to: URL(fileURLWithPath: path), options: .atomic)

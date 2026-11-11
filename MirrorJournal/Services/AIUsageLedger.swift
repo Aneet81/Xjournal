@@ -169,10 +169,13 @@ enum AIUsageContext { @TaskLocal static var ledger: AIUsageLedger = .shared }
 enum AIUsageTransport {
     static func data(for request: URLRequest, operation: AIUsageLedger.Operation, model: AIUsageLedger.Model,
                      session: URLSession = .shared, ledger: AIUsageLedger = AIUsageContext.ledger) async throws -> (Data, URLResponse) {
+        let consent = await AISharingConsent.current()
+        let permission = try await consent.requirePermission()
         let start = ProcessInfo.processInfo.systemUptime
         let id = await ledger.begin(operation, model: model)
         do {
             try Task.checkCancellation()
+            try await consent.validate(permission)
             let (data, response) = try await session.data(for: request)
             let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let tokens = AIUsageLedger.Tokens.read(object?["usage"] as? [String: Any])
@@ -190,6 +193,7 @@ enum AIUsageTransport {
                 value.isEmpty || value.utf8.count > 256 ? nil : SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
             }
             await ledger.finish(id, outcome: outcome, elapsed: ProcessInfo.processInfo.systemUptime - start, tokens: tokens, httpStatus: status, receiptHash: receiptHash)
+            try await consent.validate(permission)
             return (data, response)
         } catch {
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled

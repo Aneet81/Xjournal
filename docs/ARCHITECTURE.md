@@ -178,3 +178,7 @@ LiveVoiceView observes VoiceJournalCoordinator.sourceReviewNoticeKey instead of 
 ## Personal web overview
 
 `admin/` is a standalone static owner-authenticated read-only dashboard. It reuses current cloud tables without app/schema changes; metadata-only polling and tab-scoped Auth are independent of native capture. [Access, projections, tests and deployment](PERSONAL_DASHBOARD.md).
+
+## Explicit AI sharing candidate
+
+`AISharingConsent` owns versioned local permission and withdrawal markers. `AppRootView` supplies its UI environment; Supabase account/login lifecycle binds it directly. `AISharingConsentView` precedes first Talk and is accessible through Settings. `AIUsageTransport`, primary Live send/socket paths and dormant transcription WebSocket enforce leases; denied/stale requests preserve source work and known numeric usage. Server HWMT permission uses separate schedule metadata/grant-stamped jobs and exact-grant checks in worker/SQL. Native pipeline, journal storage and credential work remain separate. [Full flow/relationships/rollout](AI_SHARING_CONSENT.md).

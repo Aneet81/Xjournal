@@ -9,7 +9,7 @@ insert into public.journal_entries(user_id,record_key,day_key,payload) values('7
 insert into public.session_conversations(user_id,record_key,day_key,conversation_key,payload,revision)
  values('77777777-7777-4777-8777-777777777777','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','2026-11-09','AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',
  '{"schemaVersion":4,"conversationID":"AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA","revision":1,"dayKey":"2026-11-09","startedAt":815000000,"endedAt":815000010,"state":"ended","transcript":"User: I walked."}',1);
-insert into public.hwmt_backend_settings values('77777777-7777-4777-8777-777777777777',true,true,1320,'America/New_York',1200,'2026-11-09',now());
+insert into public.hwmt_backend_settings(user_id,enabled,managed,minute_of_day,time_zone,word_threshold,first_day,updated_at,ai_consent_version,ai_consent_at,ai_consent_id) values('77777777-7777-4777-8777-777777777777',true,true,1320,'America/New_York',1200,'2026-11-09',now(),1,'2026-11-01 00:00:00+00',gen_random_uuid());
 do $$declare c jsonb;p jsonb;begin
  c:=public.claim_hwmt_backend('2026-11-10 03:01:00+00');
  if not (c->>'due')::boolean then raise exception 'Selected time not eligible';end if;
