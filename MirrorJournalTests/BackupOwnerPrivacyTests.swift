@@ -16,6 +16,10 @@ private final class PrivacyHTTP: URLProtocol {
     private static var pending:PrivacyHTTP?
     private static var pendingRefresh:PrivacyHTTP?
     private static var pendingCheckpoint:PrivacyHTTP?
+    private static var pendingLogout:PrivacyHTTP?
+    static var holdLogout=false
+    static var logoutPending:Bool {pendingLock.lock();defer {pendingLock.unlock()};return pendingLogout != nil}
+    static func releaseLogout(fail:Bool=false) {pendingLock.lock();let held=pendingLogout;pendingLogout=nil;pendingLock.unlock();if fail {held?.respond(["code":"validation_failed","message":"Synthetic logout rejected"],status:422)}else{held?.respond([:])}}
     static var retirementIDs:[String]=[]
     static var holdRefresh=false
     static var holdCheckpoint=false
@@ -51,6 +55,7 @@ private final class PrivacyHTTP: URLProtocol {
         if path.hasSuffix("sync_journal_records"), Self.holdUpload {
             Self.pendingLock.lock(); Self.pending=self; Self.pendingLock.unlock(); return
         }
+        if path.hasSuffix("/logout"), Self.holdLogout {Self.pendingLock.lock();Self.pendingLogout=self;Self.pendingLock.unlock();return}
         if path.hasSuffix("/token"), Self.holdRefresh {
             let user:[String:Any] = ["id":Self.owner.uuidString,"aud":"authenticated","role":"authenticated","email":"synthetic@example.invalid","app_metadata":[:],"user_metadata":[:],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"]
             let jwt=try! JSONSerialization.data(withJSONObject:["sub":Self.owner.uuidString,"exp":Date.now.timeIntervalSince1970+3600])
@@ -88,9 +93,9 @@ private final class PrivacyHTTP: URLProtocol {
         let payload = object?["session_payload"] as? [String: Any]
         respond(["revision": Self.checkpointRevision, "conversationID": payload?["conversationID"] as? String ?? "missing"])
     }
-    private func respond(_ value:Any) {
+    private func respond(_ value:Any,status:Int=200) {
         let data=try! JSONSerialization.data(withJSONObject:value,options:.fragmentsAllowed)
-        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:200,httpVersion:nil,headerFields:["Content-Type":"application/json"])!,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:status,httpVersion:nil,headerFields:["Content-Type":"application/json"])!,cacheStoragePolicy:.notAllowed)
         client?.urlProtocol(self,didLoad:data); client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() { }
@@ -105,7 +110,7 @@ private final class PrivacyHTTP: URLProtocol {
 
     private func fixture(diagnostics:AppDiagnostics = .shared) async throws -> (SupabaseClient,SupabaseBackup,ModelContainer,UserDefaults,URLSession,UUID) {
         PrivacyHTTP.retirementIDs=[]
-        PrivacyHTTP.calls=[]; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]; PrivacyHTTP.holdRefresh=false;PrivacyHTTP.holdCheckpoint=false
+        PrivacyHTTP.calls=[]; PrivacyHTTP.holdLogout=false; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]; PrivacyHTTP.holdRefresh=false;PrivacyHTTP.holdCheckpoint=false
         let config=URLSessionConfiguration.ephemeral; config.protocolClasses=[PrivacyHTTP.self]
         let transport=URLSession(configuration:config)
         let client=SupabaseClient(supabaseURL:URL(string:"https://privacy-fixture.invalid")!,supabaseKey:"synthetic",options:.init(auth:.init(storage:PrivacyAuthStorage(),autoRefreshToken:false,emitLocalSessionAsInitialSession:true),global:.init(session:transport)))
@@ -132,6 +137,66 @@ private final class PrivacyHTTP: URLProtocol {
         let deadline=ContinuousClock.now.advanced(by:.seconds(3))
         while !ready() && ContinuousClock.now < deadline { try await Task.sleep(for:.milliseconds(10)) }
         XCTAssertTrue(ready())
+    }
+    func testSignOutInvalidatesImmediatelyAndPreservesPendingSourcesOnRemoteFailure() async throws {
+        let (client,backup,db,defaults,transport,owner)=try await fixture()
+        let (capture,folder)=try checkpoint(backup,defaults:defaults,owner:owner)
+        defer {PrivacyHTTP.releaseLogout();transport.invalidateAndCancel();try? FileManager.default.removeItem(at:folder)}
+        let entry=DailyEntry(date:.now);entry.journal="Unsynced synthetic journal.";db.mainContext.insert(entry);try db.mainContext.save()
+        let before=capture.snapshots
+        PrivacyHTTP.holdLogout=true;let signingOut=Task {await backup.signOut()}
+        try await waitFor {PrivacyHTTP.logoutPending}
+        XCTAssertFalse(backup.signedIn);XCTAssertFalse(backup.enabled);XCTAssertNil(backup.memoryScope)
+        XCTAssertNil(client.auth.currentSession)
+        do {_ = try await backup.aiGatewayToken();XCTFail("Signed-out authority escaped")}catch{}
+        PrivacyHTTP.releaseLogout(fail:true);await signingOut.value
+        XCTAssertTrue(backup.status.contains("not confirmed"));XCTAssertEqual(entry.journal,"Unsynced synthetic journal.")
+        XCTAssertTrue(capture.hasPending);XCTAssertEqual(capture.snapshots,before)
+        let reopened=ConversationTurnCapture(directory:folder)
+        XCTAssertEqual(reopened.snapshots.first?.turns.map(\.text),before.first?.turns.map(\.text));XCTAssertEqual(reopened.snapshots.first?.sourcePieces,before.first?.sourcePieces);XCTAssertEqual(reopened.snapshots.first?.sourceHashes,before.first?.sourceHashes);XCTAssertEqual(reopened.snapshots.first?.state,"interrupted");XCTAssertTrue(reopened.hasPending)
+        XCTAssertEqual(defaults.string(forKey:"supabase.localOwner"),owner.uuidString)
+    }
+    func testOldLogoutCompletionCannotClearNewVerifiedOwnerView() async throws {
+        let (client,backup,db,_,transport,owner)=try await fixture()
+        defer {PrivacyHTTP.releaseLogout();transport.invalidateAndCancel()}
+        PrivacyHTTP.holdLogout=true;let pending=Task {await backup.signOut()};try await waitFor {PrivacyHTTP.logoutPending}
+        try await session(client,owner:owner);await backup.configure(db);let newScope=backup.memoryScope
+        XCTAssertTrue(backup.signedIn)
+        PrivacyHTTP.releaseLogout(fail:true);await pending.value
+        XCTAssertTrue(backup.signedIn);XCTAssertEqual(backup.memoryScope,newScope)
+        XCTAssertFalse(backup.status.contains("not confirmed"))
+    }
+    func testSignOutDuringDispatchedBackupKeepsUnsyncedJournalAfterStaleAck() async throws {
+        let (_,backup,db,defaults,transport,owner)=try await fixture()
+        defer {PrivacyHTTP.releaseUpload();PrivacyHTTP.releaseLogout();transport.invalidateAndCancel()}
+        defaults.set(true,forKey:"supabase.approved."+owner.uuidString)
+        defaults.set(try JSONEncoder().encode(["unrelated":SupabaseBackup.Receipt(digest:"old",revision:1)]),forKey:"supabase.receipts."+owner.uuidString)
+        let entry=DailyEntry(date:.now);entry.journal="Pending synthetic words.";db.mainContext.insert(entry);try db.mainContext.save()
+        PrivacyHTTP.uploadAck=[["table":"journal_entries","record_key":entry.dayKey,"revision":1]];PrivacyHTTP.holdUpload=true
+        let upload=Task {await backup.sync()};try await waitFor {PrivacyHTTP.uploadPending}
+        PrivacyHTTP.holdLogout=true;let logout=Task {await backup.signOut()};try await waitFor {PrivacyHTTP.logoutPending}
+        XCTAssertFalse(backup.signedIn);PrivacyHTTP.releaseUpload();await upload.value
+        XCTAssertEqual(entry.journal,"Pending synthetic words.");XCTAssertFalse(backup.journalIsAcknowledged(entry));XCTAssertTrue(backup.status.hasPrefix("Signed out"))
+        PrivacyHTTP.releaseLogout();await logout.value
+    }
+    func testGatewayTokenUsesSDKOwnerAndRejectsScopeChangeDuringRefresh() async throws {
+        let (client,backup,db,_,transport,owner)=try await fixture()
+        defer { PrivacyHTTP.releaseRefresh();transport.invalidateAndCancel() }
+        let token=try await backup.aiGatewayToken()
+        XCTAssertFalse(token.isEmpty)
+        let current=try await client.auth.session
+        XCTAssertEqual(token,current.accessToken)
+        try await session(client,owner:owner,expiresIn:10)
+        PrivacyHTTP.holdRefresh=true
+        let pending=Task { try await backup.aiGatewayToken() }
+        try await waitFor { PrivacyHTTP.refreshPending }
+        await backup.signOut()
+        PrivacyHTTP.releaseRefresh()
+        do { _ = try await pending.value;XCTFail("Signed-out token escaped") } catch {}
+        XCTAssertFalse(backup.signedIn)
+        XCTAssertNil(client.auth.currentSession)
+        await backup.configure(db)
+        XCTAssertFalse(backup.signedIn)
     }
     func testInvalidRetirementResponseHoldsUploadsWithoutLosingPendingTextThenRetries() async throws {
         let (_,backup,_,defaults,transport,owner)=try await fixture()

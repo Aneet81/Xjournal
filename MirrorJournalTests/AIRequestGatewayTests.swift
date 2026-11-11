@@ -1,0 +1,118 @@
+import XCTest
+@testable import MirrorJournal
+
+private final class GatewayHTTP: URLProtocol {
+    static var handler: ((GatewayHTTP) -> Void)?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { Self.handler?(self) }
+    override func stopLoading() {}
+    func complete() {
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"id":"synthetic-paid-response","status":"completed","usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120},"output":[]}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@MainActor
+final class AIRequestGatewayTests: XCTestCase {
+    func testUnconfiguredBuildTransportPolicy() async throws {
+        XCTAssertNil(AIRequestGateway.shared)
+        XCTAssertTrue(AIRequestGateway.configuredURL?.isEmpty != false)
+        let request=try FullTranscriptOrganizer.request(transcript:"User: Synthetic.",key:"synthetic")
+        #if DEBUG
+        let (routed,gateway,lease)=try await AIRequestGateway.prepare(request,operation:"organization")
+        XCTAssertEqual(routed,request);XCTAssertNil(gateway);XCTAssertNil(lease)
+        #else
+        XCTAssertThrowsError(try AIRequestGateway.credential())
+        do { _ = try await AIRequestGateway.prepare(request,operation:"organization");XCTFail("Release direct fallback") } catch {}
+        #endif
+    }
+    func testSharedTransportRejectsStaleResultButRetainsReportedUsage() async throws {
+        var scope: String? = "A"
+        let gateway = try AIRequestGateway(url: "https://synthetic.example", scope: { scope }, authorize: { "synthetic.session.jwt" })
+        AIRequestGateway.shared = gateway
+        defer { AIRequestGateway.shared = nil; GatewayHTTP.handler = nil }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ledger = AIUsageLedger(directory: folder)
+        let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [GatewayHTTP.self]
+        let session = URLSession(configuration: configuration); defer { session.invalidateAndCancel() }
+        GatewayHTTP.handler = { protocolRequest in
+            Task { @MainActor in
+                XCTAssertEqual(protocolRequest.request.url?.host, "synthetic.example")
+                XCTAssertEqual(protocolRequest.request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic.session.jwt")
+                scope = nil
+                protocolRequest.complete()
+            }
+        }
+        let request = try FullTranscriptOrganizer.request(transcript: "User: Original.", key: "synthetic-project-key")
+        do { _ = try await AIUsageTransport.data(for: request, operation: .organization, model: .luna, session: session, ledger: ledger); XCTFail("Stale response escaped") } catch {}
+        let snapshot = await ledger.snapshot()
+        XCTAssertEqual(snapshot.records.count, 1)
+        XCTAssertEqual(snapshot.records.first?.outcome, .cancelled)
+        XCTAssertEqual(snapshot.records.first?.tokens?.input, 100)
+        XCTAssertEqual(snapshot.records.first?.tokens?.output, 20)
+        XCTAssertNotNil(snapshot.records.first?.receiptHash)
+    }
+    func testRenewalReadsFreshTokenAndRejectsScopeChangeDuringRefresh() async throws {
+        var scope:String?="A-generation",calls=0,resume:CheckedContinuation<String,Never>?
+        let gateway=try AIRequestGateway(url:"https://synthetic.example",scope:{scope},authorize:{
+            calls+=1
+            if calls==1 {return "initial.synthetic.jwt"}
+            if calls==2 {return "fresh.synthetic.jwt"}
+            return await withCheckedContinuation{resume=$0}
+        })
+        let lease=try await gateway.prepare(URLRequest(url:URL(string:"wss://api.openai.com/v1/live/sessions")!),operation:"voice")
+        let fresh=try await gateway.renewedAuthorization(for:lease)
+        XCTAssertEqual(fresh,"Bearer fresh.synthetic.jwt")
+        let pending=Task {try await gateway.renewedAuthorization(for:lease)}
+        while resume==nil {await Task.yield()}
+        scope=nil;resume?.resume(returning:"old.synthetic.jwt")
+        do {_ = try await pending.value;XCTFail("Stale renewal escaped")}catch{}
+    }
+    func testRoutesExactFullScriptWithoutProviderKey() async throws {
+        let script = "User: " + String(repeating: "I tried. 静かな朝 🙂\n", count: 9000) + "Assistant: How was it?"
+        let original = try FullTranscriptOrganizer.request(transcript: script, key: "synthetic-provider-key")
+        let gateway = try AIRequestGateway(url: "https://synthetic.example", scope: { "owner-A-generation-1" }, authorize: { "synthetic.session.jwt" })
+        let lease = try await gateway.prepare(original, operation: "organization")
+        XCTAssertEqual(lease.request.url?.absoluteString, "https://synthetic.example/v1/responses/organization")
+        XCTAssertEqual(lease.request.httpBody, original.httpBody)
+        XCTAssertEqual(lease.request.timeoutInterval, 300)
+        XCTAssertEqual(lease.request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic.session.jwt")
+        XCTAssertFalse(String(describing: lease.request.allHTTPHeaderFields).contains("synthetic-provider-key"))
+        try gateway.validate(lease)
+    }
+    func testOwnerChangeDuringSuspendedAuthorizationPreventsDispatch() async throws {
+        var scope: String? = "A"
+        var resume: CheckedContinuation<String, Never>?
+        let gateway = try AIRequestGateway(url: "https://synthetic.example", scope: { scope }, authorize: {
+            await withCheckedContinuation { resume = $0 }
+        })
+        let request = try FullTranscriptOrganizer.request(transcript: "User: Original.", key: "synthetic")
+        let task = Task { try await gateway.prepare(request, operation: "organization") }
+        while resume == nil { await Task.yield() }
+        scope = "B"; resume?.resume(returning: "old.session.jwt")
+        do { _ = try await task.value; XCTFail("Stale dispatch") } catch {}
+    }
+    func testLateResponseAndSignedOutScopeRejected() async throws {
+        var scope: String? = "A"
+        let gateway = try AIRequestGateway(url: "https://synthetic.example", scope: { scope }, authorize: { "synthetic.jwt" })
+        let request = try FullTranscriptOrganizer.request(transcript: "User: Original.", key: "synthetic")
+        let lease = try await gateway.prepare(request, operation: "organization")
+        scope = nil
+        XCTAssertThrowsError(try gateway.validate(lease))
+        do { _ = try await gateway.prepare(request, operation: "organization"); XCTFail("Signed-out dispatch") } catch {}
+    }
+    func testLiveRetainsProtocolAndRejectsOtherProviderEndpoints() async throws {
+        let gateway = try AIRequestGateway(url: "https://synthetic.example", scope: { "A" }, authorize: { "synthetic.jwt" })
+        let live = URLRequest(url: URL(string: "wss://api.openai.com/v1/live/sessions")!)
+        let lease = try await gateway.prepare(live, operation: "voice")
+        XCTAssertEqual(lease.request.url?.absoluteString, "wss://synthetic.example/v1/live/sessions")
+        let realtime = URLRequest(url: URL(string: "wss://api.openai.com/v1/realtime?intent=transcription")!)
+        do { _ = try await gateway.prepare(realtime, operation: "voice"); XCTFail("Unsupported transport") } catch {}
+        for url in ["http://example.com", "https://key@example.com", "https://example.com?token=secret", "https://example.com/other"] {
+            XCTAssertThrowsError(try AIRequestGateway(url: url, scope: { "A" }, authorize: { "synthetic" }))
+        }
+    }
+}

@@ -117,7 +117,7 @@ final class VoiceJournalCoordinator {
         self.saveRecoveryChoice = saveRecoveryChoice
         self.organizeOverride = organizeOverride
         self.organizeTranscript = organizeTranscript ?? { transcript in
-            guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else { throw KeychainError.emptyValue }
+            guard let key = try AIRequestGateway.credential(), !key.isEmpty else { throw KeychainError.emptyValue }
             return try await FullTranscriptOrganizer.organize(transcript, key: key)
         }
         self.turnCapture = turnCapture ?? ConversationTurnCapture()
@@ -330,7 +330,7 @@ final class VoiceJournalCoordinator {
             // Full session capture is now the only new-talk workflow; retain an existing upload pause.
             if savesTalks && !turnCapture.enabled { try turnCapture.setCanaryEnabled(true) }
             if savesTalks && legacyCaptions.needsRetry { error = "Older captions remain in local retry storage; retry them before relying on complete cloud/journal text." }
-            guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else {
+            guard let key = try AIRequestGateway.credential(), !key.isEmpty else {
                 throw JournalRecordingError.message("Add your OpenAI key in Settings.")
             }
             if let memoryRead {
@@ -588,7 +588,7 @@ final class VoiceJournalCoordinator {
                 VoiceReflectionPolicy.canRefresh(entry, finding: finding, conversations: conversations) else {
                 return "Reflection is up to date or waiting for a saved talk."
             }
-            guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else { return "Add your OpenAI key in Settings." }
+            guard let key = try AIRequestGateway.credential(), !key.isEmpty else { return "Add your OpenAI key in Settings." }
             let revision = entry.updatedAt
             let entries = try context.fetch(FetchDescriptor<DailyEntry>(sortBy: [SortDescriptor(\.date)]))
             let payload = try await OpenAIClient.analyze(today: entry, history: entries, apiKey: key)

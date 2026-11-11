@@ -70,6 +70,7 @@ struct AppRootView: View {
         .onChange(of:supabase.diagnosticsScope,initial:true) {_,scope in
             AppDiagnostics.shared.bindOwner(scope)
         }
+        .onChange(of: supabase.memoryScope) { _, _ in voice.live.authorizationScopeChanged() }
         .onOpenURL { url in Task { await supabase.handle(url) } }
         .task {
             #if DEBUG && targetEnvironment(simulator)
@@ -83,6 +84,10 @@ struct AppRootView: View {
                 try voice.audioRecovery.confirmOrganization(id: id, revision: revision)
             }
             await supabase.configure(modelContext.container)
+            if let url = AIRequestGateway.configuredURL, !url.isEmpty {
+                AIRequestGateway.shared = try? AIRequestGateway(url: url,
+                    scope: { supabase.memoryScope }, authorize: { try await supabase.aiGatewayToken() })
+            }
             #if DEBUG
             do {
                 if try ManualTimeEditRepair.importIfPresent(ownerScope: supabase.profileScope, context: modelContext) { await supabase.sync() }

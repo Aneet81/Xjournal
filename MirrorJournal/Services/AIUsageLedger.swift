@@ -171,9 +171,13 @@ enum AIUsageTransport {
                      session: URLSession = .shared, ledger: AIUsageLedger = AIUsageContext.ledger) async throws -> (Data, URLResponse) {
         let start = ProcessInfo.processInfo.systemUptime
         let id = await ledger.begin(operation, model: model)
+        var finalized = false
         do {
             try Task.checkCancellation()
-            let (data, response) = try await session.data(for: request)
+            let (routed, gateway, lease) = try await AIRequestGateway.prepare(request, operation: operation.rawValue)
+            let data: Data, response: URLResponse
+            if let gateway, let lease { (data, response) = try await gateway.data(for: lease, session: session) }
+            else { (data, response) = try await session.data(for: routed) }
             let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let tokens = AIUsageLedger.Tokens.read(object?["usage"] as? [String: Any])
             let status = (response as? HTTPURLResponse)?.statusCode
@@ -189,11 +193,22 @@ enum AIUsageTransport {
             let receiptHash = (object?["id"] as? String).flatMap { value in
                 value.isEmpty || value.utf8.count > 256 ? nil : SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
             }
+            if let gateway, let lease {
+                do { try await gateway.validate(lease) }
+                catch {
+                    await ledger.finish(id, outcome: .cancelled, elapsed: ProcessInfo.processInfo.systemUptime - start, tokens: tokens, httpStatus: status, receiptHash: receiptHash)
+                    finalized = true
+                    throw error
+                }
+            }
             await ledger.finish(id, outcome: outcome, elapsed: ProcessInfo.processInfo.systemUptime - start, tokens: tokens, httpStatus: status, receiptHash: receiptHash)
+            finalized = true
+            // The ledger records the provider outcome; consumer delivery still requires the current scope.
+            if let gateway, let lease { try await gateway.validate(lease) }
             return (data, response)
         } catch {
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
-            await ledger.finish(id, outcome: cancelled ? .cancelled : .transportError, elapsed: ProcessInfo.processInfo.systemUptime - start)
+            if !finalized { await ledger.finish(id, outcome: cancelled ? .cancelled : .transportError, elapsed: ProcessInfo.processInfo.systemUptime - start) }
             throw error
         }
     }
