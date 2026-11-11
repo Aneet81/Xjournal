@@ -180,7 +180,7 @@ enum AIUsageTransport {
             try await consent.validate(permission)
             let data: Data, response: URLResponse
             if let gateway, let lease { (data, response) = try await gateway.data(for: lease, session: session, permission: { try consent.validate(permission) }) }
-            else { (data, response) = try await session.data(for: routed) }
+            else { (data, response) = try await consent.data(for: routed, permission: permission, session: session) }
             let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let tokens = AIUsageLedger.Tokens.read(object?["usage"] as? [String: Any])
             let status = (response as? HTTPURLResponse)?.statusCode

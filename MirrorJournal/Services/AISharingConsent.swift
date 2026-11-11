@@ -93,6 +93,12 @@ import Observation
         guard allowed, let owner else { throw Failure.permission }
         return Lease(owner: owner, generation: generation)
     }
+    /// Keep final permission validation and HTTP dispatch in one actor entry, including Debug direct mode.
+    func data(for request: URLRequest, permission: Lease, session: URLSession) async throws -> (Data, URLResponse) {
+        try validate(permission)
+        try Task.checkCancellation()
+        return try await session.data(for: request)
+    }
     func validate(_ lease: Lease) throws {
         guard allowed, owner == lease.owner, generation == lease.generation else { throw Failure.permission }
     }

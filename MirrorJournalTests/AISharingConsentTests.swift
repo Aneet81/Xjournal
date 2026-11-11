@@ -94,6 +94,22 @@ private final class ConsentHTTP: URLProtocol {
         }
         XCTAssertEqual(ConsentHTTP.requests, 0); let usage = await ledger.snapshot(); XCTAssertTrue(usage.records.isEmpty)
     }
+    func testDirectFinalDispatchRejectsWithdrawnReallowedAndChangedOwnerLeases() async throws {
+        let s = store(); try s.choose(true)
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [ConsentHTTP.self]
+        let client = URLSession(configuration: config); defer { client.invalidateAndCancel() }
+        let request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
+        for change in ["withdraw", "reallow", "owner"] {
+            s.bind(owner); try s.choose(true)
+            let permission = try s.requirePermission()
+            try s.validate(permission) // Earlier authorization passed; the final actor entry must recheck.
+            if change == "owner" { s.bind(nil) }
+            else { try s.choose(false); if change == "reallow" { try s.choose(true) } }
+            do { _ = try await s.data(for: request, permission: permission, session: client); XCTFail("Stale direct request dispatched") }
+            catch is AISharingConsent.Failure { }
+        }
+        XCTAssertEqual(ConsentHTTP.requests, 0)
+    }
     func testRevokeWhileHTTPWaitsRejectsLateResult() async throws {
         let s = store(); try s.choose(true)
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [ConsentHTTP.self]

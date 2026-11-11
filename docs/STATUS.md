@@ -4,7 +4,7 @@ Current implementation and rollout evidence are recorded below. Requirements own
 
 ## Gateway and consent integration — review candidate only
 
-A dedicated integration branch combines PR #4 and the exact PR #5 head without changing either PR. Final gateway HTTP dispatch checks account and originating consent together; Live authorization renewal checks permission independently of UI updates. Synthetic regressions cover withdrawal during auth, final revoke/reallow and headless renewal. No production, deployment or installed behavior changes. [Dependencies, combined proof and remaining gates](GATEWAY_CONSENT_INTEGRATION.md).
+A dedicated integration branch combines PR #4 and the exact PR #5 head without changing either PR. Final gateway HTTP dispatch checks account and originating consent together; Live authorization renewal checks permission independently of UI updates. Synthetic regressions cover withdrawal during auth, final revoke/reallow and headless renewal. Follow-up also closes the Debug direct-HTTP actor-hop gap and replaces the private-fixture requirement in normal tests with synthetic archive proof plus an explicit opt-in gate. No production, deployment or installed behavior changes. [Dependencies, combined proof and remaining gates](GATEWAY_CONSENT_INTEGRATION.md).
 
 ## Production OpenAI credentials — isolated relay candidate; checkpoint open
 
