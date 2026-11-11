@@ -41,6 +41,7 @@ import CryptoKit
     var signedIn: Bool { userID != nil }
     private var retiredSessionIDs = Set<String>()
     private var generation = UUID()
+    private var signOutRevision = UUID()
     var turnCapture: ConversationTurnCapture?
     var profile: PersonalProfileStore?
     private(set) var profileBackupWarning: String?
@@ -165,10 +166,17 @@ import CryptoKit
         }
     }
     func signOut() async {
-        guard !isBusy else { return }
-        await perform {
-            try await self.client?.auth.signOut()
-            self.invalidateOwnerView(); self.status="Signed out · local journal kept"
+        // Stop local authority before the SDK's remote logout awaits; never delete pending data.
+        let signingOutClient = client
+        signOutRevision = UUID()
+        invalidateOwnerView()
+        let token = generation
+        status = "Signed out · local journal kept"
+        do {
+            try await signingOutClient?.auth.signOut()
+        } catch {
+            guard generation == token, userID == nil else { return }
+            status = "Signed out on this phone · remote sign-out not confirmed"
         }
     }
     private func captureAvailable(_ context: ModelContext) throws -> [SupabaseRecord] {
@@ -772,6 +780,10 @@ import CryptoKit
     }
     private func perform(trace:AppDiagnostics.Context? = nil,_ action:() async throws -> Void) async {
         guard !isBusy else { return }; isBusy=true; defer { isBusy=false }
-        do { try await action() } catch {diagnostics.record(.journalBackupFailed,context:trace,failure:.category(error));status="Supabase: \(error.localizedDescription)"}
+        let token=generation, logout=signOutRevision
+        do { try await action() } catch {
+            diagnostics.record(.journalBackupFailed,context:trace,failure:.category(error))
+            if logout == signOutRevision, token == generation || userID == nil { status="Supabase: \(error.localizedDescription)" }
+        }
     }
 }

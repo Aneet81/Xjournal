@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {identify} from './identity.mjs';
 import {randomUUID} from 'node:crypto';
 import {renewableAccess} from './renewal.mjs';
 import {responseHandler} from './responses.mjs';
@@ -34,7 +35,7 @@ export function createLiveGateway({authenticate,openAIKey,connectUpstream,
     if(stopping || req.url!=='/v1/live/sessions' || req.headers.origin || req.rawHeaders.filter((x,i)=>i%2===0&&x.toLowerCase()==='authorization').length!==1) return reject(socket,401);
     if(pending.size>=maxPending || owners.size>=maxConnections) return reject(socket,503);
     const controller=new AbortController();pending.set(controller,socket);
-    let owner,upstream,accessLease,reserved=false,upgraded=false,handshakeFinished=false;
+    let owner,initialIdentity,upstream,accessLease,reserved=false,upgraded=false,handshakeFinished=false;
     const timer=setTimeout(()=>{controller.abort();if(!upgraded){upstream?.terminate();reject(socket,504);}},handshakeMs);timer.unref();
     const disconnected=()=>controller.abort();socket.once('close',disconnected);
     try {
@@ -43,7 +44,8 @@ export function createLiveGateway({authenticate,openAIKey,connectUpstream,
         const deadline=new Promise((_,reject)=>{abort=()=>reject(Error('Handshake cancelled'));controller.signal.addEventListener('abort',abort,{once:true});if(controller.signal.aborted)abort();});
         try{return await Promise.race([promise,deadline]);}finally{controller.signal.removeEventListener('abort',abort);}
       };
-      owner=await bounded(authenticate(req.headers.authorization,controller.signal));
+      initialIdentity=await bounded(identify(authenticate,req.headers.authorization,controller.signal));
+      owner=initialIdentity?.owner;
       if(controller.signal.aborted || socket.destroyed || stopping) return;
       if(!owner) return reject(socket,401);
       if(owners.has(owner) || owners.size>=maxConnections) return reject(socket,429);
@@ -54,6 +56,14 @@ export function createLiveGateway({authenticate,openAIKey,connectUpstream,
         if(!accessLease)return reject(socket,429);
         if(controller.signal.aborted||socket.destroyed||stopping)return;
       }
+      if(initialIdentity.expiresAt<=Date.now()||(accessLease&&accessLease.expires<=Date.now()))return reject(socket,401);
+      if(initialIdentity.sessionID!==null){
+        const checked=await bounded(identify(authenticate,req.headers.authorization,controller.signal));
+        if(controller.signal.aborted||socket.destroyed||stopping)return;
+        if(!checked||checked.owner!==owner||checked.sessionID!==initialIdentity.sessionID)return reject(socket,401);
+        initialIdentity={...checked,expiresAt:Math.min(initialIdentity.expiresAt,checked.expiresAt)};
+      }
+      if(initialIdentity.expiresAt<=Date.now())return reject(socket,401);
       // The caller's JWT/headers/path never flow to the provider connection.
       upstream=dial(openAIKey);
       await bounded(new Promise((resolve,reject)=>{upstream.once('open',resolve);upstream.once('error',()=>reject(Error('Upstream unavailable')));upstream.once('close',()=>reject(Error('Upstream closed')));}));
@@ -92,7 +102,7 @@ export function createLiveGateway({authenticate,openAIKey,connectUpstream,
           if(target.readyState!==WebSocket.OPEN || target.bufferedAmount+data.length>maxBuffer){close(1013);return;}
           target.send(data,{binary:isBinary},error=>{if(error)close();});
         };
-        if(accessLease)access=renewableAccess({owner,lease:accessLease,store:controlStore,authenticate,
+        if(accessLease)access=renewableAccess({owner,initialIdentity,authorization:req.headers.authorization,lease:accessLease,store:controlStore,authenticate,
           send:event=>forward(client,Buffer.from(JSON.stringify(event)),false),
           deny:()=>{close(1008);client.terminate();upstream.terminate();}});
         client.on('message',(data,binary)=>{

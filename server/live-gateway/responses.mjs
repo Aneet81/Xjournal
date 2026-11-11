@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {identify} from './identity.mjs';
 // Fixed Responses destination; no client-selected URL, credentials, tools or background jobs.
 const policies={organization:{model:'gpt-6-luna',names:['full_session_journal'],output:65536},
  dayMemoryEvidence:{model:'gpt-4o-mini',names:['single_day_memory'],output:1800},
@@ -25,7 +26,7 @@ export function responseHandler({authenticate,openAIKey,fetcher=fetch,maxBody=2*
   if(req.method!=='POST'||req.headers.origin||req.headers['content-type']!=='application/json'||req.headers['content-encoding']||req.rawHeaders.filter((v,i)=>i%2===0&&v.toLowerCase()==='authorization').length!==1){reply(400);return;}
   if(active.size>=maxRequests){reply(429);return;}
   const controller=new AbortController();active.add(controller);
-  let owner,lease,acquiredLease,leaseTimer,leaseDeadline,reserved=false,finished=false;
+  let owner,grant,lease,acquiredLease,leaseTimer,leaseDeadline,reserved=false,finished=false;
   const timer=setTimeout(()=>controller.abort(),timeoutMs);timer.unref();
   const bounded=async promise=>{
    let abort;
@@ -34,7 +35,7 @@ export function responseHandler({authenticate,openAIKey,fetcher=fetch,maxBody=2*
   };
   const close=()=>{if(!res.writableEnded)controller.abort();};res.once('close',close);
   try {
-   owner=await bounded(authenticate(req.headers.authorization,controller.signal));
+   grant=await bounded(identify(authenticate,req.headers.authorization,controller.signal));owner=grant?.owner;
    if(!owner){reply(401);return;}if(controller.signal.aborted)return;
    if(owners.has(owner)){owner=null;reply(429);return;}owners.add(owner);reserved=true;
    const chunks=[];let size=0;
@@ -51,19 +52,31 @@ export function responseHandler({authenticate,openAIKey,fetcher=fetch,maxBody=2*
     const acquiring=controlStore.acquire(owner,'http',randomUUID()).then(result=>{acquiredLease=result;if(finished&&result)void controlStore.release(result.id,owner).catch(()=>{});return result;});
     lease=await bounded(acquiring);if(!lease){reply(429);return;}
     if(controller.signal.aborted)return;
-    const arm=()=>{clearTimeout(leaseDeadline);leaseDeadline=setTimeout(()=>controller.abort(),Math.max(1,lease.expires-Date.now()));leaseDeadline.unref();};arm();
+    const arm=()=>{clearTimeout(leaseDeadline);leaseDeadline=setTimeout(()=>controller.abort(),Math.max(1,Math.min(lease.expires,grant.expiresAt)-Date.now()));leaseDeadline.unref();};arm();
     let renewing=false;
     leaseTimer=setInterval(async()=>{if(renewing||controller.signal.aborted)return;renewing=true;
-      try{const next=await controlStore.renew(lease.id,owner);if(finished||controller.signal.aborted)return;if(!next)controller.abort();else{lease=next;arm();}}catch{controller.abort();}finally{renewing=false;}
+      try{if(grant.sessionID!==null){const current=await bounded(identify(authenticate,req.headers.authorization,controller.signal));if(finished||controller.signal.aborted)return;if(!current||current.owner!==owner||current.sessionID!==grant.sessionID){controller.abort();return;}}const next=await controlStore.renew(lease.id,owner);if(finished||controller.signal.aborted)return;if(!next)controller.abort();else{lease=next;arm();}}catch{if(!finished)controller.abort();}finally{renewing=false;}
     },Math.max(10,Math.floor(controlStore.leaseMs/2)));leaseTimer.unref();
     if(controller.signal.aborted)return;
    }
+   if(grant.expiresAt<=Date.now()){reply(401);return;}
+   if(grant.sessionID!==null){
+    const checked=await bounded(identify(authenticate,req.headers.authorization,controller.signal));
+    if(finished||controller.signal.aborted)return;
+    if(!checked||checked.owner!==owner||checked.sessionID!==grant.sessionID){reply(401);return;}
+   }
+   if(grant.expiresAt<=Date.now()){reply(401);return;}
    // No retry: uncertain paid outcomes remain explicit client retry decisions.
    const upstream=await bounded(fetcher('https://api.openai.com/v1/responses',{method:'POST',headers,body:bytes,signal:controller.signal,redirect:'error'}));
    if(!upstream.ok){await bounded(upstream.body?.cancel());reply(upstream.status===429?429:502);return;}
    const parts=[];let total=0;
    const output=upstream.body[Symbol.asyncIterator]();
    while(true){const {done,value:part}=await bounded(output.next());if(done)break;total+=part.length;if(total>maxReply){controller.abort();reply(502);return;}parts.push(part);}
+   if(grant.sessionID!==null){
+    const current=await bounded(identify(authenticate,req.headers.authorization,controller.signal));
+    if(!current||current.owner!==owner||current.sessionID!==grant.sessionID){reply(401);return;}
+   }
+   if(grant.expiresAt<=Date.now()){reply(401);return;}
    if(!controller.signal.aborted)reply(200,Buffer.concat(parts));
   }catch{reply(controller.signal.aborted?504:502);}
   finally{finished=true;clearTimeout(timer);clearTimeout(leaseDeadline);clearInterval(leaseTimer);if(lease??acquiredLease)void controlStore.release((lease??acquiredLease).id,owner).catch(()=>{});active.delete(controller);if(reserved)owners.delete(owner);res.off('close',close);}

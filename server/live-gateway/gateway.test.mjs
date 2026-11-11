@@ -82,9 +82,9 @@ test('hung authentication times out and frees pending capacity',{timeout:5000},a
 test('server auth adapter verifies user and owner using caller JWT, never user_metadata',{timeout:5000},async()=>{
  const calls=[];let allowed=true,confirmed=true;
  const authenticate=ownerAuthenticator({supabaseURL:'https://fixture.supabase.co',publishableKey:'sb_publishable_synthetic',fetcher:async(url,init)=>{
-  calls.push([url.href,init]);return new Response(JSON.stringify(url.pathname.endsWith('/user')?{id:owner,email_confirmed_at:confirmed?'2026-01-01':null,user_metadata:{admin:true}}:allowed),{status:200});
+  calls.push([url.href,init]);return new Response(JSON.stringify(url.pathname.endsWith('/user')?{id:owner,email_confirmed_at:confirmed?'2026-01-01':null,user_metadata:{admin:true}}:url.pathname.endsWith('/journal_gateway_access')?{owner,sessionID:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',expiresAt:Date.now()+60000}:allowed),{status:200});
  }});
- assert.equal(await authenticate(`Bearer ${jwt}`),owner);assert.equal(calls.length,2);
+ assert.equal((await authenticate(`Bearer ${jwt}`)).owner,owner);assert.equal(calls.length,3);
  for(const [url,init] of calls){assert(url.startsWith('https://fixture.supabase.co/'));assert.equal(init.headers.Authorization,`Bearer ${jwt}`);assert(!JSON.stringify(init).includes(key));assert.equal(init.redirect,'error');}
  allowed=false;assert.equal(await authenticate(`Bearer ${jwt}`),null);
  confirmed=false;assert.equal(await authenticate(`Bearer ${jwt}`),null);
@@ -316,4 +316,75 @@ test('revocation during suspended fresh-token verification cannot revive a close
  const {ws,events}=await openControlled(f.base);await echo(ws,JSON.stringify(start));
  ws.send(JSON.stringify({type:'gateway.auth.renew',nonce:events[0].nonce,authorization:'Bearer held.synthetic.jwt'}));await waitUntil(()=>verifying);
  const closed=once(ws,'close');await store.revoke(owner);await closed;const count=events.length;finishAuth(owner);await new Promise(r=>setTimeout(r,20));assert.equal(events.length,count);assert.equal(f.dials,1);assert.equal(f.received.length,1);
+});
+
+const loginID='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+function loginGrant(expiresAt=Date.now()+1000,sessionID=loginID){return {owner,sessionID,expiresAt};}
+test('authoritative RPC rejects removed, disabled, missing or expired sessions even if owner RPC passes',async()=>{
+ for(const state of ['removed','disabled','missing-rpc','expired','wrong-owner','valid']){
+  const authenticate=ownerAuthenticator({supabaseURL:'https://fixture.supabase.co',publishableKey:'sb_publishable_synthetic',fetcher:async(url)=>{
+   if(url.pathname.endsWith('/user'))return new Response(JSON.stringify({id:owner,email_confirmed_at:'2026-01-01'}));
+   if(url.pathname.endsWith('/is_journal_owner'))return new Response('true');
+   if(state==='missing-rpc')return new Response('{}',{status:404});
+   const grant=['removed','disabled'].includes(state)?null:state==='expired'?loginGrant(Date.now()-1):state==='wrong-owner'?{...loginGrant(),owner:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'}:loginGrant();return new Response(JSON.stringify(grant));
+  }});
+  const result=await authenticate(`Bearer ${jwt}`);assert.equal(!!result,state==='valid');
+ }
+});
+test('session token expiry stops Live; a new login cannot renew an old login call',{timeout:5000},async t=>{
+ for(const mode of ['expiry','new-login']){
+  const {store}=controls(t),until=Date.now()+250;
+  const f=await fixture(t,{controlStore:store,authenticate:async auth=>mode==='new-login'&&auth==='Bearer next.login.jwt'?loginGrant(Date.now()+1000,'dddddddd-dddd-4ddd-8ddd-dddddddddddd'):loginGrant(mode==='expiry'?until:Date.now()+1000)});
+  const {ws,events}=await openControlled(f.base);await echo(ws,JSON.stringify(start));const closed=once(ws,'close');
+  if(mode==='new-login')ws.send(JSON.stringify({type:'gateway.auth.renew',nonce:events[0].nonce,authorization:'Bearer next.login.jwt'}));
+  await closed;assert.equal(f.dials,1);assert.equal(f.received.length,1);
+ }
+});
+test('removed login closes active Live and old token reconnect is denied',{timeout:5000},async t=>{
+ const {store}=controls(t);let active=true;
+ const f=await fixture(t,{controlStore:store,authenticate:async()=>active?loginGrant():null});const {ws}=await openControlled(f.base);await echo(ws,JSON.stringify(start));const closed=once(ws,'close');active=false;await closed;
+ assert.equal(await rejected(client(f.base)),401);assert.equal(f.dials,1);
+});
+test('stale expiry check cannot close a successfully refreshed current login',{timeout:5000},async t=>{
+ const {store}=controls(t);let oldCalls=0,finishOld;
+ const f=await fixture(t,{controlStore:store,authenticate:async auth=>auth===`Bearer ${jwt}`&&++oldCalls===3?new Promise(r=>finishOld=r):loginGrant()});
+ const {ws,events}=await openControlled(f.base);await echo(ws,JSON.stringify(start));await waitUntil(()=>finishOld);
+ ws.send(JSON.stringify({type:'gateway.auth.renew',nonce:events[0].nonce,authorization:'Bearer refreshed.login.jwt'}));await waitUntil(()=>events.filter(e=>e.type==='gateway.auth.required').length===2);
+ finishOld(null);await new Promise(r=>setTimeout(r,20));assert.equal(ws.readyState,WebSocket.OPEN);assert.equal(f.dials,1);ws.close();
+});
+test('disabled account cannot receive a completed in-flight AI result',{timeout:5000},async t=>{
+ const {store}=controls(t);let active=true,finishProvider,entered=false;
+ const f=await fixture(t,{controlStore:store,authenticate:async()=>active?loginGrant():null,responsesFetch:async()=>{entered=true;return new Promise(r=>finishProvider=r);}});
+ const pending=fetch(f.base.replace('ws:','http:')+'/v1/responses/organization',{method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)});
+ await waitUntil(()=>entered);active=false;finishProvider(new Response('{"status":"completed","output":"synthetic private result"}'));const r=await pending;assert.equal(r.status,401);assert(!((await r.text()).includes('synthetic private result')));
+});
+test('expired authority while shared admission waits never dispatches provider',{timeout:5000},async t=>{
+ let finishAcquire;const store={leaseMs:500,acquire:async()=>new Promise(r=>finishAcquire=r),release:async()=>{}};
+ const f=await fixture(t,{controlStore:store,authenticate:async()=>loginGrant(Date.now()+20)});const pending=rejected(client(f.base));await waitUntil(()=>finishAcquire);await new Promise(r=>setTimeout(r,30));finishAcquire({id:'synthetic',expires:Date.now()+500});assert.equal(await pending,401);assert.equal(f.dials,0);
+});
+
+test('throwing old-token check after renewal cannot close current login',{timeout:5000},async t=>{
+ const {store}=controls(t);let oldCalls=0,rejectOld;
+ const f=await fixture(t,{controlStore:store,authenticate:async auth=>auth===`Bearer ${jwt}`&&++oldCalls===3?new Promise((_,reject)=>rejectOld=reject):loginGrant()});
+ const {ws,events}=await openControlled(f.base);await echo(ws,JSON.stringify(start));await waitUntil(()=>rejectOld);
+ ws.send(JSON.stringify({type:'gateway.auth.renew',nonce:events[0].nonce,authorization:'Bearer refreshed.login.jwt'}));await waitUntil(()=>events.filter(e=>e.type==='gateway.auth.required').length===2);
+ rejectOld(Error('Synthetic old Auth failure'));await new Promise(r=>setTimeout(r,20));assert.equal(ws.readyState,WebSocket.OPEN);assert.equal(f.dials,1);ws.close();
+});
+test('revocation during shared admission cannot dispatch paid Live or HTTP work',{timeout:5000},async t=>{
+ for(const kind of ['live','http']){
+  let active=true,finishAcquire,calls=0;
+  const store={leaseMs:500,acquire:async()=>new Promise(r=>finishAcquire=r),release:async()=>{}};
+  const f=await fixture(t,{controlStore:store,authenticate:async()=>active?loginGrant():null,responsesFetch:async()=>{calls++;return new Response('{}');}});
+  const pending=kind==='live'?rejected(client(f.base)):fetch(f.base.replace('ws:','http:')+'/v1/responses/organization',{method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)});
+  await waitUntil(()=>finishAcquire);active=false;finishAcquire({id:'synthetic',expires:Date.now()+500});
+  const result=await pending;assert.equal(kind==='live'?result:result.status,401);if(kind==='http')await result.text();assert.equal(f.dials,0);assert.equal(calls,0);
+ }
+});
+
+test('same-JWT successful renewal supersedes an abort-sensitive old authority poll',{timeout:5000},async t=>{
+ const {store}=controls(t);let count=0,polling=false;
+ const f=await fixture(t,{controlStore:store,authenticate:async(_,signal)=>++count===3?new Promise((_,reject)=>{polling=true;signal.addEventListener('abort',()=>reject(Error('Old poll aborted')),{once:true});}):loginGrant()});
+ const {ws,events}=await openControlled(f.base);await echo(ws,JSON.stringify(start));await waitUntil(()=>polling);
+ ws.send(JSON.stringify({type:'gateway.auth.renew',nonce:events[0].nonce,authorization:`Bearer ${jwt}`}));await waitUntil(()=>events.filter(e=>e.type==='gateway.auth.required').length===2);
+ await new Promise(r=>setTimeout(r,20));assert.equal(ws.readyState,WebSocket.OPEN);assert.equal(f.dials,1);ws.close();
 });
