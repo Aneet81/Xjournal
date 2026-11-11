@@ -99,13 +99,18 @@ def main():
   hardening=(ROOT/'supabase/migrations/20261102152406_harden_owner_lookup.sql').read_text().split('create index',1)[0];sql(hardening)
   require(re.fullmatch(r'journal-owner-[a-f0-9]{12}@example[.]invalid',users[0]['email']) is not None,'Synthetic allowlist only')
   sql("INSERT INTO journal_private.owner_emails VALUES('"+users[0]['email']+"');")
-  sql((ROOT/'server/live-gateway/sql/session_access_candidate.sql').read_text())
+  # Mirror hosted postgres: BYPASSRLS without superuser, against RLS-enabled Auth tables.
+  definer_role='gateway_definer_'+tag
+  sql(f"CREATE ROLE {definer_role} NOLOGIN NOSUPERUSER BYPASSRLS;GRANT {definer_role} TO {pg['PGUSER']} WITH SET TRUE;GRANT USAGE ON SCHEMA auth,public,journal_private TO {definer_role};GRANT CREATE ON SCHEMA public,journal_private TO {definer_role};GRANT SELECT ON auth.users,auth.sessions,journal_private.owner_emails TO {definer_role};ALTER TABLE auth.users ENABLE ROW LEVEL SECURITY;ALTER TABLE auth.sessions ENABLE ROW LEVEL SECURITY;ALTER FUNCTION public.is_journal_owner() OWNER TO {definer_role};ALTER FUNCTION journal_private.is_journal_owner() OWNER TO {definer_role};")
+  sql(f"SET ROLE {definer_role};"+(ROOT/'server/live-gateway/sql/session_access_candidate.sql').read_text()+"RESET ROLE;")
+  require(sql(f"select not rolsuper and rolbypassrls from pg_roles where rolname='{definer_role}'")=='t','Hosted-style definer role required')
+  print('PASS non-superuser BYPASSRLS definer with RLS-enabled Auth tables')
   restenv=dict(env,PGRST_DB_URI=f"postgresql://{rest_role}:{password}@127.0.0.1:{ports['db']}/{database}?sslmode=disable",PGRST_DB_SCHEMAS='public',PGRST_DB_ANON_ROLE='anon',PGRST_JWT_SECRET=jwt_secret,PGRST_SERVER_HOST='127.0.0.1',PGRST_SERVER_PORT=str(ports['rest']))
   start('rest',[str(bins['rest'])],restenv);wait_http(rest+'/')
   fixture={'auth':auth,'rest':rest,'adminToken':jwt('service_role'),'jwtSecret':jwt_secret,'password':password,'users':users,'dbPort':ports['db'],'root':str(root)}
   file=root/'fixture.json';file.write_text(json.dumps(fixture));file.chmod(0o600)
   require(sql("select has_function_privilege('authenticated','public.journal_gateway_access()','EXECUTE') and not has_function_privilege('anon','public.journal_gateway_access()','EXECUTE') and not has_function_privilege('authenticated','journal_private.gateway_session_access()','EXECUTE') and not has_table_privilege('authenticated','auth.sessions','SELECT')")=='t','RPC least-privilege gate failed')
-  require(sql("select count(*)=2 from pg_proc p join pg_namespace n on n.oid=p.pronamespace where (n.nspname,p.proname) in (('journal_private','gateway_session_access'),('public','journal_gateway_access')) and p.prosecdef and p.provolatile='s' and p.proowner=current_user::regrole and p.proconfig @> array['search_path=\"\"']")=='t','Definer owner/search-path gate failed')
+  require(sql(f"select count(*)=2 from pg_proc p join pg_namespace n on n.oid=p.pronamespace where (n.nspname,p.proname) in (('journal_private','gateway_session_access'),('public','journal_gateway_access')) and p.prosecdef and p.provolatile='s' and p.proowner='{definer_role}'::regrole and p.proconfig @> array['search_path=\"\"']")=='t','Definer owner/search-path gate failed')
   print('PASS actual RPC grants and no direct authenticated Auth-session reads')
   token=users[0]['session']['access_token'];claims=json.loads(base64.urlsafe_b64decode(token.split('.')[1]+'==='));sid=claims['session_id']
   code,grant=request(rest,'/rpc/journal_gateway_access',{},token);require(code==200 and grant['expiresAt']==claims['exp']*1000,'JWT expiry clamp failed')
@@ -121,7 +126,7 @@ def main():
   print(r.stdout.strip())
   if seed_fingerprint:
    pg['PGDATABASE']='postgres';require(sql("select md5(coalesce(jsonb_agg(to_jsonb(u) order by id)::text,'')) from auth.users u")==seed_fingerprint,'Original seed Auth rows changed');print('PASS original marked seed Auth rows unchanged')
-  report={'root':str(root),'postgresVersion':subprocess.check_output([str(bins['postgres']),'--version'],text=True).strip(),'binarySHA256':{k:hashlib.sha256(v.read_bytes()).hexdigest() for k,v in bins.items()},'database':database,'seedUsed':bool(seed),'authVersion':request(auth,'/health',method='GET')[1].get('version'),'postgrestVersion':subprocess.check_output([str(bins['rest']),'--version'],text=True).strip(),'ownerMigrationSHA256':hashlib.sha256(owner_source.encode()).hexdigest(),'harnessSHA256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'nodeChecksSHA256':hashlib.sha256((ROOT/'server/live-gateway/tests/local_session_checks.mjs').read_bytes()).hexdigest(),'ownerHardeningSHA256':hashlib.sha256(hardening.encode()).hexdigest(),'sqlSHA256':hashlib.sha256((ROOT/'server/live-gateway/sql/session_access_candidate.sql').read_bytes()).hexdigest(),'status':'passed'}
+  report={'root':str(root),'postgresVersion':subprocess.check_output([str(bins['postgres']),'--version'],text=True).strip(),'binarySHA256':{k:hashlib.sha256(v.read_bytes()).hexdigest() for k,v in bins.items()},'database':database,'seedUsed':bool(seed),'definerModel':'NOSUPERUSER BYPASSRLS; Auth users/sessions RLS enabled','authVersion':request(auth,'/health',method='GET')[1].get('version'),'postgrestVersion':subprocess.check_output([str(bins['rest']),'--version'],text=True).strip(),'ownerMigrationSHA256':hashlib.sha256(owner_source.encode()).hexdigest(),'harnessSHA256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'nodeChecksSHA256':hashlib.sha256((ROOT/'server/live-gateway/tests/local_session_checks.mjs').read_bytes()).hexdigest(),'ownerHardeningSHA256':hashlib.sha256(hardening.encode()).hexdigest(),'sqlSHA256':hashlib.sha256((ROOT/'server/live-gateway/sql/session_access_candidate.sql').read_bytes()).hexdigest(),'status':'passed'}
   (root/'report.json').write_text(json.dumps(report,indent=2));print('Private local evidence:',root/'report.json')
  finally:
   for process in reversed(processes):
