@@ -1,0 +1,72 @@
+import http from 'node:http';
+import WebSocket,{WebSocketServer} from 'ws';
+
+const events=new Set(['session.start','session.input_audio.append','session.instructions.append','session.thinking.append','session.commentary.append','session.close']);
+export function validEvent(bytes,started) {
+  let event;try {event=JSON.parse(bytes.toString('utf8'));}catch{return false;}
+  if(!event || !events.has(event.type) || (started ? event.type==='session.start' : event.type!=='session.start')) return false;
+  if(event.type==='session.start') {
+    const s=event.session;
+    return !!s && s.model==='gpt-live-1' && s.store===false && s.delegation?.type==='client'
+      && s.audio?.format?.type==='audio/pcm' && s.audio?.format?.rate===24000 && s.audio?.output?.voice==='meridian'
+      && s.safety_identifier===undefined;
+  }
+  return true;
+}
+// Local candidate, not a public release gateway. No HTTP Responses proxy, database writes,
+// recording, arbitrary destination, model substitution or automatic reconnect/replay.
+export function createLiveGateway({authenticate,openAIKey,connectUpstream,
+  maxConnections=16,maxPending=16,maxPayload=1024*1024,maxBuffer=4*1024*1024,handshakeMs=5000}={}) {
+  if(typeof authenticate!=='function' || !openAIKey || ![maxConnections,maxPending,maxPayload,maxBuffer,handshakeMs].every(x=>Number.isSafeInteger(x)&&x>0)) throw Error('Invalid gateway configuration');
+  const dial=connectUpstream ?? (()=>new WebSocket('wss://api.openai.com/v1/live/sessions',{
+    headers:{Authorization:`Bearer ${openAIKey}`},maxPayload,perMessageDeflate:false,handshakeTimeout:handshakeMs}));
+  const wss=new WebSocketServer({noServer:true,maxPayload,perMessageDeflate:false});
+  const owners=new Set(),pairs=new Set(),pending=new Map();let stopping=false;
+  const server=http.createServer((_,res)=>{res.writeHead(404,{'Cache-Control':'no-store'});res.end();});
+  const reject=(socket,status)=>{if(!socket.destroyed&&!socket.writableEnded){socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);}};
+  server.on('upgrade',async(req,socket,head)=>{
+    socket.on('error',()=>{});
+    if(stopping || req.url!=='/v1/live/sessions' || req.headers.origin || req.rawHeaders.filter((x,i)=>i%2===0&&x.toLowerCase()==='authorization').length!==1) return reject(socket,401);
+    if(pending.size>=maxPending || owners.size>=maxConnections) return reject(socket,503);
+    const controller=new AbortController();pending.set(controller,socket);
+    let owner,upstream,reserved=false,upgraded=false;
+    const timer=setTimeout(()=>{controller.abort();if(!upgraded){upstream?.terminate();reject(socket,504);}},handshakeMs);timer.unref();
+    const disconnected=()=>controller.abort();socket.once('close',disconnected);
+    try {
+      const bounded=async promise=>{
+        let abort;
+        const deadline=new Promise((_,reject)=>{abort=()=>reject(Error('Handshake cancelled'));controller.signal.addEventListener('abort',abort,{once:true});if(controller.signal.aborted)abort();});
+        try{return await Promise.race([promise,deadline]);}finally{controller.signal.removeEventListener('abort',abort);}
+      };
+      owner=await bounded(authenticate(req.headers.authorization,controller.signal));
+      if(controller.signal.aborted || socket.destroyed || stopping) return;
+      if(!owner) return reject(socket,401);
+      if(owners.has(owner) || owners.size>=maxConnections) return reject(socket,429);
+      owners.add(owner);reserved=true;
+      // The caller's JWT/headers/path never flow to the provider connection.
+      upstream=dial(openAIKey);
+      await bounded(new Promise((resolve,reject)=>{upstream.once('open',resolve);upstream.once('error',()=>reject(Error('Upstream unavailable')));upstream.once('close',()=>reject(Error('Upstream closed')));}));
+      if(controller.signal.aborted || socket.destroyed || stopping){upstream.terminate();return;}
+      wss.handleUpgrade(req,socket,head,client=>{
+        upgraded=true;const pair={client,upstream};pairs.add(pair);let started=false,closed=false;
+        const close=(code=1011)=>{
+          if(closed)return;closed=true;owners.delete(owner);pairs.delete(pair);
+          for(const ws of [client,upstream])if(ws.readyState===WebSocket.OPEN)ws.close(code);else if(ws.readyState!==WebSocket.CLOSED)ws.terminate();
+        };
+        const forward=(target,data,isBinary)=>{
+          if(target.readyState!==WebSocket.OPEN || target.bufferedAmount+data.length>maxBuffer){close(1013);return;}
+          target.send(data,{binary:isBinary},error=>{if(error)close();});
+        };
+        client.on('message',(data,binary)=>{
+          if(binary || !validEvent(data,started)){close(1008);return;}
+          started=true;forward(upstream,data,false);
+        });
+        upstream.on('message',(data,binary)=>forward(client,data,binary));
+        client.on('error',()=>close());upstream.on('error',()=>close());
+        client.on('close',()=>close(1000));upstream.on('close',()=>close(1000));
+      });
+    }catch{if(!upgraded){upstream?.terminate();reject(socket,502);}}
+    finally{clearTimeout(timer);pending.delete(controller);socket.off('close',disconnected);if(!upgraded)upstream?.terminate();if(reserved&&!upgraded)owners.delete(owner);}
+  });
+  return {server,async shutdown(){stopping=true;for(const [c,socket] of pending){c.abort();socket.destroy();}for(const p of pairs){p.client.terminate();p.upstream.terminate();}await new Promise(resolve=>server.close(resolve));wss.close();}};
+}

@@ -178,3 +178,7 @@ LiveVoiceView observes VoiceJournalCoordinator.sourceReviewNoticeKey instead of 
 ## Personal web overview
 
 `admin/` is a standalone static owner-authenticated read-only dashboard. It reuses current cloud tables without app/schema changes; metadata-only polling and tab-scoped Auth are independent of native capture. [Access, projections, tests and deployment](PERSONAL_DASHBOARD.md).
+
+## Server credential foundation (isolated candidate)
+
+`server/live-gateway` is a separate Node WebSocket relay module with a pinned dependency and local tests. It verifies the existing owner through user Auth and RPC before opening the fixed GPT-Live primary connection using a server-held key. It stores no journals and is neither deployed nor selected by the native app. Existing HWMT worker, iOS requests/audio/model/voice and separate account work remain unchanged. The production checkpoint stays open until all native direct-key operations, hosting/authorization/usage controls and hosted/phone acceptance are complete. [Complete inventory and limitations](OPENAI_CREDENTIAL_CHECKPOINT.md).
