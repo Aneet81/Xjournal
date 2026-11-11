@@ -9,6 +9,7 @@ final class AppStoreScreenshotTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["live-voice-toggle"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.buttons["live-voice-toggle"].label, "Start conversation")
+        XCTAssertTrue(app.navigationBars["SELF TALK"].exists)
         capture(app, "01-voice-home-synthetic") // Never tap Talk or grant a microphone permission.
         app.terminate()
         app.launchEnvironment["MIRROR_INITIAL_TAB"] = "journal"

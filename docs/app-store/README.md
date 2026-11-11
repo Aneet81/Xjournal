@@ -1,10 +1,10 @@
-# Journal Voice — App Store draft kit
+# SELF TALK — App Store draft kit
 
 ## Brief and provenance
 
-Prepare listing text, icon concept and accurate synthetic UI reference captures without publishing or implying public release. Current visible app name is Journal Voice (`Config/Info.plist`, voice home/header); MirrorJournal is the internal project/target and Xjournal the repository. Keep identity `com.aneet.mirrorjournal`. No tracked AppIcon/xcassets or configured ASSETCATALOG_COMPILER_APPICON_NAME was found. This is not name availability or trademark clearance.
+Prepare listing text, icon concept and accurate synthetic UI reference captures without publishing or implying public release. Local candidate visible app name is SELF TALK (`Config/Info.plist`, voice home/header); MirrorJournal is the internal project/target and Xjournal the repository. Keep identity `com.aneet.mirrorjournal`. No tracked AppIcon/xcassets or configured ASSETCATALOG_COMPILER_APPICON_NAME was found. This is not name availability or trademark clearance.
 
-Independent `docs/app-store-listing` branch from PR #1 `2dd418f`. No open account/gateway/consent/packaging/privacy/deletion PR changes imported. Only draft materials and DEBUG+Simulator synthetic screenshot support belong here; real user data, screenshots/test products and rendered evidence stay outside Git. No installed phone/public build change. Rollback removes this draft/test fixture only.
+The listing draft originated on PR #9 (`docs/app-store-listing`) from PR #1 `2dd418f`. The isolated `feature/self-talk-name` follow-up targets that listing branch. No open account/gateway/consent/packaging/privacy/deletion PR changes imported. Only draft materials and DEBUG+Simulator synthetic screenshot support belong here; real user data, screenshots/test products and rendered evidence stay outside Git. No installed phone/public build change. Rollback removes this draft/test fixture only.
 
 Acceptance: metadata fits Apple limits, each feature claim is traceable to current source and gated where needed, icon remains a proposal outside app resources, screenshot text is synthetic and real UI is unretouched. Simulator previews are development evidence, never represented as released features or proof of real voice/model/network behavior. Refresh all captures after final release configuration, consent/auth/UI, icon and supported-device decisions. No external AI calls, microphone session or real journal content needed.
 
@@ -61,3 +61,9 @@ Icon review files: original SVG is tracked; `/tmp/journal-listing-evidence/icon-
 Metadata lengths verified from JSON: name 13/30; subtitle 29/30; promotional text 131/170; description 1,350/4,000 characters; keywords 84/100 UTF-8 bytes. Character/byte validation is not an App Store Connect save/approval or keyword availability check.
 
 Independent read-only review found no safety or claim blocker; final description uses “recent journal entry” to reflect editing limits. Draft approval is not permission to publish or release.
+
+## SELF TALK naming follow-up
+
+Owner selected SELF TALK for product/display name and draft listing. App PRODUCT_NAME and CFBundleName/DisplayName use SELF TALK; executable/module/wrapper remain MirrorJournal/MirrorJournal/MirrorJournal.app so existing build/test paths stay valid. The extension retains its internal executable/target while displaying SELF TALK. Bundle IDs, signing/team, URL scheme, Keychain services, storage paths and data schema are unchanged. Only the guide's brand reference changes; GPT voice/model and conversational instructions are preserved. No new project, physical-phone installation or data migration.
+
+Earlier reference screenshots were captured under the Journal Voice name and remain historical draft evidence. The naming follow-up regenerated three synthetic UI references; the home capture was visually checked with SELF TALK visible (see Verification). Final supported-size/release UI, consent/auth and icon screenshots still require refresh before publication. Name availability, trademark clearance, owner/legal entity and App Store Connect reservation are not verified or claimed. No live App Store settings changed.

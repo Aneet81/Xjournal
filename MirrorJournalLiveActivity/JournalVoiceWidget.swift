@@ -17,7 +17,7 @@ struct JournalVoiceWidget: Widget {
                     .frame(width: 42, height: 42)
                     .background(.cyan.opacity(0.12), in: Circle())
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Journal Voice").font(.headline)
+                    Text("SELF TALK").font(.headline)
                     HStack(spacing: 8) {
                         Text(context.state.phase)
                         Text(context.attributes.startedAt, style: .timer).monospacedDigit()
@@ -38,7 +38,7 @@ struct JournalVoiceWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { Image(systemName: "waveform").foregroundStyle(.cyan) }
-                DynamicIslandExpandedRegion(.center) { Text("Journal Voice").font(.headline) }
+                DynamicIslandExpandedRegion(.center) { Text("SELF TALK").font(.headline) }
                 DynamicIslandExpandedRegion(.bottom) {
                     HStack {
                         Text(context.state.phase)

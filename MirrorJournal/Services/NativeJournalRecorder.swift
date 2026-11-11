@@ -55,7 +55,7 @@ final class NativeJournalRecorder {
             }
             guard self.generation == generation else { throw CancellationError() }
             guard await AVAudioApplication.requestRecordPermission() else {
-                throw JournalRecordingError.message("Allow Journal Voice microphone access in Settings.")
+                throw JournalRecordingError.message("Allow SELF TALK microphone access in Settings.")
             }
             guard self.generation == generation else { throw CancellationError() }
             let session = AVAudioSession.sharedInstance()
