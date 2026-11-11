@@ -51,6 +51,12 @@ private final class PrivacyHTTP: URLProtocol {
     override func startLoading() {
         let path=request.url!.path
         Self.calls.append(path)
+        if path.hasSuffix("/logout"), Self.holdLogout {
+            Self.pendingLock.lock(); Self.pendingLogout = self; Self.pendingLock.unlock(); return
+        }
+        if path.hasSuffix("/set_hwmt_schedule_consent") {
+            respond(["enabled":false,"managed":true,"minute_of_day":1320,"time_zone":"America/New_York","word_threshold":1200,"first_day":"2026-11-09"]); return
+        }
         if path.hasSuffix("/journal_entries") { Self.lastJournalURL = request.url }
         if path.hasSuffix("sync_journal_records"), Self.holdUpload {
             Self.pendingLock.lock(); Self.pending=self; Self.pendingLock.unlock(); return
@@ -109,8 +115,8 @@ private final class PrivacyHTTP: URLProtocol {
     }
 
     private func fixture(diagnostics:AppDiagnostics = .shared) async throws -> (SupabaseClient,SupabaseBackup,ModelContainer,UserDefaults,URLSession,UUID) {
-        PrivacyHTTP.retirementIDs=[]
-        PrivacyHTTP.calls=[]; PrivacyHTTP.holdLogout=false; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]; PrivacyHTTP.holdRefresh=false;PrivacyHTTP.holdCheckpoint=false
+        PrivacyHTTP.retirementIDs=[]; PrivacyHTTP.holdLogout=false; PrivacyHTTP.releaseLogout()
+        PrivacyHTTP.calls=[]; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]; PrivacyHTTP.holdRefresh=false;PrivacyHTTP.holdCheckpoint=false
         let config=URLSessionConfiguration.ephemeral; config.protocolClasses=[PrivacyHTTP.self]
         let transport=URLSession(configuration:config)
         let client=SupabaseClient(supabaseURL:URL(string:"https://privacy-fixture.invalid")!,supabaseKey:"synthetic",options:.init(auth:.init(storage:PrivacyAuthStorage(),autoRefreshToken:false,emitLocalSessionAsInitialSession:true),global:.init(session:transport)))
@@ -123,6 +129,31 @@ private final class PrivacyHTTP: URLProtocol {
         let owner=UUID(); try await session(client,owner:owner)
         let backup=SupabaseBackup(defaults:defaults,client:client,diagnostics:diagnostics); await backup.configure(db)
         return (client,backup,db,defaults,transport,owner)
+    }
+    func testConsentStopsBeforeSuspendedLogoutAndOldLeaseCannotReturnOnSameOwnerLogin() async throws {
+        let (client, backup, db, _, transport, owner) = try await fixture()
+        let dir = FileManager.default.temporaryDirectory.appending(path: "consent-auth-" + UUID().uuidString)
+        defer { PrivacyHTTP.releaseLogout(); transport.invalidateAndCancel(); try? FileManager.default.removeItem(at: dir) }
+        let consent = AISharingConsent(url: dir.appending(path: "permission.json")); backup.aiSharingConsent = consent
+        try consent.choose(true); let old = try consent.requirePermission()
+        PrivacyHTTP.holdLogout = true
+        let pending = Task { await backup.signOut() }; try await waitFor { PrivacyHTTP.logoutPending }
+        XCTAssertFalse(consent.allowed); XCTAssertNil(backup.aiSharingScope); XCTAssertThrowsError(try consent.validate(old))
+        PrivacyHTTP.releaseLogout(); await pending.value
+        try await session(client, owner: owner); await backup.configure(db)
+        XCTAssertTrue(consent.allowed); XCTAssertThrowsError(try consent.validate(old))
+    }
+    func testServerWithdrawalBypassesLocalPendingHandoverWithoutDiscardingIt() async throws {
+        let (_, backup, db, _, transport, owner) = try await fixture(); defer { transport.invalidateAndCancel() }
+        let day = DateKeys.dayKey(for: .now)
+        var state = HWMT.State(owner: "account:" + owner.uuidString, legacy: HWMT.empty)
+        state.pending = .init(id: "synthetic-pending", day: day, owner: state.owner, epoch: 0, createdAt: .now, reason: "threshold", userWords: 1200, excerpts: [], prior: [], retryAt: nil)
+        let f = AIFinding(dayKey: day, date: .now, payload: HWMT.empty); let bytes = try JSONEncoder().encode(state); f.hwmtState = bytes
+        db.mainContext.insert(f); try db.mainContext.save()
+        let enabled = await backup.saveHWMTSchedule(enabled: true, minute: 1320, threshold: 1200, consentVersion: 1); XCTAssertFalse(enabled)
+        let saved = await backup.saveHWMTSchedule(enabled: false, minute: 1320, threshold: 1200)
+        XCTAssertTrue(saved); XCTAssertTrue(PrivacyHTTP.calls.contains { $0.hasSuffix("/set_hwmt_schedule_consent") })
+        XCTAssertEqual(f.hwmtState, bytes)
     }
     private func checkpoint(_ backup:SupabaseBackup,defaults:UserDefaults,owner:UUID) throws -> (ConversationTurnCapture,URL) {
         defaults.set(owner.uuidString,forKey:"supabase.localOwner");defaults.set(true,forKey:"supabase.approved."+owner.uuidString)

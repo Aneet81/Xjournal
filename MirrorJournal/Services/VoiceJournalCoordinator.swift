@@ -327,6 +327,7 @@ final class VoiceJournalCoordinator {
         savedDay = nil
         organizationNeedsRetry = false
         do {
+            _ = try (AISharingContext.consent ?? AISharingConsent.shared).requirePermission()
             // Full session capture is now the only new-talk workflow; retain an existing upload pause.
             if savesTalks && !turnCapture.enabled { try turnCapture.setCanaryEnabled(true) }
             if savesTalks && legacyCaptions.needsRetry { error = "Older captions remain in local retry storage; retry them before relying on complete cloud/journal text." }

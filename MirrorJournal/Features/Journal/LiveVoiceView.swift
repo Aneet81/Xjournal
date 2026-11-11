@@ -2,6 +2,8 @@ import SwiftUI
 
 struct LiveVoiceView: View {
     @Environment(VoiceJournalCoordinator.self) private var voice
+    @Environment(AISharingConsent.self) private var consent
+    @State private var showAISharing = false
     @Environment(AppFeedback.self) private var feedback
 
     var body: some View {
@@ -10,7 +12,8 @@ struct LiveVoiceView: View {
             DayRatingControl()
             JournalRecordButton(isRecording: voice.isActive, isBusy: voice.live.state == .closing || voice.isProcessing || voice.isFinalizing)
             {
-                Task { if voice.isActive { await voice.end() } else { await voice.start() } }
+                if !voice.isActive && !consent.allowed { showAISharing = true }
+                else { Task { if voice.isActive { await voice.end() } else { await voice.start() } } }
             }
             .accessibilityLabel(voice.isActive ? "End conversation" : "Start conversation")
             .accessibilityIdentifier("live-voice-toggle")
@@ -74,6 +77,9 @@ struct LiveVoiceView: View {
         .padding(24).frame(maxWidth: .infinity)
         .onChange(of: voice.sourceReviewNoticeKey, initial: true) { _, key in
             feedback.showSourceReviewIfNeeded(key: key)
+        }
+        .sheet(isPresented: $showAISharing) {
+            NavigationStack { AISharingConsentView(onAllowed: { Task { await voice.start() } }) }
         }
         .navigationTitle("Journal Voice").navigationBarTitleDisplayMode(.inline)
         .toolbar {

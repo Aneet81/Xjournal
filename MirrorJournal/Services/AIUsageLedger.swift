@@ -169,12 +169,15 @@ enum AIUsageContext { @TaskLocal static var ledger: AIUsageLedger = .shared }
 enum AIUsageTransport {
     static func data(for request: URLRequest, operation: AIUsageLedger.Operation, model: AIUsageLedger.Model,
                      session: URLSession = .shared, ledger: AIUsageLedger = AIUsageContext.ledger) async throws -> (Data, URLResponse) {
+        let consent = await AISharingConsent.current()
+        let permission = try await consent.requirePermission()
         let start = ProcessInfo.processInfo.systemUptime
         let id = await ledger.begin(operation, model: model)
         var finalized = false
         do {
             try Task.checkCancellation()
             let (routed, gateway, lease) = try await AIRequestGateway.prepare(request, operation: operation.rawValue)
+            try await consent.validate(permission)
             let data: Data, response: URLResponse
             if let gateway, let lease { (data, response) = try await gateway.data(for: lease, session: session) }
             else { (data, response) = try await session.data(for: routed) }
@@ -205,6 +208,7 @@ enum AIUsageTransport {
             finalized = true
             // The ledger records the provider outcome; consumer delivery still requires the current scope.
             if let gateway, let lease { try await gateway.validate(lease) }
+            try await consent.validate(permission)
             return (data, response)
         } catch {
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
