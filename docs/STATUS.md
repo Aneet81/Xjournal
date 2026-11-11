@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Individual entry deletion — boundary audit, feature not implemented
+
+Separate test/docs checkpoint from PR #1: no existing user-delete UI/RPC/day tombstone exists. Synthetic actual capture/restore shows local-only removal can return from cloud; local day deletion leaves findings/raw sources/receipts, and a fresh revision-zero upload can recreate an administratively removed cloud day. Existing test-session retirement prevents only its scoped raw-session resurrection. 52 focused native cases and new isolated PostgreSQL migration/boundary/rollback checks pass; seed Auth unchanged and owned server stopped. No runtime/deletion/schema change or real-data removal. Scope, undo, derived/raw evidence, external copies and deletion-generation decisions must precede an end-to-end implementation. Uninstall/offload/sign-out are not cloud/account deletion. [Trace, tests, proposed protocol and decisions](ENTRY_DELETION.md).
+
 ## PR #1 acknowledgment recovery — local follow-up
 
 Confirmed: normal End can wait for a raw checkpoint while the audio ledger is already resolved, so audio-only foreground recovery never resumes organization after a later acknowledgment. A durable `awaitingTranscriptAck` local state and a separate post-sync foreground pass now resume exact acknowledged, same-owner sessions while idle. The wait marker clears before provider work to avoid new automatic paid timer retries after model failure. New source holds, owner checks, journal edit policy and duplicate-free receipts remain; no production/schema/auth/public-account change. Physical offline-End/reconnect acceptance and installation remain pending. [Contract](ORGANIZATION_RECOVERY.md), [verification](VERIFICATION.md#checkpoint-acknowledgment-organization-resumption).
