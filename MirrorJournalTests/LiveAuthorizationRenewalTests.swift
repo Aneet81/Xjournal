@@ -61,6 +61,21 @@ import XCTest
         let r=LiveAuthorizationRenewal(scope:{"A"},authorize:{throw URLError(.userAuthenticationRequired)},send:{_ in XCTFail()},failure:{failed+=1},delay:{_ in})
         r.consume(try frame());try await wait {failed==1}
     }
+    func testConsentWithdrawalDuringRenewalStopsWithoutUIObserver() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let consent = AISharingConsent(url: folder.appending(path: "consent.json"))
+        consent.bind("device"); try consent.choose(true)
+        let permission = try consent.requirePermission()
+        var resume: CheckedContinuation<String, Never>?, sent = 0, failed = 0
+        let renewal = LiveAuthorizationRenewal(scope: { "same-owner" },
+            authorize: { await withCheckedContinuation { resume = $0 } },
+            send: { _ in sent += 1 }, failure: { failed += 1 },
+            permission: { try consent.validate(permission) }, delay: { _ in })
+        renewal.consume(try frame()); try await wait { resume != nil }
+        try consent.choose(false); resume?.resume(returning: "Bearer synthetic.jwt")
+        try await wait { failed == 1 }; XCTAssertEqual(sent, 0)
+    }
     func testClosingDrainCanRenewUntilFinalCleanupAndDoesNotBlockEvents() async throws {
         var resume:CheckedContinuation<String,Never>?,sent=0,events=0
         let r=LiveAuthorizationRenewal(scope:{"A"},authorize:{await withCheckedContinuation{resume=$0}},send:{_ in sent+=1},failure:{XCTFail()},delay:{_ in})

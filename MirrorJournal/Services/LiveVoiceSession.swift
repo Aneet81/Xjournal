@@ -242,15 +242,21 @@ final class LiveVoiceSession {
             self.socket = socket
             if let gateway, let lease {
                 authorizationRenewal = LiveAuthorizationRenewal(scope: contextScope,
-                    authorize: { try await gateway.renewedAuthorization(for: lease) },
+                    authorize: {
+                        try consent.validate(sharingPermission)
+                        let authorization = try await gateway.renewedAuthorization(for: lease)
+                        try consent.validate(sharingPermission)
+                        return authorization
+                    },
                     send: { [weak self] data in
                         guard let self, self.generation == token, !self.didClose,
                               self.socket === socket, self.contextScope() == self.startingScope else { throw CancellationError() }
+                        try consent.validate(sharingPermission)
                         try await socket.send(.string(String(decoding: data, as: UTF8.self)))
                     }, failure: { [weak self] in
                         guard let self, self.generation == token, !self.didClose else { return }
                         self.fail("Voice authorization ended. Captured text is kept for recovery.")
-                    })
+                    }, permission: { try consent.validate(sharingPermission) })
             }
             socket.resume()
             receiver = Task { [weak self] in await self?.receive(generation: token) }

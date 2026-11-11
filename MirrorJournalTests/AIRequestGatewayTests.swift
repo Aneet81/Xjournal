@@ -47,13 +47,61 @@ final class AIRequestGatewayTests: XCTestCase {
             }
         }
         let request = try FullTranscriptOrganizer.request(transcript: "User: Original.", key: "synthetic-project-key")
-        do { _ = try await AIUsageTransport.data(for: request, operation: .organization, model: .luna, session: session, ledger: ledger); XCTFail("Stale response escaped") } catch {}
+        do { _ = try await withSyntheticAIConsent { try await AIUsageTransport.data(for: request, operation: .organization, model: .luna, session: session, ledger: ledger) }; XCTFail("Stale response escaped") } catch {}
         let snapshot = await ledger.snapshot()
         XCTAssertEqual(snapshot.records.count, 1)
         XCTAssertEqual(snapshot.records.first?.outcome, .cancelled)
         XCTAssertEqual(snapshot.records.first?.tokens?.input, 100)
         XCTAssertEqual(snapshot.records.first?.tokens?.output, 20)
         XCTAssertNotNil(snapshot.records.first?.receiptHash)
+    }
+    func testConsentWithdrawalDuringGatewayAuthorizationPreventsDispatchAndReallowSucceeds() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let consent = AISharingConsent(url: folder.appending(path: "consent.json"))
+        consent.bind("device"); try consent.choose(true)
+        var resume: CheckedContinuation<String, Never>?
+        var authorizeCount = 0, dispatches = 0
+        let gateway = try AIRequestGateway(url: "https://synthetic.example", scope: { "owner-A" }, authorize: {
+            authorizeCount += 1
+            if authorizeCount == 1 { return await withCheckedContinuation { resume = $0 } }
+            return "synthetic.jwt"
+        })
+        AIRequestGateway.shared = gateway
+        defer { AIRequestGateway.shared = nil; GatewayHTTP.handler = nil }
+        let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [GatewayHTTP.self]
+        let session = URLSession(configuration: configuration); defer { session.invalidateAndCancel() }
+        GatewayHTTP.handler = { request in dispatches += 1; request.complete() }
+        let request = try FullTranscriptOrganizer.request(transcript: "User: Synthetic original.", key: "synthetic")
+        let ledger = AIUsageLedger(directory: folder.appending(path: "usage"))
+        let pending = Task { try await AISharingContext.$consent.withValue(consent) {
+            try await AIUsageTransport.data(for: request, operation: .organization, model: .luna, session: session, ledger: ledger)
+        } }
+        while resume == nil { await Task.yield() }
+        try consent.choose(false); resume?.resume(returning: "synthetic.jwt")
+        do { _ = try await pending.value; XCTFail("Withdrawn request dispatched") } catch {}
+        XCTAssertEqual(dispatches, 0)
+        try consent.choose(true)
+        let (_, response) = try await AISharingContext.$consent.withValue(consent) {
+            try await AIUsageTransport.data(for: request, operation: .organization, model: .luna, session: session, ledger: ledger)
+        }
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(dispatches, 1)
+    }
+    func testFinalGatewayDispatchChecksOriginatingConsentLease() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder); GatewayHTTP.handler = nil }
+        let consent = AISharingConsent(url: folder.appending(path: "consent.json"))
+        consent.bind("device"); try consent.choose(true)
+        let permission = try consent.requirePermission()
+        let gateway = try AIRequestGateway(url: "https://synthetic.example", scope: { "same-owner" }, authorize: { "synthetic.jwt" })
+        let lease = try await gateway.prepare(FullTranscriptOrganizer.request(transcript: "User: Original.", key: "synthetic"), operation: "organization")
+        let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [GatewayHTTP.self]
+        let session = URLSession(configuration: configuration); defer { session.invalidateAndCancel() }
+        var dispatched = 0; GatewayHTTP.handler = { request in dispatched += 1; request.complete() }
+        try consent.choose(false); try consent.choose(true)
+        do { _ = try await gateway.data(for: lease, session: session, permission: { try consent.validate(permission) }); XCTFail("Old permission escaped") } catch {}
+        XCTAssertEqual(dispatched, 0)
     }
     func testRenewalReadsFreshTokenAndRejectsScopeChangeDuringRefresh() async throws {
         var scope:String?="A-generation",calls=0,resume:CheckedContinuation<String,Never>?

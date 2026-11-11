@@ -4,6 +4,7 @@ import CoreFoundation
 /// App-server control frames never enter voice parsing, transcripts, prompts or diagnostics.
 @MainActor
 final class LiveAuthorizationRenewal {
+    private let permission: () throws -> Void
     private let scope: () -> String?
     private let originalScope: String?
     private let authorize: () async throws -> String
@@ -16,8 +17,9 @@ final class LiveAuthorizationRenewal {
     private var stopped = false
     init(scope: @escaping () -> String?, authorize: @escaping () async throws -> String,
          send: @escaping (Data) async throws -> Void, failure: @escaping () -> Void,
+         permission: @escaping () throws -> Void = {},
          delay: @escaping (Int) async throws -> Void = { try await Task.sleep(for: .milliseconds($0)) }) {
-        self.scope = scope; originalScope = scope(); self.authorize = authorize
+        self.permission = permission; self.scope = scope; originalScope = scope(); self.authorize = authorize
         self.send = send; self.failure = failure; self.delay = delay
     }
     func stop() { stopped = true; revision = UUID(); task?.cancel(); task = nil }
@@ -27,6 +29,7 @@ final class LiveAuthorizationRenewal {
     }
     private func current(_ id: UUID) -> Bool { !stopped && revision == id && !Task.isCancelled }
     private func checkScope() throws {
+        try permission()
         guard originalScope != nil, scope() == originalScope else { throw AIRequestGateway.Failure.accountChanged }
         try Task.checkCancellation()
     }

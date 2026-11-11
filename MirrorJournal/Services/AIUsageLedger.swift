@@ -179,7 +179,7 @@ enum AIUsageTransport {
             let (routed, gateway, lease) = try await AIRequestGateway.prepare(request, operation: operation.rawValue)
             try await consent.validate(permission)
             let data: Data, response: URLResponse
-            if let gateway, let lease { (data, response) = try await gateway.data(for: lease, session: session) }
+            if let gateway, let lease { (data, response) = try await gateway.data(for: lease, session: session, permission: { try consent.validate(permission) }) }
             else { (data, response) = try await session.data(for: routed) }
             let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let tokens = AIUsageLedger.Tokens.read(object?["usage"] as? [String: Any])

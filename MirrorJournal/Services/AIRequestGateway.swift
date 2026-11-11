@@ -55,8 +55,9 @@ final class AIRequestGateway {
         guard !token.isEmpty else { throw Failure.unavailable }
         return "Bearer " + token
     }
-    func data(for lease: Lease, session: URLSession) async throws -> (Data, URLResponse) {
+    func data(for lease: Lease, session: URLSession, permission: @MainActor () throws -> Void = {}) async throws -> (Data, URLResponse) {
         try validate(lease)
+        try permission()
         return try await session.data(for: lease.request)
     }
     func validate(_ lease: Lease) throws {
