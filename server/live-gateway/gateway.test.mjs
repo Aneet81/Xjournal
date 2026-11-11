@@ -15,7 +15,7 @@ async function fixture(t,options={}){
   const received=[],headers=[],connections=[],upstreams=[];
   wss.on('connection',(socket,request)=>{headers.push(request.headers);connections.push(socket);socket.on('message',data=>{received.push(data.toString());socket.send(data.toString());});});
   let dials=0;
-  const gateway=createLiveGateway({authenticate:async auth=>auth===`Bearer ${jwt}`?owner:null,openAIKey:key,
+  const gateway=createLiveGateway({shutdownMs:20,authenticate:async auth=>auth===`Bearer ${jwt}`?owner:null,openAIKey:key,
     connectUpstream:secret=>{dials++;const ws=new WebSocket(url,{headers:{Authorization:`Bearer ${secret}`}});upstreams.push(ws);return ws;},...options});
   const base=await listen(gateway.server);
   t.after(async()=>{await gateway.shutdown();for(const c of wss.clients)c.terminate();await new Promise(resolve=>wss.close(resolve));await new Promise(resolve=>provider.close(resolve));});
@@ -179,4 +179,58 @@ test('HTTP shutdown aborts provider wait and oversized reply is rejected without
  const second=http.createServer(large),url=(await listen(second)).replace('ws:','http:');
  try{const r=await fetch(url+'/v1/responses/organization',options);assert.equal(r.status,502);assert(!((await r.text()).includes('xxxxxxxxxxx')));}
  finally{large.shutdown();second.closeAllConnections();await new Promise(r=>second.close(r));}
+});
+
+test('Live session.start deadline closes unused paid socket and releases owner reservation',{timeout:5000},async t=>{
+ const f=await fixture(t,{startMs:25,closeMs:20});const ws=await open(client(f.base));
+ assert.equal((await once(ws,'close'))[0],1008);assert.equal(f.received.length,0);
+ if(f.upstreams[0].readyState!==WebSocket.CLOSED)await once(f.upstreams[0],'close');
+ const next=await open(client(f.base));assert.equal(await echo(next,JSON.stringify(start)),JSON.stringify(start));next.close();
+});
+test('transport heartbeat retains responsive peers and closes an unresponsive peer',{timeout:5000},async t=>{
+ const f=await fixture(t,{heartbeatMs:20,heartbeatTimeoutMs:20,closeMs:20});
+ const responsive=await open(client(f.base));await echo(responsive,JSON.stringify(start));
+ await new Promise(r=>setTimeout(r,85));assert.equal(responsive.readyState,WebSocket.OPEN);
+ const done=once(responsive,'close');responsive.close();await done;if(f.upstreams[0].readyState!==WebSocket.CLOSED)await once(f.upstreams[0],'close');
+ const unresponsive=new WebSocket(f.base+'/v1/live/sessions',{headers:{Authorization:`Bearer ${jwt}`},autoPong:false});unresponsive.on('error',()=>{});
+ await open(unresponsive);await echo(unresponsive,JSON.stringify(start));assert.equal((await once(unresponsive,'close'))[0],1011);
+});
+test('graceful drain admits no replacement, preserves final captions and closes once',{timeout:5000},async t=>{
+ const f=await fixture(t,{shutdownMs:300,closeMs:20}),ws=await open(client(f.base));await echo(ws,JSON.stringify(start));
+ const events=[];ws.on('message',d=>events.push(d.toString()));
+ const draining=f.gateway.shutdown();assert.equal(draining,f.gateway.shutdown());
+ f.connections[0].send('{"type":"session.output_transcript.delta","delta":"Final synthetic words."}');
+ f.connections[0].send('{"type":"session.closed"}');const closed=once(ws,'close');f.connections[0].close(1000);
+ await closed;await draining;assert.deepEqual(events,['{"type":"session.output_transcript.delta","delta":"Final synthetic words."}','{"type":"session.closed"}']);
+});
+test('shutdown deadline terminates continuing voice and cancels hung HTTP work',{timeout:5000},async t=>{
+ let entered=false,signal;
+ const f=await fixture(t,{shutdownMs:30,closeMs:20,responsesFetch:async(_,o)=>{entered=true;signal=o.signal;return new Promise(()=>{});}});
+ const ws=await open(client(f.base));await echo(ws,JSON.stringify(start));const closed=once(ws,'close');
+ const response=fetch(f.base.replace('ws:','http:')+'/v1/responses/organization',{method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)}).catch(()=>null);
+ while(!entered)await new Promise(r=>setImmediate(r));
+ await f.gateway.shutdown();await closed;await response;assert(signal.aborted);
+});
+test('HTTP drain rejects new requests while preserving already dispatched response',{timeout:5000},async()=>{
+ let release,entered=false;
+ const handle=responseHandler({openAIKey:key,authenticate:async()=>owner,fetcher:async()=>{entered=true;return new Promise(r=>{release=r;});}});
+ const server=http.createServer(handle),url=(await listen(server)).replace('ws:','http:')+'/v1/responses/organization';
+ const options={method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)};
+ try {
+  const first=fetch(url,options);while(!entered)await new Promise(r=>setImmediate(r));handle.drain();
+  const denied=await fetch(url,options);assert.equal(denied.status,503);await denied.text();
+  release(new Response('{"status":"completed","usage":{"input_tokens":1}}'));
+  const r=await first;assert.equal(r.status,200);assert.equal((await r.json()).usage.input_tokens,1);
+ }finally{handle.shutdown();server.closeAllConnections();await new Promise(r=>server.close(r));}
+});
+
+test('closing provider retains owner capacity until bounded forced cleanup',{timeout:5000},async t=>{
+ const f=await fixture(t,{closeMs:50}),ws=await open(client(f.base));await echo(ws,JSON.stringify(start));
+ // A peer that does not finish its closing handshake must not free a paid slot early.
+ f.upstreams[0].close=()=>{};
+ const closed=once(ws,'close');ws.close();await closed;
+ assert.equal(await rejected(client(f.base)),429);
+ if(f.upstreams[0].readyState!==WebSocket.CLOSED)await once(f.upstreams[0],'close');
+ const next=await open(client(f.base));assert.equal(await echo(next,JSON.stringify(start)),JSON.stringify(start));
+ f.upstreams[0].emit('close',1000);assert.equal(await rejected(client(f.base)),429);next.close();
 });

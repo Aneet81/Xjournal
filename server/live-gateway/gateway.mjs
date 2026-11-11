@@ -17,14 +17,15 @@ export function validEvent(bytes,started) {
 // Local candidate, not a public release gateway. No database writes,
 // recording, arbitrary destination, model substitution or automatic reconnect/replay.
 export function createLiveGateway({authenticate,openAIKey,connectUpstream,
-  responsesFetch, maxConnections=16,maxPending=16,maxPayload=1024*1024,maxBuffer=4*1024*1024,handshakeMs=5000}={}) {
-  if(typeof authenticate!=='function' || !openAIKey || ![maxConnections,maxPending,maxPayload,maxBuffer,handshakeMs].every(x=>Number.isSafeInteger(x)&&x>0)) throw Error('Invalid gateway configuration');
+  responsesFetch, maxConnections=16,maxPending=16,maxPayload=1024*1024,maxBuffer=4*1024*1024,handshakeMs=5000,startMs=10000,heartbeatMs=30000,heartbeatTimeoutMs=10000,closeMs=2000,shutdownMs=30000}={}) {
+  if(typeof authenticate!=='function' || !openAIKey || ![maxConnections,maxPending,maxPayload,maxBuffer,handshakeMs,startMs,heartbeatMs,heartbeatTimeoutMs,closeMs,shutdownMs].every(x=>Number.isSafeInteger(x)&&x>0)) throw Error('Invalid gateway configuration');
   const dial=connectUpstream ?? (()=>new WebSocket('wss://api.openai.com/v1/live/sessions',{
     headers:{Authorization:`Bearer ${openAIKey}`},maxPayload,perMessageDeflate:false,handshakeTimeout:handshakeMs}));
   const wss=new WebSocketServer({noServer:true,maxPayload,perMessageDeflate:false});
-  const owners=new Set(),pairs=new Set(),pending=new Map();let stopping=false;
+  const owners=new Set(),pairs=new Set(),pending=new Map();let stopping=false,shutdownPromise;const drainWaiters=new Set();
   const handleResponse=responseHandler({authenticate,openAIKey,fetcher:responsesFetch});
   const server=http.createServer(handleResponse);
+  server.headersTimeout=10000;server.requestTimeout=300000;server.keepAliveTimeout=5000;server.maxHeadersCount=32;
   const reject=(socket,status)=>{if(!socket.destroyed&&!socket.writableEnded){socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);}};
   server.on('upgrade',async(req,socket,head)=>{
     socket.on('error',()=>{});
@@ -50,25 +51,64 @@ export function createLiveGateway({authenticate,openAIKey,connectUpstream,
       await bounded(new Promise((resolve,reject)=>{upstream.once('open',resolve);upstream.once('error',()=>reject(Error('Upstream unavailable')));upstream.once('close',()=>reject(Error('Upstream closed')));}));
       if(controller.signal.aborted || socket.destroyed || stopping){upstream.terminate();return;}
       wss.handleUpgrade(req,socket,head,client=>{
-        upgraded=true;const pair={client,upstream};pairs.add(pair);let started=false,closed=false;
-        const close=(code=1011)=>{
-          if(closed)return;closed=true;owners.delete(owner);pairs.delete(pair);
-          for(const ws of [client,upstream])if(ws.readyState===WebSocket.OPEN)ws.close(code);else if(ws.readyState!==WebSocket.CLOSED)ws.terminate();
+        upgraded=true;const pair={client,upstream};pairs.add(pair);let started=false,closed=false,cleaned=false,closeTimer;
+        const timers=new Set();
+        const clearTimers=()=>{for(const t of timers){clearTimeout(t);clearInterval(t);}timers.clear();};
+        const cleanup=()=>{
+          if(cleaned||client.readyState!==WebSocket.CLOSED||upstream.readyState!==WebSocket.CLOSED)return;
+          cleaned=true;
+          clearTimers();clearTimeout(closeTimer);owners.delete(owner);pairs.delete(pair);
+          if(!pairs.size)for(const resolve of drainWaiters)resolve();
         };
+        const close=(code=1011)=>{
+          if(closed)return;closed=true;clearTimers();
+          closeTimer=setTimeout(()=>{client.terminate();upstream.terminate();},closeMs);closeTimer.unref();
+          for(const ws of [client,upstream])if(ws.readyState===WebSocket.OPEN)ws.close(code);else if(ws.readyState!==WebSocket.CLOSED)ws.terminate();
+          cleanup();
+        };
+        const startTimer=setTimeout(()=>close(1008),startMs);startTimer.unref();timers.add(startTimer);
+        // Control ping/pong never modifies, replays or invents application/audio events.
+        for(const ws of [client,upstream]){
+          let awaiting=false,pongTimer;
+          ws.on('pong',()=>{awaiting=false;clearTimeout(pongTimer);timers.delete(pongTimer);});
+          const heartbeat=setInterval(()=>{
+            if(closed||ws.readyState!==WebSocket.OPEN||awaiting)return;
+            awaiting=true;
+            pongTimer=setTimeout(()=>close(1011),heartbeatTimeoutMs);pongTimer.unref();timers.add(pongTimer);
+            ws.ping(error=>{if(error)close();});
+          },heartbeatMs);heartbeat.unref();timers.add(heartbeat);
+        }
         const forward=(target,data,isBinary)=>{
           if(target.readyState!==WebSocket.OPEN || target.bufferedAmount+data.length>maxBuffer){close(1013);return;}
           target.send(data,{binary:isBinary},error=>{if(error)close();});
         };
         client.on('message',(data,binary)=>{
           if(binary || !validEvent(data,started)){close(1008);return;}
-          started=true;forward(upstream,data,false);
+          started=true;clearTimeout(startTimer);timers.delete(startTimer);forward(upstream,data,false);
         });
         upstream.on('message',(data,binary)=>forward(client,data,binary));
         client.on('error',()=>close());upstream.on('error',()=>close());
-        client.on('close',()=>close(1000));upstream.on('close',()=>close(1000));
+        client.on('close',()=>{close(1000);cleanup();});upstream.on('close',()=>{close(1000);cleanup();});
       });
     }catch{if(!upgraded){upstream?.terminate();reject(socket,502);}}
     finally{clearTimeout(timer);pending.delete(controller);socket.off('close',disconnected);if(!upgraded)upstream?.terminate();if(reserved&&!upgraded)owners.delete(owner);}
   });
-  return {server,async shutdown(){stopping=true;handleResponse.shutdown();for(const [c,socket] of pending){c.abort();socket.destroy();}for(const p of pairs){p.client.terminate();p.upstream.terminate();}await new Promise(resolve=>server.close(resolve));wss.close();}};
+  return {server,shutdown(){
+    if(shutdownPromise)return shutdownPromise;
+    stopping=true;handleResponse.drain();
+    for(const [c,socket] of pending){c.abort();socket.destroy();}
+    shutdownPromise=(async()=>{
+      const httpClosed=new Promise(resolve=>server.close(resolve));
+      let resolvePairs;
+      const pairsClosed=new Promise(resolve=>{resolvePairs=resolve;if(!pairs.size)resolve();else drainWaiters.add(resolve);});
+      let timer;
+      const deadline=new Promise(resolve=>{timer=setTimeout(resolve,shutdownMs);});
+      await Promise.race([Promise.all([httpClosed,pairsClosed]),deadline]);
+      clearTimeout(timer);drainWaiters.delete(resolvePairs);
+      handleResponse.shutdown();
+      for(const p of pairs){p.client.terminate();p.upstream.terminate();}
+      server.closeAllConnections();await httpClosed;
+      await new Promise(resolve=>wss.close(resolve));
+    })();return shutdownPromise;
+  }};
 }

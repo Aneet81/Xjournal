@@ -15,9 +15,10 @@ export function validResponseRequest(body,operation) {
  return true;
 }
 export function responseHandler({authenticate,openAIKey,fetcher=fetch,maxBody=2*1024*1024,maxReply=4*1024*1024,timeoutMs=300000,maxRequests=4}) {
- const active=new Set(),owners=new Set();
+ const active=new Set(),owners=new Set();let draining=false;
  const handler=async(req,res)=>{
   const reply=(status,data)=>{if(!res.destroyed&&!res.writableEnded){if(status===413||status===504)res.once('finish',()=>req.socket.destroy());res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(data??'{"error":{"message":"Request unavailable"}}');}};
+  if(draining){reply(503);return;}
   const operation=req.url?.match(/^\/v1\/responses\/(organization|dayMemoryEvidence|reflection|legacyOrganization)$/)?.[1];
   if(!operation){reply(404);return;}
   if(req.method!=='POST'||req.headers.origin||req.headers['content-type']!=='application/json'||req.headers['content-encoding']||req.rawHeaders.filter((v,i)=>i%2===0&&v.toLowerCase()==='authorization').length!==1){reply(400);return;}
@@ -55,6 +56,7 @@ export function responseHandler({authenticate,openAIKey,fetcher=fetch,maxBody=2*
   }catch{reply(controller.signal.aborted?504:502);}
   finally{clearTimeout(timer);active.delete(controller);if(reserved)owners.delete(owner);res.off('close',close);}
  };
- handler.shutdown=()=>{for(const controller of active)controller.abort();};
+ handler.drain=()=>{draining=true;};
+ handler.shutdown=()=>{draining=true;for(const controller of active)controller.abort();};
  return handler;
 }
