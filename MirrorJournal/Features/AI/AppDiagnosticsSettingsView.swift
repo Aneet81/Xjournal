@@ -10,7 +10,7 @@ struct AppDiagnosticsSettingsView: View {
         Form {
             Section {
                 Toggle("Keep private technical logs",isOn:$collecting).onChange(of:collecting) {_,value in AppDiagnostics.shared.setEnabled(value)}
-                Text("Journal Voice activity only: timestamps, random session/attempt IDs, states, durations, numeric counters and fixed failure categories. No transcripts, journal text, audio, keys, email addresses or raw error messages.").font(.caption)
+                Text("SELF TALK activity only: timestamps, random session/attempt IDs, states, durations, numeric counters and fixed failure categories. No transcripts, journal text, audio, keys, email addresses or raw error messages.").font(.caption)
                 Text("Stored offline on this phone, up to 7 days, 2,000 events or 1 MB per owner; at most four owner partitions. Expiry runs when the app next writes or inspects logs. Rotation may remove older events sooner. Nothing is uploaded remotely. iOS suspension or a crash can leave gaps.").font(.caption)
             }.disabled(busy)
             Section("Current journal owner") {

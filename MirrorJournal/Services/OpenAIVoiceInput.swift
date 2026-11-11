@@ -40,7 +40,7 @@ final class OpenAIVoiceInput {
         do {
             let permission = await AVAudioApplication.requestRecordPermission()
             guard generation == id else { throw CancellationError() }
-            guard permission else { throw VoiceInputError.message("Allow the microphone in iPhone Settings → Journal Voice.") }
+            guard permission else { throw VoiceInputError.message("Allow the microphone in iPhone Settings → SELF TALK.") }
             var request = URLRequest(url: RealtimeVoiceProtocol.url)
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             let socket = URLSession.shared.webSocketTask(with: request)
@@ -238,7 +238,7 @@ final class VoicePCMConverter: @unchecked Sendable {
         guard format.sampleRate > 0, format.channelCount > 0,
               let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: true),
               let converter = AVAudioConverter(from: format, to: output) else {
-            throw VoiceInputError.message("Microphone unavailable. Try reopening Journal Voice.")
+            throw VoiceInputError.message("Microphone unavailable. Try reopening SELF TALK.")
         }
         self.output = output
         self.converter = converter

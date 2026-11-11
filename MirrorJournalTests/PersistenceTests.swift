@@ -37,6 +37,13 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(saved[1].rating, 5)
     }
 
+    func testDefaultStoreLocationDoesNotFollowProductDisplayName() {
+        // Inspect configuration only: never open or mutate the app's existing journal store.
+        let configuration = ModelConfiguration(schema: VoiceDatabase.schema)
+        XCTAssertEqual(configuration.url.standardizedFileURL,
+                       URL.applicationSupportDirectory.appending(path: "default.store").standardizedFileURL)
+    }
+
     func testReadinessCountsOnlyUserValues() {
         let entry = DailyEntry(date: .now)
         entry.journal = Array(repeating: "word", count: 49).joined(separator: " ")

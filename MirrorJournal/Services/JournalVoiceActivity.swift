@@ -10,7 +10,7 @@ final class JournalVoiceActivity {
     func start(sessionID: String) -> String? {
         end()
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            return "Enable Live Activities for Journal Voice in iPhone Settings to see the Lock Screen panel."
+            return "Enable Live Activities for SELF TALK in iPhone Settings to see the Lock Screen panel."
         }
         do {
             phase = "Connecting"
