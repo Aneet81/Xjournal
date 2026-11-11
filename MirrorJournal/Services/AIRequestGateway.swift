@@ -48,6 +48,13 @@ final class AIRequestGateway {
         request.setValue("Bearer " + jwt, forHTTPHeaderField: "Authorization")
         return Lease(request: request, scope: before)
     }
+    func renewedAuthorization(for lease: Lease) async throws -> String {
+        try validate(lease)
+        let token = try await authorize()
+        try validate(lease)
+        guard !token.isEmpty else { throw Failure.unavailable }
+        return "Bearer " + token
+    }
     func data(for lease: Lease, session: URLSession) async throws -> (Data, URLResponse) {
         try validate(lease)
         return try await session.data(for: lease.request)

@@ -55,6 +55,22 @@ final class AIRequestGatewayTests: XCTestCase {
         XCTAssertEqual(snapshot.records.first?.tokens?.output, 20)
         XCTAssertNotNil(snapshot.records.first?.receiptHash)
     }
+    func testRenewalReadsFreshTokenAndRejectsScopeChangeDuringRefresh() async throws {
+        var scope:String?="A-generation",calls=0,resume:CheckedContinuation<String,Never>?
+        let gateway=try AIRequestGateway(url:"https://synthetic.example",scope:{scope},authorize:{
+            calls+=1
+            if calls==1 {return "initial.synthetic.jwt"}
+            if calls==2 {return "fresh.synthetic.jwt"}
+            return await withCheckedContinuation{resume=$0}
+        })
+        let lease=try await gateway.prepare(URLRequest(url:URL(string:"wss://api.openai.com/v1/live/sessions")!),operation:"voice")
+        let fresh=try await gateway.renewedAuthorization(for:lease)
+        XCTAssertEqual(fresh,"Bearer fresh.synthetic.jwt")
+        let pending=Task {try await gateway.renewedAuthorization(for:lease)}
+        while resume==nil {await Task.yield()}
+        scope=nil;resume?.resume(returning:"old.synthetic.jwt")
+        do {_ = try await pending.value;XCTFail("Stale renewal escaped")}catch{}
+    }
     func testRoutesExactFullScriptWithoutProviderKey() async throws {
         let script = "User: " + String(repeating: "I tried. 静かな朝 🙂\n", count: 9000) + "Assistant: How was it?"
         let original = try FullTranscriptOrganizer.request(transcript: script, key: "synthetic-provider-key")

@@ -130,6 +130,7 @@ final class LiveVoiceSession {
     var onClosed: ((Bool) -> Void)?
     var onPlaybackObservation: ((TurnPlayback) -> Void)?
     private var socket: URLSessionWebSocketTask?
+    private var authorizationRenewal: LiveAuthorizationRenewal?
     private var receiver: Task<Void, Never>?
     private var sender: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
@@ -169,6 +170,7 @@ final class LiveVoiceSession {
                contextScope: @escaping () -> String? = { nil },
                recentContext: (() async throws -> String)? = nil, opening: String? = nil) async {
         guard state == .idle || state == .ended || state == .failed else { return }
+        authorizationRenewal?.stop(); authorizationRenewal = nil
         recentDelivery.cancel()
         self.recentContext = recentContext
         self.opening = opening ?? VoiceOpening.prompt(today: today)
@@ -227,6 +229,18 @@ final class LiveVoiceSession {
             usageRecorder = VoiceUsageRecorder(ledger: usageLedger, id: attempt)
             let socket = URLSession.shared.webSocketTask(with: routed)
             self.socket = socket
+            if let gateway, let lease {
+                authorizationRenewal = LiveAuthorizationRenewal(scope: contextScope,
+                    authorize: { try await gateway.renewedAuthorization(for: lease) },
+                    send: { [weak self] data in
+                        guard let self, self.generation == token, !self.didClose,
+                              self.socket === socket, self.contextScope() == self.startingScope else { throw CancellationError() }
+                        try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+                    }, failure: { [weak self] in
+                        guard let self, self.generation == token, !self.didClose else { return }
+                        self.fail("Voice authorization ended. Captured text is kept for recovery.")
+                    })
+            }
             socket.resume()
             receiver = Task { [weak self] in await self?.receive(generation: token) }
             try await send(JournalVoicePrompt.configuration(today: today, opening: self.opening, history: initialHistory))
@@ -263,6 +277,8 @@ final class LiveVoiceSession {
         }
     }
 
+    func authorizationScopeChanged() { authorizationRenewal?.scopeChanged() }
+
     func cancelConnecting() {
         guard state == .connecting else { return }
         fail("Connection cancelled.")
@@ -284,6 +300,11 @@ final class LiveVoiceSession {
                 case .data(let bytes): data = bytes
                 @unknown default: continue
                 }
+                guard generation == token, !didClose else { return }
+                guard contextScope() == startingScope else {
+                    fail("The account changed. Start a new talk."); return
+                }
+                if authorizationRenewal?.consume(data) == true { continue }
                 let event = try LiveVoiceEvent(data: data)
                 guard generation == token else { return }
                 guard contextScope() == startingScope else {
@@ -556,6 +577,7 @@ final class LiveVoiceSession {
     private func finish(confirmed: Bool) {
         guard !didClose else { return }
         didClose = true
+        authorizationRenewal?.stop(); authorizationRenewal = nil
         if let usageRecorder {
             let outcome: AIUsageLedger.Outcome = confirmed ? .completed : (state == .failed ? .failed : .interrupted)
             usageRecorder.finish(outcome: outcome, elapsed: usageElapsed)
