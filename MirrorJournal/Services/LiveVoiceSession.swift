@@ -214,6 +214,9 @@ final class LiveVoiceSession {
             var request = URLRequest(url: URL(string: "wss://api.openai.com/v1/live/sessions")!)
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.timeoutInterval = 25
+            let (routed, gateway, lease) = try await AIRequestGateway.prepare(request, operation: "voice")
+            if let gateway, let lease { try gateway.validate(lease) }
+            guard state == .connecting, !didClose, generation == token, contextScope() == startingScope else { return }
             let began = ProcessInfo.processInfo.systemUptime
             usageStart = began
             let attempt = await usageLedger.begin(.voice, model: .live)
@@ -222,7 +225,7 @@ final class LiveVoiceSession {
                 await usageLedger.finish(attempt, outcome: .cancelled, elapsed: ProcessInfo.processInfo.systemUptime - began); return
             }
             usageRecorder = VoiceUsageRecorder(ledger: usageLedger, id: attempt)
-            let socket = URLSession.shared.webSocketTask(with: request)
+            let socket = URLSession.shared.webSocketTask(with: routed)
             self.socket = socket
             socket.resume()
             receiver = Task { [weak self] in await self?.receive(generation: token) }

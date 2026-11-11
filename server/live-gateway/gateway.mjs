@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {responseHandler} from './responses.mjs';
 import WebSocket,{WebSocketServer} from 'ws';
 
 const events=new Set(['session.start','session.input_audio.append','session.instructions.append','session.thinking.append','session.commentary.append','session.close']);
@@ -13,16 +14,17 @@ export function validEvent(bytes,started) {
   }
   return true;
 }
-// Local candidate, not a public release gateway. No HTTP Responses proxy, database writes,
+// Local candidate, not a public release gateway. No database writes,
 // recording, arbitrary destination, model substitution or automatic reconnect/replay.
 export function createLiveGateway({authenticate,openAIKey,connectUpstream,
-  maxConnections=16,maxPending=16,maxPayload=1024*1024,maxBuffer=4*1024*1024,handshakeMs=5000}={}) {
+  responsesFetch, maxConnections=16,maxPending=16,maxPayload=1024*1024,maxBuffer=4*1024*1024,handshakeMs=5000}={}) {
   if(typeof authenticate!=='function' || !openAIKey || ![maxConnections,maxPending,maxPayload,maxBuffer,handshakeMs].every(x=>Number.isSafeInteger(x)&&x>0)) throw Error('Invalid gateway configuration');
   const dial=connectUpstream ?? (()=>new WebSocket('wss://api.openai.com/v1/live/sessions',{
     headers:{Authorization:`Bearer ${openAIKey}`},maxPayload,perMessageDeflate:false,handshakeTimeout:handshakeMs}));
   const wss=new WebSocketServer({noServer:true,maxPayload,perMessageDeflate:false});
   const owners=new Set(),pairs=new Set(),pending=new Map();let stopping=false;
-  const server=http.createServer((_,res)=>{res.writeHead(404,{'Cache-Control':'no-store'});res.end();});
+  const handleResponse=responseHandler({authenticate,openAIKey,fetcher:responsesFetch});
+  const server=http.createServer(handleResponse);
   const reject=(socket,status)=>{if(!socket.destroyed&&!socket.writableEnded){socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);}};
   server.on('upgrade',async(req,socket,head)=>{
     socket.on('error',()=>{});
@@ -68,5 +70,5 @@ export function createLiveGateway({authenticate,openAIKey,connectUpstream,
     }catch{if(!upgraded){upstream?.terminate();reject(socket,502);}}
     finally{clearTimeout(timer);pending.delete(controller);socket.off('close',disconnected);if(!upgraded)upstream?.terminate();if(reserved&&!upgraded)owners.delete(owner);}
   });
-  return {server,async shutdown(){stopping=true;for(const [c,socket] of pending){c.abort();socket.destroy();}for(const p of pairs){p.client.terminate();p.upstream.terminate();}await new Promise(resolve=>server.close(resolve));wss.close();}};
+  return {server,async shutdown(){stopping=true;handleResponse.shutdown();for(const [c,socket] of pending){c.abort();socket.destroy();}for(const p of pairs){p.client.terminate();p.upstream.terminate();}await new Promise(resolve=>server.close(resolve));wss.close();}};
 }

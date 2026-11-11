@@ -89,7 +89,7 @@ struct AIView: View {
                 statusMessage = "Save your journal successfully before analyzing it."
                 return
             }
-            guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else {
+            guard let key = try AIRequestGateway.credential(), !key.isEmpty else {
                 statusMessage = "Add your OpenAI API key to use analysis."
                 showsAPIKeySheet = true
                 return
@@ -119,7 +119,7 @@ struct AIView: View {
     }
 
     private func refreshAPIKeyStatus() {
-        hasAPIKey = ((try? KeychainStore.readAPIKey()) ?? nil)?.isEmpty == false
+        hasAPIKey = ((try? AIRequestGateway.credential()) ?? nil)?.isEmpty == false
     }
 }
 

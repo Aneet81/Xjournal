@@ -115,6 +115,14 @@ import CryptoKit
         guard userID == owner, generation == token else { throw SupabaseBackupError.differentOwner }
         guard session.user.id == owner else { invalidateOwnerView(); throw SupabaseBackupError.differentOwner }
     }
+    func aiGatewayToken() async throws -> String {
+        guard let owner = userID, let client else { throw SupabaseBackupError.configuration }
+        let token = generation
+        try await requireOwner(owner, token: token)
+        let session = try await client.auth.session
+        guard userID == owner, generation == token, session.user.id == owner else { throw SupabaseBackupError.differentOwner }
+        return session.accessToken
+    }
     private func accept(_ id:UUID,email:String?) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
         if userID != id { invalidateOwnerView() }

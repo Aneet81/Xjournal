@@ -2,11 +2,13 @@
 
 ## Status
 
-**Open; not App Store ready.** Local source audit and an isolated authenticated GPT-Live relay candidate are complete. No iOS runtime/request path, installed build, key, production service, account work or data was changed. The current app still reads a personal project key from Keychain. That is the owner's existing development setup, not a public-app credential architecture. No key was printed, rotated, created, copied to a new destination or used for a live API call in this stage.
+**Open; not App Store ready.** The isolated candidate includes authenticated Live/Responses server routes and native transport integration. The empty gateway build setting leaves it disabled; the installed personal Debug app is unchanged. Release cannot read a device project key for these operations or fall back to direct provider access. Unconfigured Debug deliberately retains the existing personal setup. No installed build, production service, account policy or journal data changed; no key was printed, rotated, created, copied to a new destination or used for a live API call.
 
 Work is on `feature/server-openai-credential-foundation`, based on PR #1 head `ab96a18`. Separate public-account work remains at `6030244`; its pending local-access lock design has not been implemented here. Production signup/admin policy is untouched. This server code is not the HWMT worker and has no service-role credential.
 
-## Actual direct-key inventory
+## Audited pre-transition request inventory
+
+These are the existing request builders and semantics preserved by the candidate. Shared transport now routes all five Responses callers; Live routes before socket creation. Caller key-shaped arguments remain for Debug compatibility but are replaced with SDK JWTs at the configured boundary, and Release cannot dispatch direct requests. Dormant Realtime and public key entry are disabled in Release.
 
 | Path | Current request and reachability | Server transition needed |
 | --- | --- | --- |
@@ -28,7 +30,7 @@ Official [Live primary WebSocket reference](https://developers.openai.com/api/re
 
 Proposed route: iPhone authenticates to the app server with its existing Supabase user session. Server verifies identity/permission, then supplies its own provider credential upstream. The current prototype uses owner-only RPC authorization; public-user permission must later be designed separately from the dashboard's owner/admin gate. No client-selected account, destination or model controls provider access. Preserve local capture first, exact session transcript/acknowledgment, organizer behavior and GPT voice. A relay does not itself read/write journals or accept a server key from the phone.
 
-The isolated implementation in [server/live-gateway](../server/live-gateway/README.md) exercises that Live route with real localhost sockets. Other operation-specific HTTP routes and native integration are **not implemented**. The phone cannot use this prototype yet. Provider responses must preserve usage fields/errors/IDs without logging content; repeated billable requests are not guaranteed exactly once even when local journal commits are idempotent.
+The isolated implementation in [server/live-gateway](../server/live-gateway/README.md) exercises that Live route with real localhost sockets. Operation-specific Responses routes and native authenticated routing are now implemented locally, with a disabled non-secret build setting. The installed phone cannot use this undeployed prototype. Release fails closed without it; unconfigured Debug preserves existing personal development access. See the server README for exact limits and configuration. Provider responses must preserve usage fields/errors/IDs without logging content; repeated billable requests are not guaranteed exactly once even when local journal commits are idempotent.
 
 ## Hosting, cost and privacy blockers
 
@@ -41,8 +43,8 @@ The isolated implementation in [server/live-gateway](../server/live-gateway/READ
 ## Ordered rollout gates
 
 1. Review this inventory and isolated candidate independently. Resolve host/cost policy and account access/locked-local-work semantics without folding admin authorization into general accounts.
-2. Build all needed operation-specific HTTP routes and native access providers: verified account token, owner/generation checks before dispatch and after response, no release fallback to local OpenAI keys. Preserve existing exact script, prompts/models, cancellation, retry and receipts; test >=100,000-character organization and failures end-to-end.
+2. Locally implemented candidate, still requiring hosted acceptance: operation-specific HTTP routes and native access providers: verified account token, owner/generation checks before dispatch and after response, no release fallback to local OpenAI keys. Preserve existing exact script, prompts/models, cancellation, retry and receipts; test >=100,000-character organization and failures end-to-end.
 3. Obtain separate concrete deployment/secret-destination/configuration approval. Reuse only an approved server secret; never return it to the phone. Do not rotate existing credentials implicitly. Keep signup disabled until separately approved.
 4. Verify hosted authentication/owner isolation, models and actual Live protocol, final captions/usage/close, rate/lease limits and secret/content-free logs with synthetic data. Any paid provider test needs authorization. Include long-talk, latency/backpressure, upstream outage, server drain and HTTP timeout acceptance.
 5. Prepare signed candidate only after service readiness. Fresh verified phone backup, idle/settled device and advance notice precede installation. Physical testing: normal Talk/End, interruption/offline/reconnect, same-account relaunch, organization/save acknowledgment and historical recall. Separately verify release artifact contains no project key or direct-key route; Keychain/source inspection alone does not prove this.
-6. Remove obsolete key entry/direct-key code after replacement tests pass and data is protected. Merge and production activation remain explicit decisions. Roll back by pausing the candidate and using the verified prior personal-device build deliberately, never automatic direct-key fallback in the public app. No data/key deletion in this stage.
+6. Release key entry/direct fallback is disabled; Debug retains explicit personal development access. Review complete removal after replacement hosted/device tests pass and data is protected. Merge and production activation remain explicit decisions. Roll back by pausing the candidate and using the verified prior personal-device build deliberately, never automatic direct-key fallback in the public app. No data/key deletion in this stage.

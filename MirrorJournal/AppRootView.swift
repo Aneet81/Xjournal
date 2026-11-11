@@ -83,6 +83,10 @@ struct AppRootView: View {
                 try voice.audioRecovery.confirmOrganization(id: id, revision: revision)
             }
             await supabase.configure(modelContext.container)
+            if let url = AIRequestGateway.configuredURL, !url.isEmpty {
+                AIRequestGateway.shared = try? AIRequestGateway(url: url,
+                    scope: { supabase.memoryScope }, authorize: { try await supabase.aiGatewayToken() })
+            }
             #if DEBUG
             do {
                 if try ManualTimeEditRepair.importIfPresent(ownerScope: supabase.profileScope, context: modelContext) { await supabase.sync() }

@@ -133,6 +133,22 @@ private final class PrivacyHTTP: URLProtocol {
         while !ready() && ContinuousClock.now < deadline { try await Task.sleep(for:.milliseconds(10)) }
         XCTAssertTrue(ready())
     }
+    func testGatewayTokenUsesSDKOwnerAndRejectsScopeChangeDuringRefresh() async throws {
+        let (client,backup,_,_,transport,owner)=try await fixture()
+        defer { PrivacyHTTP.releaseRefresh();transport.invalidateAndCancel() }
+        let token=try await backup.aiGatewayToken()
+        XCTAssertFalse(token.isEmpty)
+        let current=try await client.auth.session
+        XCTAssertEqual(token,current.accessToken)
+        try await session(client,owner:owner,expiresIn:10)
+        PrivacyHTTP.holdRefresh=true
+        let pending=Task { try await backup.aiGatewayToken() }
+        try await waitFor { PrivacyHTTP.refreshPending }
+        await backup.signOut()
+        PrivacyHTTP.releaseRefresh()
+        do { _ = try await pending.value;XCTFail("Signed-out token escaped") } catch {}
+        XCTAssertFalse(backup.signedIn)
+    }
     func testInvalidRetirementResponseHoldsUploadsWithoutLosingPendingTextThenRetries() async throws {
         let (_,backup,_,defaults,transport,owner)=try await fixture()
         let (capture,folder)=try checkpoint(backup,defaults:defaults,owner:owner)

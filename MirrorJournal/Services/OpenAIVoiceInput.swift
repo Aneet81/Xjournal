@@ -26,6 +26,8 @@ final class OpenAIVoiceInput {
 
     func start(onText: @escaping (String) -> Void) async throws {
         guard !isBusy else { return }
+        #if DEBUG
+        guard AIRequestGateway.configuredURL?.isEmpty != false else { throw AIRequestGateway.Failure.unavailable }
         guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else {
             throw VoiceInputError.message("Add my OpenAI key in AI Findings first.")
         }
@@ -119,6 +121,9 @@ final class OpenAIVoiceInput {
             if generation == id { fail(error) }
             throw error
         }
+        #else
+        throw AIRequestGateway.Failure.unavailable
+        #endif
     }
 
     func stop() {

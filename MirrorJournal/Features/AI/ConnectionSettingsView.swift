@@ -7,7 +7,11 @@ struct ConnectionSettingsView: View {
         Form {
             NavigationLink("Supabase", value: JournalSettingsRoute.supabase)
             NavigationLink("Google Sheets", value: JournalSettingsRoute.sheets)
-            NavigationLink("OpenAI key", value: JournalSettingsRoute.openAI)
+            #if DEBUG
+            if AIRequestGateway.configuredURL?.isEmpty != false {
+                NavigationLink("OpenAI key", value: JournalSettingsRoute.openAI)
+            }
+            #endif
             NavigationLink("AI usage", value: JournalSettingsRoute.usage)
             NavigationLink("Personal profile", value: JournalSettingsRoute.profile)
             NavigationLink("Technical logs",value:JournalSettingsRoute.diagnostics)

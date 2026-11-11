@@ -5,6 +5,7 @@ import http from 'node:http';
 import WebSocket,{WebSocketServer} from 'ws';
 import {createLiveGateway,validEvent} from './gateway.mjs';
 import {ownerAuthenticator} from './auth.mjs';
+import {responseHandler,validResponseRequest} from './responses.mjs';
 const jwt='synthetic.client.jwt',key='synthetic-server-provider-secret';
 const owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const start={type:'session.start',event_id:'start-original',session:{model:'gpt-live-1',store:false,instructions:'Synthetic guide.',input:[],audio:{format:{type:'audio/pcm',rate:24000},output:{voice:'meridian'}},delegation:{type:'client',acknowledgement_delay_ms:800}}};
@@ -104,4 +105,78 @@ test('Auth-server nonowner, unconfirmed and expired responses reject before prov
   const f=await fixture(t,{authenticate});assert.equal(await rejected(client(f.base)),401);assert.equal(f.dials,0);
   assert.equal(calls.length,condition==='nonowner'?2:1);
  }
+});
+
+test('HTTP organization forwards one complete 100k+ script unchanged with server credentials and usage',async t=>{
+ const script='User: '+ 'I tried. 静かな朝 🙂\n'.repeat(9000)+'Assistant: How was it?';
+ const body={model:'gpt-6-luna',store:false,instructions:'Organize original wording.',input:script,text:{format:{type:'json_schema',name:'full_session_journal',strict:true,schema:{type:'object'}}}};
+ const bytes=JSON.stringify(body),result=JSON.stringify({id:'synthetic-response',status:'completed',usage:{input_tokens:100,output_tokens:20},output:[]});let calls=0;
+ const f=await fixture(t,{responsesFetch:async(url,options)=>{
+  calls++;assert.equal(url,'https://api.openai.com/v1/responses');assert.equal(options.headers.Authorization,`Bearer ${key}`);assert.equal(options.body.toString(),bytes);assert.equal(options.headers['X-Client-Request-Id'],'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');return new Response(result);
+ }});
+ const response=await fetch(f.base.replace('ws:','http:')+'/v1/responses/organization',{method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json','X-Client-Request-Id':'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'},body:bytes});
+ assert.equal(response.status,200);assert.equal(await response.text(),result);assert.equal(response.headers.get('cache-control'),'no-store');assert.equal(calls,1);
+});
+test('HTTP auth, tools, model, destination and payload failures never dial provider',async t=>{
+ let calls=0;const f=await fixture(t,{responsesFetch:async()=>{calls++;return new Response('{}');}});
+ const body={model:'gpt-6-luna',store:false,instructions:'Synthetic',input:'User: Hi.',text:{format:{type:'json_schema',name:'full_session_journal',strict:true,schema:{type:'object'}}}};
+ const post=async(b,auth=`Bearer ${jwt}`,path='/v1/responses/organization')=>fetch(f.base.replace('ws:','http:')+path,{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify(b)});
+ for(const [b,auth,path,status] of [[body,'Bearer bad',undefined,401],[{...body,tools:[{type:'web_search'}]},undefined,undefined,400],[{...body,model:'other'},undefined,undefined,400],[body,undefined,'/v1/responses/organization?url=evil',404],[{...body,input:'x'.repeat(2*1024*1024)},undefined,undefined,413]]){
+  const r=await post(b,auth,path);assert.equal(r.status,status);await r.text();
+ }assert.equal(calls,0);
+});
+test('HTTP upstream failure is sanitized and never automatically retried',async t=>{
+ let calls=0;const f=await fixture(t,{responsesFetch:async()=>{calls++;return new Response('private error '+key,{status:500});}});
+ const body={model:'gpt-4o-mini',store:false,instructions:'Select quotes.',input:'Synthetic',max_output_tokens:1800,text:{format:{type:'json_schema',name:'single_day_memory',strict:true,schema:{type:'object'}}}};
+ const r=await fetch(f.base.replace('ws:','http:')+'/v1/responses/dayMemoryEvidence',{method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ assert.equal(r.status,502);assert(!((await r.text()).includes(key)));assert.equal(calls,1);
+});
+
+const syntheticBody={model:'gpt-6-luna',store:false,instructions:'Synthetic',input:'User: Original.',text:{format:{type:'json_schema',name:'full_session_journal',strict:true,schema:{type:'object'}}}};
+test('HTTP deadline releases hung auth/body/provider capacity and shutdown aborts in-flight work',{timeout:5000},async t=>{
+ for(const mode of ['auth','body','provider']){
+  let calls=0;
+  const handler=responseHandler({openAIKey:key,timeoutMs:40,maxRequests:1,authenticate:async()=>mode==='auth'&&calls++===0?new Promise(()=>{}):owner,
+   fetcher:async()=>mode==='provider'?new Promise(()=>{}):new Response('{}')});
+  const server=http.createServer(handler),base=(await listen(server)).replace('ws:','http:');
+  try {
+   if(mode==='body'){
+    const result=new Promise((resolve,reject)=>{const req=http.request(base+'/v1/responses/organization',{method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'}},r=>{r.resume();r.on('end',()=>resolve(r.statusCode));});req.on('error',reject);req.write('{');});
+    assert.equal(await result,504);
+   }else{
+    const r=await fetch(base+'/v1/responses/organization',{method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)});assert.equal(r.status,504);await r.text();
+   }
+   // Freed admission must not remain at429 after a deadline.
+   const r=await fetch(base+'/v1/responses/organization',{method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)});assert.notEqual(r.status,429);await r.text();
+  }finally{handler.shutdown();server.closeAllConnections();await new Promise(r=>server.close(r));}
+ }
+});
+test('HTTP policies accept current operation schema names and reject item references',()=>{
+ for(const [op,model,name] of [['organization','gpt-6-luna','full_session_journal'],['dayMemoryEvidence','gpt-4o-mini','single_day_memory'],['reflection','gpt-6-luna','journal_hwmt_batch'],['reflection','gpt-6-luna','mirror_daily_finding'],['legacyOrganization','gpt-4o-mini','journal_sections']]){
+  const body={...syntheticBody,model,text:{format:{...syntheticBody.text.format,name}}};assert(validResponseRequest(body,op));assert(!validResponseRequest({...body,input:[{type:'item_reference',id:'private-other-response'}]},op));
+ }
+});
+
+test('HTTP same-owner work is bounded while distinct owners remain isolated',async t=>{
+ const pending=[];
+ const f=await fixture(t,{authenticate:async auth=>auth==='Bearer other.jwt'?'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb':auth===`Bearer ${jwt}`?owner:null,
+  responsesFetch:async(_,options)=>new Promise(resolve=>pending.push({resolve,input:JSON.parse(options.body).input}))});
+ const post=(input,auth=`Bearer ${jwt}`)=>fetch(f.base.replace('ws:','http:')+'/v1/responses/organization',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({...syntheticBody,input})});
+ const a=post('User: Owner A synthetic.');while(pending.length<1)await new Promise(r=>setImmediate(r));
+ const blocked=await post('User: Duplicate A.');assert.equal(blocked.status,429);await blocked.text();
+ const b=post('User: Owner B synthetic.','Bearer other.jwt');while(pending.length<2)await new Promise(r=>setImmediate(r));
+ for(const item of pending)item.resolve(new Response(JSON.stringify({input:item.input})));
+ assert.equal((await (await a).json()).input,'User: Owner A synthetic.');assert.equal((await (await b).json()).input,'User: Owner B synthetic.');
+});
+test('HTTP shutdown aborts provider wait and oversized reply is rejected without truncation',{timeout:5000},async()=>{
+ let entered=false,signal;
+ const handler=responseHandler({openAIKey:key,authenticate:async()=>owner,fetcher:async(_,options)=>{entered=true;signal=options.signal;return new Promise(()=>{});}});
+ const server=http.createServer(handler),base=(await listen(server)).replace('ws:','http:');
+ const options={method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)};
+ try{const pending=fetch(base+'/v1/responses/organization',options);while(!entered)await new Promise(r=>setImmediate(r));handler.shutdown();const r=await pending;assert.equal(r.status,504);await r.text();assert(signal.aborted);}
+ finally{server.closeAllConnections();await new Promise(r=>server.close(r));}
+ const large=responseHandler({openAIKey:key,authenticate:async()=>owner,maxReply:10,fetcher:async()=>new Response('x'.repeat(11))});
+ const second=http.createServer(large),url=(await listen(second)).replace('ws:','http:');
+ try{const r=await fetch(url+'/v1/responses/organization',options);assert.equal(r.status,502);assert(!((await r.text()).includes('xxxxxxxxxxx')));}
+ finally{large.shutdown();second.closeAllConnections();await new Promise(r=>second.close(r));}
 });
