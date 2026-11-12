@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Development and release workflow
+
+[Workflow](DEVELOPMENT_RELEASE_WORKFLOW.md) separates verified Debug/Release/shared identity from proposed approved-commit checkout, archive/signing, TestFlight and publication gates. GitHub Actions currently reports zero runs; no native release automation is established. Documentation only; no build, tag, merge, deployment, install or phone-data copy. Based on PR #14 device policy; other release PRs remain separate.
+
 ## Device-update policy — no new Mac snapshots
 
 Owner removed the routine pre-install phone-to-Mac backup requirement. Use [the current coverage/risk preflight](DEVICE_UPDATE_POLICY.md); flag unsynced work, recordings and local-only state, preserve existing data/backups, and keep in-place/idle/notice and destructive-action gates. Older backup/installation descriptions below are retained historical evidence, not requirements to create another snapshot. This documentation update made no phone copy, install, deletion or production change.

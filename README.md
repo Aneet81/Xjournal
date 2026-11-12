@@ -4,6 +4,8 @@ A personal native SwiftUI iOS journal. Talk with an AI companion, end the conver
 
 Start with [AGENTS.md](AGENTS.md) for workflow and the document map. [Requirements](REQUIREMENTS.md) describe the product; [Status](docs/STATUS.md) distinguishes implementation, deployment and verification; [Architecture](docs/ARCHITECTURE.md) maps the source.
 
+See [Development and release workflow](docs/DEVELOPMENT_RELEASE_WORKFLOW.md) for branch, candidate, archive and TestFlight gates.
+
 ## Open and run
 
 - Open the root `MirrorJournal.xcodeproj`; scheme `MirrorJournal`. The obsolete `outputs/MirrorJournal-iOS` export was moved to Trash; do not recreate it.
