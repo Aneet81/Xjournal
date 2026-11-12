@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Manual unsigned candidate preparation — pending activation
+
+[Workflow and limits](MANUAL_RELEASE_PREPARATION.md): manual-only main-reachable SHA/tag gate, synthetic privacy checks, unsigned Simulator compilation and provenance summary. Depends on PR #15/#14 and selected source containing PR #6/#7 checks. No hosted run, build/sign/upload/deploy/install/merge or phone copy. Original development checkout preserved; separate detached staging is explicitly UNAPPROVED.
+
 ## Development and release workflow
 
 [Workflow](DEVELOPMENT_RELEASE_WORKFLOW.md) separates verified Debug/Release/shared identity from proposed approved-commit checkout, archive/signing, TestFlight and publication gates. GitHub Actions currently reports zero runs; no native release automation is established. Documentation only; no build, tag, merge, deployment, install or phone-data copy. Based on PR #14 device policy; other release PRs remain separate.
