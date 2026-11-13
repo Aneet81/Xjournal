@@ -52,7 +52,11 @@ final class VoiceJournalCoordinator {
         }.map { "\($0.sessionID):\($0.localRevision):\($0.remoteRevision ?? 0)" }.sorted()
         return keys.isEmpty ? nil : keys.joined(separator: "|")
     }
-    var idleMessage: String { savedDay == nil ? "Let’s talk" : "Journal organized and saved on this phone" }
+    var idleMessage: String {
+        if completedWithoutJournalAddition { return "Conversation saved. No new journal content was added." }
+        return savedDay == nil ? "Let’s talk" : "Journal organized and saved on this phone"
+    }
+    private var completedWithoutJournalAddition = false
     var captionProjectionError: String? {
         guard captionProjectionNeedsRetry else { return nil }
         if legacyCaptions.hasUnconfirmedWrites { return "Some captions may exist only in memory because retry storage failed. Keep the app open and retry; closing may lose unconfirmed words." }
@@ -325,6 +329,7 @@ final class VoiceJournalCoordinator {
         let began=ProcessInfo.processInfo.systemUptime
         error = nil
         savedDay = nil
+        completedWithoutJournalAddition = false
         organizationNeedsRetry = false
         do {
             // Full session capture is now the only new-talk workflow; retain an existing upload pause.
@@ -1152,7 +1157,7 @@ final class VoiceJournalCoordinator {
         try audioRecovery.freezeTranscript(id: conversation.id, package: package)
         conversation.hwmtRestoredSession = try JSONEncoder().encode(package)
         try context.save()
-        isProcessing = true; savedDay = nil; status = "Saving complete conversation…"
+        isProcessing = true; savedDay = nil; completedWithoutJournalAddition = false; status = "Saving complete conversation…"
         defer { isProcessing = false; recoveryRevision += 1 }
         await syncTurns?(true)
         try Task.checkCancellation()
@@ -1183,7 +1188,12 @@ final class VoiceJournalCoordinator {
             try audioRecovery.saveOrganizedFields(id: conversation.id, revision: package.revision, fields: fields)
         }
         let outcome = try VoiceOrganizationRecovery.applyFull(fields, package: package, talk: conversation, context: context)
-        organizationNeedsRetry = false; status = "Saved"; error = nil; savedDay = outcome.entry?.dayKey
+        // A valid empty response finishes this session without adding journal text.
+        // Keep its receipt/source and avoid a fabricated journal-save confirmation or tab jump.
+        completedWithoutJournalAddition = fields.sections.items.isEmpty
+        organizationNeedsRetry = false; error = nil
+        savedDay = completedWithoutJournalAddition ? nil : outcome.entry?.dayKey
+        status = completedWithoutJournalAddition ? "Conversation saved. No new journal content was added." : "Saved"
         if let cloud, let persistence { await cloud.syncPending(context, persistence: persistence) }
     }
 

@@ -205,6 +205,56 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             await capture.sync(owner:self.resumeOwner,drainClosed:true,waitForCompletion:true,immutableSessionStorage:true,storageVersion:4,upload:upload)
         },reflectionScope:{"account:"+self.resumeOwner})
     }
+    func testEmptyOrganizerResultPreservesRawSessionAndReportsNoJournalAdditionWithoutRetry() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        var calls=0
+        let existing=DailyEntry(date:talk.date);existing.journal="Existing journal wording.";existing.didRight="Existing highlight."
+        db.mainContext.insert(existing);try db.mainContext.save()
+        let previousUpdate=existing.updatedAt
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+            organizeTranscript:{_ in calls += 1;return self.fields("")})
+        resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
+        try captions(voice,talk)
+        await voice.closed(confirmed:true,conversation:talk)
+        XCTAssertTrue(talk.applied);XCTAssertEqual(calls,1)
+        XCTAssertNil(voice.savedDay,"Empty organization must not navigate to an unchanged journal")
+        XCTAssertEqual(voice.idleMessage,"Conversation saved. No new journal content was added.")
+        XCTAssertNil(voice.conversationError);XCTAssertFalse(voice.organizationNeedsRetry)
+        XCTAssertEqual(existing.journal,"Existing journal wording.");XCTAssertEqual(existing.didRight,"Existing highlight.")
+        XCTAssertEqual(existing.updatedAt,previousUpdate)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
+        XCTAssertTrue(try capture.transcriptPackage(sessionID:talk.id).transcript.contains("I tried. I tried."))
+        await voice.recoverPending();await voice.resumeAcknowledgedOrganization()
+        XCTAssertEqual(calls,1,"A valid empty response must not create a paid retry loop")
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
+    }
+    func testNewNonemptyResultReplacesPreviousEmptyCompletionFeedback() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        var result=fields("")
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+            organizeTranscript:{_ in result})
+        resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
+        try captions(voice,talk);await voice.closed(confirmed:true,conversation:talk)
+        XCTAssertNil(voice.savedDay)
+        let second=VoiceConversation(date:.now);second.isJournalSession=true
+        db.mainContext.insert(second);try db.mainContext.save()
+        capture.begin(id:second.id,startedAt:second.startedAt,dayKey:try VoiceConversationStore.resolveDayKey(for:second,context:db.mainContext))
+        result=fields("I tried. I tried.")
+        try captions(voice,second);await voice.closed(confirmed:true,conversation:second)
+        XCTAssertNotNil(voice.savedDay)
+        XCTAssertEqual(voice.idleMessage,"Journal organized and saved on this phone")
+    }
+    func testEmptyOrganizerFeedbackIsTransientAndDoesNotClaimSuccessAfterRelaunch() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+            organizeTranscript:{_ in self.fields("")})
+        resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
+        try captions(voice,talk);await voice.closed(confirmed:true,conversation:talk)
+        let reopened=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture)
+        resumeConfigure(reopened,db,capture,upload:{$0.session_payload.revision})
+        XCTAssertEqual(reopened.idleMessage,"Let’s talk")
+        XCTAssertTrue(talk.applied);XCTAssertNil(reopened.savedDay)
+    }
     func testAutomaticRecoveryDoesNotRestartSavingWhileAwaitingCloudAck() async throws {
         let (db,talk,capture,folder)=try fixture()
         var syncChecks=0, organizationCalls=0
