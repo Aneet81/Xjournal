@@ -10,6 +10,7 @@ struct AppRootView: View {
     @State private var feedback = AppFeedback()
     @State private var voice = VoiceJournalCoordinator()
     @State private var profile = PersonalProfileStore()
+    @State private var typedOrganization = TypedJournalOrganization()
     @State private var supabase = SupabaseBackup()
     @State private var settingsPath: [JournalSettingsRoute] = []
 
@@ -33,6 +34,10 @@ struct AppRootView: View {
             let initialTab: AppTab = .voice
         #endif
         _selectedTab = State(initialValue: initialTab)
+    }
+
+    private func pumpTypedOrganization() async {
+        await typedOrganization.pump(context:modelContext,scope:{supabase.profileScope},stamp:{supabase.memoryScope ?? supabase.profileScope},idle:{!voice.isActive && !voice.isProcessing && !voice.isFinalizing},organize:{try await voice.organizeTypedTranscript($0)},backup:{await supabase.sync()})
     }
 
     var body: some View {
@@ -65,6 +70,7 @@ struct AppRootView: View {
         .environment(feedback)
         .onChange(of: scenePhase) { _, phase in if phase != .active { feedback.clear() } }
         .environment(voice)
+        .environment(typedOrganization)
         .environment(supabase)
         .environment(profile)
         .onChange(of:supabase.diagnosticsScope,initial:true) {_,scope in
@@ -88,11 +94,16 @@ struct AppRootView: View {
                 if try ManualTimeEditRepair.importIfPresent(ownerScope: supabase.profileScope, context: modelContext) { await supabase.sync() }
             } catch { archiveImportError = "Time correction allowance needs review; saved time is kept." }
             #endif
+            #if DEBUG
+            do {try TypedJournalOrganization.enrollRequestedExistingJournal(environment:ProcessInfo.processInfo.environment,owner:supabase.profileScope,context:modelContext)}
+            catch {archiveImportError="Requested typed organization could not be queued; saved journal is kept."}
+            #endif
             // The foreground loop may have run before authentication finished. Retry retained
             // checkpoints as soon as configuration is ready instead of waiting for its next tick.
             await supabase.syncTurnCheckpoints()
             await voice.resumeAcknowledgedOrganization()
             voice.refreshCaptionSaveStatus()
+            await pumpTypedOrganization()
             #if DEBUG
             if let day=ProcessInfo.processInfo.environment["JOURNAL_DAY_MEMORY_PROBE"] {
                 await DayMemoryProbe.run(day:day,backup:supabase)
@@ -112,6 +123,7 @@ struct AppRootView: View {
                     await supabase.syncTurnCheckpoints()
                     await voice.resumeAcknowledgedOrganization()
                     voice.refreshCaptionSaveStatus()
+                    await pumpTypedOrganization()
                 }
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
             }

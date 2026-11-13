@@ -8,6 +8,8 @@ Core source audit: November 1, 2026; Supabase integration November 2 and single-
 
 On activation, pending real sessions recover before eligible completed-day reflection. Initial live context includes the last 12,000 characters of today's notes. Requested historical days use the separate authenticated Supabase reader described below. Runtime conversation and post-End extraction use distinct instructions.
 
+Journal “+” separately saves exact text and an embedded `TypedJournalOrganization` job in `DailyEntry`, then uses the same organizer while voice is idle. `AppRootView` resumes eligible jobs on startup/foreground maintenance. Local field-generation markers protect intervening manual edits; no new cloud table or voice session is created. [Typed recovery contract](ORGANIZATION_RECOVERY.md#typed-additions).
+
 ## Backend HWMT schedule
 
 `supabase/functions/hwmt-runner` is a secret-authenticated worker; the deployed scheduled-backend migration owns settings, leases and source FKs. `AIUsageSettingsView` saves owner clock/zone/threshold via `SupabaseBackup`, which receives canonical findings and excludes managed-day findings uploads. `HWMTAnalysis` gates local inference after managed handover. Cron/private secrets are deployed and idle; build 18 is installed and owner schedule activation remains a separate gate. [Actual status and design](HWMT_BACKEND.md).

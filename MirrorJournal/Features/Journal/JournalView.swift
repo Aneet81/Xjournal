@@ -41,6 +41,9 @@ struct JournalView: View {
                         onNextMonth: { changeMonth(1) }, onToday: { select(.now) }
                     )
                     .id("calendar")
+                    if let day=selectedDate.map({DateKeys.dayKey(for:$0)}) {
+                        DayRatingControl(dayKey:day)
+                    }
                     if let entry = selectedEntry, showsDayContent {
                         InlineDayView(entry: entry, allowsEditing: showsManualInput)
                             .id(entry.dayKey + (showsManualInput ? "-edit" : "-read"))
@@ -199,6 +202,8 @@ private struct InlineDayView: View {
     @Environment(CloudSyncCoordinator.self) private var cloud
     @Environment(SupabaseBackup.self) private var backup
     @Environment(AppFeedback.self) private var feedback
+    @Environment(TypedJournalOrganization.self) private var typedOrganization
+    @Environment(VoiceJournalCoordinator.self) private var voice
     @State private var timeDraft = Date()
     @State private var showsAddition = false
     @State private var addition = ""
@@ -247,6 +252,21 @@ private struct InlineDayView: View {
                 }
             }
             if let saveError { Text(saveError).font(.caption).foregroundStyle(.red) }
+            if entry.typedOrganizationData != nil, (try? TypedJournalOrganization.state(entry)) == nil {
+                Text("Organization needs review · your text is saved").font(.caption).foregroundStyle(.secondary)
+            }
+            if let jobs=try? TypedJournalOrganization.state(entry).jobs, !jobs.isEmpty {
+                Text(jobs.contains(where:{$0.held}) ? "Text changed · organization kept for review" : "Text saved · organization pending").font(.caption).foregroundStyle(.secondary)
+                if jobs.contains(where:{!$0.held && $0.attempts>=3}), let owner=backup.profileScope {
+                    Button("Retry organization") {
+                        Task {
+                            do {try TypedJournalOrganization.retry(entry:entry,owner:owner,context:context);await pumpTypedOrganization()}
+                            catch {saveError="Couldn’t resume organization. Your text is saved."}
+                        }
+                    }.font(.caption).disabled(voice.isActive || voice.isProcessing)
+                }
+            }
+
             if showsRating && editable {
                 Picker(
                     "Rating",
@@ -254,6 +274,7 @@ private struct InlineDayView: View {
                         get: { entry.rating ?? 0 },
                         set: {
                             guard DateEditPolicy.isEditable(dayKey: entry.dayKey) else { return }
+                            guard ManualJournalEdit.recordEdit("rating",entry:entry) else {return}
                             entry.ratingNumber = nil
                             entry.rating = $0 == 0 ? nil : $0
                             changed()
@@ -294,11 +315,13 @@ private struct InlineDayView: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") {
-                            if ManualJournalEdit.append(addition, to: additionSection, entry: entry,
-                                save: { persistence.save(context) }) {
+                            if TypedJournalOrganization.save(addition,section:additionSection,entry:entry,owner:backup.diagnosticsScope ?? "device",persist:{persistence.save(context)}) {
                                 showsAddition = false; addition = ""; saveError = nil
                                 feedback.show(.journalSaved)
-                                Task { await backup.sync() }
+                                Task {
+                                    await backup.sync()
+                                    await pumpTypedOrganization()
+                                }
                             } else { saveError = persistence.errorMessage ?? "This addition could not be saved."; feedback.show(.saveFailed) }
                         }.disabled(addition.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("save-journal-addition")
@@ -326,6 +349,10 @@ private struct InlineDayView: View {
             .accessibilityLabel("Rating \(entry.hasRating ? entry.ratingText : "not set")")
     }
 
+    private func pumpTypedOrganization() async {
+        await typedOrganization.pump(context:context,scope:{backup.profileScope},stamp:{backup.memoryScope ?? backup.profileScope},idle:{!voice.isActive && !voice.isProcessing && !voice.isFinalizing},organize:{try await voice.organizeTypedTranscript($0)},backup:{await backup.sync()})
+    }
+
     private func time(_ title: String, field: String, path: ReferenceWritableKeyPath<DailyEntry, String>) -> some View {
         VStack(spacing: 4) {
             Text(title).font(.caption).foregroundStyle(.secondary)
@@ -345,7 +372,8 @@ private struct InlineDayView: View {
                 showsRating = false
             } label: {
                 Text(entry[keyPath: path].isEmpty ? "—" : entry[keyPath: path]).font(.headline.monospacedDigit())
-                    .frame(minHeight: 44)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(title + " time")
         }.frame(maxWidth: .infinity)
     }
@@ -405,6 +433,8 @@ private struct InlineDayView: View {
             get: { entry[keyPath: path] },
             set: { value in
                 guard DateEditPolicy.isEditable(dayKey: entry.dayKey) else { return }
+                guard let field=ManualJournalEdit.fieldPaths.first(where:{$0.value==path})?.key,
+                      ManualJournalEdit.recordEdit(field,entry:entry) else {saveError="This change could not be saved.";return}
                 entry[keyPath: path] = value
                 changed()
             })

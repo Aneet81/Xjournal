@@ -2,6 +2,35 @@ import XCTest
 
 final class JournalFlowTests: XCTestCase {
     @MainActor
+    func testTypedYesterdayOrganizesAndUnratedControlDisappearsAfterSave() {
+        let app=XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"]=UUID().uuidString
+        app.launchEnvironment["JOURNAL_TYPED_ORGANIZATION_PREVIEW"]="1"
+        app.launchEnvironment["MIRROR_INITIAL_TAB"]="journal"
+        app.launch()
+        let yesterday=dateKey(Calendar.current.date(byAdding:.day,value:-1,to:.now)!)
+        let calendarDay=app.buttons["day-"+yesterday]
+        XCTAssertTrue(calendarDay.waitForExistence(timeout:10));calendarDay.tap()
+        let rating=app.buttons["yesterday-rating-4"]
+        XCTAssertTrue(rating.waitForExistence(timeout:5))
+        let plus=app.buttons["add-to-journal"];reveal(plus,in:app,upwards:true);plus.tap()
+        let editor=app.textViews["journal-addition-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout:5));editor.tap();editor.typeText("My exact synthetic typed journal.")
+        app.buttons["save-journal-addition"].tap()
+        let learned=app.staticTexts["read-learned-"+yesterday]
+        let organized=XCTNSPredicateExpectation(predicate:NSPredicate(format:"label CONTAINS %@","Sorted synthetic lesson."),object:learned)
+        XCTAssertEqual(XCTWaiter.wait(for:[organized],timeout:10),.completed)
+        XCTAssertTrue(app.staticTexts["read-journal-"+yesterday].label.contains("My exact synthetic typed journal."))
+        reveal(rating,in:app,upwards:false);rating.tap()
+        let gone=XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:rating)
+        XCTAssertEqual(XCTWaiter.wait(for:[gone],timeout:5),.completed)
+        app.terminate();app.launch()
+        XCTAssertTrue(calendarDay.waitForExistence(timeout:10));calendarDay.tap()
+        XCTAssertFalse(app.buttons["yesterday-rating-4"].exists)
+        let screenshot=XCTAttachment(screenshot:app.screenshot());screenshot.name="Typed yesterday organized and rated";screenshot.lifetime = .keepAlways;add(screenshot)
+    }
+
+    @MainActor
     func testHomeRatingSavesWithoutPopupAndRemainsPendingWithoutCloud() {
         let app = launch()
         let rating = app.buttons["home-rating-4"]

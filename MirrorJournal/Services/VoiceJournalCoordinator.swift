@@ -430,6 +430,20 @@ final class VoiceJournalCoordinator {
         return RecentJournalContext.select(entries, today: dayKey, calendar: calendar)
     }
 
+    func organizeTypedTranscript(_ text:String) async throws -> FullJournalFields {
+        guard !isActive,!isProcessing,!recoveringAudio else {throw TypedJournalOrganization.Failure.unavailable}
+        let prior=status
+        isProcessing=true;status="Organizing typed entry…"
+        defer {isProcessing=false;status=prior}
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil {
+            let preview=ProcessInfo.processInfo.environment["JOURNAL_TYPED_ORGANIZATION_PREVIEW"] == "1"
+            return FullJournalFields(wakeUp:"",studyHours:"",workHours:"",didRight:preview ? "Sorted synthetic progress.":"",learned:preview ? "Sorted synthetic lesson.":"",forTomorrow:"",journal:"",didWrong:"",bedtime:"",rating:nil)
+        }
+        #endif
+        return try await organizeTranscript(text)
+    }
+
     func end() async {
         diagnostics.record(.endRequested,context:diagnosticContext(current?.id))
         if live.state == .connecting { live.cancelConnecting() } else { await live.end() }

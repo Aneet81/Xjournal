@@ -53,6 +53,9 @@ struct MirrorJournalApp: App {
                         finding.sourceUpdatedAt = old.updatedAt.addingTimeInterval(-1)
                         context.insert(finding)
                     }
+                    if ProcessInfo.processInfo.environment["JOURNAL_TYPED_ORGANIZATION_PREVIEW"] == "1" {
+                        context.insert(DailyEntry(date:Calendar.current.date(byAdding:.day,value:-1,to:.now)!))
+                    }
                     let today = DailyEntry(date: .now)
                     today.journal = String(repeating: "A synthetic day for testing journal storage and reflection. ", count: 8)
                     context.insert(today)
