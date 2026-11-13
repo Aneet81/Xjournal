@@ -139,11 +139,6 @@ struct AppRootView: View {
             // Restore normal Auto-Lock on completion or backgrounding; manual lock still works.
             UIApplication.shared.isIdleTimerDisabled = syncing && scenePhase == .active
         }
-        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
-            if !voice.isActive {
-                profile.prepareTalkHistory(today: DateKeys.dayKey(for: .now), calendar: .current)
-            }
-        }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .task {
             #if DEBUG
@@ -235,7 +230,7 @@ struct AppRootView: View {
                 if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil { return }
             #endif
             do {
-                _ = try JournalArchiveImporter.importBundledArchive(into: modelContext)
+                _ = try JournalArchiveImporter.importAvailableBundledArchive(into: modelContext)
             } catch {
                 archiveImportError = error.localizedDescription
             }

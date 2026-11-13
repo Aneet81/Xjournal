@@ -10,6 +10,8 @@ On activation, pending real sessions recover before eligible completed-day refle
 
 Journal “+” separately saves exact text and an embedded `TypedJournalOrganization` job in `DailyEntry`, then uses the same organizer while voice is idle. `AppRootView` resumes eligible jobs on startup/foreground maintenance. Local field-generation markers protect intervening manual edits; no new cloud table or voice session is created. [Typed recovery contract](ORGANIZATION_RECOVERY.md#typed-additions).
 
+PersonalProfileStore owns a same-container committed-save observer that only invalidates RAM history caches. Preparation retains a normalized sentence corpus across per-Talk random samples, guards owner/date/calendar/decision changes and checks archive revision before fetching. AppRootView no longer rebuilds history inside every save notification. [Evidence and cold-device limit](HANG_INVESTIGATION.md#build-29-voice-history-preparation-hang).
+
 ## Backend HWMT schedule
 
 `supabase/functions/hwmt-runner` is a secret-authenticated worker; the deployed scheduled-backend migration owns settings, leases and source FKs. `AIUsageSettingsView` saves owner clock/zone/threshold via `SupabaseBackup`, which receives canonical findings and excludes managed-day findings uploads. `HWMTAnalysis` gates local inference after managed handover. Cron/private secrets are deployed and idle; build 18 is installed and owner schedule activation remains a separate gate. [Actual status and design](HWMT_BACKEND.md).

@@ -137,6 +137,11 @@ enum PersonalProfileError: LocalizedError {
     private var archive = Archive()
     private var loadFailed = false
     private var container: ModelContainer?
+    @ObservationIgnored private var historyObserver: NSObjectProtocol?
+    @ObservationIgnored private var historyRevision: UInt64 = 0
+    @ObservationIgnored private(set) var historyCorpusBuilds = 0
+    @ObservationIgnored private(set) var historyArchiveBuilds = 0
+    deinit { if let historyObserver { NotificationCenter.default.removeObserver(historyObserver) } }
     private var scope: () -> String? = { nil }
     private(set) var warning: String?
     private(set) var processingNote: String?
@@ -155,7 +160,12 @@ enum PersonalProfileError: LocalizedError {
         } catch { loadFailed = true; warning = "The profile file could not be opened. It is preserved; no profile is sent to Talk." }
     }
     func configure(container: ModelContainer, scope: @escaping () -> String?) {
+        if let historyObserver { NotificationCenter.default.removeObserver(historyObserver) }
         self.container = container; self.scope = scope
+        invalidateTalkHistory()
+        historyObserver = NotificationCenter.default.addObserver(forName:ModelContext.didSave,object:nil,queue:.main) { [weak self] note in
+            MainActor.assumeIsolated { self?.observeHistorySave(note) }
+        }
         // Bind before automatic sharing, even when no suggestion/control has been saved.
         // A failed owner write holds automatic context rather than sharing an unbound archive.
         if !loadFailed, archive.owner == nil, scope() != nil { try? commit { _ in } }
@@ -209,7 +219,7 @@ enum PersonalProfileError: LocalizedError {
             try JSONEncoder().encode(next).write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
         } catch { warning = PersonalProfileError.storage.localizedDescription; throw PersonalProfileError.storage }
         archive = next; warning = nil
-        if decision || restoring || adoptingDevice { talkHistory = nil }
+        if decision || restoring || adoptingDevice { invalidateTalkHistory() }
     }
     func adoptDeviceProfile() throws {
         guard canAdoptDeviceProfile else { throw PersonalProfileError.locked }
@@ -409,16 +419,54 @@ enum PersonalProfileError: LocalizedError {
         }
     }
     /// The app uses this instead of the independent raw recent-note route. No write/API call.
-    // RAM only; never reused across owners/dates. Rebuild from committed records on foreground refresh.
-    @ObservationIgnored private var talkHistory: (owner: String, day: String, text: String)?
+    // RAM only. Save notifications invalidate; they never fetch or tokenize synchronously.
+    private struct HistoryKey: Equatable {
+        let owner: String
+        let day: String
+        let calendar: String
+        let revision: UInt64
+    }
+    @ObservationIgnored private var talkHistory: (key: HistoryKey, text: String)?
+    @ObservationIgnored private var historyCorpus: (key: HistoryKey, records: [TalkHistorySample.Record], supplement: String)?
+    private func invalidateTalkHistory() {
+        historyRevision &+= 1
+        talkHistory=nil;historyCorpus=nil;archiveContextCache=nil
+    }
+    private func historyKey(owner:String,today:String,calendar:Calendar) -> HistoryKey {
+        .init(owner:owner,day:today,calendar:String(describing:calendar.identifier)+":"+calendar.timeZone.identifier+":"+String(calendar.firstWeekday),revision:historyRevision)
+    }
+    private func observeHistorySave(_ note:Notification) {
+        guard let context=note.object as? ModelContext, context.container === container else {return}
+        let keys:[ModelContext.NotificationKey] = [.insertedIdentifiers,.updatedIdentifiers,.deletedIdentifiers]
+        guard let info=note.userInfo else {invalidateTalkHistory();return}
+        var recognized=false
+        for key in keys {
+            guard let raw=info[key.rawValue] ?? info[key] else {continue}
+            let ids:[PersistentIdentifier]
+            if let list=raw as? [PersistentIdentifier] {ids=list}
+            else if let set=raw as? Set<PersistentIdentifier> {ids=Array(set)}
+            else {invalidateTalkHistory();return}
+            recognized=true
+            if ids.contains(where:{["DailyEntry","VoiceConversation","VoiceTranscriptFragment"].contains($0.entityName)}) {invalidateTalkHistory();return}
+        }
+        if !recognized || (info[ModelContext.NotificationKey.invalidatedAllIdentifiers.rawValue] as? Bool) == true {invalidateTalkHistory()}
+    }
 
     func prepareTalkHistory(today: String, calendar: Calendar) {
-        talkHistory = nil
         guard automaticEnabled, accessible, archive.owner == scope(), let owner = scope(), let container,
               let date = DateKeys.date(forDayKey: today, calendar: calendar),
-              let first = calendar.date(byAdding: .day, value: -28, to: date) else { return }
+              let first = calendar.date(byAdding: .day, value: -28, to: date) else {talkHistory=nil;return}
+        let key=historyKey(owner:owner,today:today,calendar:calendar)
+        if talkHistory?.key == key {return}
         _ = archiveContext(today: today)
+        if let corpus=historyCorpus,corpus.key == key {
+            var random=SystemRandomNumberGenerator()
+            talkHistory=(key,TalkHistorySample.select(corpus.records,using:&random)+corpus.supplement)
+            return
+        }
         do {
+            historyCorpusBuilds += 1
+            let tokenizer=NLTokenizer(unit:.sentence)
             let oldest = DateKeys.dayKey(for: first, calendar: calendar)
             let db = ModelContext(container); db.autosaveEnabled = false
             var request = FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey >= oldest && $0.dayKey < today })
@@ -431,14 +479,14 @@ enum PersonalProfileError: LocalizedError {
                     let override = archive.automaticOverrides?[entry.dayKey + ":" + (field == "Journal" ? "journal" : "forTomorrow")]
                     if override?.dismissed == true { continue }
                     let excluded = archive.items.filter { $0.status == .dismissed || $0.edited }.map(\.original)
-                    let sentences = TalkHistorySample.sentences(value).compactMap { sentence -> String? in
+                    let sentences = TalkHistorySample.sentences(value, using:tokenizer).compactMap { sentence -> String? in
                         if excluded.contains(where: { ProfileDigest.canonical($0) == ProfileDigest.canonical(sentence) }) { return nil }
                         if let override, ProfileDigest.canonical(override.quote) == ProfileDigest.canonical(sentence) {
                             return override.correction ?? sentence
                         }
                         return sentence
                     }
-                    records.append(.init(day: entry.dayKey, field: field, text: sentences.joined(separator: " ")))
+                    records.append(.init(day: entry.dayKey, field: field, text: sentences.joined(separator: " "),preparedSentences:sentences))
                 }
             }
             var random = SystemRandomNumberGenerator()
@@ -455,28 +503,30 @@ enum PersonalProfileError: LocalizedError {
                 fragments.includePendingChanges = false; fragments.fetchLimit = 200
                 let words = try db.fetch(fragments).map(\.text).joined(separator: " ")
                 let day = talk.journalDayKey ?? "date unknown"
-                for sentence in TalkHistorySample.sentences(words).shuffled() {
+                for sentence in TalkHistorySample.sentences(words,using:tokenizer).shuffled() {
                     guard !records.contains(where: { $0.text.contains(sentence) }) else { continue }
                     let line = "Saved user speech; organization incomplete; date: \(day): \(sentence)\n"
                     if supplement.count + line.count <= 2000 { supplement += line }
                 }
                 if supplement.count >= 1700 { break }
             }
-            if !supplement.isEmpty { text += "\nSupplemental saved user speech (not new speech in this Talk):\n" + supplement }
-            guard scope() == owner else { return }
-            talkHistory = (owner, today, text)
+            if !supplement.isEmpty {supplement="\nSupplemental saved user speech (not new speech in this Talk):\n"+supplement}
+            text += supplement
+            guard scope() == owner,historyRevision == key.revision else { return }
+            historyCorpus=(key,records,supplement)
+            talkHistory = (key, text)
         } catch { talkHistory = nil } // Optional context must not prevent Talk.
     }
 
     private func consumeTalkHistory(today: String, calendar: Calendar) -> String {
-        if talkHistory?.owner != scope() || talkHistory?.day != today { prepareTalkHistory(today: today, calendar: calendar) }
+        if let owner=scope(),talkHistory?.key != historyKey(owner:owner,today:today,calendar:calendar) { prepareTalkHistory(today: today, calendar: calendar) }
         let text = talkHistory?.text ?? ""
         talkHistory = nil
         // Foreground/idle refresh prepares the next sample. Do not rescan during audio playback.
         return text
     }
 
-    @ObservationIgnored private var archiveContextCache: (owner: String, fingerprint: String, text: String)?
+    @ObservationIgnored private var archiveContextCache: (owner: String, day: String, revision: UInt64, fingerprint: String, text: String)?
 
     /// Read a fresh committed indexed date; never return an empty local result as cloud absence.
     func readTalkJournal(day: String) throws -> DayMemory? {
@@ -494,13 +544,19 @@ enum PersonalProfileError: LocalizedError {
     /// A bounded extractive overview across the whole local archive, not a synthesized identity.
     private func archiveContext(today: String) -> String {
         guard automaticEnabled, accessible, archive.owner == scope(), let owner = scope(), let container else { return "" }
+        if let cache=archiveContextCache,cache.owner==owner,cache.day==today,cache.revision==historyRevision {return cache.text}
         do {
+            historyArchiveBuilds += 1
+            let tokenizer=NLTokenizer(unit:.sentence)
             let db = ModelContext(container); db.autosaveEnabled = false
             var query = FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey < today }, sortBy: [SortDescriptor(\.dayKey)])
             query.includePendingChanges = false; query.fetchLimit = 10001
             let rows = try db.fetch(query)
-            guard rows.count <= 10000 else { return "Historical overview unavailable: local archive exceeds the indexing bound. Exact dates remain retrievable." }
-            guard !rows.isEmpty else { return "" }
+            guard rows.count <= 10000 else {
+                let text="Historical overview unavailable: local archive exceeds the indexing bound. Exact dates remain retrievable."
+                archiveContextCache=(owner,today,historyRevision,"over-bound",text);return text
+            }
+            guard !rows.isEmpty else {archiveContextCache=(owner,today,historyRevision,"empty","");return ""}
             let decisions = try JSONEncoder().encode(archive.automaticOverrides)
             let fingerprint = ProfileDigest.make([today, String(decoding: decisions, as: UTF8.self)] + rows.map { $0.dayKey + String($0.updatedAt.timeIntervalSinceReferenceDate) } + archive.items.map { $0.original + $0.text + $0.status.rawValue })
             if let cache = archiveContextCache, cache.owner == owner, cache.fingerprint == fingerprint { return cache.text }
@@ -523,7 +579,7 @@ enum PersonalProfileError: LocalizedError {
                         let key = entry.dayKey + ":" + (field == "Journal" ? "journal" : "forTomorrow")
                         let control = archive.automaticOverrides?[key]
                         if control?.dismissed == true { continue }
-                        for original in TalkHistorySample.sentences(value) {
+                        for original in TalkHistorySample.sentences(value,using:tokenizer) {
                             if archive.items.contains(where: { ($0.status == .dismissed || $0.edited) && ProfileDigest.canonical($0.original) == ProfileDigest.canonical(original) }) { continue }
                             let sentence = control?.quote == original ? (control?.correction ?? original) : original
                             let line = "\(entry.dayKey) [\(field)]: \(sentence)\n"
@@ -534,7 +590,7 @@ enum PersonalProfileError: LocalizedError {
                 if text.utf8.count + block.utf8.count <= 18000 { text += block }
             }
             if excerptCount == 0 { text = "" }
-            archiveContextCache = (owner, fingerprint, text)
+            archiveContextCache = (owner, today, historyRevision, fingerprint, text)
             return text
         } catch { return "" }
     }
@@ -636,10 +692,10 @@ enum PersonalProfileError: LocalizedError {
 
 /// Random source-preserving sample; no model call, receipt requirement or journal mutation.
 enum TalkHistorySample {
-    struct Record { let day: String; let field: String; let text: String }
-    static func sentences(_ text: String) -> [String] {
+    struct Record { let day: String; let field: String; let text: String; var preparedSentences: [String]? = nil }
+    static func sentences(_ text: String, using tokenizer:NLTokenizer = NLTokenizer(unit:.sentence)) -> [String] {
         guard text.utf8.count <= 256_000 else { return [] }
-        let tokenizer = NLTokenizer(unit: .sentence); tokenizer.string = text
+        tokenizer.string = text
         var result: [String] = []
         tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
             let sentence = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -649,11 +705,12 @@ enum TalkHistorySample {
         return result
     }
     static func select<R: RandomNumberGenerator>(_ records: [Record], using random: inout R) -> String {
+        let tokenizer=NLTokenizer(unit:.sentence)
         let grouped = Dictionary(grouping: records.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }, by: \.day)
         var result = "Historical journal excerpts (partial dated user reports; For tomorrow records a plan):\n"
         var selected = 0
         for day in grouped.keys.sorted().shuffled(using: &random) {
-            let candidates = (grouped[day] ?? []).flatMap { record in sentences(record.text).map { (record.field, $0) } }.shuffled(using: &random)
+            let candidates = (grouped[day] ?? []).flatMap { record in (record.preparedSentences ?? sentences(record.text,using:tokenizer)).map { (record.field, $0) } }.shuffled(using: &random)
             var lines: [String] = [], seen = Set<String>(), count = 0
             for (field, sentence) in candidates {
                 guard seen.insert(sentence).inserted else { continue }

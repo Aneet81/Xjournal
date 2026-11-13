@@ -21,6 +21,71 @@ import XCTest
     private func accept(_ store: PersonalProfileStore, _ item: PersonalProfileStore.Item, text: String? = nil) throws { try store.confirm(item.id, expectedRevision: item.revision, text: text, now: now) }
 
     private func automatic(_ store: PersonalProfileStore) -> String { store.prepareTalkHistory(today: "2026-11-06", calendar: calendar); return store.startupContext(today: "2026-11-06", calendar: calendar) }
+    func testCommittedChangesInvalidatePreparedHistoryButUnrelatedAndEmptySavesDoNot() throws {
+        let (db,s,_)=try fixture()
+        let row=try entry(db,text:"A first synthetic story.")
+        s.prepareTalkHistory(today:"2026-11-06",calendar:calendar)
+        let initial=s.historyCorpusBuilds,archive=s.historyArchiveBuilds
+        for _ in 0..<4 {try db.mainContext.save();s.prepareTalkHistory(today:"2026-11-06",calendar:calendar)}
+        XCTAssertEqual(s.historyCorpusBuilds,initial);XCTAssertEqual(s.historyArchiveBuilds,archive)
+        let payload=FindingPayload(health:"",wealth:"",mood:"",time:"",pattern:"",helped:"",hurt:"",nextAction:"")
+        db.mainContext.insert(AIFinding(dayKey:row.dayKey,date:row.date,payload:payload));try db.mainContext.save()
+        s.prepareTalkHistory(today:"2026-11-06",calendar:calendar)
+        XCTAssertEqual(s.historyCorpusBuilds,initial,"Unrelated finding saves must not rebuild voice context")
+        let originalStamp=row.updatedAt
+        row.journal="A corrected synthetic story.";try db.mainContext.save()
+        XCTAssertEqual(row.updatedAt,originalStamp)
+        let text=automatic(s)
+        XCTAssertTrue(text.contains("corrected synthetic story"));XCTAssertFalse(text.contains("first synthetic story"))
+        XCTAssertEqual(s.historyCorpusBuilds,initial+1)
+        db.mainContext.delete(row);try db.mainContext.save()
+        XCTAssertFalse(automatic(s).contains("corrected synthetic story"))
+    }
+    func testWarmHistoryCorpusSurvivesConsumptionButChangesAcrossDayAndAccount() throws {
+        let (db,s,_)=try fixture();try entry(db,text:"A reusable synthetic source.")
+        _=automatic(s);let count=s.historyCorpusBuilds
+        for _ in 0..<5 {_=automatic(s)}
+        XCTAssertEqual(s.historyCorpusBuilds,count,"A fresh random selection reuses committed sentence records")
+        s.prepareTalkHistory(today:"2026-11-07",calendar:calendar)
+        XCTAssertEqual(s.historyCorpusBuilds,count+1)
+        s.configure(container:db,scope:{"account:other"})
+        XCTAssertTrue(s.startupContext(today:"2026-11-07",calendar:calendar).isEmpty)
+    }
+    func testRepresentativeSyntheticHistoryPreparationBenchmark() throws {
+        let (db,s,_)=try fixture()
+        let today=DateKeys.date(forDayKey:"2026-11-06",calendar:calendar)!
+        for offset in 1...400 {
+            let e=DailyEntry(date:calendar.date(byAdding:.day,value:-offset,to:today)!)
+            e.journal=String(repeating:"I worked on a synthetic journal archive. ",count:120)
+            e.forTomorrow="I plan to continue this synthetic example.";db.mainContext.insert(e)
+        }
+        try db.mainContext.save()
+        let start=Date();_=automatic(s);let cold=Date().timeIntervalSince(start)
+        let corpus=s.historyCorpusBuilds,archive=s.historyArchiveBuilds,startWarm=Date()
+        for _ in 0..<20 {_=automatic(s)}
+        let warm=Date().timeIntervalSince(startWarm)
+        XCTAssertEqual(s.historyCorpusBuilds,corpus);XCTAssertEqual(s.historyArchiveBuilds,archive)
+        print("Synthetic 400-day context: cold seconds=\(cold), 20 warm preparations/consumptions seconds=\(warm)")
+    }
+    func testEmptyHistoryCacheInvalidatesAfterFirstSavedEntry() throws {
+        let (db,s,_)=try fixture()
+        XCTAssertTrue(automatic(s).isEmpty)
+        let count=s.historyArchiveBuilds
+        for _ in 0..<5 {XCTAssertTrue(automatic(s).isEmpty)}
+        XCTAssertEqual(s.historyArchiveBuilds,count)
+        try entry(db,text:"A new first synthetic story.")
+        XCTAssertTrue(automatic(s).contains("new first synthetic story"))
+    }
+    func testCompletedSourceRemovesSupplementalUnorganizedSpeech() throws {
+        let (db,s,_)=try fixture()
+        let talk=VoiceConversation(date:now);talk.isJournalSession=true;talk.endedAt=now;talk.journalDayKey="2026-11-05"
+        db.mainContext.insert(talk)
+        db.mainContext.insert(VoiceTranscriptFragment(conversation:talk,eventID:"synthetic-supplement",speaker:"user",text:"A supplemental synthetic source."))
+        try db.mainContext.save()
+        XCTAssertTrue(automatic(s).contains("supplemental synthetic source"))
+        talk.applied=true;try db.mainContext.save()
+        XCTAssertFalse(automatic(s).contains("supplemental synthetic source"))
+    }
     func testArchiveOverviewAndFreshLocalLookupReachBeyondTwentyEightDays() throws {
         let (db, store, _) = try fixture()
         let old = try entry(db, day: "2020-07-05", text: "I learned to play the guitar.")

@@ -1,6 +1,20 @@
-# Recurring backup hang investigation
+# Recurring app hang investigations
 
-The shared cause in the three supplied symbolicated iPhone reports is fixed in local source: regular backup no longer constructs legacy raw conversation/fragment snapshots that its active writer immediately discards. The timer, hang detection, retained data and compact session uploader are unchanged. Build 5 is now installed. A bounded real-phone foreground observation shows shorter no-change backup intervals without a new related hang-report file; longer and active-Talk testing remain required.
+The original backup hang in builds 1/3/4 was fixed by avoiding discarded legacy raw snapshots in active backup. That repair remains present in build 29. It was not a guarantee against unrelated later main-thread work. The current build-29 finding and local follow-up are below; earlier installation evidence remains historical.
+
+## Build 29 voice-history preparation hang
+
+During PR #17 phone acceptance, typed organization and source retention passed in the UI. Owner-scoped read-only cloud checks confirmed the learning and plan substrings in both their original Journal field and organized Learned/For tomorrow fields at revision 5 on November 13. Only booleans and metadata were returned; no whole journal was exported or changed by the investigation.
+
+The screenshot shows 668 ms. A subsequently read symbolicated physical report samples 07:25:03.392–07:25:04.086 America/New_York, build 29, duration 694 ms and main-thread CPU 655 ms. It is a representative current-build report, **not an exact match to the screenshot incident**. Its main-thread stacks include SwiftData save notification → AppRootView global observer → PersonalProfileStore.prepareTalkHistory → archiveContext/NLTokenizer. Recovery and backup saves trigger the global callback; the foreground profile refresh also repeats preparation. The old activeBackup selection remains intact. Related system file counts are not unique incident counts.
+
+Using SwiftData's [committed-save notification identifiers](https://developer.apple.com/documentation/swiftdata/modelcontext/didsave), the local fix makes same-container save notifications invalidate RAM context only, with no fetch/tokenization on the notification path. Relevant journal/conversation/user-caption inserts, updates and deletes invalidate without relying on updatedAt. Unknown payloads invalidate conservatively; empty/unrelated saves do not. Prepared sentence records survive per-Talk sample consumption, while owner/day/calendar/decision changes prevent stale sharing. Per-Talk random selection remains. Archive results get a pre-fetch revision cache, including empty/over-bound results. Tokenizers are reused within a preparation pass, and prepared sentences avoid a second tokenization. Exact-date reading remains fresh and uncached.
+
+Synthetic 400-day benchmark against the prior source (counters added only) reproduced the defect: 21 corpus builds and 42 archive fetch passes versus one of each on the optimized path over a cold plus 20 warm cycles. Prior cold/warm-20 times were 109.7/913.6 ms; final fixed observation was 25.1/12.8 ms on this Mac/Simulator. Regression assertions fail against the prior implementation and pass after restoration of the fixed source. These are single local measurements, not phone latency or a universal speed guarantee. Cold first-preparation still fetches committed models; physical remeasurement remains required.
+
+The partially obscured red UI message also matches the source's mandatory bundled-2025-archive error. Startup now tolerates an absent optional development archive; a present corrupt archive still fails visibly. Automatic bundled import is disabled in Release, and no private archive was restored to the bundle. PR #6 independently changes this importer and release packaging; reconcile those guards at integration, and do not treat this fix as PR #6 artifact verification.
+
+Technical evidence is private under `/tmp/journal-pr17-technical-20261113/`: fixed-schema Diagnostics only, filtered system-report metadata and one exact app hang report. No journal, transcript, audio or recovery-content files were copied. No production data/settings were changed. Final regression/phone results are recorded in [Verification](VERIFICATION.md#typed-journal-organization-and-yesterday-rating--november-13-verification); build 29 remains installed until a separately coordinated update.
 
 ## Evidence and image limitation
 
