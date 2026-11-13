@@ -1,6 +1,18 @@
 # Recurring app hang investigations
 
-The original backup hang in builds 1/3/4 was fixed by avoiding discarded legacy raw snapshots in active backup. That repair remains present in build 29. It was not a guarantee against unrelated later main-thread work. The current build-29 finding and local follow-up are below; earlier installation evidence remains historical.
+The original backup hang in builds 1/3/4 was fixed by avoiding discarded legacy raw snapshots in active backup. That repair remains present in build 29. It was not a guarantee against unrelated later main-thread work. The build-29 history and build-30 audio findings and local follow-ups are below; earlier installation evidence remains historical.
+
+## Build 30 Bluetooth transition and End hardware waits
+
+The owner reported a brief screen hang switching live speaker output to Bluetooth; speech/capture continued afterward. The screenshot's 807 ms incident is matched by a build-30 physical report at **08:59:08.329–08:59:09.136 America/New_York, November 13**. All 80 main-thread samples pass through `LiveVoiceAudio.beginPlayback` → `AVAudioPlayerNode.play` → audio-clock I/O-cycle wait. Fixed-schema route diagnostics record recovery to 16 kHz input four milliseconds before the sampled stall. This is a hardware wait on MainActor, separate from the previously repaired journal-history CPU work.
+
+A second build-30 report at **09:01:07.742–09:01:08.258**, 515 ms, includes 31 of 52 main-thread samples in session deactivation, plus player/engine stop. Another 15 samples involve playback-observation persistence. Moving hardware operations alone does not establish that all finalization latency is resolved. The owner subsequently confirmed End and saving finished; technical events record local organization completion and journal-backup completion, not acoustic completeness.
+
+The local follow-up puts graph creation, route recovery, buffer scheduling/play, tap removal, stop and session activation/deactivation on one process-wide serial hardware executor. The UI uses short-lock snapshots and immutable generation-guarded callbacks; it does not synchronously wait for that queue or the capture writer. A fast End flag rejects new tap input immediately; accepted capture drains before server close, while final assistant audio can still play. Recovery checks End again after hardware activation/start. Epochs reject flushed playback completions, and accepted-but-cancelled dispatch/recovery buffers remain marked unheard. Previous teardown precedes next Talk startup; the duplicate MainActor deactivation is removed. Debug session queries/write preparation are off-main too.
+
+Shutdown acknowledgment is required before coordinator finalization/recovery: the capture writer closes its CAF under the conversion/write lock, rejects late callbacks, and the session calls `onClosed` only after queued teardown completes. Start remains gated during that handoff. This preserves the coordinator's existing assumption that recovery reads a stopped recording. No source/receipt format, provider/voice, data-retention policy or production service changes.
+
+Tests use injected synthetic hardware with controlled activation/play/deactivation stalls and synthetic CAFs; they do not start a microphone or provider session. Actual Bluetooth handover can still have a hardware interruption; only a new physical test can establish screen responsiveness, capture/playback continuity and measured hang behavior after the fix. Private exact reports and technical-only logs remain outside Git under `/tmp/journal-bluetooth-20261113/`. Apple documents [session activation/deactivation](https://developer.apple.com/documentation/avfaudio/avaudiosession/setactive(_:options:)); the causal wait diagnosis above comes from this phone's stacks, not a generic guarantee from documentation.
 
 ## Build 29 voice-history preparation hang
 

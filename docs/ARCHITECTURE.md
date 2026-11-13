@@ -12,6 +12,8 @@ Journal “+” separately saves exact text and an embedded `TypedJournalOrganiz
 
 PersonalProfileStore owns a same-container committed-save observer that only invalidates RAM history caches. Preparation retains a normalized sentence corpus across per-Talk random samples, guards owner/date/calendar/decision changes and checks archive revision before fetching. AppRootView no longer rebuilds history inside every save notification. [Evidence and cold-device limit](HANG_INVESTIGATION.md#build-29-voice-history-preparation-hang).
 
+Live audio hardware is owned by `LiveVoiceAudio` on one process-wide serial executor, including activation/recovery and teardown; `LiveVoiceSession` stays on MainActor and reads only lightweight snapshots. End immediately disables new capture, then drains accepted input while final server audio remains eligible. Full shutdown closes the capture file before acknowledging coordinator finalization, and stale callbacks cannot affect a replacement session. [Physical hang evidence and verification limits](HANG_INVESTIGATION.md#build-30-bluetooth-transition-and-end-hardware-waits).
+
 ## Backend HWMT schedule
 
 `supabase/functions/hwmt-runner` is a secret-authenticated worker; the deployed scheduled-backend migration owns settings, leases and source FKs. `AIUsageSettingsView` saves owner clock/zone/threshold via `SupabaseBackup`, which receives canonical findings and excludes managed-day findings uploads. `HWMTAnalysis` gates local inference after managed handover. Cron/private secrets are deployed and idle; build 18 is installed and owner schedule activation remains a separate gate. [Actual status and design](HWMT_BACKEND.md).
@@ -31,7 +33,7 @@ The latest candidate rejects logical receipt aliases before using evidence. Blan
 | Store opening/error retry, isolated UI fixtures, background task | `MirrorJournal/MirrorJournalApp.swift` |
 | Tabs, archive startup, activation recovery/reflection, notification removal | `MirrorJournal/AppRootView.swift` |
 | Round voice action, state/errors, settings navigation | `MirrorJournal/Features/Journal/LiveVoiceView.swift`, `JournalRecordButton.swift`; `Features/AI/ConnectionSettingsView.swift` |
-| Live WebSocket, audio graph/queues, deadlines, silence policy | `MirrorJournal/Services/LiveVoiceSession.swift`, `ConversationGuideController.swift` |
+| Live WebSocket, deadlines, silence policy; serial audio graph/capture/playback | `MirrorJournal/Services/LiveVoiceSession.swift`, `LiveVoiceAudio.swift`, `ConversationGuideController.swift` |
 | Spoken style/guide | `MirrorJournal/Resources/ConversationGuide.txt` (bundled; missing file fails visibly) |
 | Capture persistence, close/process/recovery, daily reflection | `MirrorJournal/Services/VoiceJournalCoordinator.swift`; failure-only local caption retry journal in `LegacyCaptionRecovery.swift` |
 | Section recovery, private diagnostics/checkpoints, chronological partial/final application | `MirrorJournal/Services/VoiceOrganizationRecovery.swift`; [contract](ORGANIZATION_RECOVERY.md) |
