@@ -255,6 +255,51 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         XCTAssertEqual(reopened.idleMessage,"Let’s talk")
         XCTAssertTrue(talk.applied);XCTAssertNil(reopened.savedDay)
     }
+    func testAcknowledgedInterruptedRecoveryClearsPreviousAttemptErrorBeforeOrganizer() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        weak var observed:VoiceJournalCoordinator?
+        var calls=0
+        let old="Audio could not recover after the device changed. Tap Talk to reconnect."
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),
+            transcribeAudio:{_,_ in "Recovered synthetic note."},turnCapture:capture,
+            organizeTranscript:{_ in
+                calls += 1
+                XCTAssertNil(observed?.conversationError,"Ended Live error must not contradict active organization")
+                XCTAssertEqual(observed?.status,"Organizing complete conversation…")
+                if calls == 1 { throw VoiceInputError.message(old) }
+                return self.fields("I tried. I tried. Recovered synthetic note.")
+            })
+        observed=voice;resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
+        try captions(voice,talk);await voice.closed(confirmed:false,conversation:talk)
+        XCTAssertEqual(voice.conversationError,old);XCTAssertFalse(talk.applied)
+        await voice.recoverPending(explicitRetry:true)
+        XCTAssertEqual(calls,2);XCTAssertTrue(talk.applied)
+        XCTAssertNil(voice.conversationError);XCTAssertNotNil(voice.savedDay)
+    }
+    func testNewOrganizationFailureRemainsVisibleAfterOldLiveErrorIsCleared() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        weak var observed:VoiceJournalCoordinator?
+        let old="Audio could not recover after the device changed. Tap Talk to reconnect."
+        var calls=0
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),
+            transcribeAudio:{_,_ in "Recovered synthetic note."},turnCapture:capture,
+            organizeTranscript:{_ in
+                calls += 1
+                XCTAssertNil(observed?.conversationError)
+                if calls == 1 { throw VoiceInputError.message(old) }
+                throw URLError(.timedOut)
+            })
+        observed=voice;resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
+        try captions(voice,talk);await voice.closed(confirmed:false,conversation:talk)
+        XCTAssertEqual(voice.conversationError,old)
+        await voice.recoverPending(explicitRetry:true)
+        XCTAssertEqual(calls,2)
+        XCTAssertFalse(talk.applied);XCTAssertNil(voice.savedDay)
+        XCTAssertTrue(voice.organizationNeedsRetry)
+        XCTAssertNotNil(voice.conversationError);XCTAssertNotEqual(voice.conversationError,old)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),0)
+        XCTAssertTrue(try capture.transcriptPackage(sessionID:talk.id).transcript.contains("Recovered synthetic note."))
+    }
     func testAutomaticRecoveryDoesNotRestartSavingWhileAwaitingCloudAck() async throws {
         let (db,talk,capture,folder)=try fixture()
         var syncChecks=0, organizationCalls=0

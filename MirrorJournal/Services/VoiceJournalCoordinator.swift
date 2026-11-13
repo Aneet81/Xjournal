@@ -1177,7 +1177,10 @@ final class VoiceJournalCoordinator {
             conversation.state = "pending"
             try context.save()
         }
-        status = "Organizing complete conversation…"
+        // The recovered source is now finalized and durably acknowledged. A prior
+        // Live disconnection error no longer describes this organization attempt.
+        // New provider/application failures are still surfaced by the caller.
+        status = "Organizing complete conversation…"; error = nil
         let fields: FullJournalFields
         if let saved = audioRecovery.record(conversation.id)?.organizedFields { fields = saved }
         else {
