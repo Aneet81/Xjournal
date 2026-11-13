@@ -213,6 +213,7 @@ private struct TurnOutbox: Codable {
     private(set) var syncError: String?
     private(set) var syncing = false
     private var closedDrainRequested = false
+    private var syncWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var retiredCloudSessions = Set<String>()
     private var requestedRevisions: [String: Int] = [:]
     var canRetryLocalSave: Bool { !loadFailed && !localConflict }
@@ -619,7 +620,22 @@ private struct TurnOutbox: Codable {
         archive.generation = next.generation
     }
 
-    func sync(owner: String, drainClosed: Bool = false, immutableSessionStorage: Bool = false, storageVersion: Int = 3, retiredSessionIDs: Set<String> = [],
+    /// Joining End callers wait for the existing serialized pass, not a new uploader.
+    /// Cancellation releases only that caller; it cannot cancel another session's upload.
+    private func waitForCurrentSync() async {
+        guard syncing else { return }
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() }
+                else { syncWaiters[id] = continuation }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.syncWaiters.removeValue(forKey: id)?.resume() }
+        }
+    }
+
+    func sync(owner: String, drainClosed: Bool = false, waitForCompletion: Bool = false, immutableSessionStorage: Bool = false, storageVersion: Int = 3, retiredSessionIDs: Set<String> = [],
               inspect: (([ServerCheckTarget]) async throws -> [TurnSession])? = nil,
               inspectOnly: Bool = false, receiptObserved: ((String,Int,Bool)->Void)? = nil, upload: (TurnCheckpoint) async throws -> Int) async {
         guard !loadFailed, diskCurrent, inspectOnly || !uploadsPaused || !retiredSessionIDs.isEmpty else { return }
@@ -627,11 +643,16 @@ private struct TurnOutbox: Codable {
             if !inspectOnly, archive.owner == owner {
                 closedDrainRequested = closedDrainRequested || drainClosed
                 for record in archive.records { requestedRevisions[record.session.conversationID] = record.session.revision }
+                if waitForCompletion { await waitForCurrentSync() }
             }
             return
         }
         syncing = true; closedDrainRequested = inspectOnly ? false : drainClosed
-        defer { syncing = false; closedDrainRequested = false; requestedRevisions = [:] }
+        defer {
+            syncing = false; closedDrainRequested = false; requestedRevisions = [:]
+            let completed = Array(syncWaiters.values); syncWaiters.removeAll()
+            completed.forEach { $0.resume() }
+        }
         do {
             guard archive.owner == nil || archive.owner == owner else { throw CaptureError.owner }
             if archive.owner == nil { archive.owner = owner; try persist() }

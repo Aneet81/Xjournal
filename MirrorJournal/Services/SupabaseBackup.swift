@@ -462,7 +462,7 @@ import CryptoKit
         do { try await refreshRetiredSessions(owner: owner, token: token) }
         catch { status="Conversation retirement status unavailable · local text kept"; return }
         if inspectOnly { closedCheckpointCache = [:] }
-        await turnCapture.sync(owner: owner.uuidString, drainClosed: drainClosed, immutableSessionStorage: true, storageVersion: 4, retiredSessionIDs: retiredSessionIDs, inspect: { targets in
+        await turnCapture.sync(owner: owner.uuidString, drainClosed: drainClosed, waitForCompletion: drainClosed, immutableSessionStorage: true, storageVersion: 4, retiredSessionIDs: retiredSessionIDs, inspect: { targets in
             try await self.readClosedCheckpoints(targets.filter { !self.retiredSessionIDs.contains($0.sessionID.lowercased()) }, owner: owner, token: token)
         }, inspectOnly: inspectOnly, receiptObserved: { id,revision,saved in
             guard let id=UUID(uuidString:id) else{return}

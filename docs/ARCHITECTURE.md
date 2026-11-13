@@ -4,7 +4,7 @@ Core source audit: November 1, 2026; Supabase integration November 2 and single-
 
 ## Current flow
 
-`MirrorJournalApp` opens the existing SwiftData schema → `AppRootView` owns persistence/cloud/voice coordination → Let’s Talk starts `LiveVoiceSession` → caption pieces persist locally and assemble the speaker-labelled schema-4 script → End finalizes the session package → matching cloud acknowledgment permits one `FullTranscriptOrganizer` request → `VoiceOrganizationRecovery.applyFull` saves organized fields and one session receipt → Supabase backs up the journal and receipt. Conditional audio fallback and retries preserve their existing durable local evidence. Google Sheets remains paused by owner decision.
+`MirrorJournalApp` opens the existing SwiftData schema → `AppRootView` owns persistence/cloud/voice coordination → Let’s Talk starts `LiveVoiceSession` → caption pieces persist locally and assemble the speaker-labelled schema-4 script → End finalizes the session package → End joins an already-running same-owner checkpoint pass before rechecking the exact cloud acknowledgment, which permits one `FullTranscriptOrganizer` request → `VoiceOrganizationRecovery.applyFull` saves organized fields and one session receipt → Supabase backs up the journal and receipt. Conditional audio fallback and retries preserve their existing durable local evidence. Google Sheets remains paused by owner decision.
 
 On activation, pending real sessions recover before eligible completed-day reflection. Initial live context includes the last 12,000 characters of today's notes. Requested historical days use the separate authenticated Supabase reader described below. Runtime conversation and post-End extraction use distinct instructions.
 

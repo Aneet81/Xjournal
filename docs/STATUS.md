@@ -2,6 +2,12 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Lock-screen End confirmation race — local follow-up under verification
+
+Build 31 locked-screen capture and uploads continued successfully. After unlocking and End, the owner saw a saved-locally/waiting-for-Supabase error, then organization after switching tabs. Validated logs show the initial organization check returned before the final upload finished: End 10:26:48.062 New York, premature wait/error 10:26:49.602, final durable acknowledgment 10:26:50.237, automatic organization start 10:27:03.986 on the existing foreground loop, save 10:27:18.637. There is no tab-triggered organization handler. Read-only cloud metadata confirms ended session and receipt revision 255. The race is independent of screen lock; genuine network delay/failure remains possible.
+
+`fix/end-checkpoint-confirmation-wait` depends on PR #18 `f00317d`. End now joins the active same-owner upload pass and continues directly after the final acknowledgment, retaining exact-revision/owner/cancellation gates and the offline fallback. Four additional outbox tests and the strengthened suspended-upload organizer test pass in 49 focused cases; independent read-only review found no confirmed blocker. Final full offline verification passes **587 XCTest + 11 Swift Testing**, zero failures. Candidate preparation is next; build 31 remains installed and the corrected physical path is unverified. [Contract](ORGANIZATION_RECOVERY.md#durability-and-application).
+
 ## Bluetooth handover hang — build 31 scoped phone acceptance passed
 
 During build-30 acceptance, speaker→Bluetooth audio resumed and capture continued, but the owner observed a screen freeze with an 807 ms warning. The exact physical stack matches `AVAudioPlayerNode.play` waiting on the main thread after route recovery. A second 515 ms End report includes synchronous session deactivation and some separate playback-observation persistence. The owner confirmed End/saving finished. This is a new audio hardware path, not evidence that the prior voice-history repair failed its scoped test.

@@ -1155,6 +1155,7 @@ final class VoiceJournalCoordinator {
         isProcessing = true; savedDay = nil; status = "Saving complete conversation…"
         defer { isProcessing = false; recoveryRevision += 1 }
         await syncTurns?(true)
+        try Task.checkCancellation()
         guard memoryScope() == scope else { throw SupabaseBackupError.differentOwner }
         guard turnCapture.transcriptAcknowledged(sessionID: conversation.id, revision: package.revision) else {
             // Legacy partial-save states carry provenance holds; never replace them

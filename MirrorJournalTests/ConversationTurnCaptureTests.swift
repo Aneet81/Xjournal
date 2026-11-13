@@ -18,6 +18,83 @@ import SwiftData
     private let day="2026-11-04"
     private let date=Date(timeIntervalSince1970:1793797200)
 
+    func testJoiningEndWaitsForFinalClosedAckWithOneUploaderAndMultipleWaiters() async throws {
+        let store=ConversationTurnCapture(enabled:true,directory:directory()),id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day)
+        store.receive(try event("first","First "),sessionID:id)
+        let entered=expectation(description:"upload held")
+        var release:CheckedContinuation<Int,Never>?,requests:[TurnCheckpoint]=[]
+        let first=Task {await store.sync(owner:"owner") { request in
+            requests.append(request)
+            if requests.count==1 {return await withCheckedContinuation {release=$0;entered.fulfill()}}
+            return request.session_payload.revision
+        }}
+        await fulfillment(of:[entered],timeout:3)
+        store.receive(try event("last","last."),sessionID:id);store.finish(id:id,confirmed:true)
+        var finished=0
+        let a=Task {await store.sync(owner:"owner",drainClosed:true,waitForCompletion:true) {_ in XCTFail("No parallel uploader");return -1};finished += 1}
+        let b=Task {await store.sync(owner:"owner",drainClosed:true,waitForCompletion:true) {_ in XCTFail("No parallel uploader");return -1};finished += 1}
+        for _ in 0..<30 {await Task.yield()}
+        XCTAssertEqual(finished,0)
+        release?.resume(returning:requests[0].session_payload.revision);release=nil
+        await first.value;await a.value;await b.value
+        XCTAssertEqual(finished,2);XCTAssertEqual(requests.count,2)
+        XCTAssertEqual(requests.last?.session_payload.state,"ended")
+        XCTAssertEqual(requests.last?.session_payload.turns.first?.text,"First last.")
+        XCTAssertFalse(store.hasPending)
+    }
+    func testCancelledJoinReturnsWithoutCancellingSharedUploader() async throws {
+        let store=ConversationTurnCapture(enabled:true,directory:directory()),id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day);store.receive(try event("one","Saved words."),sessionID:id)
+        var release:CheckedContinuation<Int,Never>?,revision=0
+        let entered=expectation(description:"upload held")
+        let first=Task {await store.sync(owner:"owner") {request in
+            revision=request.session_payload.revision
+            return await withCheckedContinuation {release=$0;entered.fulfill()}
+        }}
+        await fulfillment(of:[entered],timeout:3)
+        let cancelled=Task {await store.sync(owner:"owner",waitForCompletion:true) {_ in XCTFail("No parallel uploader");return -1}}
+        for _ in 0..<20 {await Task.yield()}
+        cancelled.cancel();await cancelled.value
+        XCTAssertTrue(store.syncing);XCTAssertNotNil(release)
+        release?.resume(returning:revision);release=nil;await first.value
+        XCTAssertFalse(store.syncing);XCTAssertFalse(store.hasPending)
+    }
+    func testFailedJoinedUploadReleasesWaiterAndRetainsReplayAcrossRestart() async throws {
+        let folder=directory(),store=ConversationTurnCapture(enabled:true,directory:folder),id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day);store.receive(try event("one","Retained words."),sessionID:id);store.finish(id:id,confirmed:true)
+        let entered=expectation(description:"upload held")
+        var release:CheckedContinuation<Int,Error>?
+        let first=Task {await store.sync(owner:"owner") {_ in
+            try await withCheckedThrowingContinuation {release=$0;entered.fulfill()}
+        }}
+        await fulfillment(of:[entered],timeout:3)
+        let join=Task {await store.sync(owner:"owner",drainClosed:true,waitForCompletion:true) {_ in XCTFail("No second sender");return -1}}
+        for _ in 0..<20 {await Task.yield()}
+        release?.resume(throwing:URLError(.notConnectedToInternet));release=nil
+        await first.value;await join.value
+        XCTAssertTrue(store.hasPending);XCTAssertNotNil(store.syncError)
+        let reopened=ConversationTurnCapture(enabled:true,directory:folder)
+        XCTAssertEqual(reopened.retainedPieces(for:id)?.first?.text,"Retained words.")
+        await reopened.sync(owner:"owner",drainClosed:true,waitForCompletion:true) {$0.session_payload.revision}
+        XCTAssertFalse(reopened.hasPending)
+    }
+    func testWrongOwnerCannotJoinOrExpandCurrentUpload() async throws {
+        let store=ConversationTurnCapture(enabled:true,directory:directory()),id=UUID()
+        store.begin(id:id,startedAt:date,dayKey:day);store.receive(try event("one","Private owner words."),sessionID:id)
+        let entered=expectation(description:"upload held")
+        var release:CheckedContinuation<Int,Never>?,revision=0
+        let first=Task {await store.sync(owner:"owner") {request in
+            revision=request.session_payload.revision
+            return await withCheckedContinuation {release=$0;entered.fulfill()}
+        }}
+        await fulfillment(of:[entered],timeout:3)
+        await store.sync(owner:"another-owner",drainClosed:true,waitForCompletion:true) {_ in XCTFail("Foreign owner must not upload");return -1}
+        XCTAssertTrue(store.syncing)
+        release?.resume(returning:revision);release=nil;await first.value
+        XCTAssertFalse(store.hasPending)
+    }
+
     func testRetiredCloudSourceNeverUploadsOrCreatesMissingHoldAndKeepsLocalTextAcrossReopen() async throws {
         let folder=directory(), old=UUID(), current=UUID()
         let store=ConversationTurnCapture(enabled:true,directory:folder)

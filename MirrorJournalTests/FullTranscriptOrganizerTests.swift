@@ -202,7 +202,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
                                  upload:@escaping (TurnCheckpoint) async throws -> Int) {
         voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence(),
                         memoryScope:{"verified-runtime"},syncTurns:{ _ in
-            await capture.sync(owner:self.resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4,upload:upload)
+            await capture.sync(owner:self.resumeOwner,drainClosed:true,waitForCompletion:true,immutableSessionStorage:true,storageVersion:4,upload:upload)
         },reflectionScope:{"account:"+self.resumeOwner})
     }
     func testAutomaticRecoveryDoesNotRestartSavingWhileAwaitingCloudAck() async throws {
@@ -320,9 +320,12 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         defer {release?.resume(returning:-1);release=nil;inFlight.cancel()}
         await fulfillment(of:[uploadStarted],timeout:3)
         guard release != nil else {return}
-        await voice.closed(confirmed:true,conversation:talk)
-        XCTAssertEqual(talk.state,"awaitingTranscriptAck");XCTAssertEqual(calls,0)
-        // End asks an already-running sync to drain its newer closed request too.
+        let closing = Task { await voice.closed(confirmed:true,conversation:talk) }
+        for _ in 0..<1000 where !voice.isProcessing { await Task.yield() }
+        XCTAssertTrue(voice.isProcessing)
+        XCTAssertNotEqual(talk.state,"awaitingTranscriptAck")
+        XCTAssertNil(voice.conversationError); XCTAssertEqual(calls,0)
+        // End joins the already-running sync and continues directly after its closed drain.
         let held=release;release=nil;held?.resume(returning:firstRevision)
         await inFlight.value
         let finalRevision=try capture.transcriptPackage(sessionID:talk.id).revision
@@ -330,6 +333,8 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             try await Task.sleep(for:.milliseconds(10))
         }
         XCTAssertTrue(capture.transcriptAcknowledged(sessionID:talk.id,revision:finalRevision))
+        await closing.value
+        XCTAssertTrue(talk.applied,"End must organize without a timer, tab change or resume call")
         await voice.resumeAcknowledgedOrganization();await voice.resumeAcknowledgedOrganization()
         XCTAssertTrue(talk.applied,voice.error ?? "");XCTAssertEqual(calls,1)
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
