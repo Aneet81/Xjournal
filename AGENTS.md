@@ -1,5 +1,7 @@
 # Journal Voice: start here
 
+At the beginning of each new task, and after context compaction, read ENGINEERING_PRINCIPLES.md and apply its engineering philosophy throughout your work.
+
 ## Repository and privacy rules
 
 - Canonical repository: `git@github.com:Aneet81/Xjournal.git` (private).
@@ -28,6 +30,7 @@
 
 | Document | When to read |
 | --- | --- |
+| [Engineering principles](ENGINEERING_PRINCIPLES.md) | Engineering philosophy for every task and after context compaction. |
 | [README.md](README.md) | Opening/building the project or orienting a new session. |
 | [REQUIREMENTS.md](REQUIREMENTS.md) | Before changing user-visible behavior, data handling or constraints. |
 | [Architecture and file map](docs/ARCHITECTURE.md) | Before choosing which source files to inspect or change. |
