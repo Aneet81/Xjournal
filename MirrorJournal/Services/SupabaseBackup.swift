@@ -18,6 +18,11 @@ import CryptoKit
     private(set) var dayReview: SupabaseSnapshots.DayIdentityReview?
     private var dayReviewScope: String?
     private var restorePreviewScope: String?
+    // Callback credentials are volatile only; never written to diagnostics/defaults.
+    private var pendingSignInURL: URL?
+    private var completedSignInDigest: String?
+    private var signInGeneration=UUID()
+    private var isSigningOut=false
     private var client: SupabaseClient?
     private var userID: UUID?
     private var container: ModelContainer?
@@ -134,10 +139,16 @@ import CryptoKit
         await refreshHWMTBackend()
     }
     func sendCode(_ address:String) async {
-        await perform {
+        await performSignIn {
             guard let client=self.client else { throw SupabaseBackupError.configuration }
-            try await client.auth.signInWithOTP(email:address.trimmingCharacters(in:.whitespacesAndNewlines),redirectTo:URL(string:"journalvoice://auth"),shouldCreateUser:true)
-            self.status="Check your email for the sign-in link or code"
+            let email=address.trimmingCharacters(in:.whitespacesAndNewlines)
+            let parts=email.split(separator:"@",omittingEmptySubsequences:false)
+            guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }), !email.contains(where: { $0.isWhitespace }) else {
+                self.status="Enter a valid email address."; return
+            }
+            // Closed development enrollment: never let an email request create an account.
+            try await client.auth.signInWithOTP(email:email,redirectTo:URL(string:"journalvoice://auth"),shouldCreateUser:false)
+            self.status="Check your email for the sign-in link. Open it on this iPhone."
         }
     }
     func verifyCode(_ code:String,email:String) async {
@@ -149,15 +160,60 @@ import CryptoKit
         }
     }
     func handle(_ url:URL) async {
-        guard url.scheme == "journalvoice", url.host == "auth" else { return }
-        await perform {
+        await handle(url, expectedGeneration:signInGeneration)
+    }
+    private func handle(_ url:URL, expectedGeneration:UUID) async {
+        guard signInGeneration == expectedGeneration else { return }
+        guard let route=URLComponents(url:url,resolvingAgainstBaseURL:false),
+              route.scheme?.lowercased() == "journalvoice", route.host?.lowercased() == "auth",
+              route.user == nil, route.password == nil, route.port == nil,
+              route.path.isEmpty || route.path == "/" else { return }
+        guard !isSigningOut else { return }
+        let query=route.queryItems ?? []
+        let codes=query.filter { $0.name == "code" }
+        guard route.fragment == nil, codes.count == 1, codes[0].value?.isEmpty == false,
+              !query.contains(where: { ["error","error_code","error_description"].contains($0.name) }) else {
+            status="This sign-in link is invalid or expired. Request a new email link."; return
+        }
+        let digest=SHA256.hash(data:Data(url.absoluteString.utf8)).map { String(format:"%02x",$0) }.joined()
+        guard completedSignInDigest != digest else { return }
+        // A link arriving during email delivery or backup must not disappear silently.
+        if isBusy { pendingSignInURL=url; return }
+        await performSignIn {
+            guard self.signInGeneration == expectedGeneration, !self.isSigningOut else { return }
             guard let client=self.client else { throw SupabaseBackupError.configuration }
             let session=try await client.auth.session(from:url)
             try await self.accept(session.user.id,email:session.user.email)
+            self.completedSignInDigest=digest
         }
+    }
+    private func finishOperation() {
+        isBusy=false
+        if let url=pendingSignInURL {
+            pendingSignInURL=nil
+            let token=signInGeneration
+            Task {
+                guard self.signInGeneration == token, !self.isSigningOut else { return }
+                await self.handle(url, expectedGeneration:token)
+            }
+        }
+    }
+    private func performSignIn(_ action:() async throws -> Void) async {
+        guard !isBusy else { return }; isBusy=true; defer { finishOperation() }
+        do { try await action() }
+        catch let error as SupabaseBackupError { status=error.localizedDescription }
+        catch let error as AuthError {
+            switch error.errorCode.rawValue {
+            case "over_email_send_rate_limit", "over_request_rate_limit": status="Please wait before requesting another sign-in email."
+            default: status="Sign-in couldn't finish. Request a new email link and open it on this iPhone."
+            }
+        }
+        catch { status="Couldn't connect for sign-in. Check your connection and try again." }
     }
     func signOut() async {
         guard !isBusy else { return }
+        signInGeneration=UUID();pendingSignInURL=nil;completedSignInDigest=nil
+        isSigningOut=true;defer {isSigningOut=false}
         await perform {
             try await self.client?.auth.signOut()
             self.invalidateOwnerView(); self.status="Signed out · local journal kept"
@@ -763,7 +819,7 @@ import CryptoKit
         }
     }
     private func perform(trace:AppDiagnostics.Context? = nil,_ action:() async throws -> Void) async {
-        guard !isBusy else { return }; isBusy=true; defer { isBusy=false }
+        guard !isBusy else { return }; isBusy=true; defer { finishOperation() }
         do { try await action() } catch {diagnostics.record(.journalBackupFailed,context:trace,failure:.category(error));status="Supabase: \(error.localizedDescription)"}
     }
 }

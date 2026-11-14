@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Public-account preparation — email links; enrollment remains closed
+
+Local candidate hardens the existing native email-link path: requests never create an account, callbacks/errors are sanitized and queued during busy work, and explicit sign-out cancels queued/scheduled links. Existing owner authorization, local-owner pin, backup consent and owner-only dashboard remain unchanged. Production Auth read-only check confirms signup disabled and email enabled. This is not public-account support: server authorization is still owner-only and the phone has a shared local journal store. Per-account storage/backend authorization and the undecided sign-out visibility/account-switch behavior remain release gates. No production mutation, email delivery, install or merge. [Scope/dependencies](PUBLIC_ACCOUNTS.md), [verification](VERIFICATION.md#email-link-account-foundation).
+
 ## PR #1 review fixes — local verification; rollout pending
 
 Three confirmed defects are corrected locally: empty/assistant-only backend jobs no longer wait forever and starve later days; interrupted cloud sessions wait for their exact organization receipt before HWMT claim/commit; both historical recall readers now use `ratingNumber` (including fractional values) with legacy `rating` fallback, matching journal display precedence. Raw capture, organizer, owner isolation and source-change review remain intact. The additive readiness migration and Edge worker need production review/deployment; the native recall correction needs the usual verified build/backup/idle/notice installation. No production mutation, install, paid call or PR merge in this stage. [Verification](VERIFICATION.md#pr-1-review-regressions), [backend contract](HWMT_BACKEND.md#pr-1-readiness-corrections--local-candidate).

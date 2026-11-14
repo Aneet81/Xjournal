@@ -178,3 +178,7 @@ LiveVoiceView observes VoiceJournalCoordinator.sourceReviewNoticeKey instead of 
 ## Personal web overview
 
 `admin/` is a standalone static owner-authenticated read-only dashboard. It reuses current cloud tables without app/schema changes; metadata-only polling and tab-scoped Auth are independent of native capture. [Access, projections, tests and deployment](PERSONAL_DASHBOARD.md).
+
+## Email-link account foundation
+
+`SupabaseBackup.sendCode/handle` reuse pinned native PKCE/Keychain with closed enrollment (`shouldCreateUser: false`), sanitized sign-in failures and a bounded volatile callback slot drained after busy operations. Sign-out cancels queued/scheduled delivery by generation. `SupabaseSettingsView` shows the link-only request path; existing sign-out visibility, owner RPC/local-store pin, backup consent and dashboard remain unchanged. This does not partition the shared SwiftData store or enable public access. [Public-account dependencies and limitations](PUBLIC_ACCOUNTS.md).
