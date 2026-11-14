@@ -39,7 +39,7 @@ import XCTest
         _ = policy.receive(try caption("assistant", id: "a2", start: 1000, end: 1400), now: 1, outputPending: true)
         XCTAssertNotNil(try policy.receive(caption("user", id: "overlap", start: 500, end: 900), now: 1.1, outputPending: true))
     }
-    func testFreshSpeechCancelsSilentCommittedLookupAndRejectsItsLateResult() async throws {
+    func testPlaybackYieldDoesNotCancelRecallWorkOwnedByCoordinator() async throws {
         let delivery = VoiceLookupDelivery(), session = LiveVoiceSession(memoryDelivery: delivery)
         var suspended: CheckedContinuation<VoiceLookupReply, Never>?
         var delivered = false, instructions = 0, flushes = 0
@@ -55,11 +55,11 @@ import XCTest
                 XCTAssertFalse((command["content"] as? String ?? "").contains("PRIVATE_USER_MARKER"))
                 instructions += 1
             })
-        XCTAssertFalse(delivery.isLoading)
+        XCTAssertTrue(delivery.isLoading, "The request coordinator, not a playback caption, owns replacement/cancellation")
         XCTAssertEqual(instructions, 1)
         XCTAssertEqual(flushes, 0)
         suspended?.resume(returning: .init(text: "superseded answer")); await settle()
-        XCTAssertFalse(delivered)
+        XCTAssertTrue(delivered)
     }
     func testOriginalQuestionCaptionCollectionDoesNotCancelItsOwnLookup() async throws {
         let delivery = VoiceLookupDelivery(), session = LiveVoiceSession(memoryDelivery: delivery)
@@ -109,7 +109,7 @@ import XCTest
         XCTAssertEqual(flushes, 2)
         XCTAssertEqual(instructions, 2)
     }
-    func testSilentLookupInterruptionCanClearLaterOutputOnceWithoutRepeatingSteering() async throws {
+    func testSilentLookupPlaybackYieldCoalescesWithoutOrphaningWork() async throws {
         let delivery = VoiceLookupDelivery(), session = LiveVoiceSession(memoryDelivery: delivery)
         var suspended: CheckedContinuation<VoiceLookupReply, Never>?
         var flushes = 0, instructions = 0, lateResult = false
@@ -120,7 +120,7 @@ import XCTest
         try await session.handleInterruption(caption("user", id: "silent-lookup", end: 100), now: 0,
             outputPending: false, lookupCommitted: true,
             interruptOutput: { flushes += 1 }, send: { _ in instructions += 1 })
-        XCTAssertFalse(delivery.isLoading)
+        XCTAssertTrue(delivery.isLoading)
         for index in 1...8 {
             try await session.handleInterruption(caption("user", id: "continued-\(index)",
                 start: Double(index * 100), end: Double(index * 100 + 100)), now: Double(index) * 0.1,
@@ -130,7 +130,7 @@ import XCTest
         XCTAssertEqual(flushes, 1)
         XCTAssertEqual(instructions, 1)
         suspended?.resume(returning: .init(text: "superseded")); await settle()
-        XCTAssertFalse(lateResult)
+        XCTAssertTrue(lateResult)
     }
     func testCaptureAdaptsToMicrophoneRateAndChannelChangesInOneRecording() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".caf")
@@ -200,6 +200,38 @@ import XCTest
         XCTAssertEqual((audio["output"] as? [String:String])?["voice"],"meridian")
     }
     func settle() async { for _ in 0..<20 { await Task.yield() } }
+    func testOutOfOrderAppendAcknowledgmentsKeepTheirOriginatingRequestTrace() async throws {
+        let delivery=VoiceLookupDelivery(),live=LiveVoiceSession(memoryDelivery:delivery)
+        let log=AppDiagnostics.shared
+        log.bindOwner("device")
+        let first=try XCTUnwrap(log.context()),second=try XCTUnwrap(log.context())
+        var aData="",aFinal="",bData="",bFinal=""
+        let a=delivery.requestIdentity
+        try await live.sendMemoryContext(requestID:a,type:"session.thinking.append",delegation:nil,content:"synthetic A",trace:first) {aData=$0["event_id"] as? String ?? ""}
+        try await live.sendMemoryContext(requestID:a,type:"session.commentary.append",delegation:nil,content:"synthetic final A",trace:first,final:true) {aFinal=$0["event_id"] as? String ?? ""}
+        delivery.cancel()
+        let b=delivery.requestIdentity
+        try await live.sendMemoryContext(requestID:b,type:"session.thinking.append",delegation:nil,content:"synthetic B",trace:second) {bData=$0["event_id"] as? String ?? ""}
+        try await live.sendMemoryContext(requestID:b,type:"session.commentary.append",delegation:nil,content:"synthetic final B",trace:second,final:true) {bFinal=$0["event_id"] as? String ?? ""}
+        live.acknowledgeContext(aFinal);live.acknowledgeContext(bData)
+        let pending=await log.snapshot(owner:"device")
+        XCTAssertFalse(pending.records.contains {$0.event == .lookupAppendAccepted && [first.traceID,second.traceID].contains($0.traceID)})
+        live.acknowledgeContext(aData);live.acknowledgeContext(bFinal)
+        let saved=await log.snapshot(owner:"device")
+        let records=saved.records.filter {$0.event == .lookupAppendAccepted && [first.traceID,second.traceID].contains($0.traceID)}
+        XCTAssertEqual(records.map(\.traceID),[first.traceID,second.traceID])
+    }
+    func testRejectedAppendCannotLaterBeReportedAsAccepted() async throws {
+        let delivery=VoiceLookupDelivery(),live=LiveVoiceSession(memoryDelivery:delivery)
+        let log=AppDiagnostics.shared;log.bindOwner("device")
+        let trace=try XCTUnwrap(log.context());var piece="",final=""
+        try await live.sendMemoryContext(requestID:delivery.requestIdentity,type:"session.thinking.append",delegation:nil,content:"synthetic",trace:trace) {piece=$0["event_id"] as? String ?? ""}
+        try await live.sendMemoryContext(requestID:delivery.requestIdentity,type:"session.commentary.append",delegation:nil,content:"synthetic",trace:trace,final:true) {final=$0["event_id"] as? String ?? ""}
+        live.handleVoiceError(["code":"invalid_value","client_event_id":piece])
+        live.acknowledgeContext(final)
+        let saved=await log.snapshot(owner:"device")
+        XCTAssertFalse(saved.records.contains {$0.traceID == trace.traceID && $0.event == .lookupAppendAccepted})
+    }
     func testLookupTimeoutReleasesSteeringAndRejectsNoncooperativeLateSuccess() async throws {
         let delivery=VoiceLookupDelivery();var continuation:CheckedContinuation<VoiceLookupReply,Never>?
         var results:[String]=[]

@@ -221,12 +221,12 @@ import Supabase
         ]
         for e in events {buffer.receive(e)}
         buffer.receive(events[2])
-        XCTAssertEqual(buffer.question,"What did I learn on October 20th?")
-        XCTAssertEqual(buffer.priorUserQuestions,["Remember April 12th 2026?","What about August 8th?"])
+        XCTAssertEqual(buffer.window()?.question,"What did I learn on October 20th?")
+        XCTAssertEqual(buffer.window()?.prior,["Remember April 12th 2026?","What about August 8th?"])
         var paused=MemoryDialogue()
         paused.receive(try event("p1",input,"Remember April ",0,1000))
         paused.receive(try event("p2",input,"12th 2026?",7000,8000))
-        XCTAssertEqual(paused.question,"Remember April 12th 2026?")
+        XCTAssertEqual(paused.window()?.question,"Remember April 12th 2026?")
     }
 
     func testReceivedDialogueFragmentsAssembleWithoutDuplicates() throws {
@@ -234,7 +234,32 @@ import Supabase
         let a=try LiveVoiceEvent(data:Data(#"{"type":"session.input_transcript.delta","event_id":"a","delta":"Remember April "}"#.utf8))
         let b=try LiveVoiceEvent(data:Data(#"{"type":"session.input_transcript.delta","event_id":"b","delta":"12th 2026?"}"#.utf8))
         buffer.receive(a);buffer.receive(a);buffer.receive(b)
-        XCTAssertEqual(buffer.question,"Remember April 12th 2026?")
+        XCTAssertEqual(buffer.window()?.question,"Remember April 12th 2026?")
+    }
+    func testDelegatedQuestionDoesNotIncludeAnEarlierUserTurn() throws {
+        var dialogue = MemoryDialogue()
+        func event(_ id: String, _ speaker: String, _ text: String, _ start: Int, _ end: Int) throws -> LiveVoiceEvent {
+            try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type": speaker == "user" ? "session.input_transcript.delta" : "session.output_transcript.delta", "event_id": id, "delta": text, "start_ms": start, "end_ms": end]))
+        }
+        dialogue.receive(try event("old", "user", "What happened June 15 2026?", 0, 900))
+        dialogue.receive(try event("answer", "assistant", "That day's note.", 1000, 2000))
+        dialogue.receive(try event("new", "user", "Read August 3 2026.", 3000, 4000))
+        XCTAssertEqual(dialogue.window()?.question, "Read August 3 2026.")
+        dialogue.receive(try event("tail", "user", " An earlier delayed word.", 800, 950))
+        let next = try event("next", "user", "Now read November 1 2026.", 6000, 7000)
+        dialogue.receive(next)
+        let floor = try XCTUnwrap(dialogue.arrival(of: next))
+        XCTAssertEqual(dialogue.window(startingAt: floor)?.question, "Now read November 1 2026.")
+    }
+    func testDateOnlyFollowupRecognizesWholeWordsWithoutEatingNovemberPrefix() {
+        for text in ["November 1, 2026.","No, 2026.","August third 2026","Yesterday"] { XCTAssertTrue(MemoryDateResolver.isDateOnly(text),text) }
+        for text in ["No, I went home.","November was busy."] { XCTAssertFalse(MemoryDateResolver.isDateOnly(text),text) }
+    }
+    func testRepeatingTheSameNamedDateDoesNotInventTwoRequestedDays() {
+        XCTAssertEqual(MemoryDateResolver.resolve("Read August 3, 2026. Yes, August 3, 2026.", now: now, timeZone: ny), .day("2026-08-03"))
+        XCTAssertEqual(MemoryDateResolver.resolve("Read 2026-08-03. Yes, August 03, 2026.", now: now, timeZone: ny), .day("2026-08-03"))
+        if case .clarify = MemoryDateResolver.resolve("Read August 3 and November 1, 2026.", now: now, timeZone: ny) {} else { XCTFail("Different dates must still clarify") }
+        if case .clarify = MemoryDateResolver.resolve("Read 2026-08-03 and November 1, 2026.", now: now, timeZone: ny) {} else { XCTFail("Different date formats must still clarify") }
     }
     func testAllSourcesKeepSpeakerAndInterpretationLabelsAndEvidence() throws {
         let date=Date.now,day=DateKeys.dayKey(for:date)

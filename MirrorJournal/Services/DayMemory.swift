@@ -178,21 +178,23 @@ struct DayMemory {
     private var priorAnswers=""
     private var pendingQuestion=""
     private var lastQuestion=""
+    private var lastIntent=""
     private var focusedSection="journal"
     private(set) var readout:DayMemoryReadout?
     var topic: TopicMemory?
     private var topicActive = false
     init(read:@escaping (String) async throws -> DayMemory,scope:@escaping ()->String? = { "fixture" },journalRead: ((String) throws -> DayMemory?)? = nil,monthRead: ((String) async throws -> [DayMemory])? = nil,answer:@escaping Answer) { self.read=read; self.scope=scope; self.journalRead=journalRead; self.monthRead=monthRead; self.answer=answer }
-    func reply(to question:String,now:Date = .now,timeZone:TimeZone = .current,priorRequests:[String] = []) async throws -> String {
+    func reply(to question:String,now:Date = .now,timeZone:TimeZone = .current,priorRequests:[String] = [],
+               didResolve: ((String) async throws -> Void)? = nil) async throws -> String {
         let request=UUID(); requestID=request
         topic?.cancel()
         readout=nil
         guard let identity=scope() else {
-            selected=nil;selectedDay=nil;selectedMonth=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
+            selected=nil;selectedDay=nil;selectedMonth=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion="";lastIntent=""
             throw JournalRecordingError.message("Sign in to Supabase in Settings to recall a saved day.")
         }
         if let cacheScope, cacheScope != identity {
-            selected=nil;selectedDay=nil;selectedMonth=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
+            selected=nil;selectedDay=nil;selectedMonth=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion="";lastIntent=""
             throw JournalRecordingError.message("Supabase sign-in changed. Restart this conversation before recalling a day.")
         }
         cacheScope=identity
@@ -209,6 +211,8 @@ struct DayMemory {
             let fields = DayMemoryReadout.sections(in: question)
             if fields.count == 1 { focusedSection = fields[0] }
             selectedMonth = month; selected = nil; selectedDay = nil; priorAnswers = ""; pending = nil; pendingQuestion = ""; topicActive = false
+            try await didResolve?(month)
+            guard requestID == request, scope() == identity else { throw CancellationError() }
             let rows = try await monthRead(month)
             try Task.checkCancellation()
             guard requestID == request, scope() == identity else { throw CancellationError() }
@@ -271,9 +275,17 @@ struct DayMemory {
             day=selectedDay
         }
         let retry=question.range(of:#"^\s*(?:please )?(?:try again|retry|look again|check again)[.!?]*\s*$"#,options:[.regularExpression,.caseInsensitive]) != nil
-        let fullQuestion = !pendingQuestion.isEmpty ? pendingQuestion+"\nDate clarification: "+question : (retry && !lastQuestion.isEmpty ? lastQuestion : question)
+        let previousIntent = !lastIntent.isEmpty ? lastIntent : priorRequests.last ?? ""
+        let dateFollowup = MemoryDateResolver.isDateOnly(question) && !previousIntent.isEmpty
+        let fullQuestion = !pendingQuestion.isEmpty ? pendingQuestion+"\nDate clarification: "+question
+            : (retry && !lastQuestion.isEmpty ? lastQuestion
+               : dateFollowup ? previousIntent+"\nDate correction: "+question : question)
         lastQuestion=fullQuestion
+        if !dateFollowup && !retry { lastIntent = question }
+        else if lastIntent.isEmpty { lastIntent = previousIntent }
         pendingQuestion=""
+        try await didResolve?(day)
+        guard requestID == request, scope() == identity else { throw CancellationError() }
         let refresh=question.range(of:#"\b(refresh|look again|check again|updated)\b"#,options:[.regularExpression,.caseInsensitive]) != nil
         let dialogueFollowup = fullQuestion.range(of: #"\b(conversation|dialogue|transcript|talked|spoke|you said|findings|reflection)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
         // Empty results are not permanent negative cache entries: new saved text may arrive.
@@ -339,49 +351,66 @@ struct DayMemory {
 /// Caption deltas are not complete utterances; assemble contiguous speakers and deduplicate transport events.
 struct MemoryDialogue {
     private struct Fragment {
-        let speaker:String; let text:String; let start:Double?; let end:Double?; let arrival:Int
+        let id:String; let speaker:String; let text:String; let start:Double?; let end:Double?; let arrival:Int
+    }
+    struct Window {
+        let question:String; let prior:[String]; let firstArrival:Int
+        let startMS:Double?; let endMS:Double?
     }
     private var fragments:[Fragment]=[]
     private var seen=Set<String>()
     private var arrival=0
-    private var requestBoundary=0
-    private var requestedQuestions:[String]=[]
-    mutating func takeRequest() -> (question:String, prior:[String]) {
-        let fresh = fragments.filter { $0.arrival >= requestBoundary && $0.speaker == "user" }.map(\.text).joined()
-        let question = fresh.isEmpty ? self.question : String(fresh.suffix(10000))
-        let prior = requestedQuestions.isEmpty ? priorUserQuestions : Array(requestedQuestions.suffix(12))
-        requestBoundary = arrival
-        requestedQuestions.append(question)
-        if requestedQuestions.count > 12 { requestedQuestions.removeFirst() }
-        return (question, prior)
-    }
-    mutating func receive(_ event:LiveVoiceEvent) {
-        guard let speaker=event.speaker,let text=event.text,seen.insert(event.id).inserted else { return }
-        fragments.append(.init(speaker:speaker,text:text,start:event.startMS,end:event.endMS,arrival:arrival))
+    @discardableResult mutating func receive(_ event:LiveVoiceEvent) -> Bool {
+        guard let speaker=event.speaker,let text=event.text,!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              seen.insert(event.id).inserted else { return false }
+        fragments.append(.init(id:event.id,speaker:speaker,text:text,start:event.startMS,end:event.endMS,arrival:arrival))
         arrival += 1
         // Only request context is bounded; full capture is persisted independently.
-        if fragments.count>1000 { fragments.removeFirst(fragments.count-1000) }
+        if fragments.count>1000 {for item in fragments.prefix(fragments.count-1000) {seen.remove(item.id)};fragments.removeFirst(fragments.count-1000)}
+        return true
     }
-    private var userTurns:[String] {
-        // Group by audio time, not packet arrival. Backchannels and late assistant captions
-        // must not splice an old question onto the next date request.
-        let ordered=fragments.sorted { a,b in
+    private var ordered:[Fragment] {
+        fragments.sorted { a,b in
             if let left=a.start,let right=b.start,left != right { return left<right }
             return a.arrival<b.arrival
         }
-        var turns:[String]=[],lastUserEnd:Double?,assistantAfterUser=false
+    }
+    private var userTurns:[[Fragment]] {
+        // Group by audio time, not packet arrival. Backchannels and late assistant captions
+        // must not splice an old question onto the next date request.
+        var turns:[[Fragment]]=[],lastUserEnd:Double?,assistantAfterUser=false
         for f in ordered {
             if f.speaker != "user" {
                 if let end=lastUserEnd,let start=f.start { if start>=end { assistantAfterUser=true } }
                 else { assistantAfterUser=true }
                 continue
             }
-            if turns.isEmpty || assistantAfterUser { turns.append(f.text) }
-            else { turns[turns.count-1] += f.text }
+            if turns.isEmpty || assistantAfterUser { turns.append([f]) }
+            else { turns[turns.count-1].append(f) }
             lastUserEnd=f.end;assistantAfterUser=false
         }
         return Array(turns.suffix(12))
     }
-    var priorUserQuestions:[String] { Array(userTurns.dropLast()) }
-    var question:String { String((userTurns.last ?? "").suffix(10000)) }
+    /// An active window survives backchannels/progress. A later intent supplies a new floor.
+    /// Delegation time selects the originating run, never an arbitrary packet-arrival suffix.
+    func window(at offsetMS:Double? = nil, startingAt floor:Int? = nil) -> Window? {
+        let turns=userTurns
+        let selected:[Fragment]
+        if let floor {
+            let start=fragments.first(where:{$0.arrival==floor})?.start
+            selected=ordered.filter { $0.speaker=="user" && $0.arrival>=floor &&
+                (start == nil || $0.end == nil || $0.end!>=start!) }
+        } else if let offsetMS,offsetMS.isFinite {
+            selected=turns.last(where:{$0.first?.start.map{$0<=offsetMS} ?? true}) ?? []
+        } else { selected=turns.last ?? [] }
+        guard let first=selected.first else{return nil}
+        let prior=turns.filter {turn in
+            guard let last=turn.last else{return false}
+            if let end=last.end,let start=first.start {return end<start}
+            return last.arrival<first.arrival
+        }.map{$0.map(\.text).joined()}
+        return Window(question:String(selected.map(\.text).joined().suffix(10000)),prior:Array(prior.suffix(12)),
+                      firstArrival:selected.map(\.arrival).min() ?? first.arrival,startMS:first.start,endMS:selected.compactMap(\.end).max())
+    }
+    func arrival(of event:LiveVoiceEvent) -> Int? {fragments.first(where:{$0.id==event.id})?.arrival}
 }

@@ -72,6 +72,7 @@ final class VoiceJournalCoordinator {
     }
     private var turnCheckpointTask: Task<Void, Never>?
     private var syncTurns: ((Bool) async -> Void)?
+    private var organizationSaved: (() async -> Void)?
     static let turnCheckpointIntervalSeconds: Double = 30
     // Explicit preview instances can opt out; normal app conversations capture a real journal.
     let savesTalks: Bool
@@ -265,7 +266,7 @@ final class VoiceJournalCoordinator {
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
-    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, journalRead: ((String) throws -> DayMemory?)? = nil, monthRead: ((String) async throws -> [DayMemory])? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil, reflectionScope: @escaping () -> String? = { nil }) {
+    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, journalRead: ((String) throws -> DayMemory?)? = nil, monthRead: ((String) async throws -> [DayMemory])? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil, organizationSaved: (() async -> Void)? = nil, reflectionScope: @escaping () -> String? = { nil }) {
         hwmt.configure(container: context.container, scope: reflectionScope, permit: { [weak self] in self?.memoryScope() ?? reflectionScope() }, sources: { [weak self] in
             guard let self else { throw HWMT.Failure.held }; return try self.hwmtSources(owner: reflectionScope())
         }, activity: { [weak self] in self?.isActive ?? true })
@@ -274,6 +275,7 @@ final class VoiceJournalCoordinator {
         self.journalRead = journalRead
         self.monthRead = monthRead
         self.syncTurns = syncTurns
+        self.organizationSaved = organizationSaved
         if savesTalks && legacyCaptions.needsRetry {
             captionProjectionFailures.formUnion(legacyCaptions.sessionIDs)
             error = "Saved caption retry storage needs review or retry. Existing words are kept."
@@ -1086,12 +1088,20 @@ final class VoiceJournalCoordinator {
     }
 
     private func process(_ conversation: VoiceConversation) async throws {
-        guard savesTalks,!isProcessing,context != nil,!conversation.applied else{return}
-        let trace=diagnosticContext(conversation.id),began=ProcessInfo.processInfo.systemUptime
+        guard savesTalks,!isProcessing,let context,!conversation.applied else{return}
+        let trace=diagnosticContext(conversation.id),began=ProcessInfo.processInfo.systemUptime,scope=memoryScope()
         diagnostics.record(.organizationStarted,context:trace)
         do {
             try await processSaved(conversation)
             diagnostics.record(conversation.applied ? .organizationSaved:.organizationPartial,context:trace,elapsed:ProcessInfo.processInfo.systemUptime-began)
+            // A durable source/receipt needs backup even when no journal field changed.
+            // Navigation is not a save event, and a different owner must not trigger it.
+            if conversation.applied, memoryScope() == scope {
+                await organizationSaved?()
+                if memoryScope() == scope, let cloud, let persistence {
+                    await cloud.syncPending(context, persistence: persistence)
+                }
+            }
         } catch {diagnostics.record(.organizationFailed,context:trace,failure:.category(error),elapsed:ProcessInfo.processInfo.systemUptime-began);throw error}
     }
     private func processSaved(_ conversation: VoiceConversation) async throws {
@@ -1197,7 +1207,6 @@ final class VoiceJournalCoordinator {
         organizationNeedsRetry = false; error = nil
         savedDay = completedWithoutJournalAddition ? nil : outcome.entry?.dayKey
         status = completedWithoutJournalAddition ? "Conversation saved. No new journal content was added." : "Saved"
-        if let cloud, let persistence { await cloud.syncPending(context, persistence: persistence) }
     }
 
     static var audioDirectory: URL {

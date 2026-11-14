@@ -199,11 +199,40 @@ final class FullTranscriptOrganizerTests: XCTestCase {
     }
     private let resumeOwner = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
     private func resumeConfigure(_ voice:VoiceJournalCoordinator,_ db:ModelContainer,_ capture:ConversationTurnCapture,
-                                 upload:@escaping (TurnCheckpoint) async throws -> Int) {
+                                 upload:@escaping (TurnCheckpoint) async throws -> Int, organizationSaved: (() async -> Void)? = nil) {
         voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence(),
                         memoryScope:{"verified-runtime"},syncTurns:{ _ in
             await capture.sync(owner:self.resumeOwner,drainClosed:true,waitForCompletion:true,immutableSessionStorage:true,storageVersion:4,upload:upload)
-        },reflectionScope:{"account:"+self.resumeOwner})
+        },organizationSaved:organizationSaved,reflectionScope:{"account:"+self.resumeOwner})
+    }
+    func testDurableReceiptTriggersBackupForEmptyAndNonemptyResultsWithoutNavigation() async throws {
+        for text in ["", "I tried. I tried."] {
+            let (db,talk,capture,folder)=try fixture()
+            var backups=0
+            let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+                organizeTranscript:{_ in self.fields(text)})
+            resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision},organizationSaved:{
+                backups += 1
+                XCTAssertTrue(talk.applied)
+                XCTAssertEqual(try? db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
+            })
+            try captions(voice,talk)
+            await voice.closed(confirmed:true,conversation:talk)
+            XCTAssertEqual(backups,1)
+            XCTAssertEqual(voice.savedDay == nil,text.isEmpty)
+            await voice.recoverPending();await voice.resumeAcknowledgedOrganization()
+            XCTAssertEqual(backups,1,"Do not replay a completed application just to trigger backup")
+        }
+    }
+    func testUnacknowledgedConversationDoesNotTriggerOrganizationBackup() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        var backups=0
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+            organizeTranscript:{_ in XCTFail("No source acknowledgment");return self.fields("")})
+        resumeConfigure(voice,db,capture,upload:{_ in throw URLError(.notConnectedToInternet)},organizationSaved:{backups += 1})
+        try captions(voice,talk)
+        await voice.closed(confirmed:true,conversation:talk)
+        XCTAssertFalse(talk.applied);XCTAssertEqual(backups,0)
     }
     func testEmptyOrganizerResultPreservesRawSessionAndReportsNoJournalAdditionWithoutRetry() async throws {
         let (db,talk,capture,folder)=try fixture()

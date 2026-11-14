@@ -131,7 +131,6 @@ struct AppRootView: View {
         .onChange(of: voice.savedDay) { _, day in
             if day != nil {
                 if !voice.organizationNeedsRetry { selectedTab = .journal }
-                Task { await supabase.sync() }
             }
         }
         .onChange(of: cloud.isSyncing) { _, syncing in
@@ -156,6 +155,7 @@ struct AppRootView: View {
                             topicSearch: { query in try await supabase.searchTopicDays(query) },
                             topicRead: { day in try await supabase.readDayMemory(day, journalOnly: true) },
                             syncTurns: { drainClosed in await supabase.syncTurnCheckpoints(drainClosed: drainClosed) },
+                            organizationSaved: { await supabase.sync() },
                             reflectionScope: { supabase.profileScope })
         }
         .safeAreaInset(edge: .top) {
