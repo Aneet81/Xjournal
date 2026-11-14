@@ -115,4 +115,39 @@ The prepared recent sentence corpus and archive overview are RAM-only, keyed by 
 
 ## User interruption of a pending lookup
 
-The local conversational-interruption candidate cancels `VoiceLookupDelivery` when fresh user captions supersede an already committed request, including silent loading. Its existing request-identity checks discard late completion and further appends. The initial 650-ms caption collection phase is preserved so the original fragmented question does not cancel itself. A client-side speaker queue flush also prevents the old buffered readback from continuing after observed overlap. This does not remove already injected context, guarantee how fast captions arrive, or prove what was acoustically heard. Saving keeps the full exchange unchanged. See [candidate evidence and physical gates](VERIFICATION.md#conversational-interruption-follow-up).
+The current conversational-interruption candidate cancels `VoiceLookupDelivery` on qualifying fresh user captions after request commit, including silent loading. Its request-identity checks discard late completion and further appends. The initial 650-ms collection phase is exempt, but later continuation of the same question can still cancel its own lookup; semantic continuation/correction is not yet distinguished. This is a known integration gap in the review below. A client-side speaker queue flush also prevents the old buffered readback from continuing after observed overlap. This does not remove already injected context, guarantee how fast captions arrive, or prove what was acoustically heard. Saving keeps the full exchange unchanged. See [candidate evidence and physical gates](VERIFICATION.md#conversational-interruption-follow-up).
+
+
+## Cross-component voice request review
+
+**Review state:** build 35's basic Bluetooth counting interruption passed, but historical recall was not accepted. This review changes documentation only; runtime remains `ab6a7e1`. Whole-flow acceptance must not be inferred from the 606 XCTest + 11 Swift Testing component results. [Failed-case evidence](VERIFICATION.md#cross-component-silent-recall-review).
+
+The implemented chain is:
+
+`microphone audio → GPT-Live captions/delegation → MemoryDialogue → date/field resolution → local/cloud read → context appends → GPT-generated audio → local playback`
+
+Raw saving observes the same caption stream independently. After End, the full-transcript organizer and backup are a separate chain; they do not establish successful live recall.
+
+| Boundary | Current responsibility | Confirmed gap or limit |
+| --- | --- | --- |
+| Audio and captions | Native capture sends continuously; GPT-Live transcribes and generates audio. | Caption wording can differ from intended speech. Counts do not establish word accuracy or hearing. |
+| Delegation and question | Client delegation supplies ID/offset, not task text. The app reconstructs the question. | The receiver does not bind `offset_ms` to a particular request. `MemoryDialogue.takeRequest()` concatenates all fresh user fragments by arrival, even when `question` identifies a different timestamp-grouped current question. |
+| Date and fields | Deterministic resolver/readout selects day/year/sections. | A represented 2006 year remains 2006. Repeating the same named date is counted as multiple date references and requests clarification. These are different from proving the intended date has no data. |
+| Collection and cancellation | The app waits 650ms from delegation, commits the question, then cancels on qualifying fresh user captions. | That timer is not utterance completion. A continued original question can cancel its own lookup; the app schedules no replacement and relies on another model delegation. |
+| Result and acknowledgment | Silent thinking pieces carry data, then commentary/instructions request speech. | Delivered/append-accepted does not prove speech. Global `lookupTrace`/pending sets can attribute an older request's acknowledgment to a newer lookup. |
+| Conversation steering | Startup/greeting, optional recent context, lookup progress/completion, interruption, breadth and silence messages all steer the same voice. | No shared intent/phase decides which instructions are permitted during collecting, retrieving, reading or explicit waiting. Conditional prompt wording mitigates this but does not enforce coordination. |
+| Playback | One local queue clear per caption burst; microphone and future output stay eligible. | Local UUIDs do not cancel server generation or identify a later packet as a new answer. Basic interruption success does not establish historical-task correctness. |
+| End and backup | Full transcript/result/receipt are saved locally, then cloud paths run. | Immediate Supabase snapshot sync is also tied to the `savedDay` UI/navigation signal. A valid empty outcome leaves it nil and falls back to foreground syncing. Local organization success is not cloud receipt acknowledgment. |
+
+Independent source review confirms the question-assembly, 650ms/cancellation and request-attribution gaps. It identifies instruction ownership as a coordination risk, not proof that a particular prompt caused the latest silence. The latest trace shows delivered empty data, not a canceled/failed lookup.
+
+### Proposed coherent next scope — not implemented
+
+1. Give each active historical intent an owner/session-scoped request identity and revision, relevant caption/source window, delegation offset, resolved date/year, requested sections and result category. Keep raw captions unchanged; do not build the current question from unrelated earlier user turns. These identities belong to in-memory request state/bounded technical diagnostics, not new per-caption cloud rows or metadata inside the plain transcript.
+2. Treat appended words, corrections, a changed task and an explicit stop separately. New meaningful intent revises/replaces work and schedules the corresponding request; it must not depend solely on another server delegation. Neither a timer nor one caption is a completed-turn signal. Continue full-duplex audio.
+3. Make guidance subject to that request/interaction phase. Progress should name the resolved date/year; ambiguous or conflicting recognition needs one short voice clarification, not a silent guessed year. Prevent unrelated breadth/silence invitations from steering an active lookup/readback/explicit wait.
+4. Keep data and behavior distinct. Bind result, append IDs, errors and playback observations to their originating request. Preserve empty-versus-failed-versus-unreadable results, owner checks and the inability to prove hearing from context injection.
+5. Trigger receipt/backup work from durable organization completion independently of Journal-tab navigation; an empty result still has a source/receipt lifecycle.
+6. Verify integrated event sequences before another phone build: prior dated conversation then a new request; late/repeated captions; a year arriving after 650ms; wrong represented year then correction; duplicate same-date wording; correction after an empty result; silence/breadth cues during lookup/readback; old append acknowledgments; End before/during delivery; empty and nonempty save/restore acknowledgment.
+
+These changes need one coherent design/review rather than additional independent stop prompts. LiveKit could improve audio/VAD/session handling, but does not decide which task the app constructed or which date the backend selected. A full framework/backend migration remains a separate proposal, not an adopted fix. [Decisions](DECISIONS.md#requested--deferred--proposed).
