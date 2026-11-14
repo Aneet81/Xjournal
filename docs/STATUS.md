@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Durable main-source checkout — local workflow
+
+[Local checkout and guards](LOCAL_RELEASE_CHECKOUT.md): independent source clone at `~/Developer/Xjournal-Release/checkout`, initially clean/detached at fetched main `abbd66097e664d1b8cce8e7a3fd91c5a1e77342e`; development files/branch and untracked `server/` remain untouched. User-initiated sync/launcher is installed. The periodic LaunchAgent remains disabled outside its auto-load folder: real background SSH host verification failed while the foreground read passed; no keys or permission settings were changed. All 34 release-workflow tests pass, including 25 new synthetic Git cases; independent static review found no confirmed blocking helper defect. Real preflight skips while existing Xcode/build services are active. Main-source synchronization does not approve release readiness or integrate pending PRs. Live idle catch-up, the real launcher session and background authentication remain acceptance gates. No app build, phone copy, install, archive, tag, merge or production action.
+
 ## Manual unsigned candidate preparation — pending activation
 
 [Workflow and limits](MANUAL_RELEASE_PREPARATION.md): manual-only main-reachable SHA/tag gate, synthetic privacy checks, unsigned Simulator compilation and provenance summary. Depends on PR #15/#14 and selected source containing PR #6/#7 checks. No hosted run, build/sign/upload/deploy/install/merge or phone copy. Original development checkout preserved; separate detached staging is explicitly UNAPPROVED.
