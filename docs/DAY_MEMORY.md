@@ -111,3 +111,8 @@ The guide asks for one brief checking acknowledgment while work is pending. Each
 ## Committed voice-history preparation cache
 
 The prepared recent sentence corpus and archive overview are RAM-only, keyed by bound owner, local day/calendar and relevant committed-save revision. Save callbacks invalidate rather than rebuild synchronously. Daily journal, conversation and user-caption insert/update/delete notifications invalidate even when updatedAt is unchanged; empty and unrelated saves do not. Unknown notification shapes conservatively invalidate. Decisions, correction/dismissal changes, restoration and device adoption also invalidate. Per-Talk random sampling reuses sentences, not a forever-fixed sample. Fresh requested exact-date reads remain uncached. See [the trace-backed hang investigation and physical limits](HANG_INVESTIGATION.md#build-29-voice-history-preparation-hang).
+
+
+## User interruption of a pending lookup
+
+The local conversational-interruption candidate cancels `VoiceLookupDelivery` when fresh user captions supersede an already committed request, including silent loading. Its existing request-identity checks discard late completion and further appends. The initial 650-ms caption collection phase is preserved so the original fragmented question does not cancel itself. A client-side speaker queue flush also prevents the old buffered readback from continuing after observed overlap. This does not remove already injected context, guarantee how fast captions arrive, or prove what was acoustically heard. Saving keeps the full exchange unchanged. See [candidate evidence and physical gates](VERIFICATION.md#conversational-interruption-follow-up).

@@ -88,6 +88,7 @@ final class LiveVoiceAudio: @unchecked Sendable {
     private var stopped = false
     private var started = false
     private var submissions = 0
+    private var outputGeneration = UUID()
     private let executor: VoiceAudioExecutor
     private let worker: VoiceAudioWorker
     private let stream: AsyncThrowingStream<Data, Error>
@@ -112,6 +113,8 @@ final class LiveVoiceAudio: @unchecked Sendable {
     private func read<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
     fileprivate var mayCapture: Bool { read { !captureEnded && !stopped } }
     fileprivate var mayPlay: Bool { read { !stopped } }
+    fileprivate var currentOutputGeneration: UUID { read { outputGeneration } }
+    fileprivate func acceptsOutput(_ generation: UUID) -> Bool { read { !stopped && outputGeneration == generation } }
     fileprivate func publish(_ value: Snapshot) { lock.lock(); snapshot = value; lock.unlock() }
     var playedFrames: Int64 { read { snapshot.playedFrames } }
     var capturedFrames: Int64 { read { snapshot.capturedFrames } }
@@ -128,14 +131,23 @@ final class LiveVoiceAudio: @unchecked Sendable {
     }
     func play(_ data: Data) throws {
         guard data.count % 2 == 0 else { throw VoiceInputError.message("Voice playback fell behind. Try again.") }
-        let accepted = read { () -> Bool in
-            guard !stopped, submissions < 250 else { return false }; submissions += 1; return true
+        let generation = read { () -> UUID? in
+            guard !stopped, submissions < 250 else { return nil }; submissions += 1; return outputGeneration
         }
-        guard accepted else { throw VoiceInputError.message("Voice playback fell behind. Try again.") }
+        guard let generation else { throw VoiceInputError.message("Voice playback fell behind. Try again.") }
         executor.submit { [self] in
             defer { lock.lock(); submissions -= 1; lock.unlock() }
-            do { try worker.play(data) } catch { worker.fail(error) }
+            do { try worker.play(data, generation: generation) } catch { worker.fail(error) }
         }
+    }
+    /// Invalidate accepted output immediately; hardware flushing never waits on MainActor.
+    /// Capture, the microphone stream and the session remain open.
+    func interruptPlayback() {
+        let active = read { () -> Bool in
+            guard !stopped else { return false }
+            outputGeneration = UUID(); return true
+        }
+        if active { executor.submit { [self] in worker.interruptPlayback() } }
     }
     func stopCapture() {
         lock.lock(); captureEnded = true; lock.unlock()
@@ -186,11 +198,12 @@ private final class VoiceAudioWorker: @unchecked Sendable {
     private var warmupEpoch = UUID()
     private var warmupPending = false
     private var activeRoute = ""
-    private var waiting: [Data] = []
+    private var waiting: [(data: Data, generation: UUID)] = []
     private var pending = 0
     private var queued: Int64 = 0
     private var played: Int64 = 0
     private var discardedDispatchFrames: Int64 = 0
+    private var discardedInterruptionFrames: Int64 = 0
     private var starvationCount = 0
     private var finalPlayback: TurnPlayback?
 
@@ -208,13 +221,14 @@ private final class VoiceAudioWorker: @unchecked Sendable {
     private var mayPlay: Bool { owner?.mayPlay == true }
     private func publish() {
         owner?.publish(.init(playedFrames: played, queuedFrames: queued, capturedFrames: writer?.frames ?? 0,
-                             lastActivity: writer?.lastActivity ?? 0, running: hardware?.isRunning == true, pending: pending > 0))
+                             lastActivity: writer?.lastActivity ?? 0, running: hardware?.isRunning == true, pending: pending > 0 || !waiting.isEmpty))
     }
-    private func playbackChanged(_ speaking: Bool) {
+    private func playbackChanged(_ speaking: Bool, generation: UUID? = nil) {
         publish()
+        let token = generation ?? owner?.currentOutputGeneration
         let value = TurnPlayback(playedFrames: played, queuedFrames: queued)
         Task { @MainActor [weak owner, onPlaybackChanged] in
-            guard owner?.mayPlay == true else { return }; onPlaybackChanged(speaking, value)
+            guard let token, owner?.acceptsOutput(token) == true else { return }; onPlaybackChanged(speaking, value)
         }
     }
     func fail(_ error: Error) {
@@ -327,7 +341,7 @@ private final class VoiceAudioWorker: @unchecked Sendable {
             guard mayCapture else { stopCapture(); hardware.stopEngine(); publish(); return }
             activeRoute = hardware.routeSignature; recovering = false; recoveryPending = false
             let saved = waiting; waiting = []
-            for data in saved { try play(data) }
+            for packet in saved { try play(packet.data, generation: packet.generation) }
             publish()
             AppDiagnostics.shared.record(.audioRouteChannels, context: diagnosticContext, count: Int(hardware.inputFormat.channelCount))
             AppDiagnostics.shared.record(.audioRouteRecovered, context: diagnosticContext, count: Int(hardware.inputFormat.sampleRate))
@@ -342,18 +356,19 @@ private final class VoiceAudioWorker: @unchecked Sendable {
             }
         }
     }
-    func play(_ data: Data) throws {
-        guard mayPlay else {
+    func play(_ data: Data, generation: UUID) throws {
+        guard owner?.acceptsOutput(generation) == true else {
             // Accepted mailbox bytes can be cancelled before scheduling. They were
             // received, but must never be reported as heard at confirmed close.
-            discardedDispatchFrames += Int64(data.count / 2)
+            if mayPlay { discardedInterruptionFrames += Int64(data.count / 2) }
+            else { discardedDispatchFrames += Int64(data.count / 2) }
             return
         }
         guard let hardware else { return }
         if interrupted { return }
         if recovering || !hardware.isRunning {
             guard waiting.count < 250 else { throw VoiceInputError.message("Audio route recovery fell behind.") }
-            waiting.append(data); requestRecovery(); return
+            waiting.append((data, generation)); requestRecovery(); publish(); return
         }
         guard pending < 250, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(data.count / 2)),
               let channel = buffer.floatChannelData?[0] else { throw VoiceInputError.message("Voice playback fell behind. Try again.") }
@@ -364,26 +379,31 @@ private final class VoiceAudioWorker: @unchecked Sendable {
                 channel[index] = Float(Int16(bitPattern: value)) / 32768
             }
         }
+        guard owner?.acceptsOutput(generation) == true else {
+            if mayPlay { discardedInterruptionFrames += Int64(buffer.frameLength) }
+            else { discardedDispatchFrames += Int64(buffer.frameLength) }
+            return
+        }
         pending += 1; let frames = Int64(buffer.frameLength); queued += frames
         let epoch = playbackEpoch
         hardware.schedule(buffer) { [weak self] in
             guard let self else { return }
-            self.executor.submit { [weak self] in self?.completed(frames: frames, epoch: epoch) }
+            self.executor.submit { [weak self] in self?.completed(frames: frames, epoch: epoch, generation: generation) }
         }
         publish()
-        if hardware.isPlaying, pending == 1 { playbackChanged(true) }
+        if hardware.isPlaying, pending == 1 { playbackChanged(true, generation: generation) }
         if !hardware.isPlaying {
-            if queued >= 4800 { beginPlayback() }
+            if queued >= 4800 { beginPlayback(generation: generation) }
             else if !warmupPending {
                 warmupPending = true; let epoch = UUID(); warmupEpoch = epoch
                 executor.after(250) { [weak self] in
-                    guard let self, self.warmupEpoch == epoch else { return }; self.beginPlayback()
+                    guard let self, self.warmupEpoch == epoch else { return }; self.beginPlayback(generation: generation)
                 }
             }
         }
     }
-    private func completed(frames: Int64, epoch: UUID) {
-        guard mayPlay, playbackEpoch == epoch else { return }
+    private func completed(frames: Int64, epoch: UUID, generation: UUID) {
+        guard owner?.acceptsOutput(generation) == true, playbackEpoch == epoch else { return }
         pending -= 1; queued -= frames; played += frames
         if pending == 0 {
             starvationCount += 1
@@ -391,13 +411,30 @@ private final class VoiceAudioWorker: @unchecked Sendable {
             playbackChanged(false)
         } else { publish() }
     }
-    private func beginPlayback() {
+    private func beginPlayback(generation: UUID) {
         warmupEpoch = UUID(); warmupPending = false
-        guard mayPlay, pending > 0, let hardware else { return }
+        guard owner?.acceptsOutput(generation) == true, pending > 0, let hardware else { return }
         if !hardware.isPlaying { hardware.play() }
-        guard mayPlay else { return }
+        guard owner?.acceptsOutput(generation) == true else { return }
         AppDiagnostics.shared.record(.playbackStarted, context: diagnosticContext, count: Int(queued))
-        playbackChanged(true)
+        playbackChanged(true, generation: generation)
+    }
+    func interruptPlayback() {
+        guard mayPlay else { return }
+        let unscheduled = waiting.reduce(Int64(0)) { $0 + Int64($1.data.count / 2) }
+        let discarded = queued + unscheduled + discardedInterruptionFrames
+        discardedInterruptionFrames = 0
+        var gap = TurnPlayback(playedFrames: played, queuedFrames: discarded)
+        gap.interrupted = true
+        playbackEpoch = UUID(); warmupEpoch = UUID(); warmupPending = false
+        waiting = []; pending = 0; queued = 0
+        hardware?.stopPlayer()
+        playbackChanged(false)
+        AppDiagnostics.shared.record(.playbackInterrupted, context: diagnosticContext,
+                                     count: Int(min(Int64(Int.max), gap.queuedFrames)))
+        Task { @MainActor [weak owner, onRouteGap, gap] in
+            guard owner?.mayPlay == true else { return }; onRouteGap(gap)
+        }
     }
     private func removeTap() { if hasTap { hardware?.removeTap(); hasTap = false } }
     func stopCapture() {
@@ -411,7 +448,7 @@ private final class VoiceAudioWorker: @unchecked Sendable {
     }
     func stop() -> TurnPlayback {
         if let finalPlayback { return finalPlayback }
-        let unscheduled = waiting.reduce(Int64(0)) { $0 + Int64($1.count / 2) }
+        let unscheduled = waiting.reduce(Int64(0)) { $0 + Int64($1.data.count / 2) }
         let final = TurnPlayback(playedFrames: played, queuedFrames: queued + discardedDispatchFrames + unscheduled)
         finalPlayback = final
         playbackEpoch = UUID(); warmupEpoch = UUID(); warmupPending = false

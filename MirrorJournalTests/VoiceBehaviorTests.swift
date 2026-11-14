@@ -5,6 +5,91 @@ import XCTest
 @testable import MirrorJournal
 
 @MainActor final class VoiceBehaviorTests: XCTestCase {
+    private func caption(_ speaker: String, id: String, start: Double = 0, end: Double = 100,
+                         text: String = "synthetic") throws -> LiveVoiceEvent {
+        try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: [
+            "type": speaker == "user" ? "session.input_transcript.delta" : "session.output_transcript.delta",
+            "event_id": id, "delta": text, "start_ms": start, "end_ms": end]))
+    }
+    func testFreshInterruptionsFlushEachFragmentButCoalesceSteering() throws {
+        var policy = VoiceInterruptionPolicy()
+        _ = policy.receive(try caption("assistant", id: "a"), now: 0, outputPending: true)
+        XCTAssertTrue(try policy.receive(caption("user", id: "u", start: 100, end: 200), now: 1, outputPending: true)!.sendInstruction)
+        XCTAssertFalse(try policy.receive(caption("user", id: "u2", start: 200, end: 300), now: 1.1, outputPending: true)!.sendInstruction)
+        XCTAssertTrue(try policy.receive(caption("user", id: "u3", start: 900, end: 1100), now: 3, outputPending: true)!.sendInstruction)
+    }
+    func testLateEmptyAndDuplicateCaptionsDoNotStopAnAnswer() throws {
+        var policy = VoiceInterruptionPolicy()
+        _ = policy.receive(try caption("assistant", id: "a", start: 1000, end: 1200), now: 0, outputPending: true)
+        XCTAssertNil(try policy.receive(caption("user", id: "empty", end: 1300, text: "  "), now: 1, outputPending: true))
+        let fresh = try caption("user", id: "fresh", start: 1100, end: 1400)
+        XCTAssertNotNil(policy.receive(fresh, now: 2, outputPending: true))
+        XCTAssertNil(policy.receive(fresh, now: 2.1, outputPending: true))
+        XCTAssertNil(try policy.receive(caption("user", id: "reordered", end: 1350), now: 2.2, outputPending: true))
+    }
+    func testNormalUserSpeechAndAssistantCaptionsDoNotTriggerInterruption() throws {
+        var policy = VoiceInterruptionPolicy()
+        XCTAssertNil(try policy.receive(caption("user", id: "u", end: 200), now: 0, outputPending: false))
+        XCTAssertNil(try policy.receive(caption("assistant", id: "a", start: 200, end: 400), now: 1, outputPending: true))
+        XCTAssertNil(try policy.receive(caption("user", id: "late", end: 150), now: 2, outputPending: true))
+    }
+    func testLaterAssistantFragmentsCannotHideARealOverlappingInterruption() throws {
+        var policy = VoiceInterruptionPolicy()
+        _ = policy.receive(try caption("assistant", id: "a", start: 0, end: 400), now: 0, outputPending: true)
+        _ = policy.receive(try caption("assistant", id: "a2", start: 1000, end: 1400), now: 1, outputPending: true)
+        XCTAssertNotNil(try policy.receive(caption("user", id: "overlap", start: 500, end: 900), now: 1.1, outputPending: true))
+    }
+    func testFreshSpeechCancelsSilentCommittedLookupAndRejectsItsLateResult() async throws {
+        let delivery = VoiceLookupDelivery(), session = LiveVoiceSession(memoryDelivery: delivery)
+        var suspended: CheckedContinuation<VoiceLookupReply, Never>?
+        var delivered = false, instructions = 0, flushes = 0
+        delivery.begin(scope: { "synthetic-owner" }, isActive: { true }, load: { _ in
+            await withCheckedContinuation { suspended = $0 }
+        }, send: { _, _ in delivered = true })
+        await settle()
+        XCTAssertNotNil(suspended)
+        try await session.handleInterruption(caption("user", id: "new", text: "wait PRIVATE_USER_MARKER"), now: 1,
+            outputPending: false, lookupCommitted: true, interruptOutput: { flushes += 1 }, send: { command in
+                XCTAssertEqual(command["type"] as? String, "session.instructions.append")
+                XCTAssertTrue(command["delegation_id"] is NSNull)
+                XCTAssertFalse((command["content"] as? String ?? "").contains("PRIVATE_USER_MARKER"))
+                instructions += 1
+            })
+        XCTAssertFalse(delivery.isLoading)
+        XCTAssertEqual(instructions, 1)
+        XCTAssertEqual(flushes, 0)
+        suspended?.resume(returning: .init(text: "superseded answer")); await settle()
+        XCTAssertFalse(delivered)
+    }
+    func testOriginalQuestionCaptionCollectionDoesNotCancelItsOwnLookup() async throws {
+        let delivery = VoiceLookupDelivery(), session = LiveVoiceSession(memoryDelivery: delivery)
+        var suspended: CheckedContinuation<VoiceLookupReply, Never>?
+        delivery.begin(scope: { "synthetic-owner" }, isActive: { true }, load: { _ in
+            await withCheckedContinuation { suspended = $0 }
+        }, send: { _, _ in })
+        await settle()
+        try await session.handleInterruption(caption("user", id: "original"), now: 1,
+            outputPending: false, lookupCommitted: false,
+            interruptOutput: { XCTFail("No output to interrupt") }, send: { _ in XCTFail("Still collecting the original question") })
+        XCTAssertTrue(delivery.isLoading)
+        delivery.cancel(); suspended?.resume(returning: .init(text: "unused")); await settle()
+    }
+    func testProgressSpeechCanYieldWithoutCancellingOriginalCaptionCollection() async throws {
+        let delivery = VoiceLookupDelivery(), session = LiveVoiceSession(memoryDelivery: delivery)
+        var suspended: CheckedContinuation<VoiceLookupReply, Never>?
+        var flushes = 0, instructions = 0
+        delivery.begin(scope: { "synthetic-owner" }, isActive: { true }, load: { _ in
+            await withCheckedContinuation { suspended = $0 }
+        }, send: { _, _ in })
+        await settle()
+        try await session.handleInterruption(caption("user", id: "question-continues"), now: 1,
+            outputPending: true, lookupCommitted: false,
+            interruptOutput: { flushes += 1 }, send: { _ in instructions += 1 })
+        XCTAssertEqual(flushes, 1)
+        XCTAssertEqual(instructions, 1)
+        XCTAssertTrue(delivery.isLoading)
+        delivery.cancel(); suspended?.resume(returning: .init(text: "unused")); await settle()
+    }
     func testCaptureAdaptsToMicrophoneRateAndChannelChangesInOneRecording() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".caf")
         defer { try? FileManager.default.removeItem(at: url) }

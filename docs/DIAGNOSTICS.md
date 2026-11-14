@@ -42,3 +42,6 @@ Fixed events now include startupContextPrepared/Sent/Accepted/Failed; lookupStar
 
 ## Audio route recovery metadata
 Fixed events audioRouteObserved/Changed/Recovered/Failed/Channels expose numeric iOS reason, recovery boundary, restored input sample rate, fixed audio failure and channel count. No hardware identifiers, names, transcript or recording content are collected. These events support correlation, not acoustic proof. Existing playback interrupted observations mark pre-switch scheduled audio uncertain; stale completion callbacks cannot report it heard.
+
+
+Conversational output cancellation adds the fixed `playbackInterrupted` event with only the number of discarded PCM frames. It identifies a local flush, not speech detection accuracy or provider cancellation. Captions, audio and user wording are never added to this event. The strict reader accepts this fixed label and continues to reject unknown fields/labels.

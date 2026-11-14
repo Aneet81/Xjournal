@@ -36,3 +36,38 @@ struct ConversationGuideController {
         return Self.direction
     }
 }
+
+/// Captions are streaming fragments, not completed turns. This policy only reacts
+/// to fresh observed user text while output is pending; it never edits the source.
+struct VoiceInterruptionPolicy {
+    struct Decision { let sendInstruction: Bool }
+    static let direction = "Stop speaking and yield to the person now. Do not continue the interrupted answer or old reading. Listen until they finish; follow their latest request, correction or request to wait. Answer a direct question briefly unless they request a full reading. Do not add an unsolicited journal question."
+    private var seen = Set<String>()
+    private var order: [String] = []
+    private var userEnd: Double?
+    private var lastUserAt: TimeInterval?
+    private var steered = false
+
+    mutating func receive(_ event: LiveVoiceEvent, now: TimeInterval, outputPending: Bool, lookupPending: Bool = false) -> Decision? {
+        guard event.speaker != nil, let text = event.text,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              seen.insert(event.id).inserted else { return nil }
+        order.append(event.id)
+        if order.count > 1024 { seen.remove(order.removeFirst()) }
+        guard event.speaker == "user" else { return nil }
+        if let end = event.endMS, end.isFinite {
+            if let userEnd, end < userEnd { return nil }
+            userEnd = end
+            // Cross-speaker fragment order cannot establish a completed answer.
+            // Reject only demonstrably reordered user input, not real overlap.
+        }
+        // Coalesce a continuous caption burst. This is a local debounce, not a
+        // provider turn-completion signal or an instruction-ack playback gate.
+        if let lastUserAt, now - lastUserAt >= 1 { steered = false }
+        lastUserAt = now
+        guard outputPending || lookupPending else { return nil }
+        let redirect = !steered
+        steered = true
+        return Decision(sendInstruction: redirect)
+    }
+}

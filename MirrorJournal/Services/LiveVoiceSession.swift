@@ -126,6 +126,7 @@ final class LiveVoiceSession {
     private var contextScope: () -> String? = { nil }
     private var startingScope: String?
     private var memoryDelegations = Set<String>()
+    private var memoryRequestCommitted = false
     var onEvent: ((LiveVoiceEvent) throws -> Void)?
     var onClosed: ((Bool) -> Void)?
     var onPlaybackObservation: ((TurnPlayback) -> Void)?
@@ -136,6 +137,7 @@ final class LiveVoiceSession {
     private var silenceTask: Task<Void, Never>?
     private var silence = ConversationSilencePolicy(now: 0)
     private var guide = ConversationGuideController()
+    private var interruptionPolicy = VoiceInterruptionPolicy()
     private var pendingContext = Set<String>()
     var isGuideWaitingForContext: Bool { !pendingContext.isEmpty }
     // Optional facts never gate conversational steering, even if their acknowledgment is lost.
@@ -183,8 +185,10 @@ final class LiveVoiceSession {
         greetingEventID = nil
         memoryDialogue = MemoryDialogue()
         memoryDelegations.removeAll()
+        memoryRequestCommitted = false
         memoryDelivery.cancel(); pendingMemoryContext.removeAll(); pendingMemoryRequests.removeAll()
         guide = ConversationGuideController()
+        interruptionPolicy = VoiceInterruptionPolicy()
         pendingContext.removeAll()
         pendingRecentContext.removeAll()
         didClose = false
@@ -296,6 +300,12 @@ final class LiveVoiceSession {
                     fail("The conversation couldn't continue. Try again.")
                     return
                 }
+                if state == .listening {
+                    try await handleInterruption(event, now: ProcessInfo.processInfo.systemUptime,
+                        outputPending: audio?.hasPendingPlayback == true,
+                        lookupCommitted: memoryRequestCommitted,
+                        interruptOutput: { self.audio?.interruptPlayback() }, send: { try await self.send($0) })
+                }
                 switch event.type {
                 case "session.started":
                     AppDiagnostics.shared.record(.startupContextAccepted, context: AppDiagnostics.shared.context(sessionID: diagnosticSessionID), count: startupBytes)
@@ -388,8 +398,27 @@ final class LiveVoiceSession {
         }
     }
 
+    // Explicit action boundary also permits synthetic transport tests without a microphone.
+    func handleInterruption(_ event: LiveVoiceEvent, now: TimeInterval, outputPending: Bool,
+                            lookupCommitted: Bool, interruptOutput: () -> Void,
+                            send: ([String: Any]) async throws -> Void) async throws {
+        guard let decision = interruptionPolicy.receive(event, now: now, outputPending: outputPending,
+            lookupPending: lookupCommitted && memoryDelivery.isLoading) else { return }
+        if outputPending { interruptOutput() }
+        // Early caption fragments still belong to the question being collected,
+        // even when its progress acknowledgment is already playing.
+        if lookupCommitted { memoryDelivery.cancel() }
+        if decision.sendInstruction {
+            let id = UUID().uuidString
+            pendingContext.insert(id)
+            try await send(["type": "session.instructions.append", "event_id": id,
+                            "delegation_id": NSNull(), "content": VoiceInterruptionPolicy.direction])
+        }
+    }
+
     private func beginMemoryLookup(id:String,token:UUID) {
         guard state == .listening, memoryDelegations.insert(id).inserted else { return }
+        memoryRequestCommitted = false
         lookupTrace = AppDiagnostics.shared.context(sessionID: diagnosticSessionID)
         AppDiagnostics.shared.record(.lookupStarted, context: lookupTrace)
         let lookupBegan = ProcessInfo.processInfo.systemUptime
@@ -412,6 +441,7 @@ final class LiveVoiceSession {
                 throw JournalRecordingError.message("No usable memory question is available.")
             }
             let lookup = self.memoryDialogue.takeRequest()
+            self.memoryRequestCommitted = true
             let reply = try await memory.reply(to: lookup.question, priorRequests: lookup.prior)
             guard request() else { throw CancellationError() }
             AppDiagnostics.shared.record(.lookupLoaded, context: self.lookupTrace, elapsed: ProcessInfo.processInfo.systemUptime - lookupBegan, count: reply.utf8.count)

@@ -256,6 +256,101 @@ final class LiveVoiceAudioTests: XCTestCase {
         XCTAssertEqual(writer.frames, 240)
         XCTAssertEqual(try AVAudioFile(forReading: url).length, 240)
     }
+    @MainActor
+    func testUserInterruptionFlushesOutputButKeepsCaptureAndLaterReplyWorking() async throws {
+        let executor = VoiceAudioExecutor(), graph = FakeVoiceHardware()
+        let interrupted = expectation(description: "discarded sound reported at its interruption")
+        let audio = LiveVoiceAudio(audioURL: nil, executor: executor, hardware: { graph }, observeNotifications: false,
+            onRouteGap: { observation in
+                XCTAssertTrue(observation.interrupted)
+                XCTAssertEqual(observation.queuedFrames, 4800)
+                XCTAssertEqual(observation.playedFrames, 0)
+                interrupted.fulfill()
+            })
+        _ = audio.startCapture(); await flush(executor)
+        try audio.play(pcm); await flush(executor)
+        let old = graph.completion(0)
+        audio.interruptPlayback(); await flush(executor)
+        await fulfillment(of: [interrupted], timeout: 2)
+        XCTAssertTrue(graph.isRunning)
+        XCTAssertFalse(graph.isPlaying)
+        XCTAssertFalse(audio.hasPendingPlayback)
+        XCTAssertFalse(graph.recorded.contains("removeTap"))
+        XCTAssertFalse(graph.recorded.contains("deactivate"))
+        graph.emit(); await flush(executor)
+        XCTAssertGreaterThan(audio.capturedFrames, 0)
+        old(); await flush(executor)
+        XCTAssertEqual(audio.playedFrames, 0)
+        try audio.play(pcm); await flush(executor)
+        graph.completion(1)(); await flush(executor)
+        XCTAssertEqual(audio.playedFrames, 4800)
+        let closed = expectation(description: "later complete reply is not mislabelled interrupted")
+        audio.stop { observation in
+            XCTAssertEqual(observation.playedFrames, 4800)
+            XCTAssertEqual(observation.queuedFrames, 0)
+            closed.fulfill()
+        }
+        await fulfillment(of: [closed], timeout: 2)
+    }
+    @MainActor
+    func testUserInterruptionInvalidatesAcceptedMailboxBeforeWorkerCanScheduleIt() async throws {
+        let executor = VoiceAudioExecutor(), graph = FakeVoiceHardware(), audio = make(graph, executor: executor)
+        _ = audio.startCapture(); await flush(executor)
+        let gate = DispatchSemaphore(value: 0), entered = expectation(description: "worker held")
+        executor.submit { entered.fulfill(); _ = gate.wait(timeout: .now() + 5) }
+        await fulfillment(of: [entered], timeout: 2)
+        try audio.play(pcm)
+        audio.interruptPlayback()
+        gate.signal(); await flush(executor)
+        XCTAssertFalse(graph.recorded.contains("schedule"))
+        XCTAssertTrue(graph.isRunning)
+        let closed = expectation(description: "cancelled mailbox accounted")
+        audio.stop { observation in
+            XCTAssertEqual(observation.queuedFrames, 0)
+            XCTAssertEqual(observation.playedFrames, 0)
+            closed.fulfill()
+        }
+        await fulfillment(of: [closed], timeout: 2)
+    }
+    @MainActor
+    func testInterruptionDoesNotWaitForBlockedPlayOrCountItsCompletionAsHeard() async throws {
+        let executor = VoiceAudioExecutor(), graph = FakeVoiceHardware(), audio = make(graph, executor: executor)
+        let entered = expectation(description: "play waiting"), gate = DispatchSemaphore(value: 0)
+        graph.blockPlay = gate; graph.onPlay = { entered.fulfill() }
+        _ = audio.startCapture(); await flush(executor)
+        try audio.play(pcm); await fulfillment(of: [entered], timeout: 2)
+        audio.interruptPlayback()
+        graph.completion(0)()
+        graph.emit()
+        gate.signal(); await flush(executor)
+        XCTAssertTrue(graph.isRunning)
+        XCTAssertFalse(graph.isPlaying)
+        XCTAssertEqual(audio.playedFrames, 0)
+        XCTAssertGreaterThan(audio.capturedFrames, 0)
+        XCTAssertFalse(graph.recorded.contains { $0.hasPrefix("MAIN:") })
+        audio.stop(); await flush(executor)
+    }
+    func testInterruptionCancelsWarmupAndRouteWaitingOutput() async throws {
+        let executor = VoiceAudioExecutor(), graph = FakeVoiceHardware(), audio = make(graph, executor: executor)
+        _ = audio.startCapture(); await flush(executor)
+        try audio.play(Data(repeating: 0, count: 100)); await flush(executor)
+        audio.interruptPlayback(); await flush(executor)
+        graph.changeRoute(); audio.routeChanged(); await flush(executor)
+        try audio.play(pcm); await flush(executor)
+        XCTAssertTrue(audio.hasPendingPlayback)
+        audio.interruptPlayback(); await flush(executor)
+        XCTAssertFalse(audio.hasPendingPlayback)
+        try await Task.sleep(for: .milliseconds(350)); await flush(executor)
+        XCTAssertTrue(graph.isRunning)
+        XCTAssertFalse(graph.recorded.contains("play"))
+        XCTAssertEqual(graph.recorded.filter { $0 == "schedule" }.count, 1)
+        let closed = expectation(description: "discarded warmup and route packets accounted")
+        audio.stop { observation in
+            XCTAssertEqual(observation.queuedFrames, 0)
+            closed.fulfill()
+        }
+        await fulfillment(of: [closed], timeout: 2)
+    }
     func testMalformedPlaybackRejectedAndStoppedAudioCannotQueueMore() async throws {
         let executor = VoiceAudioExecutor(), graph = FakeVoiceHardware(), audio = make(graph, executor: executor)
         _ = audio.startCapture(); await flush(executor)
