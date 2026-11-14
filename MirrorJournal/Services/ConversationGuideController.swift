@@ -40,13 +40,14 @@ struct ConversationGuideController {
 /// Captions are streaming fragments, not completed turns. This policy only reacts
 /// to fresh observed user text while output is pending; it never edits the source.
 struct VoiceInterruptionPolicy {
-    struct Decision { let sendInstruction: Bool }
+    struct Decision { let clearPlayback: Bool; let sendInstruction: Bool }
     static let direction = "Stop speaking and yield to the person now. Do not continue the interrupted answer or old reading. Listen until they finish; follow their latest request, correction or request to wait. Answer a direct question briefly unless they request a full reading. Do not add an unsolicited journal question."
     private var seen = Set<String>()
     private var order: [String] = []
     private var userEnd: Double?
     private var lastUserAt: TimeInterval?
     private var steered = false
+    private var clearedPlayback = false
 
     mutating func receive(_ event: LiveVoiceEvent, now: TimeInterval, outputPending: Bool, lookupPending: Bool = false) -> Decision? {
         guard event.speaker != nil, let text = event.text,
@@ -63,11 +64,13 @@ struct VoiceInterruptionPolicy {
         }
         // Coalesce a continuous caption burst. This is a local debounce, not a
         // provider turn-completion signal or an instruction-ack playback gate.
-        if let lastUserAt, now - lastUserAt >= 1 { steered = false }
+        if let lastUserAt, now - lastUserAt >= 1 { steered = false; clearedPlayback = false }
         lastUserAt = now
         guard outputPending || lookupPending else { return nil }
         let redirect = !steered
+        let clear = outputPending && !clearedPlayback
         steered = true
-        return Decision(sendInstruction: redirect)
+        if clear { clearedPlayback = true }
+        return Decision(clearPlayback: clear, sendInstruction: redirect)
     }
 }

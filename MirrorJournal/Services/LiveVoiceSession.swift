@@ -404,7 +404,9 @@ final class LiveVoiceSession {
                             send: ([String: Any]) async throws -> Void) async throws {
         guard let decision = interruptionPolicy.receive(event, now: now, outputPending: outputPending,
             lookupPending: lookupCommitted && memoryDelivery.isLoading) else { return }
-        if outputPending { interruptOutput() }
+        // One interruption is many caption fragments. Clearing each fragment
+        // would fight the ongoing duplex stream with a stop/restart loop.
+        if decision.clearPlayback { interruptOutput() }
         // Early caption fragments still belong to the question being collected,
         // even when its progress acknowledgment is already playing.
         if lookupCommitted { memoryDelivery.cancel() }
