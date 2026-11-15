@@ -120,3 +120,7 @@ Owner approved seven randomly selected historical dates in the previous 28 days,
 
 ## Initial memory and lookup continuity
 Owner requested the researched initial-memory/cache/progress/diagnostics recommendations after build 20's physical test showed weak recall, missing lookup acknowledgment and scratches. Startup reference data now belongs in initial input; broader history remains bounded and exact records remain retrievable. Local structured journals can answer without an extra selector call, while explicit cloud dialogue/findings and refresh retain provenance validation. Automatic acknowledgment suppression is replaced by truthful short progress. Playback queue handling is revised conservatively and instrumented; acoustic resolution requires physical acceptance. Existing GPT voice and source controls remain.
+
+## User speech during historical recall (November 15)
+
+The owner confirms full session capture works and requests that lookup questions and subsequent discussion also appear in the organized Journal. Journal therefore retains every user utterance with original order, wording and temporal qualifications; it is not restricted to autobiographical statements about today. Assistant readback and historical facts supplied by tools are context, not user speech or today's values. Full source input, structural-only validation, atomic receipts and existing completed journals remain unchanged. This clarifies organization scope without authorizing historical rewrites or automatic paid retries. [Contract](ORGANIZATION_RECOVERY.md).

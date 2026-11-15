@@ -6,6 +6,8 @@
 
 `FullTranscriptOrganizer` sends one `gpt-6-luna` Responses request containing the complete finalized speaker-labelled script. The same script is stored in Supabase. There is no separate user-only transcript, shortened dialogue context, sentence-ID payload or chunked request. The owner’s field prompt and organize-only instruction require original wording without paraphrasing, summarizing, grammar correction or omitted detail. Assistant speech provides context, not personal facts. This is journal organization, not profile extraction or HWMT analysis.
 
+The organizer instructions explicitly require every user utterance in Journal, including date requests, clarification, corrections and later discussion. Historical recall does not end journal eligibility. Questions stay questions; historical dates/qualifiers remain intact, while assistant readback is excluded from user wording and today's scalar/highlight facts. The previous “account of the user's day” description left non-day-report utterances ambiguous despite the no-omission instruction. There is no tool-state cutoff in the coordinator: it passes the entire acknowledged script and applies the returned fields. This is a prompt-scope correction, not a new deterministic completeness validator. Existing completed receipts/results are not automatically reprocessed.
+
 The response has nine string fields and numeric-or-null rating. Only structure/types are validated; semantic placement and wording compliance are entrusted to the model. Mocked requests prove greater-than-100,000-character input survives intact; actual provider quality, capacity, duration and cost are unmeasured. A failed/incomplete response leaves the whole job pending.
 
 ## Durability and application

@@ -27,6 +27,17 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             XCTAssertFalse(String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self).contains(absent))
         }
     }
+    func testRecallDiscussionRemainsUncutOrganizerInputWithCompleteUserCoverageInstructions() throws {
+        let transcript = "User: I repaired my bicycle.\nAssistant: How did it go?\nUser: Read June 4, 2026.\nAssistant: You wrote that you swam that day.\nUser: No, June 5.\nAssistant: Checking June 5.\nUser: I also cleaned the chain today.\nUser: Thanks. Thanks."
+        let request = try FullTranscriptOrganizer.request(transcript: transcript, key: "synthetic-not-a-key")
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(payload["input"] as? String, transcript)
+        let instructions = try XCTUnwrap(payload["instructions"] as? String)
+        XCTAssertTrue(instructions.contains("Include every user utterance in journal"))
+        XCTAssertTrue(instructions.contains("during\n    and after historical recall") || instructions.contains("during\nand after historical recall"))
+        XCTAssertTrue(instructions.contains("a lookup question is not a reported value"))
+        XCTAssertTrue(instructions.contains("do not copy them into journal or highlight fields"))
+    }
     func testFieldsPreserveOriginalWhitespaceRangesAndRepetitions() throws {
         var value = object()
         value["journal"] = "  I tried.\nI tried.  "
@@ -86,6 +97,24 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         let confirmed = try SupabaseBackup.confirmedOrganizations([receiptRow, journalRow], receipts: [receiptRow.identity: receiptAck, journalRow.identity: journalAck])
         XCTAssertEqual(confirmed.first?.0, talk.id); XCTAssertEqual(confirmed.first?.1, 10)
         XCTAssertEqual(result.entry?.journal, fields.journal)
+    }
+    func testHistoricalRequestsAndLaterUserSpeechPersistWithoutAssistantFactsOrDuplicates() throws {
+        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = db.mainContext, talk = VoiceConversation(date: .now)
+        talk.isJournalSession = true; talk.endedAt = .now; talk.closeConfirmed = true
+        context.insert(talk); try context.save()
+        let key = try VoiceConversationStore.resolveDayKey(for: talk, context: context)
+        let transcript = "User: I repaired my bicycle.\nAssistant: How did it go?\nUser: Read June 4, 2026.\nAssistant: You woke at nine on June 4.\nUser: No, June 5.\nUser: I also cleaned the chain today.\nUser: Thanks. Thanks."
+        let package = try JSONDecoder().decode(SessionTranscript.self, from: JSONSerialization.data(withJSONObject: ["schemaVersion": 4, "conversationID": talk.id.uuidString, "revision": 10, "dayKey": key, "startedAt": talk.startedAt.timeIntervalSinceReferenceDate, "endedAt": talk.endedAt!.timeIntervalSinceReferenceDate, "state": "ended", "transcript": transcript]))
+        let userWords = "I repaired my bicycle.\nRead June 4, 2026.\nNo, June 5.\nI also cleaned the chain today.\nThanks. Thanks."
+        let fields = FullJournalFields(wakeUp: "", studyHours: "", workHours: "", didRight: "", learned: "", forTomorrow: "", journal: userWords, didWrong: "", bedtime: "", rating: nil)
+        let outcome = try VoiceOrganizationRecovery.applyFull(fields, package: package, talk: talk, context: context)
+        XCTAssertEqual(outcome.entry?.journal, userWords)
+        XCTAssertEqual(outcome.entry?.wakeUp, "")
+        XCTAssertFalse(outcome.entry?.journal.contains("woke at nine") ?? true)
+        _ = try VoiceOrganizationRecovery.applyFull(fields, package: package, talk: talk, context: context)
+        XCTAssertEqual(outcome.entry?.journal, userWords)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
     }
     func testLegacyPartialResultIsReplacedOnceAndManualEditsAreHeld() async throws {
         for edit in [false, true] {
