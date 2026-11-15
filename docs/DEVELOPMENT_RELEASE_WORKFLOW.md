@@ -11,7 +11,7 @@ This is the operating plan, not evidence that a public release has shipped. Read
 - The inspected pre-task baseline contains no `.github/workflows`. GitHub's repository Actions runs API returned `total_count: 0`. The connector rejected the workflows-list endpoint as unsupported, not an authorization denial; no workflow inventory was obtained there. External automation, repository hooks and hosting integrations were not fully inspected. Do not infer their absence from zero Actions runs.
 - Git commit records local source; push publishes it to the remote branch. The owner authorizes verified task-branch commits/pushes and PRs, not direct main pushes, merges or production changes. No verified native build/sign/upload automation is established by this audit. The dashboard's recorded Vercel deployment is separate from iOS distribution; its current hosting settings were not rechecked here.
 
-**Merging or tagging does not by itself update the Mac checkout, build an app, sign it, install it, upload it to TestFlight or publish it.** No automatic version of those steps is verified here. Recheck actual automation/integrations before any future merge/tag; a future trigger could change that behavior.
+**Merging or tagging does not by itself build an app, sign it, install it, upload it to TestFlight or publish it.** The separately configured [local main-source sync](LOCAL_RELEASE_CHECKOUT.md) can refresh only its dedicated checkout on a later successful idle check; verify its recorded SHA/time rather than assuming a merge reached the Mac. Native release steps remain explicit. Recheck actual automation/integrations before any future merge/tag; a future trigger could change that behavior.
 
 ## Manual preparation candidate
 
