@@ -12,7 +12,7 @@ Acceptance: metadata fits Apple limits, each feature claim is traceable to curre
 
 `en-US.json` contains one proposed name/subtitle/description/promo/keyword set. It is **unpublished** and not approved release copy. JSON is a handoff format, not an App Store upload. Category/language values are proposals; pricing/business model, developer name, support/privacy URLs and review contact are not invented.
 
-The description explains typed-save behavior accurately: no AI organization on save, but later journal context/reflection may use the text. It does not promise offline AI, limitless history/context, perfect verbatim model behavior, exact-clock background execution, fixed two-day deletion, end-to-end encryption, zero provider retention, complete backup, medical benefit or a fully personal evolving agent. Do not add “free,” “no subscription,” “unlimited” or account-deletion claims without the actual release policy/implementation.
+The description reflects integrated typed-save behavior: original wording is saved first, and new additions can be organized with AI sharing allowed; later journal context/reflection may also use the text. It does not promise offline AI, limitless history/context, perfect verbatim model behavior, exact-clock background execution, fixed two-day deletion, end-to-end encryption, zero provider retention, complete backup, medical benefit or a fully personal evolving agent. Do not add “free,” “no subscription,” “unlimited” or account-deletion claims without the actual release policy/implementation.
 
 ## Claim map and release gating
 

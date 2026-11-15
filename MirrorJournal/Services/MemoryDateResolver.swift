@@ -9,6 +9,14 @@ struct MemoryDateResolver {
         case noDate
     }
     static let months = ["january","february","march","april","may","june","july","august","september","october","november","december"]
+    static func isDateOnly(_ text: String) -> Bool {
+        let names = months.flatMap { [$0, String($0.prefix(3))] }.joined(separator: "|")
+        let value = normalized(text).replacingOccurrences(
+            of: #"^\s*(?:(?:no|actually|sorry|i meant|i said|in the year|the year|in)\b[\s,.!:]*)*"#,
+            with: "", options: .regularExpression)
+        let date = "(?:19\\d{2}|20\\d{2}|21\\d{2}|\\d{4}-\\d{2}-\\d{2}|(?:" + names + ")\\.?\\s+(?:the )?\\d{1,2}(?:\\s*,?\\s*\\d{4})?|today|yesterday|day before yesterday|last (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))"
+        return value.range(of: "^\\s*" + date + "[.!?]*\\s*$", options: .regularExpression) != nil
+    }
     static func resolve(_ text: String, now: Date, timeZone: TimeZone, pending: Pending? = nil, selected: String? = nil) -> Resolution {
         var cal=Calendar(identifier:.gregorian); cal.timeZone=timeZone
         let lower = normalized(text)
@@ -28,20 +36,30 @@ struct MemoryDateResolver {
             return .day(String(format:"%04d-%02d-%02d",year,month,day))
         }
         if !matches(#"\b(compare|comparison|versus|trends?|vs)\b"#).isEmpty { return .clarify("I can recall one day at a time. Which exact date should we discuss?",nil) }
-        let relativeReferences=matches(#"\b(day before yesterday|yesterday|today|tomorrow)\b"#)
-        let weekdayReferences=matches(#"\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b"#)
-        let iso=matches(#"\b(\d{4})-(\d{2})-(\d{2})\b"#)
+        func unique(_ values:[[String]],key:([String])->String)->[[String]] {
+            var seen=Set<String>();return values.filter{seen.insert(key($0)).inserted}
+        }
+        let relativeReferences=unique(matches(#"\b(day before yesterday|yesterday|today|tomorrow)\b"#),key:{$0[1]})
+        let weekdayReferences=unique(matches(#"\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b"#),key:{$0[1]})
+        let iso=unique(matches(#"\b(\d{4})-(\d{2})-(\d{2})\b"#),key:{$0[0]})
         if iso.count+relativeReferences.count+weekdayReferences.count>1 { return .clarify("Which single date should I look up?",nil) }
-        if let m=iso.first { return absolute(Int(m[1])!,Int(m[2])!,Int(m[3])!) }
         // Numeric slash dates have locale-dependent month/day order. Never silently assume US notation.
         if !matches(#"\b\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\b"#).isEmpty { return .clarify("Could you say the month, day and year?",nil) }
         let names=months.enumerated().map { "(?:"+$0.element+"|"+String($0.element.prefix(3))+")" }.joined(separator:"|")
-        let dated=matches("\\b("+names+")\\.?\\s+(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\b")
-            + matches("\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?("+names+")\\b").map { [$0[0],$0[2],$0[1]] }
+        let dated=unique(matches("\\b("+names+")\\.?\\s+(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\b")
+            + matches("\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?("+names+")\\b").map { [$0[0],$0[2],$0[1]] },key:{String($0[1].prefix(3))+":"+String(Int($0[2]) ?? 0)})
         if dated.count+relativeReferences.count+weekdayReferences.count>1 { return .clarify("Which single date should I look up?",nil) }
         if !matches("\\b("+names+")\\s+\\d{1,2}(?:st|nd|rd|th)?\\s+(?:and|to|through|-)\\s+\\d{1,2}(?:st|nd|rd|th)?\\b").isEmpty { return .clarify("Which single date should I look up?",nil) }
         let years=matches(#"\b(19\d{2}|20\d{2}|21\d{2})\b"#).compactMap { Int($0[1]) }
         if Set(years).count>1 { return .clarify("Which year do you mean?",nil) }
+        if let m=iso.first {
+            let sameNamedDate = dated.allSatisfy { value in
+                months.firstIndex(where: { $0 == value[1] || String($0.prefix(3)) == value[1] }).map { $0 + 1 } == Int(m[2])
+                    && Int(value[2]) == Int(m[3])
+            }
+            guard sameNamedDate else { return .clarify("Which single date should I look up?",nil) }
+            return absolute(Int(m[1])!,Int(m[2])!,Int(m[3])!)
+        }
         var year=years.first
         if lower.contains("last year") { year=cal.component(.year,from:now)-1 }
         if lower.contains("this year") { year=cal.component(.year,from:now) }

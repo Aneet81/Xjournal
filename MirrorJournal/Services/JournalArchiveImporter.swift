@@ -31,6 +31,16 @@ struct ArchivedJournalEntry: Decodable {
 
 @MainActor
 enum JournalArchiveImporter {
+    static func importAvailableBundledArchive(into modelContext: ModelContext, resourceURL: URL? = Bundle.main.url(forResource:"JournalEntries2025",withExtension:"json",subdirectory:"Resources") ?? Bundle.main.url(forResource:"JournalEntries2025",withExtension:"json")) throws -> JournalArchiveImportReport? {
+        #if !DEBUG
+        return nil
+        #else
+        // An optional development archive is not required to open an existing journal.
+        guard let resourceURL else {return nil}
+        let importContext=ModelContext(modelContext.container);importContext.autosaveEnabled=false
+        return try importArchive(Data(contentsOf:resourceURL),into:importContext)
+        #endif
+    }
     nonisolated static var bundledImportEnabled: Bool {
         #if DEBUG
         true

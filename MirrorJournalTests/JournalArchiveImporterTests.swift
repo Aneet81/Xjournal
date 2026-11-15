@@ -5,6 +5,17 @@ import XCTest
 
 @MainActor
 final class JournalArchiveImporterTests: XCTestCase {
+    func testAbsentOptionalArchiveDoesNotBlockExistingJournalOrHideCorruptArchive() throws {
+        let db=try ModelContainer(for:DailyEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let e=DailyEntry(date:.now);e.journal="Existing synthetic journal.";db.mainContext.insert(e);try db.mainContext.save()
+        XCTAssertNil(try JournalArchiveImporter.importAvailableBundledArchive(into:db.mainContext,resourceURL:nil))
+        XCTAssertEqual(e.journal,"Existing synthetic journal.")
+        let url=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString+".json")
+        defer {try? FileManager.default.removeItem(at:url)}
+        try Data("invalid synthetic archive".utf8).write(to:url)
+        XCTAssertThrowsError(try JournalArchiveImporter.importAvailableBundledArchive(into:db.mainContext,resourceURL:url))
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()),1)
+    }
     func testSyntheticArchivePreservesDateRangeCountsAndExactFields() throws {
         let archive = try JournalArchiveImporter.decodeArchive(Data(sampleArchive.utf8))
         XCTAssertEqual(archive.version, 1)

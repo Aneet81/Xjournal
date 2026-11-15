@@ -41,6 +41,7 @@ final class VoiceAuditRepairTests: XCTestCase {
         let db = try container()
         let coordinator = VoiceJournalCoordinator(savesTalks: false)
         coordinator.configure(context: db.mainContext, cloud: CloudSyncCoordinator(configuration: { nil }), persistence: JournalPersistence())
+        coordinator.live.onClosing?()
         coordinator.live.onClosed?(true)
         XCTAssertTrue(coordinator.isFinalizing)
         XCTAssertTrue(coordinator.isActive)

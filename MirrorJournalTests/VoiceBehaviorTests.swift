@@ -5,6 +5,66 @@ import XCTest
 @testable import MirrorJournal
 
 @MainActor final class VoiceBehaviorTests: XCTestCase {
+    private func caption(_ speaker: String, id: String, start: Double = 0, end: Double = 100,
+                         text: String = "synthetic") throws -> LiveVoiceEvent {
+        try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: [
+            "type": speaker == "user" ? "session.input_transcript.delta" : "session.output_transcript.delta",
+            "event_id": id, "delta": text, "start_ms": start, "end_ms": end]))
+    }
+    func testFreshInterruptionActionsCoalesceUntilNextCaptionBurst() throws {
+        var policy = VoiceInterruptionPolicy()
+        _ = policy.receive(try caption("assistant", id: "a"), now: 0, outputPending: true)
+        XCTAssertTrue(try policy.receive(caption("user", id: "u", start: 100, end: 200), now: 1, outputPending: true)!.clearPlayback)
+        XCTAssertFalse(try policy.receive(caption("user", id: "u2", start: 200, end: 300), now: 1.1, outputPending: true)!.clearPlayback)
+        XCTAssertTrue(try policy.receive(caption("user", id: "u3", start: 900, end: 1100), now: 3, outputPending: true)!.clearPlayback)
+    }
+    func testLateEmptyAndDuplicateCaptionsDoNotStopAnAnswer() throws {
+        var policy = VoiceInterruptionPolicy()
+        _ = policy.receive(try caption("assistant", id: "a", start: 1000, end: 1200), now: 0, outputPending: true)
+        XCTAssertNil(try policy.receive(caption("user", id: "empty", end: 1300, text: "  "), now: 1, outputPending: true))
+        let fresh = try caption("user", id: "fresh", start: 1100, end: 1400)
+        XCTAssertNotNil(policy.receive(fresh, now: 2, outputPending: true))
+        XCTAssertNil(policy.receive(fresh, now: 2.1, outputPending: true))
+        XCTAssertNil(try policy.receive(caption("user", id: "reordered", end: 1350), now: 2.2, outputPending: true))
+    }
+    func testNormalUserSpeechAndAssistantCaptionsDoNotTriggerInterruption() throws {
+        var policy = VoiceInterruptionPolicy()
+        XCTAssertNil(try policy.receive(caption("user", id: "u", end: 200), now: 0, outputPending: false))
+        XCTAssertNil(try policy.receive(caption("assistant", id: "a", start: 200, end: 400), now: 1, outputPending: true))
+        XCTAssertNil(try policy.receive(caption("user", id: "late", end: 150), now: 2, outputPending: true))
+    }
+    func testLaterAssistantFragmentsCannotHideARealOverlappingInterruption() throws {
+        var policy = VoiceInterruptionPolicy()
+        _ = policy.receive(try caption("assistant", id: "a", start: 0, end: 400), now: 0, outputPending: true)
+        _ = policy.receive(try caption("assistant", id: "a2", start: 1000, end: 1400), now: 1, outputPending: true)
+        XCTAssertNotNil(try policy.receive(caption("user", id: "overlap", start: 500, end: 900), now: 1.1, outputPending: true))
+    }
+    func testSilentBackendWorkDoesNotCauseConversationSteeringOrPlaybackActions() async throws {
+        let delivery = VoiceLookupDelivery(), session = LiveVoiceSession(memoryDelivery: delivery)
+        var suspended: CheckedContinuation<VoiceLookupReply, Never>?
+        var delivered = false, flushes = 0
+        delivery.begin(scope: { "synthetic-owner" }, isActive: { true }, load: { _ in
+            await withCheckedContinuation { suspended = $0 }
+        }, send: { _, _ in delivered = true })
+        await settle()
+        session.handleInterruption(try caption("user", id: "ordinary", text: "What should I learn next?"), now: 1,
+            outputPending: false, interruptOutput: { flushes += 1 })
+        XCTAssertTrue(delivery.isLoading); XCTAssertEqual(flushes, 0)
+        suspended?.resume(returning: .init(text: "current result")); await settle()
+        XCTAssertTrue(delivered)
+    }
+    func testContinuousUserCaptionsOnlyClearPlaybackOnceAndKeepBackendWork() throws {
+        let session = LiveVoiceSession(); var flushes = 0
+        for index in 0..<68 {
+            session.handleInterruption(try caption("user", id: "fragment-\(index)",
+                start: Double(index * 200), end: Double(index * 200 + 100)), now: Double(index) * 0.2,
+                outputPending: true, interruptOutput: { flushes += 1 })
+        }
+        XCTAssertEqual(flushes, 1)
+        session.handleInterruption(try caption("user", id: "separate", start: 16000, end: 16200), now: 16,
+            outputPending: true, interruptOutput: { flushes += 1 })
+        XCTAssertEqual(flushes, 2)
+    }
     func testCaptureAdaptsToMicrophoneRateAndChannelChangesInOneRecording() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".caf")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -73,6 +133,56 @@ import XCTest
         XCTAssertEqual((audio["output"] as? [String:String])?["voice"],"meridian")
     }
     func settle() async { for _ in 0..<20 { await Task.yield() } }
+    func testMissingCodeOptionalContextRejectionDoesNotEndConversation() async throws {
+        for nullCode in [false,true] {
+            let delivery=VoiceLookupDelivery(),live=LiveVoiceSession(memoryDelivery:delivery)
+            live.onClosed={_ in XCTFail("Optional context rejection must not finalize capture")}
+            var id=""
+            try await live.sendMemoryContext(requestID:delivery.requestIdentity,type:"session.thinking.append",delegation:"synthetic",content:"synthetic") {id=$0["event_id"] as? String ?? ""}
+            var error:[String:Any] = ["type":"invalid_request_error","client_event_id":id]
+            if nullCode { error["code"]=NSNull() }
+            live.handleVoiceError(error)
+            XCTAssertEqual(live.state,.idle)
+            XCTAssertTrue(live.pendingMemoryContext.isEmpty)
+        }
+    }
+    func testMissingCodeForUnknownOrAuthenticationErrorStillFailsClosed() {
+        for error:[String:Any] in [["type":"invalid_request_error","client_event_id":"unknown"],["type":"authentication_error"]] {
+            let live=LiveVoiceSession();live.handleVoiceError(error);XCTAssertEqual(live.state,.failed)
+        }
+    }
+    func testOutOfOrderAppendAcknowledgmentsKeepTheirOriginatingRequestTrace() async throws {
+        let delivery=VoiceLookupDelivery(),live=LiveVoiceSession(memoryDelivery:delivery)
+        let log=AppDiagnostics.shared
+        log.bindOwner("device")
+        let first=try XCTUnwrap(log.context()),second=try XCTUnwrap(log.context())
+        var aData="",aFinal="",bData="",bFinal=""
+        let a=delivery.requestIdentity
+        try await live.sendMemoryContext(requestID:a,type:"session.thinking.append",delegation:nil,content:"synthetic A",trace:first) {aData=$0["event_id"] as? String ?? ""}
+        try await live.sendMemoryContext(requestID:a,type:"session.commentary.append",delegation:nil,content:"synthetic final A",trace:first,final:true) {aFinal=$0["event_id"] as? String ?? ""}
+        delivery.cancel()
+        let b=delivery.requestIdentity
+        try await live.sendMemoryContext(requestID:b,type:"session.thinking.append",delegation:nil,content:"synthetic B",trace:second) {bData=$0["event_id"] as? String ?? ""}
+        try await live.sendMemoryContext(requestID:b,type:"session.commentary.append",delegation:nil,content:"synthetic final B",trace:second,final:true) {bFinal=$0["event_id"] as? String ?? ""}
+        live.acknowledgeContext(aFinal);live.acknowledgeContext(bData)
+        let pending=await log.snapshot(owner:"device")
+        XCTAssertFalse(pending.records.contains {$0.event == .lookupAppendAccepted && [first.traceID,second.traceID].contains($0.traceID)})
+        live.acknowledgeContext(aData);live.acknowledgeContext(bFinal)
+        let saved=await log.snapshot(owner:"device")
+        let records=saved.records.filter {$0.event == .lookupAppendAccepted && [first.traceID,second.traceID].contains($0.traceID)}
+        XCTAssertEqual(records.map(\.traceID),[first.traceID,second.traceID])
+    }
+    func testRejectedAppendCannotLaterBeReportedAsAccepted() async throws {
+        let delivery=VoiceLookupDelivery(),live=LiveVoiceSession(memoryDelivery:delivery)
+        let log=AppDiagnostics.shared;log.bindOwner("device")
+        let trace=try XCTUnwrap(log.context());var piece="",final=""
+        try await live.sendMemoryContext(requestID:delivery.requestIdentity,type:"session.thinking.append",delegation:nil,content:"synthetic",trace:trace) {piece=$0["event_id"] as? String ?? ""}
+        try await live.sendMemoryContext(requestID:delivery.requestIdentity,type:"session.commentary.append",delegation:nil,content:"synthetic",trace:trace,final:true) {final=$0["event_id"] as? String ?? ""}
+        live.handleVoiceError(["code":"invalid_value","client_event_id":piece])
+        live.acknowledgeContext(final)
+        let saved=await log.snapshot(owner:"device")
+        XCTAssertFalse(saved.records.contains {$0.traceID == trace.traceID && $0.event == .lookupAppendAccepted})
+    }
     func testLookupTimeoutReleasesSteeringAndRejectsNoncooperativeLateSuccess() async throws {
         let delivery=VoiceLookupDelivery();var continuation:CheckedContinuation<VoiceLookupReply,Never>?
         var results:[String]=[]

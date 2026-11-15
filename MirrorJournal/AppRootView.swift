@@ -11,6 +11,7 @@ struct AppRootView: View {
     @State private var feedback = AppFeedback()
     @State private var voice = VoiceJournalCoordinator()
     @State private var profile = PersonalProfileStore()
+    @State private var typedOrganization = TypedJournalOrganization()
     @State private var supabase = SupabaseBackup()
     @State private var settingsPath: [JournalSettingsRoute] = []
 
@@ -34,6 +35,10 @@ struct AppRootView: View {
             let initialTab: AppTab = .voice
         #endif
         _selectedTab = State(initialValue: initialTab)
+    }
+
+    private func pumpTypedOrganization() async {
+        await typedOrganization.pump(context:modelContext,sharingAllowed:{consent.allowed},scope:{supabase.profileScope},stamp:{supabase.memoryScope ?? supabase.profileScope},idle:{!voice.isActive && !voice.isProcessing && !voice.isFinalizing},organize:{try await voice.organizeTypedTranscript($0)},backup:{await supabase.sync()})
     }
 
     var body: some View {
@@ -67,9 +72,14 @@ struct AppRootView: View {
         .environment(consent)
         .onChange(of: supabase.memoryScope, initial: true) { _, scope in consent.bind(supabase.aiSharingScope, session: scope) }
         .onChange(of: consent.generation) { _, _ in voice.live.sharingPermissionChanged() }
+        .task(id: consent.generation) {
+            guard consent.allowed else { return }
+            await pumpTypedOrganization()
+        }
         .environment(feedback)
         .onChange(of: scenePhase) { _, phase in if phase != .active { feedback.clear() } }
         .environment(voice)
+        .environment(typedOrganization)
         .environment(supabase)
         .environment(profile)
         .onChange(of:supabase.diagnosticsScope,initial:true) {_,scope in
@@ -99,11 +109,16 @@ struct AppRootView: View {
                 if try ManualTimeEditRepair.importIfPresent(ownerScope: supabase.profileScope, context: modelContext) { await supabase.sync() }
             } catch { archiveImportError = "Time correction allowance needs review; saved time is kept." }
             #endif
+            #if DEBUG
+            do {try TypedJournalOrganization.enrollRequestedExistingJournal(environment:ProcessInfo.processInfo.environment,owner:supabase.profileScope,context:modelContext)}
+            catch {archiveImportError="Requested typed organization could not be queued; saved journal is kept."}
+            #endif
             // The foreground loop may have run before authentication finished. Retry retained
             // checkpoints as soon as configuration is ready instead of waiting for its next tick.
             await supabase.syncTurnCheckpoints()
             await voice.resumeAcknowledgedOrganization()
             voice.refreshCaptionSaveStatus()
+            await pumpTypedOrganization()
             #if DEBUG
             if let day=ProcessInfo.processInfo.environment["JOURNAL_DAY_MEMORY_PROBE"] {
                 await DayMemoryProbe.run(day:day,backup:supabase)
@@ -123,6 +138,7 @@ struct AppRootView: View {
                     await supabase.syncTurnCheckpoints()
                     await voice.resumeAcknowledgedOrganization()
                     voice.refreshCaptionSaveStatus()
+                    await pumpTypedOrganization()
                 }
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
             }
@@ -130,18 +146,12 @@ struct AppRootView: View {
         .onChange(of: voice.savedDay) { _, day in
             if day != nil {
                 if !voice.organizationNeedsRetry { selectedTab = .journal }
-                Task { await supabase.sync() }
             }
         }
         .onChange(of: cloud.isSyncing) { _, syncing in
             // Let a large owner-requested backup finish while the app is foregrounded.
             // Restore normal Auto-Lock on completion or backgrounding; manual lock still works.
             UIApplication.shared.isIdleTimerDisabled = syncing && scenePhase == .active
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
-            if !voice.isActive {
-                profile.prepareTalkHistory(today: DateKeys.dayKey(for: .now), calendar: .current)
-            }
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .task {
@@ -160,6 +170,7 @@ struct AppRootView: View {
                             topicSearch: { query in try await supabase.searchTopicDays(query) },
                             topicRead: { day in try await supabase.readDayMemory(day, journalOnly: true) },
                             syncTurns: { drainClosed in await supabase.syncTurnCheckpoints(drainClosed: drainClosed) },
+                            organizationSaved: { await supabase.sync() },
                             reflectionScope: { supabase.profileScope })
         }
         .safeAreaInset(edge: .top) {
@@ -234,7 +245,7 @@ struct AppRootView: View {
                 if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil { return }
             #endif
             do {
-                _ = try JournalArchiveImporter.importBundledArchive(into: modelContext)
+                _ = try JournalArchiveImporter.importAvailableBundledArchive(into: modelContext)
             } catch {
                 archiveImportError = error.localizedDescription
             }

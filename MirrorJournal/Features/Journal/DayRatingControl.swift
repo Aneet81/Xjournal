@@ -3,6 +3,13 @@ import SwiftUI
 
 /// Manual ratings share the existing journal snapshot writer; no model request.
 struct DayRatingControl: View {
+    let dayKey: String?
+    init(dayKey:String? = nil) {
+        self.dayKey=dayKey
+        self._selectionData=AppStorage(wrappedValue:Data(),dayKey == nil ? "journal.manualRatingSelection" : "journal.manualRatingSelection.yesterday")
+    }
+    private var targetDay:String {dayKey ?? today}
+
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -21,7 +28,7 @@ struct DayRatingControl: View {
         let updatedAt: Date
     }
 
-    private var entry: DailyEntry? { entries.first { $0.dayKey == today } }
+    private var entry: DailyEntry? { entries.first { $0.dayKey == targetDay } }
     private var acknowledged: Bool { entry.map { backup.journalIsAcknowledged($0) } ?? false }
     private var pending: Bool {
         guard let entry, let selection = try? JSONDecoder().decode(Selection.self, from: selectionData) else { return false }
@@ -30,8 +37,10 @@ struct DayRatingControl: View {
     }
 
     var body: some View {
+        Group {
+        if dayKey == nil || TypedJournalOrganization.showsYesterdayRating(day:targetDay,hasRating:entry?.hasRating ?? false,now:DateKeys.date(forDayKey:today) ?? .now) {
         VStack(spacing: 10) {
-            Text("Rate Your Day").font(.subheadline)
+            Text(dayKey == nil ? "Rate Your Day" : "Rate yesterday").font(.subheadline)
             HStack(spacing: 12) {
                 ForEach(RatingLevel.allCases) { level in
                     let selected = entry?.rating == level.rawValue
@@ -48,12 +57,13 @@ struct DayRatingControl: View {
                                 RoundedRectangle(cornerRadius: 10)
                                     .stroke(selected ? level.color : Color.secondary.opacity(0.3), lineWidth: selected ? 2 : 1)
                             }
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Rate today \(level.rawValue) out of 5")
+                    .accessibilityLabel("Rate \(dayKey == nil ? "today" : "yesterday") \(level.rawValue) out of 5")
                     .accessibilityValue(selected ? (pending && !acknowledged ? "Selected, waiting to save online" : "Selected") : "")
                     .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("home-rating-\(level.rawValue)")
+                    .accessibilityIdentifier("\(dayKey == nil ? "home" : "yesterday")-rating-\(level.rawValue)")
                 }
             }
             if localSaveFailed {
@@ -68,6 +78,8 @@ struct DayRatingControl: View {
             guard saved, pending else { return }
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.9)) { fill = 1 }
         }
+        }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { today = DateKeys.dayKey(for: .now) }
         }
@@ -81,16 +93,24 @@ struct DayRatingControl: View {
 
     private func select(_ rating: Int) {
         today = DateKeys.dayKey(for: .now)
-        let value = entries.first { $0.dayKey == today } ?? DailyEntry(date: .now)
+        guard let date=DateKeys.date(forDayKey:targetDay), dayKey == nil || TypedJournalOrganization.showsYesterdayRating(day:targetDay,hasRating:entry?.hasRating ?? false) else {return}
+        let value = entries.first { $0.dayKey == targetDay } ?? DailyEntry(date: date)
+        let oldRating=value.rating,oldNumber=value.ratingNumber,oldUpdated=value.updatedAt,oldPending=value.needsCloudSync
         if value.modelContext == nil { context.insert(value) }
+        let oldVersions=value.manualEditVersionsData
+        guard ManualJournalEdit.recordEdit("rating",entry:value) else {localSaveFailed=true;return}
         value.rating = rating
         value.ratingNumber = nil
         value.updatedAt = .now
         value.needsCloudSync = true
         fill = 0
         localSaveFailed = !persistence.save(context)
-        guard !localSaveFailed else { return }
-        let selection = Selection(scope: backup.profileScope, day: today, rating: rating, updatedAt: value.updatedAt)
+        guard !localSaveFailed else {
+            value.rating=oldRating;value.ratingNumber=oldNumber;value.updatedAt=oldUpdated;value.needsCloudSync=oldPending
+            value.manualEditVersionsData=oldVersions
+            return
+        }
+        let selection = Selection(scope: backup.profileScope, day: targetDay, rating: rating, updatedAt: value.updatedAt)
         if let data = try? JSONEncoder().encode(selection) { selectionData = data }
         Task { await backup.sync() }
     }

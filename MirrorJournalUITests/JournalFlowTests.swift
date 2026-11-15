@@ -18,12 +18,34 @@ final class JournalFlowTests: XCTestCase {
     }
     @MainActor func testSettingsConsentPersistsAndWithdrawalSurvivesRelaunch() {
         let app = launch()
-        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
-        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5)); app.buttons["allow-ai-sharing"].tap()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        guard app.navigationBars["Settings"].waitForExistence(timeout: 5) else { XCTFail("Settings navigation did not complete"); return }
+        let sharing = app.buttons["AI sharing"]
+        XCTAssertTrue(sharing.waitForExistence(timeout: 5))
+        sharing.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        XCTAssertTrue(app.navigationBars["AI sharing"].waitForExistence(timeout: 5))
+        let allow = app.buttons["allow-ai-sharing"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        reveal(allow, in: app, upwards: true)
+        allow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        // choose(true) dismisses only after its durable writes succeed.
+        guard app.navigationBars["Settings"].waitForExistence(timeout: 5) else {
+            XCTFail("Grant did not complete before relaunch: " + app.debugDescription); return
+        }
         app.terminate(); app.launch()
-        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
-        XCTAssertTrue(app.buttons["stop-ai-sharing"].waitForExistence(timeout: 5)); app.buttons["stop-ai-sharing"].tap()
-        XCTAssertTrue(app.buttons["allow-ai-sharing"].exists)
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        guard app.navigationBars["Settings"].waitForExistence(timeout: 5) else { XCTFail("Settings navigation did not complete after relaunch"); return }
+        XCTAssertTrue(sharing.waitForExistence(timeout: 5))
+        sharing.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        XCTAssertTrue(app.navigationBars["AI sharing"].waitForExistence(timeout: 5))
+        let stop = app.buttons["stop-ai-sharing"]
+        guard stop.waitForExistence(timeout: 5) else { XCTFail("Persisted consent missing after acknowledged grant"); return }
+        reveal(stop, in: app, upwards: true)
+        stop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
         app.terminate(); app.launch(); app.buttons["live-voice-toggle"].tap()
         XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
     }
@@ -37,6 +59,42 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(review.buttons["Allow OpenAI and save"].exists)
         review.buttons["Cancel"].tap()
         XCTAssertFalse(review.exists)
+    }
+
+    @MainActor
+    func testTypedYesterdayOrganizesAndUnratedControlDisappearsAfterSave() {
+        let app=XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"]=UUID().uuidString
+        app.launchEnvironment["JOURNAL_TYPED_ORGANIZATION_PREVIEW"]="1"
+        app.launchEnvironment["MIRROR_INITIAL_TAB"]="journal"
+        app.launch()
+        let yesterday=dateKey(Calendar.current.date(byAdding:.day,value:-1,to:.now)!)
+        let calendarDay=app.buttons["day-"+yesterday]
+        XCTAssertTrue(calendarDay.waitForExistence(timeout:10));calendarDay.tap()
+        let rating=app.buttons["yesterday-rating-4"]
+        XCTAssertTrue(rating.waitForExistence(timeout:5))
+        let plus=app.buttons["add-to-journal"];reveal(plus,in:app,upwards:true);plus.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap()
+        let editor=app.textViews["journal-addition-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout:5));editor.tap();editor.typeText("My exact synthetic typed journal.")
+        app.buttons["save-journal-addition"].tap()
+        XCTAssertTrue(app.staticTexts["Text saved · allow OpenAI sharing in Settings to organize"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["read-journal-"+yesterday].label.contains("My exact synthetic typed journal."))
+        app.buttons["Let’s Talk"].tap()
+        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout:5))
+        app.buttons["allow-ai-sharing"].tap()
+        app.buttons["Today’s Journal"].tap()
+        let learned=app.staticTexts["read-learned-"+yesterday]
+        let organized=XCTNSPredicateExpectation(predicate:NSPredicate(format:"label CONTAINS %@","Sorted synthetic lesson."),object:learned)
+        XCTAssertEqual(XCTWaiter.wait(for:[organized],timeout:10),.completed)
+        XCTAssertTrue(app.staticTexts["read-journal-"+yesterday].label.contains("My exact synthetic typed journal."))
+        reveal(rating,in:app,upwards:false);rating.tap()
+        let gone=XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:rating)
+        XCTAssertEqual(XCTWaiter.wait(for:[gone],timeout:5),.completed)
+        app.terminate();app.launch()
+        XCTAssertTrue(calendarDay.waitForExistence(timeout:10));calendarDay.tap()
+        XCTAssertFalse(app.buttons["yesterday-rating-4"].exists)
+        let screenshot=XCTAttachment(screenshot:app.screenshot());screenshot.name="Typed yesterday organized and rated";screenshot.lifetime = .keepAlways;add(screenshot)
     }
 
     @MainActor

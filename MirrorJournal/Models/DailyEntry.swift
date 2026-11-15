@@ -17,6 +17,9 @@ final class DailyEntry {
     var rating: Int?
     var wakeEditedAt: Date? = nil
     var sleepEditedAt: Date? = nil
+    // Local-only durable typed-organization work; journal backup carries the saved fields.
+    var typedOrganizationData: Data? = nil
+    var manualEditVersionsData: Data? = nil
     var ratingNumber: Double? = nil
     var ratingText: String {
         if let number = ratingNumber {
@@ -102,12 +105,26 @@ enum ManualJournalEdit {
             }
         }
     }
+    static let fieldPaths:[String:ReferenceWritableKeyPath<DailyEntry,String>] = ["journal":\.journal,"learned":\.learned,"forTomorrow":\.forTomorrow,"didRight":\.didRight,"didWrong":\.didWrong,"wakeUp":\.wakeUp,"bedtime":\.bedtime,"studyHours":\.studyHours,"workHours":\.workHours]
+    static func editVersions(_ entry:DailyEntry) throws -> [String:Int] {
+        let result=try entry.manualEditVersionsData.map {try JSONDecoder().decode([String:Int].self,from:$0)} ?? [:]
+        guard result.values.allSatisfy({$0>=0 && $0<Int.max}) else {throw TypedJournalOrganization.Failure.invalidState}
+        return result
+    }
+    static func recordEdit(_ field:String,entry:DailyEntry) -> Bool {
+        do {
+            var versions=try editVersions(entry);versions[field]=(versions[field] ?? 0)+1
+            entry.manualEditVersionsData=try JSONEncoder().encode(versions);return true
+        } catch {return false}
+    }
     static func saveTime(_ value: String, wake: Bool, entry: DailyEntry, save: () -> Bool) -> Bool {
         guard DateEditPolicy.isEditable(dayKey: entry.dayKey),
               (wake ? entry.wakeEditedAt : entry.sleepEditedAt) == nil else { return false }
         let path: ReferenceWritableKeyPath<DailyEntry, String> = wake ? \.wakeUp : \.bedtime
         let old = entry[keyPath: path], updated = entry.updatedAt, pending = entry.needsCloudSync
         if old == value { return save() } // Opening/saving the same value is not a correction.
+        let oldVersions=entry.manualEditVersionsData
+        guard recordEdit(wake ? "wakeUp":"bedtime",entry:entry) else {return false}
         entry[keyPath: path] = value
         if !old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             if wake { entry.wakeEditedAt = .now } else { entry.sleepEditedAt = .now }
@@ -115,6 +132,7 @@ enum ManualJournalEdit {
         entry.updatedAt = .now; entry.needsCloudSync = true
         if save() { return true }
         entry[keyPath: path] = old; entry.updatedAt = updated; entry.needsCloudSync = pending
+        entry.manualEditVersionsData=oldVersions
         if wake { entry.wakeEditedAt = nil } else { entry.sleepEditedAt = nil }
         return false
     }

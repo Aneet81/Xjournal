@@ -3,7 +3,7 @@ import CryptoKit
 import Observation
 
 /// GPT-Live does not provide completed-turn IDs or word-aligned playback receipts.
-struct TurnPlayback: Codable, Equatable {
+struct TurnPlayback: Codable, Equatable, Sendable {
     var playedFrames: Int64 = 0
     var queuedFrames: Int64 = 0
     var stopped = false
@@ -28,7 +28,7 @@ struct CapturedTurn: Codable, Equatable, Identifiable {
     var changedAtRevision: Int
 }
 
-struct TurnSession: Codable, Equatable {
+struct TurnSession: Codable, Equatable, Sendable {
     var schemaVersion = 2
     var conversationID: String
     var dayKey: String
@@ -134,7 +134,7 @@ struct StoredConversation: Codable, Equatable {
     }
 }
 
-struct TurnCheckpoint: Codable, Equatable {
+struct TurnCheckpoint: Codable, Equatable, Sendable {
     var session_payload: TurnSession
     var expected_revision: Int
     // Persist the request format so upgrading cannot change a lost-ack replay.
@@ -142,7 +142,7 @@ struct TurnCheckpoint: Codable, Equatable {
 }
 
 /// Local event pieces are recovery evidence during staging, never new cloud rows in this protocol.
-struct TurnPiece: Codable, Equatable {
+struct TurnPiece: Codable, Equatable, Sendable {
     var id: String; var speaker: String; var text: String
     var startMS: Double?; var endMS: Double?; var sequence: Int; var receivedAt: Date
 }
@@ -206,6 +206,12 @@ private struct TurnOutbox: Codable {
     private let url: URL
     private let write: (Data, URL) throws -> Void
     private var archive = Archive()
+    // RAM-only proof of exact bytes already fully decoded, or encoded by this writer.
+    // Disk is still read/hashed on every persist; metadata alone is never trusted.
+    @ObservationIgnored private var verifiedDisk: (digest: SHA256.Digest, generation: Int)?
+    #if DEBUG
+    @ObservationIgnored private(set) var diskValidationDecodeCount = 0
+    #endif
     private var loadFailed = false
     private var localConflict = false
     private var diskCurrent = true
@@ -213,6 +219,7 @@ private struct TurnOutbox: Codable {
     private(set) var syncError: String?
     private(set) var syncing = false
     private var closedDrainRequested = false
+    private var syncWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var retiredCloudSessions = Set<String>()
     private var requestedRevisions: [String: Int] = [:]
     var canRetryLocalSave: Bool { !loadFailed && !localConflict }
@@ -282,7 +289,8 @@ private struct TurnOutbox: Codable {
         self.url = directory.appending(path: "outbox.json"); self.write = write
         do {
             if FileManager.default.fileExists(atPath: url.path) {
-                archive = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: url))
+                let data = try Data(contentsOf: url)
+                archive = try JSONDecoder().decode(Archive.self, from: data)
                 guard archive.version == 1 else { throw CaptureError.invalid }
                 for record in archive.records {
                     for copy in record.serverCopies ?? [] {
@@ -291,6 +299,7 @@ private struct TurnOutbox: Codable {
                     }
                     if record.acceptedServerDigest != nil, acceptedCopy(record) == nil { throw CaptureError.invalid }
                 }
+                verifiedDisk = (SHA256.hash(data: data), archive.generation)
                 for i in archive.records.indices where archive.records[i].session.state == "capturing" {
                     archive.records[i].session.state = "interrupted"
                     // The restart time is not the actual time speech stopped.
@@ -610,16 +619,42 @@ private struct TurnOutbox: Codable {
     private func persist() throws {
         // One app writer, serialized by MainActor. Reject a second instance's stale disk snapshot.
         if FileManager.default.fileExists(atPath: url.path) {
-            let disk = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: url))
-            guard disk.generation == archive.generation else { throw CaptureError.conflict }
+            let data = try Data(contentsOf: url)
+            let digest = SHA256.hash(data: data)
+            if verifiedDisk?.generation != archive.generation || verifiedDisk?.digest != digest {
+                #if DEBUG
+                diskValidationDecodeCount += 1
+                #endif
+                // Changed bytes still undergo the original complete decode. A matching
+                // generation alone must not accept malformed records or a stale writer.
+                let disk = try JSONDecoder().decode(Archive.self, from: data)
+                guard disk.generation == archive.generation else { throw CaptureError.conflict }
+            }
         }
         var next = archive; next.generation += 1
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try write(JSONEncoder().encode(next), url)
+        let data = try JSONEncoder().encode(next)
+        try write(data, url)
         archive.generation = next.generation
+        verifiedDisk = (SHA256.hash(data: data), next.generation)
     }
 
-    func sync(owner: String, drainClosed: Bool = false, immutableSessionStorage: Bool = false, storageVersion: Int = 3, retiredSessionIDs: Set<String> = [],
+    /// Joining End callers wait for the existing serialized pass, not a new uploader.
+    /// Cancellation releases only that caller; it cannot cancel another session's upload.
+    private func waitForCurrentSync() async {
+        guard syncing else { return }
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() }
+                else { syncWaiters[id] = continuation }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.syncWaiters.removeValue(forKey: id)?.resume() }
+        }
+    }
+
+    func sync(owner: String, drainClosed: Bool = false, waitForCompletion: Bool = false, immutableSessionStorage: Bool = false, storageVersion: Int = 3, retiredSessionIDs: Set<String> = [],
               inspect: (([ServerCheckTarget]) async throws -> [TurnSession])? = nil,
               inspectOnly: Bool = false, receiptObserved: ((String,Int,Bool)->Void)? = nil, upload: (TurnCheckpoint) async throws -> Int) async {
         guard !loadFailed, diskCurrent, inspectOnly || !uploadsPaused || !retiredSessionIDs.isEmpty else { return }
@@ -627,11 +662,16 @@ private struct TurnOutbox: Codable {
             if !inspectOnly, archive.owner == owner {
                 closedDrainRequested = closedDrainRequested || drainClosed
                 for record in archive.records { requestedRevisions[record.session.conversationID] = record.session.revision }
+                if waitForCompletion { await waitForCurrentSync() }
             }
             return
         }
         syncing = true; closedDrainRequested = inspectOnly ? false : drainClosed
-        defer { syncing = false; closedDrainRequested = false; requestedRevisions = [:] }
+        defer {
+            syncing = false; closedDrainRequested = false; requestedRevisions = [:]
+            let completed = Array(syncWaiters.values); syncWaiters.removeAll()
+            completed.forEach { $0.resume() }
+        }
         do {
             guard archive.owner == nil || archive.owner == owner else { throw CaptureError.owner }
             if archive.owner == nil { archive.owner = owner; try persist() }
@@ -721,18 +761,25 @@ private struct TurnOutbox: Codable {
         syncError = failures.first ?? archive.records.filter { !retiredCloudSessions.contains($0.session.conversationID.lowercased()) }.compactMap { $0.serverHold?.status }.first
     }
 
-    private struct RecoveryBaseline: Encodable {
+    struct RecoveryBaseline: Encodable, Sendable {
         var session: TurnSession; var pieces: [TurnPiece]; var conflicts: [TurnPiece]
         var acknowledgedRevision: Int; var acknowledgedSourceIDs: [String]; var inFlight: TurnCheckpoint?
         var acceptedServerDigest: String?
     }
-    private func encodedDigest<T: Encodable>(_ value: T) throws -> String {
+    nonisolated private static func encodedDigest<T: Encodable>(_ value: T) throws -> String {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         return SHA256.hash(data: try encoder.encode(value)).map { String(format: "%02x", $0) }.joined()
     }
-    private func serverDigest(_ session: TurnSession) throws -> String { try encodedDigest(session) }
+    nonisolated static func inspectionFingerprints(_ baselines: [RecoveryBaseline],
+                                                   willHash: (@Sendable () -> Void)? = nil) async -> [String?] {
+        await Task.detached(priority: .utility) {
+            willHash?()
+            return baselines.map { try? Self.encodedDigest($0) }
+        }.value
+    }
+    private func serverDigest(_ session: TurnSession) throws -> String { try Self.encodedDigest(session) }
     private func baseFingerprint(_ record: TurnOutbox) throws -> String {
-        try encodedDigest(RecoveryBaseline(session: record.session, pieces: record.pieces, conflicts: record.conflictingPieces,
+        try Self.encodedDigest(RecoveryBaseline(session: record.session, pieces: record.pieces, conflicts: record.conflictingPieces,
             acknowledgedRevision: record.acknowledgedRevision, acknowledgedSourceIDs: (record.acknowledgedSourceIDs ?? []).sorted(),
             inFlight: record.inFlight, acceptedServerDigest: record.acceptedServerDigest))
     }
@@ -826,12 +873,24 @@ private struct TurnOutbox: Codable {
     private func inspectClosed(owner: String, fingerprints: inout [String: String], skippingImmutable: Bool,
                                inspect: ([ServerCheckTarget]) async throws -> [TurnSession]) async {
         while diskCurrent && archive.owner == owner {
-            let targets = archive.records.compactMap { record -> (ServerCheckTarget, String)? in
-                guard !retiredCloudSessions.contains(record.session.conversationID.lowercased()), record.session.state != "capturing",
-                      !(skippingImmutable && [3, 4].contains(record.acknowledgedStorageVersion ?? 0) && record.serverHold == nil && record.inFlight == nil && record.acknowledgedRevision >= record.session.revision),
-                      let fingerprint = try? baseFingerprint(record),
-                      fingerprints[record.session.conversationID] != fingerprint else { return nil }
-                return (ServerCheckTarget(sessionID: record.session.conversationID, dayKey: record.session.dayKey), fingerprint)
+            // Snapshot only immutable values on MainActor. Sorted JSON encoding and
+            // hashing every retained source belongs off the UI executor.
+            let candidates = archive.records.filter { record in
+                !retiredCloudSessions.contains(record.session.conversationID.lowercased()) && record.session.state != "capturing"
+                    && !(skippingImmutable && [3, 4].contains(record.acknowledgedStorageVersion ?? 0)
+                         && record.serverHold == nil && record.inFlight == nil && record.acknowledgedRevision >= record.session.revision)
+            }.map { record in
+                RecoveryBaseline(session: record.session, pieces: record.pieces, conflicts: record.conflictingPieces,
+                    acknowledgedRevision: record.acknowledgedRevision,
+                    acknowledgedSourceIDs: (record.acknowledgedSourceIDs ?? []).sorted(),
+                    inFlight: record.inFlight, acceptedServerDigest: record.acceptedServerDigest)
+            }
+            guard !candidates.isEmpty else { return }
+            let calculated = await Self.inspectionFingerprints(candidates)
+            guard !Task.isCancelled, diskCurrent, archive.owner == owner else { return }
+            let targets = zip(candidates, calculated).compactMap { candidate, digest -> (ServerCheckTarget, String)? in
+                guard let digest, fingerprints[candidate.session.conversationID] != digest else { return nil }
+                return (ServerCheckTarget(sessionID: candidate.session.conversationID, dayKey: candidate.session.dayKey), digest)
             }
             guard !targets.isEmpty else { return }
             for scopedTarget in targets {

@@ -6,7 +6,7 @@ import UIKit
 
 @MainActor @Observable
 final class VoiceJournalCoordinator {
-    let live = LiveVoiceSession()
+    let live: LiveVoiceSession
     private let diagnostics: AppDiagnostics
     private var diagnosticStart: AppDiagnostics.Context?
     private var diagnosticContexts: [UUID:AppDiagnostics.Context] = [:]
@@ -52,7 +52,11 @@ final class VoiceJournalCoordinator {
         }.map { "\($0.sessionID):\($0.localRevision):\($0.remoteRevision ?? 0)" }.sorted()
         return keys.isEmpty ? nil : keys.joined(separator: "|")
     }
-    var idleMessage: String { savedDay == nil ? "Let’s talk" : "Journal organized and saved on this phone" }
+    var idleMessage: String {
+        if completedWithoutJournalAddition { return "Conversation saved. No new journal content was added." }
+        return savedDay == nil ? "Let’s talk" : "Journal organized and saved on this phone"
+    }
+    private var completedWithoutJournalAddition = false
     var captionProjectionError: String? {
         guard captionProjectionNeedsRetry else { return nil }
         if legacyCaptions.hasUnconfirmedWrites { return "Some captions may exist only in memory because retry storage failed. Keep the app open and retry; closing may lose unconfirmed words." }
@@ -68,6 +72,7 @@ final class VoiceJournalCoordinator {
     }
     private var turnCheckpointTask: Task<Void, Never>?
     private var syncTurns: ((Bool) async -> Void)?
+    private var organizationSaved: (() async -> Void)?
     static let turnCheckpointIntervalSeconds: Double = 30
     // Explicit preview instances can opt out; normal app conversations capture a real journal.
     let savesTalks: Bool
@@ -78,6 +83,7 @@ final class VoiceJournalCoordinator {
     private(set) var savedDay: String?
     private(set) var organizationNeedsRetry = false
     private var current: VoiceConversation?
+    private var closingConversation: VoiceConversation?
     private var monthRead: ((String) async throws -> [DayMemory])?
     private var memoryRead: ((String) async throws -> DayMemory)?
     private var topicSearch: ((TopicMemoryQuery) async throws -> [String])?
@@ -111,7 +117,8 @@ final class VoiceJournalCoordinator {
          saveCaption: @escaping (ModelContext) throws -> Void = { try $0.save() },
          captionRecovery: LegacyCaptionRecovery? = nil,
          lookupCaption: ((ModelContext, String) throws -> VoiceTranscriptFragment?)? = nil,
-         diagnostics: AppDiagnostics = .shared) {
+         diagnostics: AppDiagnostics = .shared, live: LiveVoiceSession? = nil) {
+        self.live = live ?? LiveVoiceSession()
         self.diagnostics=diagnostics
         self.savesTalks = savesTalks
         self.saveRecoveryChoice = saveRecoveryChoice
@@ -261,7 +268,7 @@ final class VoiceJournalCoordinator {
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
-    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, journalRead: ((String) throws -> DayMemory?)? = nil, monthRead: ((String) async throws -> [DayMemory])? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil, reflectionScope: @escaping () -> String? = { nil }) {
+    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, journalRead: ((String) throws -> DayMemory?)? = nil, monthRead: ((String) async throws -> [DayMemory])? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil, organizationSaved: (() async -> Void)? = nil, reflectionScope: @escaping () -> String? = { nil }) {
         hwmt.configure(container: context.container, scope: reflectionScope, permit: { [weak self] in self?.memoryScope() ?? reflectionScope() }, sources: { [weak self] in
             guard let self else { throw HWMT.Failure.held }; return try self.hwmtSources(owner: reflectionScope())
         }, activity: { [weak self] in self?.isActive ?? true })
@@ -270,6 +277,7 @@ final class VoiceJournalCoordinator {
         self.journalRead = journalRead
         self.monthRead = monthRead
         self.syncTurns = syncTurns
+        self.organizationSaved = organizationSaved
         if savesTalks && legacyCaptions.needsRetry {
             captionProjectionFailures.formUnion(legacyCaptions.sessionIDs)
             error = "Saved caption retry storage needs review or retry. Existing words are kept."
@@ -304,14 +312,18 @@ final class VoiceJournalCoordinator {
         }
         live.onEvent = { [weak self] event in try self?.receive(event) }
         live.onPlaybackObservation = { [weak self] observation in
-            guard let self, let id = self.current?.id else { return }
+            guard let self, let id = (self.closingConversation ?? self.current)?.id else { return }
             self.turnCapture.observePlayback(observation, sessionID: id)
+        }
+        live.onClosing = { [weak self] in
+            guard let self else { return }
+            self.closingConversation = self.current
+            self.isFinalizing = true
         }
         live.onClosed = { [weak self] confirmed in
             guard let self else { return }
-            // Bind finalization to this session before another Start or activation can run.
-            let conversation = self.current
-            self.isFinalizing = true
+            let conversation = self.closingConversation
+            self.closingConversation = nil
             Task { await self.closed(confirmed: confirmed, conversation: conversation) }
         }
         if !isActive { JournalVoiceActivity.removeStale() }
@@ -325,6 +337,7 @@ final class VoiceJournalCoordinator {
         let began=ProcessInfo.processInfo.systemUptime
         error = nil
         savedDay = nil
+        completedWithoutJournalAddition = false
         organizationNeedsRetry = false
         do {
             _ = try (AISharingContext.consent ?? AISharingConsent.shared).requirePermission()
@@ -429,6 +442,20 @@ final class VoiceJournalCoordinator {
                 ("Bedtime", entry.bedtime), ("Rating", entry.ratingText)])
         }
         return RecentJournalContext.select(entries, today: dayKey, calendar: calendar)
+    }
+
+    func organizeTypedTranscript(_ text:String) async throws -> FullJournalFields {
+        guard !isActive,!isProcessing,!recoveringAudio else {throw TypedJournalOrganization.Failure.unavailable}
+        let prior=status
+        isProcessing=true;status="Organizing typed entry…"
+        defer {isProcessing=false;status=prior}
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil {
+            let preview=ProcessInfo.processInfo.environment["JOURNAL_TYPED_ORGANIZATION_PREVIEW"] == "1"
+            return FullJournalFields(wakeUp:"",studyHours:"",workHours:"",didRight:preview ? "Sorted synthetic progress.":"",learned:preview ? "Sorted synthetic lesson.":"",forTomorrow:"",journal:"",didWrong:"",bedtime:"",rating:nil)
+        }
+        #endif
+        return try await organizeTranscript(text)
     }
 
     func end() async {
@@ -1068,12 +1095,20 @@ final class VoiceJournalCoordinator {
     }
 
     private func process(_ conversation: VoiceConversation) async throws {
-        guard savesTalks,!isProcessing,context != nil,!conversation.applied else{return}
-        let trace=diagnosticContext(conversation.id),began=ProcessInfo.processInfo.systemUptime
+        guard savesTalks,!isProcessing,let context,!conversation.applied else{return}
+        let trace=diagnosticContext(conversation.id),began=ProcessInfo.processInfo.systemUptime,scope=memoryScope()
         diagnostics.record(.organizationStarted,context:trace)
         do {
             try await processSaved(conversation)
             diagnostics.record(conversation.applied ? .organizationSaved:.organizationPartial,context:trace,elapsed:ProcessInfo.processInfo.systemUptime-began)
+            // A durable source/receipt needs backup even when no journal field changed.
+            // Navigation is not a save event, and a different owner must not trigger it.
+            if conversation.applied, memoryScope() == scope {
+                await organizationSaved?()
+                if memoryScope() == scope, let cloud, let persistence {
+                    await cloud.syncPending(context, persistence: persistence)
+                }
+            }
         } catch {diagnostics.record(.organizationFailed,context:trace,failure:.category(error),elapsed:ProcessInfo.processInfo.systemUptime-began);throw error}
     }
     private func processSaved(_ conversation: VoiceConversation) async throws {
@@ -1139,9 +1174,10 @@ final class VoiceJournalCoordinator {
         try audioRecovery.freezeTranscript(id: conversation.id, package: package)
         conversation.hwmtRestoredSession = try JSONEncoder().encode(package)
         try context.save()
-        isProcessing = true; savedDay = nil; status = "Saving complete conversation…"
+        isProcessing = true; savedDay = nil; completedWithoutJournalAddition = false; status = "Saving complete conversation…"
         defer { isProcessing = false; recoveryRevision += 1 }
         await syncTurns?(true)
+        try Task.checkCancellation()
         guard memoryScope() == scope else { throw SupabaseBackupError.differentOwner }
         guard turnCapture.transcriptAcknowledged(sessionID: conversation.id, revision: package.revision) else {
             // Legacy partial-save states carry provenance holds; never replace them
@@ -1158,7 +1194,10 @@ final class VoiceJournalCoordinator {
             conversation.state = "pending"
             try context.save()
         }
-        status = "Organizing complete conversation…"
+        // The recovered source is now finalized and durably acknowledged. A prior
+        // Live disconnection error no longer describes this organization attempt.
+        // New provider/application failures are still surfaced by the caller.
+        status = "Organizing complete conversation…"; error = nil
         let fields: FullJournalFields
         if let saved = audioRecovery.record(conversation.id)?.organizedFields { fields = saved }
         else {
@@ -1169,8 +1208,12 @@ final class VoiceJournalCoordinator {
             try audioRecovery.saveOrganizedFields(id: conversation.id, revision: package.revision, fields: fields)
         }
         let outcome = try VoiceOrganizationRecovery.applyFull(fields, package: package, talk: conversation, context: context)
-        organizationNeedsRetry = false; status = "Saved"; error = nil; savedDay = outcome.entry?.dayKey
-        if let cloud, let persistence { await cloud.syncPending(context, persistence: persistence) }
+        // A valid empty response finishes this session without adding journal text.
+        // Keep its receipt/source and avoid a fabricated journal-save confirmation or tab jump.
+        completedWithoutJournalAddition = fields.sections.items.isEmpty
+        organizationNeedsRetry = false; error = nil
+        savedDay = completedWithoutJournalAddition ? nil : outcome.entry?.dayKey
+        status = completedWithoutJournalAddition ? "Conversation saved. No new journal content was added." : "Saved"
     }
 
     static var audioDirectory: URL {

@@ -53,18 +53,6 @@ import Supabase
         let empty = try JournalMonthRequest.context(month: "2025-06", question: "wake up", days: [])
         XCTAssertTrue(empty.contains("particular month and year")); XCTAssertTrue(empty.contains("Returned 0 of 0"))
     }
-    func testRapidUserQuestionsHaveSeparateDelegationBoundariesWithoutAssistantCaption() throws {
-        var d = MemoryDialogue()
-        func caption(_ id: String, _ text: String) throws -> LiveVoiceEvent {
-            try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type": "session.input_transcript.delta", "event_id": id, "delta": text]))
-        }
-        d.receive(try caption("a", "Read wake up on June 15 2026"))
-        let a = d.takeRequest(); XCTAssertTrue(a.question.contains("June 15"))
-        d.receive(try caption("b", "Now read sleep on August 3 2026"))
-        let b = d.takeRequest(); XCTAssertFalse(b.question.contains("June")); XCTAssertTrue(b.question.contains("August 3")); XCTAssertEqual(b.prior, [a.question])
-        d.receive(try caption("c", "Actually July 2 2025"))
-        let c = d.takeRequest(); XCTAssertFalse(c.question.contains("August")); XCTAssertEqual(c.prior, [a.question,b.question])
-    }
     func testSlowMonthCannotReplaceNewerDayAndFailureDoesNotBecomeMissing() async throws {
         var held: CheckedContinuation<[DayMemory], Never>?
         let m = SingleDayMemory(read: { self.memory($0) }, monthRead: { _ in await withCheckedContinuation { held = $0 } }, answer: { _,_,_,_ in "day" })

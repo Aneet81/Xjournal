@@ -27,6 +27,17 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             XCTAssertFalse(String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self).contains(absent))
         }
     }
+    func testRecallDiscussionRemainsUncutOrganizerInputWithCompleteUserCoverageInstructions() throws {
+        let transcript = "User: I repaired my bicycle.\nAssistant: How did it go?\nUser: Read June 4, 2026.\nAssistant: You wrote that you swam that day.\nUser: No, June 5.\nAssistant: Checking June 5.\nUser: I also cleaned the chain today.\nUser: Thanks. Thanks."
+        let request = try FullTranscriptOrganizer.request(transcript: transcript, key: "synthetic-not-a-key")
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(payload["input"] as? String, transcript)
+        let instructions = try XCTUnwrap(payload["instructions"] as? String)
+        XCTAssertTrue(instructions.contains("Include every user utterance in journal"))
+        XCTAssertTrue(instructions.contains("during\n    and after historical recall") || instructions.contains("during\nand after historical recall"))
+        XCTAssertTrue(instructions.contains("a lookup question is not a reported value"))
+        XCTAssertTrue(instructions.contains("do not copy them into journal or highlight fields"))
+    }
     func testFieldsPreserveOriginalWhitespaceRangesAndRepetitions() throws {
         var value = object()
         value["journal"] = "  I tried.\nI tried.  "
@@ -86,6 +97,24 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         let confirmed = try SupabaseBackup.confirmedOrganizations([receiptRow, journalRow], receipts: [receiptRow.identity: receiptAck, journalRow.identity: journalAck])
         XCTAssertEqual(confirmed.first?.0, talk.id); XCTAssertEqual(confirmed.first?.1, 10)
         XCTAssertEqual(result.entry?.journal, fields.journal)
+    }
+    func testHistoricalRequestsAndLaterUserSpeechPersistWithoutAssistantFactsOrDuplicates() throws {
+        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = db.mainContext, talk = VoiceConversation(date: .now)
+        talk.isJournalSession = true; talk.endedAt = .now; talk.closeConfirmed = true
+        context.insert(talk); try context.save()
+        let key = try VoiceConversationStore.resolveDayKey(for: talk, context: context)
+        let transcript = "User: I repaired my bicycle.\nAssistant: How did it go?\nUser: Read June 4, 2026.\nAssistant: You woke at nine on June 4.\nUser: No, June 5.\nUser: I also cleaned the chain today.\nUser: Thanks. Thanks."
+        let package = try JSONDecoder().decode(SessionTranscript.self, from: JSONSerialization.data(withJSONObject: ["schemaVersion": 4, "conversationID": talk.id.uuidString, "revision": 10, "dayKey": key, "startedAt": talk.startedAt.timeIntervalSinceReferenceDate, "endedAt": talk.endedAt!.timeIntervalSinceReferenceDate, "state": "ended", "transcript": transcript]))
+        let userWords = "I repaired my bicycle.\nRead June 4, 2026.\nNo, June 5.\nI also cleaned the chain today.\nThanks. Thanks."
+        let fields = FullJournalFields(wakeUp: "", studyHours: "", workHours: "", didRight: "", learned: "", forTomorrow: "", journal: userWords, didWrong: "", bedtime: "", rating: nil)
+        let outcome = try VoiceOrganizationRecovery.applyFull(fields, package: package, talk: talk, context: context)
+        XCTAssertEqual(outcome.entry?.journal, userWords)
+        XCTAssertEqual(outcome.entry?.wakeUp, "")
+        XCTAssertFalse(outcome.entry?.journal.contains("woke at nine") ?? true)
+        _ = try VoiceOrganizationRecovery.applyFull(fields, package: package, talk: talk, context: context)
+        XCTAssertEqual(outcome.entry?.journal, userWords)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
     }
     func testLegacyPartialResultIsReplacedOnceAndManualEditsAreHeld() async throws {
         for edit in [false, true] {
@@ -199,11 +228,166 @@ final class FullTranscriptOrganizerTests: XCTestCase {
     }
     private let resumeOwner = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
     private func resumeConfigure(_ voice:VoiceJournalCoordinator,_ db:ModelContainer,_ capture:ConversationTurnCapture,
-                                 upload:@escaping (TurnCheckpoint) async throws -> Int) {
+                                 upload:@escaping (TurnCheckpoint) async throws -> Int, organizationSaved: (() async -> Void)? = nil) {
         voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence(),
                         memoryScope:{"verified-runtime"},syncTurns:{ _ in
-            await capture.sync(owner:self.resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4,upload:upload)
-        },reflectionScope:{"account:"+self.resumeOwner})
+            await capture.sync(owner:self.resumeOwner,drainClosed:true,waitForCompletion:true,immutableSessionStorage:true,storageVersion:4,upload:upload)
+        },organizationSaved:organizationSaved,reflectionScope:{"account:"+self.resumeOwner})
+    }
+    func testDateLookupDoesNotExcludeLaterDialogueFromTheFullSavedSource() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+            organizeTranscript:{_ in self.fields("Later synthetic day note.")})
+        resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
+        let started=expectation(description:"Historical read suspended")
+        var pending:CheckedContinuation<DayMemory,Never>?
+        let memory=SingleDayMemory(read:{ day in
+            await withCheckedContinuation {pending=$0;started.fulfill()}
+        },answer:{_,_,_,_ in ""})
+        voice.live.recall.configure(scope:{"fixture"},active:{true},settleDelay:.milliseconds(5),load:{question,prior,resolved in
+            .init(text:try await memory.reply(to:question,priorRequests:prior,didResolve:resolved))
+        },send:{_ in})
+        let lines=[("user","Earlier synthetic day note."),("user","Read August 3, 2026."),("assistant","Checking that day."),("user","Later synthetic day note."),("assistant","What happened next?")]
+        for (index,line) in lines.enumerated() {
+            let event=try LiveVoiceEvent(data:JSONSerialization.data(withJSONObject:["type":line.0 == "user" ? "session.input_transcript.delta":"session.output_transcript.delta","event_id":"date-source-\(index)","delta":line.1,"start_ms":index*1000,"end_ms":index*1000+500]))
+            voice.live.recall.receive(event)
+            try voice.captureCaption(event,conversation:talk)
+            if index == 1 {
+                voice.live.recall.delegate(id:"synthetic-date-lookup",offsetMS:1600)
+                await fulfillment(of:[started],timeout:2)
+            }
+        }
+        voice.live.recall.cancel()
+        pending?.resume(returning:DayMemory(day:"2026-08-03",records:[],issues:[]))
+        await voice.closed(confirmed:true,conversation:talk)
+        let raw=try capture.transcriptPackage(sessionID:talk.id).transcript
+        for line in lines {XCTAssertTrue(raw.contains(line.1))}
+        XCTAssertTrue(talk.applied)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
+    }
+    func testDurableReceiptTriggersBackupForEmptyAndNonemptyResultsWithoutNavigation() async throws {
+        for text in ["", "I tried. I tried."] {
+            let (db,talk,capture,folder)=try fixture()
+            var backups=0
+            let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+                organizeTranscript:{_ in self.fields(text)})
+            resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision},organizationSaved:{
+                backups += 1
+                XCTAssertTrue(talk.applied)
+                XCTAssertEqual(try? db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
+            })
+            try captions(voice,talk)
+            await voice.closed(confirmed:true,conversation:talk)
+            XCTAssertEqual(backups,1)
+            XCTAssertEqual(voice.savedDay == nil,text.isEmpty)
+            await voice.recoverPending();await voice.resumeAcknowledgedOrganization()
+            XCTAssertEqual(backups,1,"Do not replay a completed application just to trigger backup")
+        }
+    }
+    func testUnacknowledgedConversationDoesNotTriggerOrganizationBackup() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        var backups=0
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+            organizeTranscript:{_ in XCTFail("No source acknowledgment");return self.fields("")})
+        resumeConfigure(voice,db,capture,upload:{_ in throw URLError(.notConnectedToInternet)},organizationSaved:{backups += 1})
+        try captions(voice,talk)
+        await voice.closed(confirmed:true,conversation:talk)
+        XCTAssertFalse(talk.applied);XCTAssertEqual(backups,0)
+    }
+    func testEmptyOrganizerResultPreservesRawSessionAndReportsNoJournalAdditionWithoutRetry() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        var calls=0
+        let existing=DailyEntry(date:talk.date);existing.journal="Existing journal wording.";existing.didRight="Existing highlight."
+        db.mainContext.insert(existing);try db.mainContext.save()
+        let previousUpdate=existing.updatedAt
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+            organizeTranscript:{_ in calls += 1;return self.fields("")})
+        resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
+        try captions(voice,talk)
+        await voice.closed(confirmed:true,conversation:talk)
+        XCTAssertTrue(talk.applied);XCTAssertEqual(calls,1)
+        XCTAssertNil(voice.savedDay,"Empty organization must not navigate to an unchanged journal")
+        XCTAssertEqual(voice.idleMessage,"Conversation saved. No new journal content was added.")
+        XCTAssertNil(voice.conversationError);XCTAssertFalse(voice.organizationNeedsRetry)
+        XCTAssertEqual(existing.journal,"Existing journal wording.");XCTAssertEqual(existing.didRight,"Existing highlight.")
+        XCTAssertEqual(existing.updatedAt,previousUpdate)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
+        XCTAssertTrue(try capture.transcriptPackage(sessionID:talk.id).transcript.contains("I tried. I tried."))
+        await voice.recoverPending();await voice.resumeAcknowledgedOrganization()
+        XCTAssertEqual(calls,1,"A valid empty response must not create a paid retry loop")
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
+    }
+    func testNewNonemptyResultReplacesPreviousEmptyCompletionFeedback() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        var result=fields("")
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+            organizeTranscript:{_ in result})
+        resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
+        try captions(voice,talk);await voice.closed(confirmed:true,conversation:talk)
+        XCTAssertNil(voice.savedDay)
+        let second=VoiceConversation(date:.now);second.isJournalSession=true
+        db.mainContext.insert(second);try db.mainContext.save()
+        capture.begin(id:second.id,startedAt:second.startedAt,dayKey:try VoiceConversationStore.resolveDayKey(for:second,context:db.mainContext))
+        result=fields("I tried. I tried.")
+        try captions(voice,second);await voice.closed(confirmed:true,conversation:second)
+        XCTAssertNotNil(voice.savedDay)
+        XCTAssertEqual(voice.idleMessage,"Journal organized and saved on this phone")
+    }
+    func testEmptyOrganizerFeedbackIsTransientAndDoesNotClaimSuccessAfterRelaunch() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+            organizeTranscript:{_ in self.fields("")})
+        resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
+        try captions(voice,talk);await voice.closed(confirmed:true,conversation:talk)
+        let reopened=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture)
+        resumeConfigure(reopened,db,capture,upload:{$0.session_payload.revision})
+        XCTAssertEqual(reopened.idleMessage,"Let’s talk")
+        XCTAssertTrue(talk.applied);XCTAssertNil(reopened.savedDay)
+    }
+    func testAcknowledgedInterruptedRecoveryClearsPreviousAttemptErrorBeforeOrganizer() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        weak var observed:VoiceJournalCoordinator?
+        var calls=0
+        let old="Audio could not recover after the device changed. Tap Talk to reconnect."
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),
+            transcribeAudio:{_,_ in "Recovered synthetic note."},turnCapture:capture,
+            organizeTranscript:{_ in
+                calls += 1
+                XCTAssertNil(observed?.conversationError,"Ended Live error must not contradict active organization")
+                XCTAssertEqual(observed?.status,"Organizing complete conversation…")
+                if calls == 1 { throw VoiceInputError.message(old) }
+                return self.fields("I tried. I tried. Recovered synthetic note.")
+            })
+        observed=voice;resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
+        try captions(voice,talk);await voice.closed(confirmed:false,conversation:talk)
+        XCTAssertEqual(voice.conversationError,old);XCTAssertFalse(talk.applied)
+        await voice.recoverPending(explicitRetry:true)
+        XCTAssertEqual(calls,2);XCTAssertTrue(talk.applied)
+        XCTAssertNil(voice.conversationError);XCTAssertNotNil(voice.savedDay)
+    }
+    func testNewOrganizationFailureRemainsVisibleAfterOldLiveErrorIsCleared() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        weak var observed:VoiceJournalCoordinator?
+        let old="Audio could not recover after the device changed. Tap Talk to reconnect."
+        var calls=0
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),
+            transcribeAudio:{_,_ in "Recovered synthetic note."},turnCapture:capture,
+            organizeTranscript:{_ in
+                calls += 1
+                XCTAssertNil(observed?.conversationError)
+                if calls == 1 { throw VoiceInputError.message(old) }
+                throw URLError(.timedOut)
+            })
+        observed=voice;resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
+        try captions(voice,talk);await voice.closed(confirmed:false,conversation:talk)
+        XCTAssertEqual(voice.conversationError,old)
+        await voice.recoverPending(explicitRetry:true)
+        XCTAssertEqual(calls,2)
+        XCTAssertFalse(talk.applied);XCTAssertNil(voice.savedDay)
+        XCTAssertTrue(voice.organizationNeedsRetry)
+        XCTAssertNotNil(voice.conversationError);XCTAssertNotEqual(voice.conversationError,old)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),0)
+        XCTAssertTrue(try capture.transcriptPackage(sessionID:talk.id).transcript.contains("Recovered synthetic note."))
     }
     func testAutomaticRecoveryDoesNotRestartSavingWhileAwaitingCloudAck() async throws {
         let (db,talk,capture,folder)=try fixture()
@@ -320,9 +504,12 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         defer {release?.resume(returning:-1);release=nil;inFlight.cancel()}
         await fulfillment(of:[uploadStarted],timeout:3)
         guard release != nil else {return}
-        await voice.closed(confirmed:true,conversation:talk)
-        XCTAssertEqual(talk.state,"awaitingTranscriptAck");XCTAssertEqual(calls,0)
-        // End asks an already-running sync to drain its newer closed request too.
+        let closing = Task { await voice.closed(confirmed:true,conversation:talk) }
+        for _ in 0..<1000 where !voice.isProcessing { await Task.yield() }
+        XCTAssertTrue(voice.isProcessing)
+        XCTAssertNotEqual(talk.state,"awaitingTranscriptAck")
+        XCTAssertNil(voice.conversationError); XCTAssertEqual(calls,0)
+        // End joins the already-running sync and continues directly after its closed drain.
         let held=release;release=nil;held?.resume(returning:firstRevision)
         await inFlight.value
         let finalRevision=try capture.transcriptPackage(sessionID:talk.id).revision
@@ -330,6 +517,8 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             try await Task.sleep(for:.milliseconds(10))
         }
         XCTAssertTrue(capture.transcriptAcknowledged(sessionID:talk.id,revision:finalRevision))
+        await closing.value
+        XCTAssertTrue(talk.applied,"End must organize without a timer, tab change or resume call")
         await voice.resumeAcknowledgedOrganization();await voice.resumeAcknowledgedOrganization()
         XCTAssertTrue(talk.applied,voice.error ?? "");XCTAssertEqual(calls,1)
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)

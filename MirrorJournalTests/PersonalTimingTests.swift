@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 import SwiftData
 @testable import MirrorJournal
 
@@ -15,6 +16,85 @@ import SwiftData
     }
     func input(_ day: String = "2026-11-01", wake: String = "", bed: String = "", journal: String = "", imported: Bool = false) -> PersonalTiming.Input {
         .init(day:day,updatedAt:now,imported:imported,fields:[.wakeUp:wake,.bedtime:bed,.journal:journal],held:nil)
+    }
+    func testProfileDigestKeepsPersistedBytesIncludingUnicodeAndSeparators() throws {
+        for values in [[], [""], ["abc", "def"], ["静かな朝 🙂", "a\nb", "a|b"], [String(repeating: "original words ", count: 1000)]] {
+            let expected = SHA256.hash(data: try JSONEncoder().encode(values)).map { String(format: "%02x", $0) }.joined()
+            XCTAssertEqual(ProfileDigest.make(values), expected)
+        }
+    }
+    func testGroupedTimingHeadersPreserveLegacyDigestsAndUnknownSourceHolds() throws {
+        let db = try database()
+        for (day, imported) in [("2026-11-01", false), ("2026-11-02", true), ("2026-11-03", true)] {
+            _ = try entry(db, day: day, wake: "7 AM", imported: imported)
+        }
+        for (day, applied, state, failure) in [("2026-11-01", true, "saved", ""), ("2026-11-01", false, "pending", ""), ("2026-11-02", true, "saved", AudioRecoveryLedger.choiceHoldMessage), ("", false, "interrupted", "")] {
+            let talk = VoiceConversation(date: now)
+            talk.isJournalSession = true; talk.journalDayKey = day.isEmpty ? nil : day
+            talk.applied = applied; talk.state = state; talk.failure = failure
+            db.mainContext.insert(talk)
+        }
+        try db.mainContext.save()
+        let headers = try TimingEvidenceReader.headers(container: db, today: "2026-11-06")
+        let c = ModelContext(db)
+        let rows = try c.fetch(FetchDescriptor<DailyEntry>())
+        let voices = try c.fetch(FetchDescriptor<VoiceConversation>()).filter { $0.isJournalSession }
+        let unknown = voices.contains { $0.journalDayKey == nil && !$0.applied && $0.state != "empty" }
+        for e in rows {
+            let relevant = voices.filter { $0.journalDayKey == e.dayKey }
+            let held = (unknown && (e.archiveImportVersion == 0 || !relevant.isEmpty)) || relevant.contains { (!$0.applied && $0.state != "empty") || $0.failure == AudioRecoveryLedger.choiceHoldMessage }
+            let status = relevant.sorted { $0.id.uuidString < $1.id.uuidString }.flatMap { [$0.id.uuidString, $0.state, String($0.applied), String($0.failure == AudioRecoveryLedger.choiceHoldMessage)] }
+            let expected = ProfileDigest.make([e.dayKey, String(e.updatedAt.timeIntervalSinceReferenceDate), e.wakeUp, e.bedtime, String(e.archiveImportVersion), String(held)] + status)
+            XCTAssertEqual(headers[e.dayKey]?.digest, expected)
+            XCTAssertEqual(headers[e.dayKey]?.held != nil, held)
+        }
+        XCTAssertNil(headers["2026-11-03"]?.held, "Unknown unimported speech must not hold unrelated imported-only history")
+    }
+    func testSyntheticTimingHeaderArchiveBenchmarkKeepsExactDigestContract() throws {
+        let db = try database()
+        for offset in 0..<400 {
+            let date = calendar.date(byAdding: .day, value: -offset, to: now)!
+            let e = DailyEntry(date: date, calendar: calendar); e.wakeUp = "7 AM"
+            e.archiveImportVersion = 2; db.mainContext.insert(e)
+            if offset < 200 {
+                let talk = VoiceConversation(date: date); talk.isJournalSession = true
+                talk.journalDayKey = e.dayKey; talk.applied = true; talk.state = "saved"
+                db.mainContext.insert(talk)
+            }
+        }
+        try db.mainContext.save()
+        let today = DateKeys.dayKey(for: now, calendar: calendar)
+        let begin = ProcessInfo.processInfo.systemUptime
+        let actual = try TimingEvidenceReader.headers(container: db, today: today)
+        let elapsed = ProcessInfo.processInfo.systemUptime - begin
+        XCTAssertEqual(actual.count, 400)
+        let c = ModelContext(db)
+        let rows = try c.fetch(FetchDescriptor<DailyEntry>())
+        let voices = try c.fetch(FetchDescriptor<VoiceConversation>())
+        let oldStart = ProcessInfo.processInfo.systemUptime
+        for e in rows {
+            let relevant = voices.filter { $0.journalDayKey == e.dayKey }
+            let status = relevant.sorted { $0.id.uuidString < $1.id.uuidString }.flatMap { [$0.id.uuidString, $0.state, String($0.applied), "false"] }
+            let values = [e.dayKey, String(e.updatedAt.timeIntervalSinceReferenceDate), e.wakeUp, e.bedtime, String(e.archiveImportVersion), "false"] + status
+            let oldDigest = SHA256.hash(data: try JSONEncoder().encode(values)).map { String(format: "%02x", $0) }.joined()
+            XCTAssertEqual(actual[e.dayKey]?.digest, oldDigest)
+        }
+        print("Synthetic timing headers: indexed fetch+assembly seconds=\(elapsed), previous per-day scan+format seconds=\(ProcessInfo.processInfo.systemUptime - oldStart); 400 days / 200 voices, single warm local observation")
+    }
+    func testTimingRechecksReadChangedBodiesButDoNotReparseIdenticalEvidence() throws {
+        let db = try database(), folder = try directory()
+        let e = try entry(db, day: "2026-11-05", journal: "I woke at 7 AM.")
+        let profile = PersonalProfileStore(directory: folder); profile.configure(container: db, scope: { "owner" })
+        XCTAssertEqual(profile.refreshTiming(now: now, calendar: calendar), 1)
+        XCTAssertEqual(profile.refreshTiming(now: now.addingTimeInterval(30), calendar: calendar), 0)
+        XCTAssertEqual(profile.timingExamples.first?.clock.minutes, 420)
+        let originalTimestamp = e.updatedAt
+        e.journal = "I woke at 8 AM."; e.updatedAt = originalTimestamp
+        try db.mainContext.save()
+        XCTAssertEqual(profile.refreshTiming(now: now.addingTimeInterval(60), calendar: calendar), 1)
+        XCTAssertEqual(profile.timingExamples.first?.clock.minutes, 480)
+        XCTAssertEqual(profile.refreshTiming(now: now.addingTimeInterval(90), calendar: calendar), 0)
+        XCTAssertEqual(e.journal, "I woke at 8 AM.")
     }
     func testStrictClocksPreserveMissingAMPMAndNeverDefaultInvalidTimes() {
         for (raw,value) in [("2 PM",840),("12 a.m.",0),("midnight",0),("noon",720),("23:50",1430),("00:10",10),("14",840)] {
