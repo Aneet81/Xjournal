@@ -81,6 +81,10 @@ enum DailyConversationBridge {
             if let receipt {
                 guard receipt.conversationID.uuidString.lowercased() == id.lowercased(), receipt.dayKey == session.dayKey, session.state != "capturing" else { throw SupabaseBackupError.conflict }
                 let sections = try JSONDecoder().decode(VoiceJournalSections.self, from: receipt.sections)
+                if session.schemaVersion == 4 {
+                    guard receipt.sourceRevision == session.revision, sections.organizationSourceRevision == session.revision,
+                          sections.sourceKind == "fullTranscript" else { throw SupabaseBackupError.conflict }
+                }
                 try sections.validate(userWords: receipt.userWords)
             }
             let formatter = DateFormatter(); formatter.calendar = Calendar(identifier: .gregorian)

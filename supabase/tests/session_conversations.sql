@@ -75,10 +75,17 @@ begin
  exception when check_violation then null; end;
  -- Previous daily-v2 lost receipt materializes one compact row without changing the old row.
  legacy:=replace(legacy::text,'77777777-7777-4777-8777-777777777777','88888888-8888-4888-8888-888888888888')::jsonb;
+ legacy:=legacy||jsonb_build_object('state','interrupted','revision',11,'recoveryObservedAt',30);
  insert into public.daily_conversations(user_id,record_key,day_key,payload) values(auth.uid(),'2000-01-01','2000-01-01',jsonb_build_object('dayKey','2000-01-01','sessions',jsonb_build_array(legacy)));
  before_daily:=(select payload from public.daily_conversations where day_key='2000-01-01');
  select (legacy-array['sourcePieces','sourceHashes'])||jsonb_build_object('schemaVersion',3,'turns',jsonb_agg(x-array['sessionID','sourceEventIDs','changedAtRevision'])) into compact from jsonb_array_elements(legacy->'turns') x;
- perform public.checkpoint_session_conversation(compact,0);
+ perform public.checkpoint_session_conversation(compact,11);
+ perform public.checkpoint_session_conversation(compact,11); -- lost bridge acknowledgement is idempotent
+ compact:=jsonb_build_object('schemaVersion',4,'conversationID',compact->>'conversationID','dayKey',compact->>'dayKey',
+  'startedAt',compact->'startedAt','state','interrupted','revision',12,'transcript','User: '||(compact->'turns'->0->>'text'));
+ perform public.checkpoint_session_conversation(compact,11);
+ perform public.checkpoint_session_conversation(compact,11); -- lost final acknowledgement is also idempotent
+ if (select payload from public.session_conversations where record_key='88888888-8888-4888-8888-888888888888')<>compact then raise exception 'Legacy-to-full transcript promotion changed payload'; end if;
  if (select payload from public.daily_conversations where day_key='2000-01-01')<>before_daily then raise exception 'Old history changed'; end if;
  if (select count(*) from public.session_conversations)<>2 then raise exception 'Legacy replay not materialized once'; end if;
  perform set_config('request.jwt.claims','{"sub":"66666666-6666-4666-8666-666666666666","role":"authenticated"}',true);

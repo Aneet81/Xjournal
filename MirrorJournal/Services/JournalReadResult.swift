@@ -20,6 +20,7 @@ struct JournalReadResult: Codable {
         var closeConfirmed: Bool
         var organizationConfirmed: Bool
         var turns: [Turn]
+        var transcript: String? = nil
     }
     var version = 1
     var day: String
@@ -76,13 +77,13 @@ struct JournalReadResult: Codable {
             }
             sessions.append(Session(id:value.id.uuidString,source:compact == nil ? "legacy saved captions" : "compact session",
                 revision:compact?.revision,state:compact?.state ?? value.state,closeConfirmed:value.closeConfirmed,
-                organizationConfirmed:false,turns:turns))
+                organizationConfirmed:compact?.schemaVersion == 4 && value.applied,turns:turns,transcript:compact?.transcriptPackage?.transcript))
         }
-        let evidence=DayMemory(day:day,records:records,issues:memory.issues + normalized.issues).sources()
+        let evidence=DayMemory(day:day,records:records,issues:memory.issues + normalized.issues,absenceNotices:memory.absenceNotices).sources()
         sources=evidence.0
         for index in sessions.indices {
             let evidenceID="journal_contributions:" + sessions[index].id + ":userWords"
-            sessions[index].organizationConfirmed = evidence.0.contains { $0.id == evidenceID }
+            sessions[index].organizationConfirmed = sessions[index].organizationConfirmed || evidence.0.contains { $0.id == evidenceID }
         }
         journal=evidence.0.filter { $0.id.hasPrefix("journal_entries:") }
         findings=evidence.0.filter { $0.id.hasPrefix("daily_findings:") }

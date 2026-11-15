@@ -1,6 +1,25 @@
 import XCTest
 
 final class JournalFlowTests: XCTestCase {
+    @MainActor
+    func testHomeRatingSavesWithoutPopupAndRemainsPendingWithoutCloud() {
+        let app = launch()
+        let rating = app.buttons["home-rating-4"]
+        XCTAssertTrue(rating.waitForExistence(timeout: 10))
+        rating.tap()
+        XCTAssertEqual(rating.value as? String, "Selected, waiting to save online")
+        XCTAssertTrue(app.staticTexts["Saved on phone · cloud backup unavailable"].exists)
+        XCTAssertEqual(app.alerts.count, 0)
+        XCTAssertEqual(app.sheets.count, 0)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(rating.waitForExistence(timeout: 10))
+        XCTAssertEqual(rating.value as? String, "Selected, waiting to save online")
+        XCTAssertTrue(app.staticTexts["Saved on phone · cloud backup unavailable"].exists)
+        app.buttons["home-rating-5"].tap()
+        XCTAssertEqual(app.buttons["home-rating-5"].value as? String, "Selected, waiting to save online")
+    }
+
     /// Read-only physical owner check; never changes canary or backup controls.
     @MainActor
     func testPhysicalOwnerReadbackWithoutActivation() throws {
@@ -23,74 +42,30 @@ final class JournalFlowTests: XCTestCase {
         app.buttons["Settings"].tap();app.buttons["Supabase"].tap()
         XCTAssertTrue(app.buttons["Sign out"].waitForExistence(timeout:15))
         XCTAssertTrue(app.buttons["Pause Supabase backup"].exists)
-        let capture=app.switches["turn-canary-enabled"],pause=app.switches["turn-uploads-paused"]
-        reveal(capture,in:app,upwards:true);XCTAssertEqual(capture.value as? String,"0")
+        let capture=app.staticTexts["session-capture-description"],pause=app.switches["turn-uploads-paused"]
+        reveal(capture,in:app,upwards:true);XCTAssertTrue(capture.exists)
         reveal(pause,in:app,upwards:true);XCTAssertEqual(pause.value as? String,"1")
         #endif
     }
 
-    /// Opt-in real-device acceptance only. No fixtures, Talk, source edits or reset.
     @MainActor
-    func testPhysicalOwnerCanaryActivationAndOrdinaryRelaunch() throws {
-        #if targetEnvironment(simulator)
-        throw XCTSkip("Physical acceptance is never run against Simulator fixtures.")
-        #else
-        guard ProcessInfo.processInfo.environment["JOURNAL_DEVICE_ACCEPTANCE"] == "1" else {
-            throw XCTSkip("Requires an explicitly authorized physical-device acceptance run.")
-        }
-        let app=XCUIApplication()
-        app.activate()
-        let start=app.buttons["live-voice-toggle"]
-        guard start.waitForExistence(timeout:10), start.label == "Start conversation", start.isEnabled else {
-            XCTFail("Talk/processing is not idle; leaving the app untouched.");return
-        }
-        // First launch performs only a content-free authenticated read probe. No AI call.
-        app.launchEnvironment=["JOURNAL_DAY_MEMORY_PROBE":dateKey(.now)]
-        app.terminate();app.launch()
-        guard start.waitForExistence(timeout:20), start.label == "Start conversation", start.isEnabled else {
-            XCTFail("Startup processing has not settled; leaving the app running.");return
-        }
-        app.buttons["Settings"].tap();app.buttons["Supabase"].tap()
-        XCTAssertTrue(app.buttons["Sign out"].waitForExistence(timeout:15))
-        XCTAssertTrue(app.buttons["Pause Supabase backup"].exists,"Existing owner approval must remain enabled; never approve a new owner here.")
-        let capture=app.switches["turn-canary-enabled"],pause=app.switches["turn-uploads-paused"]
-        reveal(capture,in:app,upwards:true)
-        guard capture.isEnabled else { XCTFail("New work appeared; capture setting left untouched.");return }
-        if capture.value as? String == "0" { capture.coordinate(withNormalizedOffset:CGVector(dx:0.93,dy:0.5)).tap() }
-        XCTAssertEqual(capture.value as? String,"1")
-        reveal(pause,in:app,upwards:true)
-        if pause.value as? String == "1" { pause.coordinate(withNormalizedOffset:CGVector(dx:0.93,dy:0.5)).tap() }
-        XCTAssertEqual(pause.value as? String,"0")
-        guard capture.isEnabled else { XCTFail("New work appeared; ordinary relaunch deferred.");return }
-        app.terminate();app.launchEnvironment=[:];app.launch()
-        guard start.waitForExistence(timeout:20),start.label == "Start conversation",start.isEnabled else {
-            XCTFail("Post-relaunch processing has not settled; leaving the app running.");return
-        }
-        app.buttons["Settings"].tap();app.buttons["Supabase"].tap()
-        XCTAssertTrue(app.buttons["Sign out"].waitForExistence(timeout:15))
-        reveal(capture,in:app,upwards:true);XCTAssertEqual(capture.value as? String,"1")
-        reveal(pause,in:app,upwards:true);XCTAssertEqual(pause.value as? String,"0")
-        #endif
-    }
-
-    @MainActor
-    func testCanaryOffKeepsPausedCheckpointVisibleAcrossRelaunch() {
+    func testPausedCheckpointRemainsVisibleAcrossRelaunch() {
         let app=XCUIApplication()
         app.launchEnvironment["JOURNAL_UI_TEST_ID"]=UUID().uuidString
         app.launchEnvironment["JOURNAL_CANARY_PAUSED_PREVIEW"]="1"
         app.launch()
         app.buttons["Settings"].tap();app.buttons["Supabase"].tap()
-        let canary=app.switches["turn-canary-enabled"], paused=app.switches["turn-uploads-paused"]
-        reveal(canary,in:app,upwards:true);XCTAssertEqual(canary.value as? String,"0")
+        let capture=app.staticTexts["session-capture-description"], paused=app.switches["turn-uploads-paused"]
+        reveal(capture,in:app,upwards:true);XCTAssertTrue(capture.exists)
         reveal(paused,in:app,upwards:true);XCTAssertEqual(paused.value as? String,"1")
         let source=app.staticTexts["turn-pending-summary"]
-        reveal(source,in:app,upwards:true);XCTAssertTrue(source.label.contains("1 checkpoint(s) waiting"));XCTAssertTrue(source.label.contains("1 caption(s) on phone"))
-        let image=XCTAttachment(screenshot:app.screenshot());image.name="Retained checkpoint while canary off (synthetic)";image.lifetime = .keepAlways;add(image)
+        reveal(source,in:app,upwards:true);XCTAssertTrue(source.label.contains("1 session checkpoint(s) waiting"));XCTAssertTrue(source.label.contains("1 local recovery caption(s), not cloud rows"))
+        let image=XCTAttachment(screenshot:app.screenshot());image.name="Retained paused session (synthetic)";image.lifetime = .keepAlways;add(image)
         app.terminate();app.launch()
         app.buttons["Settings"].tap();app.buttons["Supabase"].tap()
-        reveal(canary,in:app,upwards:true);XCTAssertEqual(canary.value as? String,"0")
+        reveal(capture,in:app,upwards:true);XCTAssertTrue(capture.exists)
         reveal(paused,in:app,upwards:true);XCTAssertEqual(paused.value as? String,"1")
-        reveal(source,in:app,upwards:true);XCTAssertTrue(source.label.contains("1 checkpoint(s) waiting"));XCTAssertTrue(source.label.contains("1 caption(s) on phone"))
+        reveal(source,in:app,upwards:true);XCTAssertTrue(source.label.contains("1 session checkpoint(s) waiting"));XCTAssertTrue(source.label.contains("1 local recovery caption(s), not cloud rows"))
     }
 
     @MainActor
@@ -156,18 +131,44 @@ final class JournalFlowTests: XCTestCase {
         app.buttons["Settings"].tap()
         app.buttons["AI usage"].tap()
         XCTAssertTrue(app.navigationBars["AI usage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["hwmt-server-time"].firstMatch.waitForExistence(timeout: 5))
+        func scrollUntilVisible(_ element: XCUIElement) {
+            for _ in 0..<10 where !element.exists {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+            }
+        }
+        scrollUntilVisible(app.buttons["save-hwmt-server-schedule"])
+        XCTAssertTrue(app.buttons["save-hwmt-server-schedule"].exists)
+        scrollUntilVisible(app.staticTexts["usage-attempt-count"])
         XCTAssertTrue(app.staticTexts["Reported voice minutes"].waitForExistence(timeout: 5))
         let attempts = app.staticTexts["usage-attempt-count"]
         XCTAssertTrue(attempts.exists); XCTAssertEqual(attempts.label, "Attempts, 0")
         XCTAssertTrue(app.staticTexts["Reported input tokens"].exists)
         XCTAssertTrue(app.staticTexts["Reported output tokens"].exists)
-        XCTAssertTrue(app.staticTexts["Incomplete usage"].exists)
         app.buttons["Refresh"].tap()
         XCTAssertTrue(app.staticTexts["Reported voice minutes"].exists)
         XCTAssertEqual(attempts.label, "Attempts, 0")
         XCTAssertEqual(app.sheets.count, 0)
         let image = XCTAttachment(screenshot: app.screenshot())
+        scrollUntilVisible(app.staticTexts["Incomplete usage"])
+        XCTAssertTrue(app.staticTexts["Incomplete usage"].exists)
         image.name = "AI usage summary (synthetic Simulator)"; image.lifetime = .keepAlways; add(image)
+    }
+
+    @MainActor
+    func testFullTranscriptRecoveryShowsAppendStatusWithoutMismatchChoice() {
+        let app=XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"]=UUID().uuidString
+        app.launchEnvironment["JOURNAL_FULL_TRANSCRIPT_RECOVERY_PREVIEW"]="1"
+        app.launch()
+        let recovery=app.buttons["Saved audio recovery"]
+        XCTAssertTrue(recovery.waitForExistence(timeout:5));recovery.tap()
+        XCTAssertTrue(app.staticTexts["Recovered text appended once · waiting for organization"].waitForExistence(timeout:5))
+        XCTAssertFalse(app.buttons["Keep existing text"].exists)
+        XCTAssertFalse(app.buttons["Use recovered text as my words for this journal"].exists)
+        XCTAssertTrue(app.buttons["Retry saved conversation"].exists)
+        let image=XCTAttachment(screenshot:app.screenshot());image.name="Full transcript recovery (synthetic)";image.lifetime = .keepAlways;add(image)
     }
 
     @MainActor
@@ -303,6 +304,40 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertEqual(app.sheets.count, 0)
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Pinned journal day after timezone restore"; attachment.lifetime = .keepAlways; add(attachment)
+    }
+
+    @MainActor
+    func testManualAdditionAndOneTimeClockSave() {
+        let app = launch(journal: true)
+        let wake = app.buttons["Wake time"]
+        reveal(wake, in: app, upwards: true)
+        wake.tap()
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(wake.exists)
+        wake.tap()
+        app.buttons["save-time"].tap()
+        XCTAssertTrue(wake.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["action-toast"].waitForExistence(timeout: 3))
+        wake.tap()
+        let hour = app.pickerWheels.element(boundBy: 0)
+        XCTAssertTrue(hour.waitForExistence(timeout: 3))
+        let original = hour.value as? String
+        hour.adjust(toPickerWheelValue: original == "8" ? "9" : "8")
+        app.buttons["save-time"].tap()
+        wake.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["action-toast"].label.contains("already been corrected once"))
+        XCTAssertFalse(app.buttons["save-time"].exists)
+        let plus = app.buttons["add-to-journal"]
+        reveal(plus, in: app, upwards: true)
+        plus.tap()
+        let editor = app.textViews["journal-addition-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.tap(); editor.typeText("Typed exactly: a quiet afternoon.")
+        app.buttons["save-journal-addition"].tap()
+        XCTAssertTrue(app.staticTexts["read-journal-\(dateKey(.now))"].label.contains("Typed exactly: a quiet afternoon."))
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.buttons["add-to-journal"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Wake time"].exists)
     }
 
     @MainActor

@@ -263,7 +263,8 @@ final class InterruptionRecoveryTests: XCTestCase {
             try context.save()
         },organizeOverride:{ value in organized.append(try VoiceConversationStore.userWords(for:value,context:db.mainContext)) })
         // Configure the existing recognizer dependency without requesting an actual microphone/model.
-        let recovering=VoiceJournalCoordinator(transcribeAudio:{ _,_ in "A recovered candidate." },recoveryLedger:ledger)
+        // Exercise the retained legacy-choice recovery contract; production full-transcript conversion is covered separately.
+        let recovering=VoiceJournalCoordinator(transcribeAudio:{ _,_ in "A recovered candidate." },recoveryLedger:ledger,organizeOverride:{ _ in })
         recovering.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
         try ledger.register(id:talk.id,audioName:talk.audioName)
         await recovering.recoverPending()

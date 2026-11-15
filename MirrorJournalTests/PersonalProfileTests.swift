@@ -20,19 +20,65 @@ import XCTest
     private func refresh(_ store: PersonalProfileStore) { store.refresh(now: now, calendar: calendar) }
     private func accept(_ store: PersonalProfileStore, _ item: PersonalProfileStore.Item, text: String? = nil) throws { try store.confirm(item.id, expectedRevision: item.revision, text: text, now: now) }
 
-    private func automatic(_ store: PersonalProfileStore) -> String { store.startupContext(today: "2026-11-06", calendar: calendar) }
-    func testAutomaticNeedsSevenEligibleDaysAndDoesNotRequireAcceptance() throws {
+    private func automatic(_ store: PersonalProfileStore) -> String { store.prepareTalkHistory(today: "2026-11-06", calendar: calendar); return store.startupContext(today: "2026-11-06", calendar: calendar) }
+    func testArchiveOverviewAndFreshLocalLookupReachBeyondTwentyEightDays() throws {
+        let (db, store, _) = try fixture()
+        let old = try entry(db, day: "2020-07-05", text: "I learned to play the guitar.")
+        let context = automatic(store)
+        XCTAssertTrue(context.contains("2020-07-05"))
+        XCTAssertTrue(context.contains("play the guitar"))
+        let saved = try XCTUnwrap(store.readTalkJournal(day: "2020-07-05"))
+        XCTAssertEqual(saved.day, "2020-07-05")
+        old.journal = "UNSAVED PRIVATE EDIT"
+        let committed = try XCTUnwrap(store.readTalkJournal(day: "2020-07-05"))
+        XCTAssertFalse(committed.sources().0.contains { $0.text.contains("UNSAVED") })
+        db.mainContext.rollback()
+        XCTAssertNil(try store.readTalkJournal(day: "2020-07-06"))
+    }
+    func testRandomSamplerUsesSevenDistinctDaysAndPreservesPlansAndBounds() {
+        var rng = SystemRandomNumberGenerator()
+        let records = (1...28).flatMap { day in
+            [TalkHistorySample.Record(day: "2026-10-\(day)", field: "Journal", text: "I walked outside. I read a book."),
+             TalkHistorySample.Record(day: "2026-10-\(day)", field: "For tomorrow", text: "I plan to cook.")]
+        }
+        var samples = Set<String>()
+        for _ in 0..<12 {
+            let text = TalkHistorySample.select(records, using: &rng)
+            XCTAssertEqual(text.components(separatedBy: "Date: ").count - 1, 7)
+            XCTAssertLessThanOrEqual(text.count, 6000)
+            XCTAssertTrue(text.contains("[For tomorrow]"))
+            samples.insert(text)
+        }
+        XCTAssertGreaterThan(samples.count, 1)
+        XCTAssertEqual(TalkHistorySample.select([], using: &rng), "")
+    }
+    func testImportedJournalAndUnorganizedSpeechNeedNoContributionReceipt() throws {
+        let (db, store, _) = try fixture()
+        let row = try entry(db, text: "I wrote this before installing the app.")
+        row.archiveImportVersion = 1
+        let talk = VoiceConversation(date: now); talk.isJournalSession = true; talk.endedAt = now
+        talk.journalDayKey = nil; db.mainContext.insert(talk)
+        db.mainContext.insert(VoiceTranscriptFragment(conversation: talk, eventID: "user", speaker: "user", text: "I visited a museum."))
+        db.mainContext.insert(VoiceTranscriptFragment(conversation: talk, eventID: "assistant", speaker: "assistant", text: "ASSISTANT MUST NOT APPEAR."))
+        try db.mainContext.save()
+        let text = automatic(store)
+        XCTAssertTrue(text.contains("before installing"))
+        XCTAssertTrue(text.contains("date unknown"))
+        XCTAssertTrue(text.contains("visited a museum"))
+        XCTAssertFalse(text.contains("ASSISTANT MUST"))
+    }
+    func testTalkSampleUsesFewerThanSevenDaysWithoutAcceptance() throws {
         let (db,s,_) = try fixture()
         XCTAssertEqual(automatic(s), "")
         for i in 1...6 { try entry(db, day: "2026-10-" + String(20+i), text: "I visited the park on day \(i).") }
-        XCTAssertEqual(automatic(s), "")
+        XCTAssertFalse(automatic(s).isEmpty)
         try entry(db, day: "2026-11-05", text: "I am unsure whether to change jobs.")
         let snapshot = try s.automaticSnapshot(today: "2026-11-06", calendar: calendar)
         XCTAssertTrue(snapshot.ready); XCTAssertEqual(snapshot.reports.count, 5)
         let result = automatic(s)
-        XCTAssertTrue(result.contains("unsure whether")); XCTAssertTrue(result.contains("NOT established current facts"))
-        XCTAssertTrue(result.contains("2026-11-05")); XCTAssertTrue(result.contains("saved journal excerpt"))
-        XCTAssertLessThanOrEqual(result.utf8.count, 3600); XCTAssertTrue(s.items.isEmpty); XCTAssertFalse(s.useInTalk)
+        XCTAssertTrue(result.contains("unsure whether")); XCTAssertTrue(result.contains("partial dated user reports"))
+        XCTAssertTrue(result.contains("2026-11-05")); XCTAssertTrue(result.contains("[Journal]"))
+        XCTAssertLessThanOrEqual(result.count, 6000); XCTAssertTrue(s.items.isEmpty); XCTAssertFalse(s.useInTalk)
     }
     func testAutomaticControlsReopenChangedSourcesAndStaleEditor() throws {
         let (db,s,path) = try fixture()
@@ -42,7 +88,7 @@ import XCTest
         XCTAssertTrue(automatic(s).contains("postponed the move")); XCTAssertFalse(automatic(s).contains(report.quote))
         XCTAssertThrowsError(try s.updateAutomatic(report,dismissed:true,today:"2026-11-06",calendar:calendar))
         let reopened = PersonalProfileStore(directory:path); reopened.configure(container:db,scope:{"device"})
-        XCTAssertTrue(automatic(reopened).contains("explicit user correction"))
+        XCTAssertTrue(automatic(reopened).contains("postponed the move"))
         report = try XCTUnwrap(reopened.automaticSnapshot(today:"2026-11-06",calendar:calendar).reports.first)
         try reopened.updateAutomatic(report,correction:report.correction,dismissed:true,today:"2026-11-06",calendar:calendar)
         XCTAssertFalse(automatic(reopened).contains("postponed the move"))
@@ -60,17 +106,17 @@ import XCTest
         let (db,s,path) = try fixture()
         for i in 1...7 { try entry(db,day:"2026-10-" + String(20+i),text:"I visited family in 東京. I was uncertain about the plan.") }
         try s.setAutomaticEnabled(true) // binds owner; no source approval
-        let saved = automatic(s); XCTAssertTrue(saved.contains("東京"))
+        XCTAssertTrue(automatic(s).contains("東京"))
         let row = try XCTUnwrap(db.mainContext.fetch(FetchDescriptor<DailyEntry>()).first)
         row.journal = "UNSAVED SECRET"; XCTAssertFalse(automatic(s).contains("UNSAVED SECRET")); db.mainContext.rollback()
         let reopened = PersonalProfileStore(directory:path); var owner:String? = "account:B"
         reopened.configure(container:db,scope:{owner}); XCTAssertEqual(automatic(reopened), "")
         owner = nil; XCTAssertEqual(automatic(reopened), "")
-        owner = "device"; XCTAssertEqual(automatic(reopened),saved)
+        owner = "device"; XCTAssertTrue(automatic(reopened).contains("東京"))
     }
     func testAutomaticOversizedSentencesNoClippedSuffixAndNoToday() throws {
         let (db,s,_) = try fixture()
-        for i in 1...7 { try entry(db,day:"2026-10-" + String(20+i),text:String(repeating:"長",count:300)+". I was unsure about the trip.") }
+        for i in 1...7 { try entry(db,day:"2026-10-" + String(20+i),text:String(repeating:"長",count:800)+". I was unsure about the trip.") }
         try entry(db,day:"2026-11-06",text:"TODAY MUST NOT BE PAST CONTEXT.")
         let result = automatic(s)
         XCTAssertTrue(result.contains("unsure about the trip")); XCTAssertFalse(result.contains("TODAY MUST")); XCTAssertFalse(result.contains("長"))
@@ -104,10 +150,10 @@ import XCTest
             try entry(db,day:day,text:text)
         }
         let result = automatic(s)
-        for text in reports.prefix(5) { XCTAssertTrue(result.contains(text)) }
+        for text in reports { XCTAssertTrue(result.contains(text)) }
         XCTAssertFalse(result.contains("introvert")); XCTAssertFalse(result.contains("has decided to leave"))
-        XCTAssertFalse(result.contains("worked on the garden"))
-        XCTAssertTrue(result.contains("no matched voice receipt"))
+        XCTAssertTrue(result.contains("worked on the garden"))
+        XCTAssertFalse(result.contains("voice receipt"))
     }
     func testAutomaticDecisionAlsoSuppressesAcceptedOriginalAndBindsBeforeFirstChoice() throws {
         let (db,s,_) = try fixture()

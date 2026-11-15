@@ -16,6 +16,7 @@ private final class PrivacyHTTP: URLProtocol {
     private static var pending:PrivacyHTTP?
     private static var pendingRefresh:PrivacyHTTP?
     private static var pendingCheckpoint:PrivacyHTTP?
+    static var retirementIDs:[String]=[]
     static var holdRefresh=false
     static var holdCheckpoint=false
     static var checkpointRevision=0
@@ -27,7 +28,7 @@ private final class PrivacyHTTP: URLProtocol {
     }
     static func releaseCheckpoint() {
         pendingLock.lock();let held=pendingCheckpoint;pendingCheckpoint=nil;pendingLock.unlock()
-        held?.respond(["revision":checkpointRevision])
+        held?.respondCheckpoint()
     }
     private static var refreshResponse:[String:Any]=[:]
     static var holdUpload=false
@@ -39,12 +40,14 @@ private final class PrivacyHTTP: URLProtocol {
     }
     static var owner=UUID()
     static var calls:[String]=[]
+    static var lastJournalURL: URL?
     static var journalRows:[[String:Any]]=[]
     override class func canInit(with request:URLRequest)->Bool { true }
     override class func canonicalRequest(for request:URLRequest)->URLRequest { request }
     override func startLoading() {
         let path=request.url!.path
         Self.calls.append(path)
+        if path.hasSuffix("/journal_entries") { Self.lastJournalURL = request.url }
         if path.hasSuffix("sync_journal_records"), Self.holdUpload {
             Self.pendingLock.lock(); Self.pending=self; Self.pendingLock.unlock(); return
         }
@@ -58,15 +61,32 @@ private final class PrivacyHTTP: URLProtocol {
         }
         if path.hasSuffix("checkpoint_session_conversation") {
             if Self.holdCheckpoint { Self.pendingLock.lock();Self.pendingCheckpoint=self;Self.pendingLock.unlock();return }
-            respond(["revision":Self.checkpointRevision]);return
+            respondCheckpoint();return
         }
         let value:Any
         if path.hasSuffix("/user") {
             value=["id":Self.owner.uuidString,"aud":"authenticated","role":"authenticated","email":"synthetic@example.invalid","app_metadata":[:],"user_metadata":[:],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"] as [String:Any]
         } else if path.hasSuffix("is_journal_owner") { value=true }
+        else if path.hasSuffix("retired_voice_session_ids") { value=Self.retirementIDs }
         else if path.hasSuffix("journal_entries") { value=Self.journalRows }
         else { value=[] }
         respond(value)
+    }
+    private func respondCheckpoint() {
+        var data = request.httpBody
+        if data == nil, let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }
+            var bytes = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                bytes.append(contentsOf: buffer.prefix(count))
+            }
+            data = bytes
+        }
+        let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let payload = object?["session_payload"] as? [String: Any]
+        respond(["revision": Self.checkpointRevision, "conversationID": payload?["conversationID"] as? String ?? "missing"])
     }
     private func respond(_ value:Any) {
         let data=try! JSONSerialization.data(withJSONObject:value,options:.fragmentsAllowed)
@@ -84,6 +104,7 @@ private final class PrivacyHTTP: URLProtocol {
     }
 
     private func fixture(diagnostics:AppDiagnostics = .shared) async throws -> (SupabaseClient,SupabaseBackup,ModelContainer,UserDefaults,URLSession,UUID) {
+        PrivacyHTTP.retirementIDs=[]
         PrivacyHTTP.calls=[]; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]; PrivacyHTTP.holdRefresh=false;PrivacyHTTP.holdCheckpoint=false
         let config=URLSessionConfiguration.ephemeral; config.protocolClasses=[PrivacyHTTP.self]
         let transport=URLSession(configuration:config)
@@ -112,6 +133,22 @@ private final class PrivacyHTTP: URLProtocol {
         while !ready() && ContinuousClock.now < deadline { try await Task.sleep(for:.milliseconds(10)) }
         XCTAssertTrue(ready())
     }
+    func testInvalidRetirementResponseHoldsUploadsWithoutLosingPendingTextThenRetries() async throws {
+        let (_,backup,_,defaults,transport,owner)=try await fixture()
+        let (capture,folder)=try checkpoint(backup,defaults:defaults,owner:owner)
+        defer { transport.invalidateAndCancel();try? FileManager.default.removeItem(at:folder) }
+        PrivacyHTTP.retirementIDs=["invalid identity"]
+        PrivacyHTTP.calls=[]
+        await backup.syncTurnCheckpoints()
+        XCTAssertTrue(capture.hasPending)
+        XCTAssertEqual(capture.snapshots.first?.turns.first?.text,"Durable synthetic words.")
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("checkpoint_session_conversation") })
+        XCTAssertEqual(backup.status,"Conversation retirement status unavailable · local text kept")
+        PrivacyHTTP.retirementIDs=[]
+        await backup.syncTurnCheckpoints()
+        XCTAssertFalse(capture.hasPending);XCTAssertNil(capture.syncError)
+    }
+
     func testUnifiedReaderRejectsChangedSDKOwnerBeforeSessionOrDayDispatch() async throws {
         let (client,backup,_,_,transport,_) = try await fixture()
         defer { transport.invalidateAndCancel() }
@@ -122,6 +159,42 @@ private final class PrivacyHTTP: URLProtocol {
         do { _ = try await backup.readJournal(.day("2026-11-05")); XCTFail("Changed owner day read") } catch {}
         XCTAssertFalse(PrivacyHTTP.calls.contains { $0.contains("/rest/v1/journal_entries") })
     }
+    func testManualRatingOnlyConfirmsMatchingAcknowledgementAndQueuesNewerTap() async throws {
+        let (_, backup, db, settings, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        settings.set(true, forKey: "supabase.approved." + owner.uuidString)
+        settings.set(try JSONEncoder().encode(["unrelated": SupabaseBackup.Receipt(digest: "old", revision: 1)]),
+                     forKey: "supabase.receipts." + owner.uuidString)
+        let entry = DailyEntry(date: .now)
+        entry.journal = "Unchanged synthetic journal."
+        entry.rating = 2
+        db.mainContext.insert(entry)
+        try db.mainContext.save()
+        XCTAssertFalse(backup.journalIsAcknowledged(entry))
+        PrivacyHTTP.uploadAck = [["table": "journal_entries", "record_key": entry.dayKey, "revision": 1]]
+        PrivacyHTTP.holdUpload = true
+        let first = Task { await backup.sync() }
+        defer { PrivacyHTTP.releaseUpload(); first.cancel() }
+        try await waitFor { PrivacyHTTP.uploadPending }
+        entry.rating = 5
+        entry.updatedAt = .now
+        try db.mainContext.save()
+        await backup.sync() // Queue the newer tap behind the in-flight request.
+        PrivacyHTTP.releaseUpload()
+        await first.value
+        XCTAssertFalse(backup.journalIsAcknowledged(entry), "An older rating receipt must not trigger confirmation")
+        try await waitFor { PrivacyHTTP.uploadPending }
+        PrivacyHTTP.uploadAck = [["table": "journal_entries", "record_key": entry.dayKey, "revision": 2]]
+        PrivacyHTTP.releaseUpload()
+        try await waitFor { !backup.isBusy }
+        XCTAssertTrue(backup.journalIsAcknowledged(entry))
+        XCTAssertEqual(entry.journal, "Unchanged synthetic journal.")
+        XCTAssertEqual(entry.rating, 5)
+        let count = PrivacyHTTP.calls.filter { $0.hasSuffix("sync_journal_records") }.count
+        await backup.sync()
+        XCTAssertEqual(PrivacyHTTP.calls.filter { $0.hasSuffix("sync_journal_records") }.count, count)
+    }
+
     func testProfileChoiceMadeDuringUploadRemainsPendingAfterOlderAcknowledgement() async throws {
         let (_,backup,db,settings,transport,owner)=try await fixture()
         defer { transport.invalidateAndCancel() }
@@ -351,6 +424,26 @@ private final class PrivacyHTTP: URLProtocol {
         XCTAssertFalse(PrivacyHTTP.calls.contains{$0.hasSuffix("sync_journal_records")})
         let summary=try JSONSerialization.data(withJSONObject:["actualSyncWithMockedAuthNoChangeMS":BackupArchiveFixture.measurements(samples)],options:.sortedKeys)
         print("HANG_SYNC_BENCHMARK "+String(decoding:summary,as:UTF8.self))
+    }
+
+    func testMonthReaderUsesActualSDKOwnerAndDateBoundsAndRejectsWrongMonth() async throws {
+        let (_, backup, _, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        _ = defaults
+        PrivacyHTTP.journalRows = [["record_key":"2026-06-15", "day_key":"2026-06-15", "payload":["wakeUp":"6 then sleep at 8"], "revision":1]]
+        let rows = try await backup.readJournalMonth("2026-06")
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(try JournalMonthRequest.context(month: "2026-06", question: "wake up", days: rows).contains("6 then sleep at 8"))
+        let url = try XCTUnwrap(PrivacyHTTP.lastJournalURL)
+        let items = try XCTUnwrap(URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems)
+        XCTAssertTrue(items.contains { $0.name == "user_id" && $0.value == "eq." + owner.uuidString })
+        XCTAssertTrue(items.contains { $0.name == "day_key" && $0.value == "gte.2026-06-01" })
+        XCTAssertTrue(items.contains { $0.name == "day_key" && $0.value == "lt.2026-07-01" })
+        XCTAssertTrue(items.contains { $0.name == "limit" && $0.value == "32" })
+        PrivacyHTTP.journalRows[0]["day_key"] = "2026-07-01"
+        do { _ = try await backup.readJournalMonth("2026-06"); XCTFail("Wrong month escaped") } catch {}
+        await backup.signOut()
+        do { _ = try await backup.readJournalMonth("2026-06"); XCTFail("Signed out read") } catch {}
     }
 
 }

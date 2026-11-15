@@ -15,6 +15,16 @@ final class DailyEntry {
     var didWrong: String
     var bedtime: String
     var rating: Int?
+    var wakeEditedAt: Date? = nil
+    var sleepEditedAt: Date? = nil
+    var ratingNumber: Double? = nil
+    var ratingText: String {
+        if let number = ratingNumber {
+            return number.rounded() == number && abs(number) < Double(Int.max) ? String(Int(number)) : String(number)
+        }
+        return rating.map { String($0) } ?? ""
+    }
+    var hasRating: Bool { rating != nil || ratingNumber != nil }
     var updatedAt: Date
     var lastCloudSyncAt: Date?
     // Legacy stores predate this field. Queue their existing records on upgrade;
@@ -72,5 +82,50 @@ final class DailyEntry {
             ("Things I did wrong", didWrong),
             ("Bedtime", bedtime)
         ]
+    }
+}
+
+/// Manual saves do not invoke organization. Only a successful local commit consumes a time edit.
+@MainActor
+enum ManualJournalEdit {
+    enum Section: String, CaseIterable, Identifiable {
+        case journal = "Journal", learned = "Learned", tomorrow = "Tomorrow"
+        case right = "Things I did right", wrong = "Things I did wrong"
+        var id: String { rawValue }
+        var path: ReferenceWritableKeyPath<DailyEntry, String> {
+            switch self {
+            case .journal: \.journal
+            case .learned: \.learned
+            case .tomorrow: \.forTomorrow
+            case .right: \.didRight
+            case .wrong: \.didWrong
+            }
+        }
+    }
+    static func saveTime(_ value: String, wake: Bool, entry: DailyEntry, save: () -> Bool) -> Bool {
+        guard DateEditPolicy.isEditable(dayKey: entry.dayKey),
+              (wake ? entry.wakeEditedAt : entry.sleepEditedAt) == nil else { return false }
+        let path: ReferenceWritableKeyPath<DailyEntry, String> = wake ? \.wakeUp : \.bedtime
+        let old = entry[keyPath: path], updated = entry.updatedAt, pending = entry.needsCloudSync
+        if old == value { return save() } // Opening/saving the same value is not a correction.
+        entry[keyPath: path] = value
+        if !old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if wake { entry.wakeEditedAt = .now } else { entry.sleepEditedAt = .now }
+        }
+        entry.updatedAt = .now; entry.needsCloudSync = true
+        if save() { return true }
+        entry[keyPath: path] = old; entry.updatedAt = updated; entry.needsCloudSync = pending
+        if wake { entry.wakeEditedAt = nil } else { entry.sleepEditedAt = nil }
+        return false
+    }
+    static func append(_ text: String, to section: Section, entry: DailyEntry, save: () -> Bool) -> Bool {
+        guard DateEditPolicy.isEditable(dayKey: entry.dayKey),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let old = entry[keyPath: section.path], updated = entry.updatedAt, pending = entry.needsCloudSync
+        entry[keyPath: section.path] = old.isEmpty ? text : old + "\n" + text
+        entry.updatedAt = .now; entry.needsCloudSync = true
+        if save() { return true }
+        entry[keyPath: section.path] = old; entry.updatedAt = updated; entry.needsCloudSync = pending
+        return false
     }
 }

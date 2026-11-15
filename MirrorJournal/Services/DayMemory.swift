@@ -9,10 +9,21 @@ struct DayMemory {
     let day: String
     let records: [SupabaseRecord]
     let issues: [String]
+    var absenceNotices: [String] = []
+
+    var confirmedEmpty: Bool {
+        let knownFields = ["journal_entries": ["wakeUp","studyHours","workHours","didRight","learned","forTomorrow","journal","didWrong","bedtime","rating","ratingNumber"],
+                           "daily_findings": ["health","wealth","mood","time"]]
+        for record in records {
+            if let fields = knownFields[record.table], !fields.contains(where: { record.payload[$0] != nil }) { return false }
+        }
+        let (content, problems) = sources(includeAbsenceNotices: false)
+        return content.isEmpty && problems.isEmpty
+    }
 
     /// Every available field, both speakers' ordered dialogue, and receipt evidence are considered.
-    func sources() -> ([DayMemorySource],[String]) {
-        var result:[DayMemorySource]=[], issues=issues
+    func sources(includeAbsenceNotices: Bool = true) -> ([DayMemorySource],[String]) {
+        var result:[DayMemorySource]=[], issues=issues + (includeAbsenceNotices ? absenceNotices : [])
         var records = self.records
         do {
             let normalized = try DailyConversationBridge.normalize(records)
@@ -29,9 +40,12 @@ struct DayMemory {
         for r in records where r.table == "journal_entries" || r.table == "daily_findings" {
             let fields=r.table == "daily_findings" ? ["health","wealth","mood","time"] : paths
             for field in fields {
-                guard let value=r.payload[field], !value.isNil else { continue }
+                guard let value=(field == "rating" ? r.payload["ratingNumber"].flatMap { $0.isNil ? nil : $0 } ?? r.payload[field] : r.payload[field]), !value.isNil else { continue }
                 if let text=value.stringValue { add(r.identity+":"+field,r.table == "daily_findings" ? "AI interpretation" : "user journal field",text) }
                 else if field == "rating", let n=value.intValue { add(r.identity+":"+field,"user explicit rating",String(n)) }
+                else if field == "rating", let n=value.doubleValue, n.isFinite { add(r.identity+":"+field,"user explicit rating",String(n)) }
+                else if ["wakeUp","bedtime","studyHours","workHours"].contains(field), let number = value.intValue { add(r.identity+":"+field,"user journal field",String(number)) }
+                else if ["wakeUp","bedtime","studyHours","workHours"].contains(field), let number = value.doubleValue, number.isFinite { add(r.identity+":"+field,"user journal field",String(number)) }
                 else { issues.append("Unreadable \(r.table).\(field)") }
             }
         }
@@ -114,7 +128,7 @@ struct DayMemory {
     typealias Page = (_ table:String,_ field:String,_ value:String,_ offset:Int) async throws -> [SupabaseRecord]
     static func read(day:String,journalOnly:Bool = false,page:Page) async throws -> DayMemory {
         guard case .day(let valid)=MemoryDateResolver.resolve(day,now:.now,timeZone:.current), valid==day else { throw SupabaseBackupError.invalidRecord }
-        var records:[SupabaseRecord]=[], issues:[String]=[]
+        var records:[SupabaseRecord]=[], absenceNotices:[String]=[]
         var rowCount=0, byteCount=0
         func all(_ table:String,_ field:String,_ value:String) async throws -> [SupabaseRecord] {
             var rows:[SupabaseRecord]=[],offset=0
@@ -133,22 +147,15 @@ struct DayMemory {
             guard Set(rows.map(\.identity)).count==rows.count else { throw SupabaseBackupError.invalidRecord }
             return rows
         }
-        // Auth/network failures are failures, never interpreted as an empty diary.
-        for table in journalOnly ? ["journal_entries"] : ["journal_entries","daily_findings","conversations","journal_contributions","daily_conversations","session_conversations","session_contributions"] {
+        // Retired cloud sources are never queried. Local compatibility normalization remains.
+        for table in journalOnly ? ["journal_entries"] : SupabaseRecord.cloudReadTables {
             records += try await all(table,"day_key",day)
         }
-        if !records.contains(where:{$0.table=="journal_entries"}) { issues.append("No structured journal entry is stored for this date") }
-        if !journalOnly, !records.contains(where:{$0.table=="daily_findings"}) { issues.append("No AI reflection is stored for this date") }
-        let sessions=records.filter {$0.table=="conversations"}
-        if !journalOnly, sessions.isEmpty, !records.contains(where: { $0.table == "session_conversations" }) { issues.append("No recorded voice session is stored for this date; journal notes are not proof of a conversation") }
-        let sessionIDs = Set(records.filter { $0.table == "session_conversations" }.compactMap(\.conversation_key))
-        for s in sessions where !sessionIDs.contains(s.record_key) { records += try await all("transcript_fragments","conversation_key",s.record_key) }
-        let ids=Set(sessions.map(\.record_key)).union(sessionIDs)
-        for r in records where r.table=="journal_contributions" && !ids.contains(r.conversation_key ?? "") {
-            issues.append("Contribution has no matching session for this date; no other day's dialogue was included")
-        }
+        if !records.contains(where:{$0.table=="journal_entries"}) { absenceNotices.append("No structured journal entry is stored for this date") }
+        if !journalOnly, !records.contains(where:{$0.table=="daily_findings"}) { absenceNotices.append("No AI reflection is stored for this date") }
+        if !journalOnly, !records.contains(where:{$0.table=="session_conversations"}) { absenceNotices.append("No retained voice session is stored for this date; journal notes are not proof of a conversation") }
         let normalized = try DailyConversationBridge.normalize(records)
-        return DayMemory(day:day,records:normalized.records,issues:issues + normalized.issues)
+        return DayMemory(day:day,records:normalized.records,issues:normalized.issues,absenceNotices:absenceNotices)
     }
 }
 
@@ -156,6 +163,11 @@ struct DayMemory {
 @MainActor final class SingleDayMemory {
     typealias Answer = (String,[DayMemorySource],[String],String) async throws -> String
     private let read:(String) async throws -> DayMemory
+    private let journalRead: ((String) throws -> DayMemory?)?
+    private var selectedLocal = false
+    private var selectedConfirmedEmpty = false
+    private let monthRead: ((String) async throws -> [DayMemory])?
+    private var selectedMonth: String?
     private let answer:Answer
     private var selected:DayMemory?
     private var selectedDay:String?
@@ -170,21 +182,40 @@ struct DayMemory {
     private(set) var readout:DayMemoryReadout?
     var topic: TopicMemory?
     private var topicActive = false
-    init(read:@escaping (String) async throws -> DayMemory,scope:@escaping ()->String? = { "fixture" },answer:@escaping Answer) { self.read=read; self.scope=scope; self.answer=answer }
+    init(read:@escaping (String) async throws -> DayMemory,scope:@escaping ()->String? = { "fixture" },journalRead: ((String) throws -> DayMemory?)? = nil,monthRead: ((String) async throws -> [DayMemory])? = nil,answer:@escaping Answer) { self.read=read; self.scope=scope; self.journalRead=journalRead; self.monthRead=monthRead; self.answer=answer }
     func reply(to question:String,now:Date = .now,timeZone:TimeZone = .current,priorRequests:[String] = []) async throws -> String {
         let request=UUID(); requestID=request
         topic?.cancel()
         readout=nil
         guard let identity=scope() else {
-            selected=nil;selectedDay=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
+            selected=nil;selectedDay=nil;selectedMonth=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
             throw JournalRecordingError.message("Sign in to Supabase in Settings to recall a saved day.")
         }
         if let cacheScope, cacheScope != identity {
-            selected=nil;selectedDay=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
+            selected=nil;selectedDay=nil;selectedMonth=nil;pending=nil;priorAnswers="";pendingQuestion="";lastQuestion=""
             throw JournalRecordingError.message("Supabase sign-in changed. Restart this conversation before recalling a day.")
         }
         cacheScope=identity
-        if case .noDate = MemoryDateResolver.resolve(DayMemoryReadout.dateText(question), now: now, timeZone: timeZone) {
+        let dateQuestion = DayMemoryReadout.dateText(question)
+        let plainResolution = MemoryDateResolver.resolve(dateQuestion, now: now, timeZone: timeZone)
+        let monthQuestion = JournalMonthRequest.parse(question, now: now, timeZone: timeZone, selected: selectedMonth ?? selectedDay)
+        if monthQuestion == nil, case .noDate = plainResolution, JournalMonthRequest.hasMonthReference(question) {
+            return "Ask which single month and year to look up. This request has not established missing data; do not substitute the previously selected day."
+        }
+        let monthFollowup: Bool
+        if case .notTopic = TopicMemoryQuery.parse(question) { monthFollowup = true } else { monthFollowup = false }
+        if let month = monthQuestion ?? (plainResolution == .noDate && monthFollowup ? selectedMonth : nil) {
+            guard let monthRead else { return "A month lookup is not available in this session. Ask for a specific day; this does not mean the month has no saved records." }
+            let fields = DayMemoryReadout.sections(in: question)
+            if fields.count == 1 { focusedSection = fields[0] }
+            selectedMonth = month; selected = nil; selectedDay = nil; priorAnswers = ""; pending = nil; pendingQuestion = ""; topicActive = false
+            let rows = try await monthRead(month)
+            try Task.checkCancellation()
+            guard requestID == request, scope() == identity else { throw CancellationError() }
+            return try JournalMonthRequest.context(month: month, question: question, days: rows, focus: focusedSection)
+        }
+        selectedMonth = nil
+        if case .noDate = plainResolution {
             switch TopicMemoryQuery.parse(question) {
             case .query(let query):
                 pending = nil; pendingQuestion = ""; topicActive = true
@@ -202,7 +233,6 @@ struct DayMemory {
                 if topicActive { return "No single day is selected by topic search. Ask which exact date including year to explore, or request a new topic search." }
             }
         } else { topicActive = false }
-        let dateQuestion=DayMemoryReadout.dateText(question)
         var resolution=MemoryDateResolver.resolve(dateQuestion,now:now,timeZone:timeZone,pending:pending,selected:selectedDay)
         // A live clarification can precede delegation on ANY lookup, not just the first.
         // Resolve a bare year against the latest dated request before falling back to selection.
@@ -245,16 +275,33 @@ struct DayMemory {
         lastQuestion=fullQuestion
         pendingQuestion=""
         let refresh=question.range(of:#"\b(refresh|look again|check again|updated)\b"#,options:[.regularExpression,.caseInsensitive]) != nil
-        if selected?.day != day || refresh {
+        let dialogueFollowup = fullQuestion.range(of: #"\b(conversation|dialogue|transcript|talked|spoke|you said|findings|reflection)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        // Empty results are not permanent negative cache entries: new saved text may arrive.
+        if selected?.day != day || refresh || selectedConfirmedEmpty || (selectedLocal && dialogueFollowup) {
             selected=nil; selectedDay=day; priorAnswers=""; focusedSection="journal"
-            let loaded=try await read(day)
+            let wantsDialogue = fullQuestion.range(of: #"\b(conversation|dialogue|transcript|talked|spoke|said to|you said|findings|reflection)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+            let local = (!refresh && !wantsDialogue) ? try journalRead?(day) : nil
+            let loaded: DayMemory
+            if let local, local.day != day { throw SupabaseBackupError.invalidRecord }
+            let useLocal = local.map { !$0.confirmedEmpty } ?? false
+            if let local, useLocal { loaded = local }
+            else { loaded = try await read(day) }
             try Task.checkCancellation()
             guard requestID==request else { throw CancellationError() }
             guard scope()==identity else { selected=nil; throw SupabaseBackupError.differentOwner }
             guard loaded.day==day else { selected=nil; throw SupabaseBackupError.invalidRecord }
             selected=loaded
+            selectedLocal = useLocal
+            selectedConfirmedEmpty = useLocal ? false : loaded.confirmedEmpty
         }
         guard let selected else { throw SupabaseBackupError.invalidRecord }
+        if selectedConfirmedEmpty {
+            return "Completed lookup for \(day): no saved journal content or conversation was found for this exact date and year. Tell the person clearly that there is no saved entry for \(day). This is a completed empty result, not a retrieval failure. Do not keep promising another lookup or claim other dates are empty."
+        }
+        let (sources,issues)=selected.sources()
+        if sources.isEmpty {
+            return "Selected day \(day). \(selectedLocal ? "Committed local journal checked; cloud was not queried." : "Supabase was checked.") This lookup could not read or verify saved content. Offer to retry; do not claim that no entry exists. Do not invent details. \(issues.joined(separator:"; "))"
+        }
         let requestMode=DayMemoryReadout.request(fullQuestion,focus:focusedSection)
         let mentioned=DayMemoryReadout.sections(in:question)
         if mentioned.count==1 {focusedSection=mentioned[0]}
@@ -267,13 +314,20 @@ struct DayMemory {
             if fields.count==1 {focusedSection=fields[0]}
             priorAnswers=String((priorAnswers+"\nExact reading requested for: "+original.sections.map(\.title).joined(separator:", ")+". This does not establish playback completion.").suffix(4000))
             return original.context
-        case .discuss:break
+        case .discuss:
+            let fields = DayMemoryReadout.sections(in: fullQuestion)
+            if !fields.isEmpty, fields.allSatisfy({ ["wakeUp", "bedtime", "studyHours", "workHours"].contains($0) }), selected.records.contains(where: { $0.table == "journal_entries" }) {
+                let original = try DayMemoryReadout.make(day: day, fields: fields, records: selected.records)
+                return "Selected historical day: \(day). Answer naturally from these complete labelled fields. Mixed numbers and words are valid saved text, not a failed lookup. Preserve uncertainty: never invent AM/PM or interpret an ambiguous number as a confirmed time. Do not treat a later sleep mentioned in Wake-up as a separate verified bedtime.\n" + original.naturalContext
+            }
         }
-        let (sources,issues)=selected.sources()
-        if sources.isEmpty {
-            return "Selected day \(day). Supabase was checked. \(selected.records.isEmpty ? "No records were found for that day." : "A date/session record exists but there is no readable journal or dialogue content.") Do not invent details. \(issues.joined(separator:"; "))"
-        }
-        let response=try await answer(fullQuestion,sources,issues,priorAnswers)
+        let response: String
+        if selectedLocal {
+            // Complete structured source data; no second model call just to select journal wording.
+            let data = try JSONEncoder().encode(sources)
+            guard data.count <= 48_000 else { throw JournalRecordingError.message("This saved journal is large. Ask to read a named section.") }
+            response = "Selected day \(day). Committed local journal snapshot; cloud and voice dialogue were not searched. Answer only from these user reports; plans are intentions. Ask for an explicit conversation lookup if dialogue is needed. Missing details stay unknown. Source data: " + String(decoding: data, as: UTF8.self)
+        } else { response = try await answer(fullQuestion,sources,issues,priorAnswers) }
         try Task.checkCancellation()
         guard requestID==request else { throw CancellationError() }
         guard scope()==identity else { self.selected=nil;throw SupabaseBackupError.differentOwner }
@@ -290,6 +344,17 @@ struct MemoryDialogue {
     private var fragments:[Fragment]=[]
     private var seen=Set<String>()
     private var arrival=0
+    private var requestBoundary=0
+    private var requestedQuestions:[String]=[]
+    mutating func takeRequest() -> (question:String, prior:[String]) {
+        let fresh = fragments.filter { $0.arrival >= requestBoundary && $0.speaker == "user" }.map(\.text).joined()
+        let question = fresh.isEmpty ? self.question : String(fresh.suffix(10000))
+        let prior = requestedQuestions.isEmpty ? priorUserQuestions : Array(requestedQuestions.suffix(12))
+        requestBoundary = arrival
+        requestedQuestions.append(question)
+        if requestedQuestions.count > 12 { requestedQuestions.removeFirst() }
+        return (question, prior)
+    }
     mutating func receive(_ event:LiveVoiceEvent) {
         guard let speaker=event.speaker,let text=event.text,seen.insert(event.id).inserted else { return }
         fragments.append(.init(speaker:speaker,text:text,start:event.startMS,end:event.endMS,arrival:arrival))

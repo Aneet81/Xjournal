@@ -59,3 +59,10 @@ See [Status](STATUS.md) and [Verification](VERIFICATION.md) for evidence and rem
 ## Personal timing context
 
 A separate qualified sleep/wake cache now supplements Talk through this store and the automatic-context switch, including imported history without requiring seven recent dates. It preserves ambiguity and separates recent evidence from historical reports; it is not a new model-synthesized profile. Existing correction/dismissal sources are excluded from derived timing. [Evidence, cache limits, privacy and rollout](PERSONAL_TIMING.md).
+
+## Talk historical sampling update
+
+Talk now uses the dedicated randomized Journal/For tomorrow sampler documented in [Architecture](ARCHITECTURE.md#adaptive-talk-sampling), rather than automaticSnapshot's five-report/seven-eligible-day selection. That older snapshot still supports existing profile controls; profile suggestions, accepted statements and timing retain their validation. Talk sampling accepts typed/imported journals without voice-receipt matching and respects the automatic-context toggle, owner binding and source decisions. [Verification](VERIFICATION.md#adaptive-talk-context-and-guide).
+
+## Broader startup overview
+The latest owner request adds a bounded original-word overview across the locally saved archive, not only the previous 28 days. Preparation caches dated month-spanning reports and combines them with the recent sample, optional accepted profile and timing. The automatic-context toggle still governs unaccepted historical sampling; profile sharing is not silently enabled. Input budgeting can omit reports. Existing source decisions/ownership remain; no profile synthesis, model call or backup schema change is introduced.

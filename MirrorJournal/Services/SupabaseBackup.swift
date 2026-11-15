@@ -11,6 +11,8 @@ import CryptoKit
     private(set) var deferredReceiptCount = 0
     private(set) var legacyReceiptHoldCount = 0
     private(set) var isBusy = false
+    private(set) var receiptVersion = 0
+    private var syncRequestedWhileBusy = false
     private(set) var preview: [SupabaseRecord] = []
     private(set) var restorePreview: [SupabaseRecord] = []
     private(set) var dayReview: SupabaseSnapshots.DayIdentityReview?
@@ -20,6 +22,7 @@ import CryptoKit
     private var userID: UUID?
     private var container: ModelContainer?
     private let diagnostics: AppDiagnostics
+    var organizationConfirmed: ((UUID, Int) throws -> Void)?
     private let defaults: UserDefaults
     private var receiptKey: String { "supabase.receipts." + (userID?.uuidString ?? "none") }
     private var approvalKey: String { "supabase.approved." + (userID?.uuidString ?? "none") }
@@ -36,6 +39,7 @@ import CryptoKit
     var enabled: Bool { userID != nil && defaults.bool(forKey:approvalKey) }
     var configured: Bool { client != nil }
     var signedIn: Bool { userID != nil }
+    private var retiredSessionIDs = Set<String>()
     private var generation = UUID()
     var turnCapture: ConversationTurnCapture?
     var profile: PersonalProfileStore?
@@ -54,9 +58,16 @@ import CryptoKit
         let expected_revision: Int
         init(_ checkpoint: TurnCheckpoint) throws {
             // Match the existing snapshot contract: numeric Foundation dates, regardless of the SDK's ISO encoder.
-            session_payload = try SupabaseRecord.make("session_conversations", checkpoint.session_payload.conversationID.lowercased(),
-                day:checkpoint.session_payload.dayKey,conversation:checkpoint.session_payload.conversationID,
-                value: StoredConversation(checkpoint.session_payload)).payload
+            if checkpoint.storageVersion == 4 {
+                session_payload = try SupabaseRecord.make("session_conversations", checkpoint.session_payload.conversationID.lowercased(),
+                    day:checkpoint.session_payload.dayKey,conversation:checkpoint.session_payload.conversationID,
+                    value: SessionTranscript(session: checkpoint.session_payload)).payload
+            } else {
+                // Only an already-persisted old request replays its original compact format.
+                session_payload = try SupabaseRecord.make("session_conversations", checkpoint.session_payload.conversationID.lowercased(),
+                    day:checkpoint.session_payload.dayKey,conversation:checkpoint.session_payload.conversationID,
+                    value: StoredConversation(checkpoint.session_payload)).payload
+            }
             expected_revision = checkpoint.expected_revision
         }
     }
@@ -85,6 +96,8 @@ import CryptoKit
         catch { if userID == nil { status="Sign in to Supabase" } }
     }
     private func invalidateOwnerView() {
+        hwmtSchedule=nil
+        retiredSessionIDs=[]
         generation=UUID(); userID=nil; email=nil; preview=[]; restorePreview=[]; restorePreviewScope=nil
         diagnostics.bindOwner(diagnosticsScope)
         dayIdentityWarning=nil; deferredReceiptCount=0; legacyReceiptHoldCount=0; dayReview=nil; dayReviewScope=nil; closedCheckpointCache=[:]; closedCheckpointCacheScope=nil
@@ -118,6 +131,7 @@ import CryptoKit
         }
         self.userID=id; self.email=email; status=enabled ? "Ready" : "Review existing records before backup"
         diagnostics.bindOwner(diagnosticsScope)
+        await refreshHWMTBackend()
     }
     func sendCode(_ address:String) async {
         await perform {
@@ -157,12 +171,14 @@ import CryptoKit
         // New capture keeps exact pieces locally; cloud receives the assembled session only.
         let known = try receipts()
         deferredReceiptCount = 0; legacyReceiptHoldCount = 0
-        var records = try report.records.compactMap { row in
+        var records = try report.records.compactMap { row -> SupabaseRecord? in
+            if row.table == "daily_findings", let schedule = hwmtSchedule, schedule.managed, let day = row.day_key, day >= schedule.first_day { return nil }
             if row.table == "daily_findings", let state = try row.decode(FindingBackup.self).hwmt,
                state.owner != self.profileScope { throw HWMT.Failure.owner }
             guard row.table == "journal_contributions" else { return row }
-            // An already-backed-up legacy receipt is retained in its original table, not migrated.
-            if known[row.identity] != nil { return row }
+            // Owner-approved historical retirement must not be undone by retained phone copies.
+            if let id=row.conversation_key, retiredSessionIDs.contains(id.lowercased()) { return nil }
+            if known[row.identity] != nil { return nil }
             var sessionReceipt = row; sessionReceipt.table = "session_contributions"
             if known[sessionReceipt.identity] != nil { return sessionReceipt } // Restored acknowledged source.
             guard let id = row.conversation_key.flatMap(UUID.init(uuidString:)), turnCapture?.hasSession(id) == true else {
@@ -200,7 +216,7 @@ import CryptoKit
         do {
             try container.mainContext.save(); preview = try captureAvailable(container.mainContext)
             // First approval must also be possible before organization creates the first daily entry.
-            preview += try (turnCapture?.snapshots ?? []).map { session in
+            preview += try (turnCapture?.snapshots ?? []).filter { !retiredSessionIDs.contains($0.conversationID.lowercased()) }.map { session in
                 try SupabaseRecord.make("session_conversations", session.conversationID.lowercased(), day: session.dayKey,
                     conversation: session.conversationID, value: StoredConversation(session))
             }
@@ -223,24 +239,132 @@ import CryptoKit
     func pause() {diagnostics.record(.backupPaused,context:diagnostics.context()); defaults.set(false,forKey:approvalKey); status="Supabase backup paused · local journal kept" }
     static func digest(_ record:SupabaseRecord) throws -> String {
         let encoder=JSONEncoder(); encoder.outputFormatting=[.sortedKeys]
-        return SHA256.hash(data:try encoder.encode(record.payload)).map { String(format:"%02x",$0) }.joined()
+        return SHA256.hash(data:try encoder.encode(record.comparablePayload)).map { String(format:"%02x",$0) }.joined()
+    }
+    func journalIsAcknowledged(_ entry: DailyEntry) -> Bool {
+        _ = receiptVersion // Observe persisted receipt changes in SwiftUI.
+        guard signedIn else { return false }
+        do {
+            let record = try SupabaseRecord.make("journal_entries", entry.dayKey, day: entry.dayKey, value: JournalBackup(entry))
+            return try receipts()[record.identity]?.digest == Self.digest(record)
+        } catch { return false }
     }
     private func receipts() throws -> [String:Receipt] {
         guard let data=defaults.data(forKey:receiptKey) else { return [:] }
         return try JSONDecoder().decode([String:Receipt].self,from:data)
     }
+    struct HWMTBackendSchedule: Codable {
+        var enabled: Bool
+        var managed: Bool
+        var minute_of_day: Int
+        var time_zone: String
+        var word_threshold: Int
+        var first_day: String
+    }
+    private(set) var hwmtSchedule: HWMTBackendSchedule?
+    private(set) var hwmtScheduleStatus = "Checking server schedule…"
+    private var hwmtScheduleBusy = false
+    func refreshHWMTBackend() async {
+        guard let client, let owner = userID, let container, !hwmtScheduleBusy else { return }
+        hwmtScheduleBusy = true; defer { hwmtScheduleBusy = false }
+        let token = generation, scope = "account:" + owner.uuidString
+        do {
+            try await requireOwner(owner, token: token)
+            let rows: [HWMTBackendSchedule] = try await client.from("hwmt_backend_settings").select().eq("user_id", value: owner.uuidString).limit(1).execute().value
+            try await requireOwner(owner, token: token)
+            hwmtSchedule = rows.first
+            defaults.set(true, forKey: "hwmt.backendKnown." + scope)
+            defaults.set(rows.first?.managed ?? false, forKey: "hwmt.backendManaged." + scope)
+            guard let schedule = rows.first, schedule.managed else { hwmtScheduleStatus = "Server schedule not enabled"; return }
+            var result: [RemoteRow] = []; var offset = 0
+            while true {
+                let page: [RemoteRow] = try await client.from("daily_findings").select().eq("user_id", value: owner.uuidString)
+                    .gte("day_key", value: schedule.first_day).order("day_key").range(from: offset, to: offset + 499).execute().value
+                try await requireOwner(owner, token: token)
+                result += page; if page.count < 500 { break }; offset += 500
+            }
+            let c = ModelContext(container); c.autosaveEnabled = false
+            let all = try c.fetch(FetchDescriptor<AIFinding>())
+            var updates: [(SupabaseRecord, Int)] = []
+            for row in result {
+                let record = SupabaseRecord(table: "daily_findings", record_key: row.record_key, day_key: row.day_key,
+                    payload: row.payload, expected_revision: row.revision)
+                let d = try record.decode(FindingBackup.self)
+                guard let state = d.hwmt, state.owner.lowercased() == scope.lowercased(), row.record_key == row.day_key else { throw SupabaseBackupError.invalidRecord }
+                try HWMT.validateBackup(state, day: row.record_key, payload: .init(health: d.health, wealth: d.wealth, mood: d.mood, time: d.time))
+                let f = all.first { $0.dayKey == row.record_key } ?? AIFinding(dayKey: row.record_key, date: d.date, payload: HWMT.empty)
+                if !all.contains(where: { $0.dayKey == row.record_key }) { c.insert(f) }
+                f.health = d.health; f.wealth = d.wealth; f.mood = d.mood; f.time = d.time
+                f.date = d.date; f.createdAt = d.createdAt; f.sourceUpdatedAt = d.sourceUpdatedAt
+                f.hwmtState = try JSONEncoder().encode(state)
+                updates.append((record, row.revision))
+            }
+            guard generation == token, userID == owner else { throw SupabaseBackupError.differentOwner }
+            try c.save()
+            var acknowledged = try receipts()
+            for (record, revision) in updates { acknowledged[record.identity] = Receipt(digest: try Self.digest(record), revision: revision) }
+            defaults.set(try JSONEncoder().encode(acknowledged), forKey: receiptKey)
+            hwmtScheduleStatus = schedule.enabled ? "Automatic server analysis enabled" : "Server analysis paused"
+            struct JobStatus: Decodable { var state: String; var error_code: String? }
+            let jobs: [JobStatus] = try await client.from("hwmt_backend_jobs").select("state,error_code").eq("user_id", value: owner.uuidString)
+                .order("created_at", ascending: false).limit(20).execute().value
+            try await requireOwner(owner, token: token)
+            if jobs.contains(where: { $0.state == "held" || $0.error_code == "source_changed" }) {
+                hwmtScheduleStatus = "Some saved conversations need analysis review · earlier findings are kept"
+            } else if jobs.contains(where: { $0.state == "failed" }) {
+                hwmtScheduleStatus = "Server analysis needs a retry · saved conversations are kept"
+            }
+
+        } catch {
+            // A pre-deployment client can retain its existing local route; a managed owner never silently reverts.
+            if let error = error as? PostgrestError, error.code == "PGRST205", !defaults.bool(forKey: "hwmt.backendManaged." + scope) {
+                defaults.set(true, forKey: "hwmt.backendKnown." + scope)
+                hwmtScheduleStatus = "Server runner is not deployed yet"
+            } else { hwmtScheduleStatus = "Server schedule/results unavailable · retry when connected" }
+        }
+    }
+    func saveHWMTSchedule(enabled: Bool, minute: Int, threshold: Int) async -> Bool {
+        guard let client, let owner = userID, let container else { hwmtScheduleStatus = "Sign in to Supabase before saving a server schedule"; return false }
+        guard !isBusy, !hwmtScheduleBusy else { hwmtScheduleStatus = "Wait for the current backup, then save the schedule"; return false }
+        let token = generation
+        do {
+            // Do not discard an uncommitted local model job during handover.
+            for f in try container.mainContext.fetch(FetchDescriptor<AIFinding>()) where f.dayKey >= DateKeys.dayKey(for: .now) {
+                if let data = f.hwmtState, let state = try? JSONDecoder().decode(HWMT.State.self, from: data), state.pending != nil {
+                    hwmtScheduleStatus = "Finish or resolve pending local HWMT before switching"; return false
+                }
+            }
+            struct Params: Encodable { var p_enabled: Bool; var p_minute: Int; var p_zone: String; var p_threshold: Int }
+            try await requireOwner(owner, token: token)
+            let _: HWMTBackendSchedule = try await client.rpc("set_hwmt_schedule", params: Params(p_enabled: enabled, p_minute: minute,
+                p_zone: TimeZone.current.identifier, p_threshold: threshold)).execute().value
+            try await requireOwner(owner, token: token)
+            defaults.set(true, forKey: "hwmt.backendManaged.account:" + owner.uuidString)
+            await refreshHWMTBackend()
+            return true
+        } catch { hwmtScheduleStatus = "Schedule not saved · reconnect and retry"; return false }
+    }
     func sync() async {
-        guard enabled, !isBusy, let client, let container, let userID else { return }
+        await refreshHWMTBackend()
+        guard enabled, let client, let container, let userID else { return }
+        if isBusy { syncRequestedWhileBusy = true; return }
+        defer {
+            if syncRequestedWhileBusy {
+                syncRequestedWhileBusy = false
+                Task { await self.sync() }
+            }
+        }
         let token=generation,trace=diagnostics.context()
         diagnostics.record(.journalBackupStarted,context:trace)
         await perform(trace:trace) {
             try await self.requireOwner(userID,token:token)
             guard self.enabled else { self.status="Supabase backup paused · local journal kept"; return }
             try container.mainContext.save()
+            try await self.refreshRetiredSessions(owner: userID, token: token)
             var snapshot=try self.captureAvailable(container.mainContext)
             var receipts=try self.receipts()
             var pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
-            guard !pending.isEmpty else {self.diagnostics.record(.journalBackupCompleted,context:trace,count:0);self.status=self.settledStatus;return}
+            guard !pending.isEmpty else {try self.confirmOrganizedBackups(snapshot, receipts: receipts);self.diagnostics.record(.journalBackupCompleted,context:trace,count:0);self.status=self.settledStatus;return}
             // On first upload/restore inspect cloud records before assigning baseline revisions.
             if receipts.isEmpty {
                 let remote=try await self.fetchRemote()
@@ -248,14 +372,14 @@ import CryptoKit
                 for r in snapshot {
                     if let prior=lookup[r.identity] {
                         if prior.payload != r.payload, r.table == "profile_decisions" { continue }
-                        guard prior.payload == r.payload else { throw SupabaseBackupError.conflict }
+                        guard prior.comparablePayload == r.comparablePayload else { throw SupabaseBackupError.conflict }
                         receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:prior.expected_revision)
                     }
                 }
                 // Bootstrap only exact matching receipt copies; never adopt an unrelated cloud payload.
                 let local = try SupabaseSnapshots.captureWithDayHolds(container.mainContext,selection:.contributionReceipts).records
                 for original in local where original.table == "journal_contributions" {
-                    for table in ["journal_contributions", "session_contributions"] {
+                    for table in ["session_contributions"] {
                         var candidate = original; candidate.table = table
                         if let prior = lookup[candidate.identity], prior.payload == candidate.payload,
                            prior.day_key == candidate.day_key, prior.conversation_key == candidate.conversation_key {
@@ -264,6 +388,7 @@ import CryptoKit
                     }
                 }
                 self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+                self.receiptVersion += 1
                 snapshot = try self.captureAvailable(container.mainContext)
                 pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
             }
@@ -291,22 +416,54 @@ import CryptoKit
                     receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:receipt.revision)
                 }
                 self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+                self.receiptVersion += 1
                 for record in batch where record.table == "session_contributions" {
                     if let id=UUID(uuidString:record.record_key) {self.diagnostics.record(.contributionAccepted,context:trace?.linked(to:id),revision:receipts[record.identity]?.revision)}
                 }
             }
             self.diagnostics.record(.journalBackupCompleted,context:trace,count:completed)
             let current=try self.captureAvailable(container.mainContext)
+            try self.confirmOrganizedBackups(current, receipts: receipts)
             let waiting=try current.contains { try receipts[$0.identity]?.digest != Self.digest($0) }
             self.status = !self.enabled ? "Supabase backup paused · local journal kept" : waiting ? "New changes waiting to back up" : self.settledStatus
         }
     }
+    static func confirmedOrganizations(_ snapshot: [SupabaseRecord], receipts: [String: Receipt]) throws -> [(UUID, Int)] {
+        var result: [(UUID, Int)] = []
+        for record in snapshot where record.table == "session_contributions" {
+            let source = try record.decode(ContributionBackup.self)
+            guard let revision = source.sourceRevision, revision > 0,
+                  let journal = snapshot.first(where: { $0.table == "journal_entries" && $0.day_key == record.day_key }),
+                  receipts[record.identity]?.digest == (try digest(record)),
+                  receipts[journal.identity]?.digest == (try digest(journal)) else { continue }
+            result.append((source.conversationID, revision))
+        }
+        return result
+    }
+    private func confirmOrganizedBackups(_ snapshot: [SupabaseRecord], receipts: [String: Receipt]) throws {
+        for (id, revision) in try Self.confirmedOrganizations(snapshot, receipts: receipts) {
+            try organizationConfirmed?(id, revision)
+        }
+    }
+
+    /// Read only deletion identities; the backend owns retirement and rejects resurrection.
+    private func refreshRetiredSessions(owner: UUID, token: UUID) async throws {
+        guard let client else { throw SupabaseBackupError.configuration }
+        try await requireOwner(owner,token:token)
+        let ids: [String] = try await client.rpc("retired_voice_session_ids").execute().value
+        try await requireOwner(owner,token:token)
+        guard ids.allSatisfy({UUID(uuidString:$0) != nil}) else { throw SupabaseBackupError.invalidRecord }
+        retiredSessionIDs=Set(ids.map {$0.lowercased()})
+    }
+
     func syncTurnCheckpoints(drainClosed: Bool = true, inspectOnly: Bool = false) async {
         guard enabled || inspectOnly, let client, let owner = userID, let turnCapture else { return }
         let token = generation,trace=diagnostics.context()
+        do { try await refreshRetiredSessions(owner: owner, token: token) }
+        catch { status="Conversation retirement status unavailable · local text kept"; return }
         if inspectOnly { closedCheckpointCache = [:] }
-        await turnCapture.sync(owner: owner.uuidString, drainClosed: drainClosed, immutableSessionStorage: true, inspect: { targets in
-            try await self.readClosedCheckpoints(targets, owner: owner, token: token)
+        await turnCapture.sync(owner: owner.uuidString, drainClosed: drainClosed, immutableSessionStorage: true, storageVersion: 4, retiredSessionIDs: retiredSessionIDs, inspect: { targets in
+            try await self.readClosedCheckpoints(targets.filter { !self.retiredSessionIDs.contains($0.sessionID.lowercased()) }, owner: owner, token: token)
         }, inspectOnly: inspectOnly, receiptObserved: { id,revision,saved in
             guard let id=UUID(uuidString:id) else{return}
             self.diagnostics.record(saved ? .checkpointReceiptPersisted:.checkpointReceiptSaveFailed,context:trace?.linked(to:id),failure:saved ? nil:.storage,revision:revision)
@@ -315,7 +472,7 @@ import CryptoKit
             guard self.enabled, !turnCapture.uploadsPaused else { throw ConversationTurnCapture.CaptureError.paused }
             let requestTrace=UUID(uuidString:checkpoint.session_payload.conversationID).flatMap{trace?.linked(to:$0)}
             let began=ProcessInfo.processInfo.systemUptime
-            struct Receipt: Decodable { let revision: Int }
+            struct Receipt: Decodable { let conversationID: UUID; let revision: Int }
             let receipt: Receipt
             do {
                 let sdkOwner = try await client.auth.session.user.id
@@ -327,6 +484,8 @@ import CryptoKit
             }
             catch let error as PostgrestError where error.code == "40001" {self.diagnostics.record(.checkpointFailed,context:requestTrace,failure:.conflict,elapsed:ProcessInfo.processInfo.systemUptime-began);throw ConversationTurnCapture.CaptureError.conflict}
             catch {self.diagnostics.record(.checkpointFailed,context:requestTrace,failure:.category(error),elapsed:ProcessInfo.processInfo.systemUptime-began);throw error}
+            guard receipt.conversationID == UUID(uuidString: checkpoint.session_payload.conversationID),
+                  receipt.revision == checkpoint.session_payload.revision else { throw SupabaseBackupError.invalidRecord }
             self.diagnostics.record(.checkpointAccepted,context:requestTrace,elapsed:ProcessInfo.processInfo.systemUptime-began,revision:receipt.revision)
             try await self.requireOwner(owner,token:token)
             return receipt.revision
@@ -358,32 +517,6 @@ import CryptoKit
                 guard let turnCapture else { throw ConversationTurnCapture.CaptureError.conflict }
                 let local = try turnCapture.locallyProvenSnapshot(stored)
                 result.append(local)
-            }
-        }
-        // Older acknowledged staged sources may still exist only in a daily row.
-        // Read them without importing or rewriting history; new session rows take precedence.
-        let missing = targets.filter { target in !result.contains { $0.conversationID.lowercased() == target.sessionID.lowercased() } }
-        for day in Set(missing.map(\.dayKey)).sorted() {
-            guard try await client.auth.session.user.id == owner,
-                  self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
-            let rows: [RemoteRow] = try await client.from("daily_conversations")
-                .select("record_key,day_key,conversation_key,payload,revision")
-                .eq("user_id", value: owner.uuidString).eq("record_key", value: day).execute().value
-            guard self.userID == owner, self.generation == token, rows.count <= 1 else { throw SupabaseBackupError.differentOwner }
-            for row in rows {
-                struct Document: Decodable { var dayKey: String; var sessions: [[String: AnyJSON]] }
-                let document = try SupabaseRecord(table: "daily_conversations", record_key: day, payload: row.payload).decode(Document.self)
-                guard row.day_key == day, document.dayKey == day else { throw SupabaseBackupError.invalidRecord }
-                for raw in document.sessions where raw["schemaVersion"] != nil {
-                    guard let id = raw["conversationID"]?.stringValue,
-                          missing.contains(where: { $0.sessionID.lowercased() == id.lowercased() }) else { continue }
-                    let session = try JSONDecoder().decode(TurnSession.self, from: JSONEncoder().encode(raw))
-                    guard session.dayKey == day else { throw SupabaseBackupError.invalidRecord }
-                    if missing.contains(where: { $0.sessionID.lowercased() == session.conversationID.lowercased() }) {
-                        _ = try DailyConversationSource.validatedPieces(session)
-                        result.append(session)
-                    }
-                }
             }
         }
         return result
@@ -423,6 +556,22 @@ import CryptoKit
 
     /// The memory feature can only SELECT this signed-in owner's requested date.
     /// It never calls restore, sync, or accesses SwiftData.
+    func readJournalMonth(_ month: String) async throws -> [DayMemory] {
+        guard let bounds = JournalMonthRequest.bounds(month), let client, let owner = userID else { throw SupabaseBackupError.invalidRecord }
+        let token = generation
+        try await requireOwner(owner, token: token)
+        let rows: [RemoteRow] = try await client.from("journal_entries")
+            .select("record_key,day_key,conversation_key,payload,revision")
+            .eq("user_id", value: owner.uuidString).gte("day_key", value: bounds.0).lt("day_key", value: bounds.1)
+            .order("day_key").limit(32).execute().value
+        try Task.checkCancellation()
+        try await requireOwner(owner, token: token)
+        guard rows.count <= 31, Set(rows.compactMap(\.day_key)).count == rows.count else { throw SupabaseBackupError.invalidRecord }
+        return try rows.map { row in
+            guard let day = row.day_key, day >= bounds.0, day < bounds.1 else { throw SupabaseBackupError.invalidRecord }
+            return DayMemory(day: day, records: [.init(table: "journal_entries", record_key: row.record_key, day_key: day, payload: row.payload)], issues: [])
+        }
+    }
     func readDayMemory(_ day:String, journalOnly:Bool = false) async throws -> DayMemory {
         try await readJournalMemory(.day(day),journalOnly:journalOnly)
     }
@@ -442,7 +591,7 @@ import CryptoKit
         case .day(let requested): day=requested
         case .session(let id):
             var found:String?
-            for table in ["session_conversations","conversations"] {
+            for table in ["session_conversations"] {
                 try Task.checkCancellation()
                 try await requireOwner(owner,token:token)
                 let key=table == "session_conversations" ? id.uuidString.lowercased() : id.uuidString
@@ -455,11 +604,11 @@ import CryptoKit
                     found=value; break
                 }
             }
-            guard let found else { throw JournalRecordingError.message("No saved addressable session found. Pending phone changes are not included; historical daily-only sources can be requested by date.") }
+            guard let found else { throw JournalRecordingError.message("No saved addressable session found. Pending phone changes are not included; organized journal entries can still be requested by date.") }
             day=found
         }
         let result=try await DayMemoryReader.read(day:day,journalOnly:journalOnly) { table,field,value,offset in
-            guard SupabaseRecord.readTables.contains(table), ["day_key","conversation_key"].contains(field),
+            guard SupabaseRecord.cloudReadTables.contains(table), ["day_key","conversation_key"].contains(field),
                   self.userID==owner,self.generation==token else { throw SupabaseBackupError.differentOwner }
             let current=try await client.auth.session
             guard current.user.id==owner,self.userID==owner,self.generation==token else { throw SupabaseBackupError.differentOwner }
@@ -482,12 +631,12 @@ import CryptoKit
         var records: [SupabaseRecord] = []
         for start in stride(from: 0, to: keys.count, by: 50) {
             let batch = Array(keys[start..<min(start + 50, keys.count)])
-            for table in ["conversations", "journal_contributions"] {
+            for table in ["session_conversations", "session_contributions"] {
                 guard userID == owner, generation == token,
                       try await client.auth.session.user.id == owner else { throw SupabaseBackupError.differentOwner }
                 let rows: [RemoteRow] = try await client.from(table)
                     .select("record_key,day_key,conversation_key,payload,revision")
-                    .eq("user_id", value: owner.uuidString).in("record_key", values: batch)
+                    .eq("user_id", value: owner.uuidString).in("record_key", values: table == "session_conversations" ? batch.map { $0.lowercased() } : batch)
                     .order("record_key").range(from: 0, to: 499).execute().value
                 guard userID == owner, generation == token else { throw SupabaseBackupError.differentOwner }
                 records += rows.map { SupabaseRecord(table: table, record_key: $0.record_key,
@@ -496,7 +645,7 @@ import CryptoKit
             }
         }
         guard Set(records.map(\.identity)).count == records.count else { throw SupabaseBackupError.invalidRecord }
-        return records
+        return try DailyConversationBridge.normalize(records).records
     }
     func prepareDayReview() async {
         guard !isBusy, let container, let owner = userID else { return }
@@ -531,7 +680,7 @@ import CryptoKit
         guard let client, let owner = userID else { throw SupabaseBackupError.configuration }
         let token = generation
         var result:[SupabaseRecord]=[]
-        for table in SupabaseRecord.readTables + (profile == nil ? [] : ["profile_decisions"]) {
+        for table in SupabaseRecord.cloudReadTables + (profile == nil ? [] : ["profile_decisions"]) {
             var offset=0
             while true {
                 guard self.userID == owner, self.generation == token else { throw SupabaseBackupError.differentOwner }
@@ -578,6 +727,7 @@ import CryptoKit
             var receipts=try self.receipts()
             for r in self.restorePreview where SupabaseRecord.tables.contains(r.table) || r.table == "session_contributions" || r.table == "profile_decisions" { receipts[r.identity]=Receipt(digest:try Self.digest(r),revision:r.expected_revision) }
             self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+            self.receiptVersion += 1
             self.defaults.set(userID.uuidString,forKey:"supabase.localOwner")
             self.restorePreview=[]; self.restorePreviewScope=nil; self.status="Restored · local audio was not backed up"
         }
@@ -608,6 +758,7 @@ import CryptoKit
             var receipts=try self.receipts()
             receipts[row.identity]=Receipt(digest:try Self.digest(row),revision:row.expected_revision)
             self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
+            self.receiptVersion += 1
             self.status="Profile decisions restored · source evidence is rechecked before Talk"
         }
     }

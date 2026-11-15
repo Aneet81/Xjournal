@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>Dashboard contract checks</title><pre id="result">Running…</pre><script type="module">
+import {loadOverview,journalDate,schedule} from '/data.js';
+const results=[];
+async function test(name,body){try{await body();results.push('PASS '+name)}catch(e){results.push('FAIL '+name+': '+e.message)}}
+function ok(condition){if(!condition)throw Error('assertion failed')}
+function fixture(overrides={}){const calls=[];return{calls,from(table){const call={table};calls.push(call);const q={select(fields,opts){call.fields=fields;call.opts=opts;return q},eq(key,value){call.owner=[key,value];return q},in(){return q},order(){return q},limit(n){call.limit=n;return q},maybeSingle(){return q},abortSignal(){return q},then(resolve){return Promise.resolve({error:null,count:4,data:table==='hwmt_backend_settings'?null:[],...overrides}).then(resolve)}};return q}}}
+await test('owner filter on every query',async()=>{const c=fixture();await loadOverview(c,'owner',new AbortController().signal);ok(c.calls.length===7&&c.calls.every(x=>x.owner[0]==='user_id'&&x.owner[1]==='owner'))});
+await test('metadata projections only and bounded lists',async()=>{const c=fixture();await loadOverview(c,'owner');ok(c.calls.every(x=>!x.fields.includes('*')&&!x.fields.includes('transcript')));ok(c.calls.filter(x=>x.limit===50).length===2);ok(c.calls[4].fields==='day_key,revision,updated_at,state:payload->>state')});
+await test('missing count is an error, never false zero',async()=>{let failed=false;try{await loadOverview(fixture({count:null}),'owner')}catch{failed=true}ok(failed)});
+await test('read error rejects snapshot',async()=>{let failed=false;try{await loadOverview(fixture({error:{message:'failure'}}),'owner')}catch{failed=true}ok(failed)});
+await test('malformed lists rejected',async()=>{let failed=false;try{await loadOverview(fixture({data:null}),'owner')}catch{failed=true}ok(failed)});
+await test('schedule missing, paused and invalid',()=>{ok(schedule(null)[0]==='Not configured');ok(schedule({enabled:false})[0]==='Paused');ok(schedule({enabled:true,managed:true,minute_of_day:-1})[0]==='Unavailable')});
+await test('configured clock preserves civil time',()=>{ok(schedule({enabled:true,managed:true,minute_of_day:90,time_zone:'UTC',word_threshold:1200})[0]==='01:30')});
+await test('journal date does not shift to browser timezone',()=>{ok(journalDate('2026-11-09').includes('9'));ok(journalDate(null)==='Unknown date')});
+document.querySelector('#result').textContent=results.join('\n')+'\n'+results.filter(x=>x.startsWith('PASS')).length+'/'+results.length+' passed';
+</script>

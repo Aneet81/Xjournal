@@ -19,7 +19,7 @@ struct JournalSyncPayload: Encodable, Equatable {
     let journal: String
     let didWrong: String
     let bedtime: String
-    let rating: Int?
+    let rating: Double?
 
     enum CodingKeys: String, CodingKey {
         case token, date, learned, journal, bedtime, rating
@@ -39,7 +39,7 @@ struct JournalSyncPayload: Encodable, Equatable {
         let revision = [String(entry.updatedAt.timeIntervalSince1970), entry.wakeUp,
                         entry.studyHours, entry.workHours, entry.didRight, entry.learned,
                         entry.forTomorrow, entry.journal, entry.didWrong, entry.bedtime,
-                        entry.rating.map(String.init) ?? ""]
+                        entry.ratingText]
         let revisionData = Data(revision.map { "\($0.utf8.count):\($0)" }.joined().utf8)
         let digest = SHA256.hash(data: revisionData).map { String(format: "%02x", $0) }.joined()
         submissionID = "\(entry.dayKey)-\(digest)"
@@ -53,7 +53,7 @@ struct JournalSyncPayload: Encodable, Equatable {
         journal = entry.journal
         didWrong = entry.didWrong
         bedtime = entry.bedtime
-        rating = entry.rating
+        rating = entry.ratingNumber ?? entry.rating.map(Double.init)
     }
 }
 

@@ -121,7 +121,7 @@ enum HWMT {
         let cursor = try coverage(state)
         return target.allSatisfy { cursor[$0.slot, default: 0] >= $0.endUTF8 }
     }
-    static let contextWindow = 400_000 // Verified gpt-5-mini model documentation; not an account availability guarantee.
+    static let contextWindow = 400_000 // Retained budgeting baseline; not a verified Luna capacity claim.
     static let outputTokens = 3_000
     static let maxRequestBytes = 380_000 // UTF-8/escaped-JSON byte bound, plus 17k protocol margin and 3k output reserve.
     static let dialogueBudget = 350_000
@@ -260,7 +260,7 @@ enum HWMT {
             claims.append(.init(id: job.id + ":" + String(index), pillar: item.pillar, text: item.text, evidence: item.evidence, replaces: item.replaces))
         }
         return .init(id: job.id, day: job.day, owner: job.owner, epoch: job.epoch, createdAt: now,
-                     sourceRanges: job.excerpts.map(\.source), userWords: job.userWords, findings: claims, model: "gpt-5-mini",
+                     sourceRanges: job.excerpts.map(\.source), userWords: job.userWords, findings: claims, model: HWMTRequest.model.rawValue,
                      chainID:job.chainID,previousBatchIDs:job.previousBatchIDs,contextComplete:job.contextComplete)
     }
 }

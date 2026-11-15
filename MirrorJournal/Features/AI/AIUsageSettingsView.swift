@@ -4,17 +4,41 @@ struct AIUsageSettingsView: View {
     @Environment(VoiceJournalCoordinator.self) private var voice
     @AppStorage(HWMTAnalysis.thresholdKey) private var hwmtThreshold = 1200
     @AppStorage(HWMTAnalysis.enabledKey) private var hwmtEnabled = true
+    @Environment(AppFeedback.self) private var feedback
+    @Environment(SupabaseBackup.self) private var backup
+    @State private var analysisTime = Calendar.current.date(bySettingHour: 23, minute: 59, second: 0, of: .now)!
+    @State private var serverEnabled = true
+    @State private var savesSchedule = false
     @State private var snapshot: AIUsageLedger.Snapshot?
     var body: some View {
         Form {
             Section("Conversation HWMT") {
-                Toggle("Analyze new conversation evidence", isOn: $hwmtEnabled)
+                if backup.hwmtSchedule?.managed != true { Toggle("Analyze new conversation evidence", isOn: $hwmtEnabled) }
                 Stepper("Minimum: \(hwmtThreshold) user words", value: $hwmtThreshold, in: 1200...20000, step: 100)
-                Text("Only new user speech counts. Analysis waits for the actual End, then uses both speakers’ complete dialogue when it fits the model. Small remainders wait for local day-end and the next available app run. Each batch uses OpenAI; retries can incur another charge.")
+                Text("Only new user speech counts. Analysis waits for the actual End, then uses both speakers’ complete dialogue when it fits the model. Save a server schedule below to process shorter saved conversations automatically at your chosen time. Each batch uses OpenAI; retries can incur another charge.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text(voice.hwmt.status).font(.caption)
-                Button("Retry pending HWMT · uses OpenAI") { Task { await voice.hwmt.pump(explicitRetry: true) } }
-                    .disabled(voice.hwmt.isRunning || !hwmtEnabled)
+                if backup.hwmtSchedule?.managed != true { Button("Retry pending HWMT · uses OpenAI") { Task { await voice.hwmt.pump(explicitRetry: true) } }
+                    .disabled(voice.hwmt.isRunning || !hwmtEnabled) }
+            }
+            Section("Automatic HWMT time") {
+                Toggle("Run on server", isOn: $serverEnabled)
+                DatePicker("Daily analysis", selection: $analysisTime, displayedComponents: .hourAndMinute)
+                    .accessibilityIdentifier("hwmt-server-time")
+                Text("Runs automatically using conversations saved to your account, even with the app closed. After End, the word threshold still applies; at this time, shorter saved conversations are included. Network or server delays may shift completion. Uses OpenAI API credits.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Time zone: " + (backup.hwmtSchedule?.time_zone ?? TimeZone.current.identifier)).font(.caption).foregroundStyle(.secondary)
+                Text(backup.hwmtScheduleStatus).font(.caption).foregroundStyle(.secondary)
+                Button(savesSchedule ? "Saving…" : "Save schedule") {
+                    savesSchedule = true
+                    Task {
+                        let parts = Calendar.current.dateComponents([.hour, .minute], from: analysisTime)
+                        let saved = await backup.saveHWMTSchedule(enabled: serverEnabled, minute: (parts.hour ?? 23) * 60 + (parts.minute ?? 59), threshold: hwmtThreshold)
+                        feedback.show(saved ? .scheduleSaved : .scheduleFailed)
+                        savesSchedule = false
+                    }
+                }.disabled(savesSchedule || voice.hwmt.isRunning || voice.isActive || voice.isProcessing)
+                .accessibilityIdentifier("save-hwmt-server-schedule")
             }
             if let snapshot {
                 if let warning = snapshot.warning { Text(warning).foregroundStyle(.red) }
@@ -56,8 +80,15 @@ struct AIUsageSettingsView: View {
                 Link("Current OpenAI pricing", destination: URL(string: "https://developers.openai.com/api/docs/pricing")!)
             }.font(.footnote)
         }
+        .modifier(FeedbackToast())
         .navigationTitle("AI usage").navigationBarTitleDisplayMode(.inline)
-        .task { await refresh() }
+        .task {
+            await refresh(); await backup.refreshHWMTBackend()
+            if let schedule = backup.hwmtSchedule {
+                serverEnabled = schedule.enabled
+                analysisTime = Calendar.current.date(bySettingHour: schedule.minute_of_day / 60, minute: schedule.minute_of_day % 60, second: 0, of: .now) ?? .now
+            }
+        }
         .toolbar { Button("Refresh") { Task { await refresh() } } }
     }
     private func refresh() async { snapshot = await AIUsageLedger.shared.snapshot() }

@@ -180,20 +180,20 @@ private final class UsageWriteGate: @unchecked Sendable {
     }
     func testActualOrganizationReflectionAndEvidenceBoundariesRecordExpectedOperations() async throws {
         let ledger = AIUsageLedger(directory: try folder())
-        var sections = Dictionary(uniqueKeysWithValues: VoiceOrganizationRecovery.names.map { ($0, NSNull() as Any) }); sections["journal"] = [0]
+        var sections = Dictionary(uniqueKeysWithValues: FullJournalFields.textNames.map { ($0, "" as Any) }); sections["journal"] = "I walked today."; sections["rating"] = NSNull()
         let sectionText = String(decoding: try JSONSerialization.data(withJSONObject: sections), as: UTF8.self)
         let reflectionText = #"{"health":"h","wealth":"w","mood":"m","time":"t"}"#
         let citationText = #"{"citations":[{"sourceID":"fixture","quote":"I walked today."}]}"#
         let client = session([try body(id: "resp_org", text: sectionText), try body(id: "resp_reflect", text: reflectionText), try body(id: "resp_evidence", text: citationText)]); defer { client.invalidateAndCancel() }
         try await AIUsageContext.$ledger.withValue(ledger) {
-            _ = try await VoiceJournalExtractor.extract(userWords: "I walked today.", conversation: "", key: "synthetic", session: client)
+            _ = try await FullTranscriptOrganizer.organize("User: I walked today.", key: "synthetic", session: client)
             let entry = DailyEntry(date: .now); entry.journal = "Synthetic notes."
             _ = try await OpenAIClient.analyze(today: entry, history: [], apiKey: "synthetic", session: client)
             _ = try await DayMemoryAnswerer.answer(question: "What happened?", sources: [.init(id: "fixture", kind: "user journal field", text: "I walked today.")], issues: [], previous: "", key: "synthetic", session: client)
         }
         let result = await ledger.snapshot()
         XCTAssertEqual(result.records.map(\.operation), [.organization, .reflection, .dayMemoryEvidence])
-        XCTAssertEqual(result.records.map(\.model), [.mini, .reflection, .mini])
+        XCTAssertEqual(result.records.map(\.model), [.luna, .luna, .mini])
         XCTAssertEqual(result.inputTokens, 300); XCTAssertEqual(result.outputTokens, 60)
         XCTAssertTrue(result.records.allSatisfy { $0.outcome == .completed })
     }

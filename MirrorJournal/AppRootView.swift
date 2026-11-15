@@ -7,6 +7,7 @@ struct AppRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(JournalPersistence.self) private var persistence
     @Environment(CloudSyncCoordinator.self) private var cloud
+    @State private var feedback = AppFeedback()
     @State private var voice = VoiceJournalCoordinator()
     @State private var profile = PersonalProfileStore()
     @State private var supabase = SupabaseBackup()
@@ -60,6 +61,9 @@ struct AppRootView: View {
             }
 
         }
+        .modifier(FeedbackToast())
+        .environment(feedback)
+        .onChange(of: scenePhase) { _, phase in if phase != .active { feedback.clear() } }
         .environment(voice)
         .environment(supabase)
         .environment(profile)
@@ -74,7 +78,21 @@ struct AppRootView: View {
             AppDiagnostics.shared.bindOwner(supabase.diagnosticsScope)
             AppDiagnostics.shared.record(.appOpened,context:AppDiagnostics.shared.context())
             supabase.turnCapture = voice.turnCapture
+            supabase.organizationConfirmed = { id, revision in
+                guard voice.audioRecovery.record(id)?.transcriptWorkflow == true else { return }
+                try voice.audioRecovery.confirmOrganization(id: id, revision: revision)
+            }
             await supabase.configure(modelContext.container)
+            #if DEBUG
+            do {
+                if try ManualTimeEditRepair.importIfPresent(ownerScope: supabase.profileScope, context: modelContext) { await supabase.sync() }
+            } catch { archiveImportError = "Time correction allowance needs review; saved time is kept." }
+            #endif
+            // The foreground loop may have run before authentication finished. Retry retained
+            // checkpoints as soon as configuration is ready instead of waiting for its next tick.
+            await supabase.syncTurnCheckpoints()
+            await voice.resumeAcknowledgedOrganization()
+            voice.refreshCaptionSaveStatus()
             #if DEBUG
             if let day=ProcessInfo.processInfo.environment["JOURNAL_DAY_MEMORY_PROBE"] {
                 await DayMemoryProbe.run(day:day,backup:supabase)
@@ -83,6 +101,7 @@ struct AppRootView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            if !voice.isActive { profile.prepareTalkHistory(today: DateKeys.dayKey(for: .now), calendar: .current) }
             while !Task.isCancelled {
                 await supabase.sync()
                 await voice.hwmt.pump()
@@ -91,6 +110,8 @@ struct AppRootView: View {
                     if !voice.isProcessing { profile.refresh() }
                     voice.maintainRecoveryAudio()
                     await supabase.syncTurnCheckpoints()
+                    await voice.resumeAcknowledgedOrganization()
+                    voice.refreshCaptionSaveStatus()
                 }
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
             }
@@ -106,17 +127,25 @@ struct AppRootView: View {
             // Restore normal Auto-Lock on completion or backgrounding; manual lock still works.
             UIApplication.shared.isIdleTimerDisabled = syncing && scenePhase == .active
         }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
+            if !voice.isActive {
+                profile.prepareTalkHistory(today: DateKeys.dayKey(for: .now), calendar: .current)
+            }
+        }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .task {
             #if DEBUG
                 if ProcessInfo.processInfo.environment["JOURNAL_LOCK_SCREEN_PREVIEW"] == "1" { return }
             #endif
             profile.configure(container: modelContext.container, scope: { supabase.profileScope })
+            profile.prepareTalkHistory(today: DateKeys.dayKey(for: .now), calendar: .current)
             supabase.profile = profile
             voice.configure(context: modelContext, cloud: cloud, persistence: persistence,
                             memoryRead: { day in try await supabase.readDayMemory(day) },
                             memoryScope: { supabase.memoryScope },
                             startupContext: { day, calendar in profile.startupContext(today: day, calendar: calendar) },
+                            journalRead: { day in try profile.readTalkJournal(day: day) },
+                            monthRead: { month in try await supabase.readJournalMonth(month) },
                             topicSearch: { query in try await supabase.searchTopicDays(query) },
                             topicRead: { day in try await supabase.readDayMemory(day, journalOnly: true) },
                             syncTurns: { drainClosed in await supabase.syncTurnCheckpoints(drainClosed: drainClosed) },

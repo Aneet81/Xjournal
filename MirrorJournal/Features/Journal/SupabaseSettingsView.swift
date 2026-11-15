@@ -68,18 +68,14 @@ struct SupabaseSettingsView: View {
             }
             }.disabled(backup.isBusy)
             Section("Conversation saving") {
-                Toggle("Use session checkpoint capture for new talks", isOn: Binding(get: { voice.turnCapture.enabled }, set: { value in
-                    do { try voice.turnCapture.setCanaryEnabled(value); controlError = nil }
-                    catch { controlError = "The capture setting could not be saved. Finish Talk/sync and retry; the previous setting remains active." }
-                })).accessibilityIdentifier("turn-canary-enabled")
-                    .disabled(backup.isBusy || voice.isActive || voice.isProcessing || !voice.turnCapture.canChangeCanary)
+                Text("Every new Talk saves a complete session transcript on this phone.").font(.caption).accessibilityIdentifier("session-capture-description")
                 Toggle("Pause session checkpoint uploads", isOn: Binding(get: { voice.turnCapture.uploadsPaused }, set: { value in
                     do {
                         try voice.turnCapture.setUploadsPaused(value); controlError = nil
                         if !value { Task { await backup.syncTurnCheckpoints() } }
                     } catch { controlError = "The upload setting could not be saved. The previous setting remains active." }
                 })).accessibilityIdentifier("turn-uploads-paused")
-                Text("One Talk → End saves both speakers’ ordered text in one cloud session row. Further talks on the same day have their own session rows; the organized daily journal is separate. Caption recovery IDs stay on this phone. Captions save on this phone first; uploads run on speaker changes, about every 30 seconds and at End. Turning capture off keeps new talks local without uploading caption fragments. Existing checkpoints remain available. Resume uploads explicitly after a pause.").font(.caption)
+                Text("One Talk → End saves both speakers’ ordered text in one cloud session row. Further talks on the same day have their own session rows; the organized daily journal is separate. Caption recovery IDs stay on this phone. Captions save on this phone first; uploads run on speaker changes, about every 30 seconds and at End. Session capture stays on. An existing upload pause is preserved; resume uploads explicitly. The same final text goes to the journal organizer after Supabase confirms the session.").font(.caption)
                 Text("Pausing stops new checkpoint requests; an already sent request may finish and save its receipt. Organized journal and contribution backups continue under the separate Supabase backup control. Caption fragments are not uploaded as separate rows. Initial owner backup approval is still required.").font(.caption)
                 if backup.deferredReceiptCount > 0 { Text("Organization receipts stay on this phone until their closed conversation is backed up.").font(.caption) }
                 if backup.legacyReceiptHoldCount > 0 { Text("Older unverified conversation receipts stay on this phone for review.").font(.caption) }
@@ -147,8 +143,8 @@ struct SupabaseSettingsView: View {
             }.disabled(backup.isBusy)
             Section("Backup coverage and retention") {
                 Text("Approved Supabase backup includes dated journals, four AI findings, real conversations, both speakers' text and saved journal contribution records. Audio stays on this phone.")
-                Text("The personal profile, audio-recovery attempts, pending caption retry storage, unfinished organization checkpoints and usage history are not included in this cloud restore.").font(.caption)
-                Text("New audio may expire after 48 hours only when recovery and journaling are resolved. Legacy and unresolved recordings are held. Transcripts currently stay on this phone; 30-day cleanup is not active.").font(.caption)
+                Text("Accepted profile statements, corrections and sharing choices use the approved profile backup. Automatic profile caches, audio-recovery attempts, pending caption retry storage, unfinished organization checkpoints and usage history remain local.").font(.caption)
+                Text("Audio cleanup is checked every two days when the app can run. Eligible audio requires a confirmed journal backup, or a failed transcription followed by two failed retries. Legacy recordings outside this workflow are held. Transcripts stay on this phone; 30-day cleanup is not active.").font(.caption)
                 Text("Signing out stops cloud access; it does not hide or erase this phone's journal. A cloud text acknowledgement does not prove audio recovery is complete.").font(.caption)
             }
         }
@@ -166,7 +162,7 @@ struct SupabaseSettingsView: View {
                     Text(d.journal).lineLimit(4)
                     Text("Things I did right: \(d.didRight)").lineLimit(2)
                     Text("Things I did wrong: \(d.didWrong)").lineLimit(2)
-                    Text("Rating: \(d.rating.map(String.init) ?? "—")").font(.caption)
+                    Text("Rating: \(d.ratingNumber.map { String($0) } ?? d.rating.map { String($0) } ?? "—")").font(.caption)
                 }
             }
         }

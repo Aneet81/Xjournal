@@ -27,8 +27,28 @@ final class AudioRecoveryLedger {
         var choice: String?
         var pendingChoice: Choice?
         var choiceHistory: [Choice]?
+        // Full-transcript workflow: additive so prior evidence remains readable.
+        var transcriptWorkflow: Bool?
+        var recoveryOperationID: UUID?
+        var recoveryAppend: SessionTranscript.RecoveryAppend?
+        var transcriptionFailures: Int?
+        var transcriptionRunning: Bool?
+        var finalTranscript: SessionTranscript?
+        var organizedFields: FullJournalFields?
+        var organizationRevision: Int?
+        var confirmedOrganizationRevision: Int?
+        var lifecycleUpdatedAt: Date?
+        var cleanupAfterFailedTranscription: Bool?
+        var transcriptStatus: String {
+            if transcriptionRunning == true { return "Recovering interrupted audio…" }
+            if cleanupAfterFailedTranscription == true { return "Transcription failed after two retries · live text retained · audio eligible for cleanup" }
+            if let revision = organizationRevision, confirmedOrganizationRevision == revision { return "Journal backed up · audio eligible for the next cleanup" }
+            if organizedFields != nil { return "Journal result saved on phone · waiting for backup confirmation" }
+            if recoveryAppend != nil { return "Recovered text appended once · waiting for organization" }
+            return finalTranscript == nil ? "Audio fallback pending" : "Complete transcript saved · waiting for organization"
+        }
         var latestText: String? { attempts.last(where: { $0.text != nil })?.text }
-        var needsReview: Bool { phase == "review" || pendingChoice != nil }
+        var needsReview: Bool { transcriptWorkflow != true && (phase == "review" || pendingChoice != nil) }
         var resolved: Bool { phase == "resolved" && pendingChoice == nil }
         func overdue(_ now: Date) -> Bool {
             stoppedAt.map { now.timeIntervalSince($0) >= 48 * 3600 } ?? false
@@ -50,7 +70,10 @@ final class AudioRecoveryLedger {
         do {
             records = try JSONDecoder().decode([Record].self, from: Data(contentsOf: url))
             // A suspended/killed analyzer cannot still own the work after process restart.
-            for i in records.indices where records[i].phase == "running" { records[i].phase = "queued" }
+            for i in records.indices {
+                if records[i].phase == "running" { records[i].phase = "queued" }
+                if records[i].transcriptionRunning == true { records[i].transcriptionRunning = false }
+            }
         } catch { loadFailed = true }
     }
     private func commit(_ body: (inout [Record]) -> Void) throws {
@@ -80,8 +103,126 @@ final class AudioRecoveryLedger {
     func record(_ id: UUID) -> Record? { records.first { $0.id == id } }
     /// Exact equality only. No fuzzy matching, sentence removal or inferred speaker identity.
     static func agrees(captions: String, recovered: String) -> Bool { captions == recovered }
+    /// Start or resume a single append operation. Two failed retries follow the initial attempt.
+    func beginTranscriptRecovery(id: UUID, now: Date = .now) throws -> UUID? {
+        guard let record = record(id), record.recoveryAppend == nil, record.transcriptionRunning != true,
+              (record.transcriptionFailures ?? 0) < 3 else { return nil }
+        let operation = UUID()
+        try update(id) {
+            $0.transcriptWorkflow = true; $0.recoveryOperationID = operation
+            $0.transcriptionRunning = true; $0.lifecycleUpdatedAt = now
+        }
+        return operation
+    }
+    func finishTranscriptRecovery(id: UUID, operation: UUID, text: String, now: Date = .now) throws {
+        guard let record = record(id), record.recoveryOperationID == operation else {
+            throw JournalRecordingError.message("Recovery attempt no longer owns this session. Existing text is kept.")
+        }
+        if let prior = record.recoveryAppend {
+            guard prior.operationID == operation, prior.text == text else {
+                throw JournalRecordingError.message("Recovery already has a saved result. It was not appended again.")
+            }
+            return
+        }
+        guard record.transcriptionRunning == true else {
+            throw JournalRecordingError.message("Recovery attempt is no longer running. Existing text is kept.")
+        }
+        try update(id) {
+            $0.recoveryAppend = .init(operationID: operation, text: text)
+            $0.attempts.append(.init(at: now, text: text, outcome: "appendUnchanged"))
+            $0.transcriptionRunning = false; $0.lifecycleUpdatedAt = now
+        }
+    }
+    func failTranscriptRecovery(id: UUID, operation: UUID, cancelled: Bool, now: Date = .now) throws {
+        guard let record = record(id), record.recoveryOperationID == operation,
+              record.transcriptionRunning == true, record.recoveryAppend == nil else { return }
+        try update(id) {
+            $0.transcriptionRunning = false; $0.lifecycleUpdatedAt = now
+            if !cancelled { $0.transcriptionFailures = ($0.transcriptionFailures ?? 0) + 1 }
+            $0.cleanupAfterFailedTranscription = ($0.transcriptionFailures ?? 0) >= 3
+            $0.attempts.append(.init(at: now, text: nil, outcome: cancelled ? "suspended" : "recognitionFailed"))
+        }
+    }
+    func freezeTranscript(id: UUID, package: SessionTranscript, now: Date = .now) throws {
+        try package.validate()
+        guard UUID(uuidString: package.conversationID) == id, package.state != "capturing", let record = record(id) else {
+            throw JournalRecordingError.message("A closed saved session is required for organization.")
+        }
+        if let prior = record.finalTranscript {
+            guard prior == package else { throw JournalRecordingError.message("This session already has a frozen organization source. Both versions are kept for review.") }
+            return
+        }
+        try update(id) { $0.transcriptWorkflow = true; $0.finalTranscript = package; $0.lifecycleUpdatedAt = now }
+    }
+    func saveOrganizedFields(id: UUID, revision: Int, fields: FullJournalFields, now: Date = .now) throws {
+        guard let record = record(id), record.finalTranscript?.revision == revision else {
+            throw JournalRecordingError.message("Organization result does not match its saved session version.")
+        }
+        if let existing = record.organizedFields {
+            guard existing == fields else { throw JournalRecordingError.message("A different organization result is already saved. It was not replaced.") }
+            return
+        }
+        try update(id) {
+            $0.organizedFields = fields; $0.organizationRevision = revision
+            $0.confirmedOrganizationRevision = nil; $0.lifecycleUpdatedAt = now
+        }
+    }
+
+    func organized(id: UUID, revision: Int, now: Date = .now) throws {
+        guard revision > 0, let record = record(id), revision >= (record.organizationRevision ?? 0) else {
+            throw JournalRecordingError.message("Invalid organization session/version.")
+        }
+        if record.organizationRevision == revision { return }
+        try update(id) {
+            $0.transcriptWorkflow = true; $0.organizationRevision = revision
+            $0.confirmedOrganizationRevision = nil; $0.lifecycleUpdatedAt = now
+        }
+    }
+    func confirmOrganization(id: UUID, revision: Int, now: Date = .now) throws {
+        guard let record = record(id), record.organizationRevision == revision else {
+            throw JournalRecordingError.message("Organization confirmation does not match this session version.")
+        }
+        if record.confirmedOrganizationRevision == revision { return }
+        try update(id) { $0.confirmedOrganizationRevision = revision; $0.lifecycleUpdatedAt = now }
+    }
+    func eligibleForTranscriptCleanup(_ record: Record) -> Bool {
+        guard record.transcriptWorkflow == true else { return false }
+        return record.cleanupAfterFailedTranscription == true ||
+            (record.organizationRevision != nil && record.confirmedOrganizationRevision == record.organizationRevision)
+    }
+
+    /// Cleanup cadence, not a minimum file age. Work resumes on the next permitted app execution.
+    func cleanupTranscriptAudio(directory: URL, now: Date = .now,
+                                remove: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws {
+        guard !loadFailed else { throw JournalRecordingError.message("Recovery storage needs retry before cleanup.") }
+        let schedule = url.deletingLastPathComponent().appending(path: "transcript-cleanup.json")
+        if FileManager.default.fileExists(atPath: schedule.path) {
+            let last = try JSONDecoder().decode(Date.self, from: Data(contentsOf: schedule))
+            guard now.timeIntervalSince(last) >= 2 * 86400 else { return }
+        }
+        for record in records where record.managed && record.phase != "expired" && eligibleForTranscriptCleanup(record) {
+            guard record.audioName == URL(fileURLWithPath: record.audioName).lastPathComponent,
+                  record.audioName.hasPrefix("live-"), record.audioName.hasSuffix(".caf") else { continue }
+            if FileManager.default.fileExists(atPath: directory.path) {
+                guard try FileManager.default.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
+                    throw JournalRecordingError.message("Audio cleanup directory needs review.")
+                }
+            }
+            let file = directory.appending(path: record.audioName)
+            if FileManager.default.fileExists(atPath: file.path) {
+                guard try FileManager.default.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType == .typeRegular else {
+                    throw JournalRecordingError.message("Audio cleanup found an unexpected file type.")
+                }
+                try remove(file)
+            }
+            try update(record.id) { $0.phase = "expired" }
+        }
+        try FileManager.default.createDirectory(at: schedule.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try write(JSONEncoder().encode(now), schedule)
+    }
+
     func eligibleForExpiry(_ record: Record, applied: Bool, now: Date) -> Bool {
-        record.managed && record.resolved && record.overdue(now) && applied
+        record.transcriptWorkflow != true && record.managed && record.resolved && record.overdue(now) && applied
     }
     func expire(appliedIDs: Set<UUID>, directory: URL, now: Date = .now,
                 remove: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws {

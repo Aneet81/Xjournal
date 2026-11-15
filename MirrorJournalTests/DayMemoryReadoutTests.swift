@@ -1,7 +1,26 @@
 import XCTest
+import Supabase
 @testable import MirrorJournal
 
 @MainActor final class DayMemoryReadoutTests:XCTestCase {
+    func testFractionalRatingIsAvailableToBothHistoricalReaders() throws {
+        let entry = DailyEntry(date: Date(timeIntervalSinceReferenceDate: 815000000))
+        entry.ratingNumber = 3.5
+        let localRecord = try SupabaseRecord.make("journal_entries", entry.dayKey, day: entry.dayKey, value: JournalBackup(entry))
+        XCTAssertEqual(try DayMemoryReadout.make(day: entry.dayKey, fields: ["rating"], records: [localRecord]).sections.first?.text, entry.ratingText)
+        XCTAssertTrue(DayMemory(day: entry.dayKey, records: [localRecord], issues: []).sources().0.contains { $0.text == entry.ratingText })
+        for payload: [String: AnyJSON] in [
+            ["ratingNumber": .double(3.5)],
+            ["rating": .null, "ratingNumber": .double(3.5)],
+            ["rating": .integer(2), "ratingNumber": .double(3.5)],
+            ["rating": .double(3.5)]
+        ] {
+            let record = SupabaseRecord(table: "journal_entries", record_key: "2026-11-08", day_key: "2026-11-08", payload: payload)
+            XCTAssertEqual(try DayMemoryReadout.make(day: "2026-11-08", fields: ["rating"], records: [record]).sections.first?.text, "3.5")
+            let memory = DayMemory(day: "2026-11-08", records: [record], issues: [])
+            XCTAssertTrue(memory.sources().0.contains { $0.kind == "user explicit rating" && $0.text == "3.5" })
+        }
+    }
     func testReadingIntentTargetsRequestedSectionAndKeepsDiscussionNatural() {
         let examples:[(String,DayMemoryReadout.Request)] = [
             ("Read my actual journal word for word",.read(["journal"])),

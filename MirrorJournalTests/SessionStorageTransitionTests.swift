@@ -26,14 +26,15 @@ import Supabase
             let snapshot=try XCTUnwrap(capture.snapshots.first),stored=StoredConversation(snapshot)
             try stored.validate()
             XCTAssertEqual(stored.turns.map(\.text),expected.map{String(repeating:$0,count:3)})
-            let request=try SupabaseBackup.TurnUpload(.init(session_payload:snapshot,expected_revision:0))
+            let request=try SupabaseBackup.TurnUpload(.init(session_payload:snapshot,expected_revision:0,storageVersion:4))
             let bytes=try PostgrestClient.Configuration.jsonEncoder.encode(request)
             let object=try XCTUnwrap(JSONSerialization.jsonObject(with:bytes) as? [String:Any])
             let payload=try XCTUnwrap(object["session_payload"] as? [String:Any])
             // Stored payloads use Foundation numeric dates; the outer SDK row decoder
             // uses a different date strategy. Match SupabaseRecord.decode here.
-            let decoded=try JSONDecoder().decode(StoredConversation.self,from:JSONSerialization.data(withJSONObject:payload))
-            XCTAssertEqual(decoded,stored)
+            let decoded=try JSONDecoder().decode(SessionTranscript.self,from:JSONSerialization.data(withJSONObject:payload))
+            XCTAssertEqual(decoded,SessionTranscript(session:snapshot))
+            XCTAssertNil(payload["turns"])
             let encoded=String(decoding:bytes,as:UTF8.self)
             for forbidden in ["private-caption-","sourceEventIDs","sourcePieces","sourceHashes","fragmentIDs"] { XCTAssertFalse(encoded.contains(forbidden)) }
             let textBytes=stored.turns.reduce(0){$0+$1.text.utf8.count}

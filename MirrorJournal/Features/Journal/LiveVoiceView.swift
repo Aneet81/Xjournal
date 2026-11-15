@@ -2,17 +2,19 @@ import SwiftUI
 
 struct LiveVoiceView: View {
     @Environment(VoiceJournalCoordinator.self) private var voice
+    @Environment(AppFeedback.self) private var feedback
 
     var body: some View {
         VStack(spacing: 18) {
             Spacer()
+            DayRatingControl()
             JournalRecordButton(isRecording: voice.isActive, isBusy: voice.live.state == .closing || voice.isProcessing || voice.isFinalizing)
             {
                 Task { if voice.isActive { await voice.end() } else { await voice.start() } }
             }
             .accessibilityLabel(voice.isActive ? "End conversation" : "Start conversation")
             .accessibilityIdentifier("live-voice-toggle")
-            Text(voice.isProcessing ? voice.status : voice.isActive ? voice.live.message : "Let’s talk")
+            Text(voice.isProcessing ? voice.status : voice.isActive ? voice.live.message : voice.idleMessage)
                 .font(.subheadline).foregroundStyle(.secondary)
             if voice.turnCapture.enabled || voice.turnCapture.hasRetainedData, let error = voice.turnCapture.localError {
                 Text(error).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
@@ -20,7 +22,7 @@ struct LiveVoiceView: View {
                     Button("Retry saving on phone") { voice.turnCapture.retryLocalSave() }.font(.caption)
                 }
             }
-            if let error = voice.captionProjectionError ?? voice.error {
+            if let error = voice.conversationError {
                 Text(error).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
                 if voice.savesTalks { Button("Retry saved conversation") { Task { await voice.recoverPending(explicitRetry: true) } }
                     .font(.caption).disabled(voice.isActive || voice.isProcessing)
@@ -34,12 +36,12 @@ struct LiveVoiceView: View {
                             ForEach(voice.recoveryItems) { record in
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text(record.stoppedAt ?? .now, style: .date).font(.caption)
-                                    Text(record.pendingChoice != nil ? "Source choice not finished · review and retry" : record.phase == "review" ? "Different transcripts · review needed" : record.phase == "failed" ? "Recovery failed · audio kept" : record.phase == "queued" ? "Recovery queued" : "Audio retained for two-day recovery fallback").font(.caption)
+                                    Text(record.transcriptWorkflow == true ? record.transcriptStatus : record.pendingChoice != nil ? "Source choice not finished · review and retry" : record.phase == "review" ? "Different transcripts · review needed" : record.phase == "failed" ? "Recovery failed · audio kept" : record.phase == "queued" ? "Recovery queued" : "Audio retained for two-day recovery fallback").font(.caption)
                                     if let text = record.latestText {
                                         DisclosureGroup("Recovered microphone text (speaker uncertain)") { Text(text).textSelection(.enabled) }
                                         DisclosureGroup("Original live captions") { Text(voice.recoveryCaptions(record.id)).textSelection(.enabled) }
                                     }
-                                    if record.needsReview || record.phase == "failed" {
+                                    if record.transcriptWorkflow != true && (record.needsReview || record.phase == "failed") {
                                         DisclosureGroup("Text that Keep existing will retain") { Text(voice.recoveryExistingText(record.id)).textSelection(.enabled) }
                                         Button(record.phase == "failed" ? "Use saved text · missing speech may remain" : "Keep existing text") { Task { await voice.chooseRecovery(record.id, useRecovered: false) } }
                                         if record.needsReview && record.latestText != nil && voice.canChooseRecovered(record.id) {
@@ -48,7 +50,13 @@ struct LiveVoiceView: View {
                                             Text("Journal already saved. Rerun evidence is retained without changing it.").font(.caption)
                                         }
                                     }
-                                    Button("Rerun audio recovery") { Task { await voice.retryAudioRecovery(record.id) } }
+                                    if record.transcriptWorkflow == true {
+                                        if record.confirmedOrganizationRevision == nil {
+                                            Button("Retry saved conversation") { Task { await voice.recoverPending(explicitRetry: true) } }
+                                        }
+                                    } else {
+                                        Button("Rerun audio recovery") { Task { await voice.retryAudioRecovery(record.id) } }
+                                    }
                                 }
                                 Divider()
                             }
@@ -64,6 +72,9 @@ struct LiveVoiceView: View {
             Spacer()
         }
         .padding(24).frame(maxWidth: .infinity)
+        .onChange(of: voice.sourceReviewNoticeKey, initial: true) { _, key in
+            feedback.showSourceReviewIfNeeded(key: key)
+        }
         .navigationTitle("Journal Voice").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             NavigationLink(value: JournalSettingsRoute.settings) {

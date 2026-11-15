@@ -56,14 +56,15 @@ final class DailyConversationBridgeTests: XCTestCase {
         XCTAssertEqual(sources.map(\.text), ["I tried. ", "Mhm.", "I tried. "])
         XCTAssertEqual(try DailyConversationBridge.normalize(rows).records.filter { $0.table == "transcript_fragments" }.count, 3)
     }
-    func testReaderFetchesDailySourceAndDoesNotNeedLegacyFragmentRows() async throws {
+    func testCloudReaderDoesNotFetchRetiredDailyOrFragmentSources() async throws {
         let (_, rows, day, _) = try fixture(); var calls: [String] = []
         let memory = try await DayMemoryReader.read(day: day) { table, field, value, _ in
             calls.append(table)
             return rows.filter { $0.table == table && table != "transcript_fragments" && (field == "day_key" ? $0.day_key == value : $0.conversation_key == value) }
         }
-        XCTAssertTrue(calls.contains("daily_conversations"))
-        XCTAssertEqual(memory.sources().0.filter { $0.kind.hasPrefix("dialogue ") }.map(\.text), ["I tried. ", "Mhm.", "I tried. "])
+        XCTAssertFalse(calls.contains("daily_conversations"))
+        XCTAssertFalse(calls.contains("transcript_fragments"))
+        XCTAssertTrue(memory.sources().0.filter { $0.kind.hasPrefix("dialogue ") }.isEmpty)
         XCTAssertFalse(memory.sources().1.contains { $0.contains("No transcript fragments") })
     }
     func testDifferentOrExtraLegacyEvidenceBlocksInsteadOfBeingHidden() throws {

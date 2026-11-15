@@ -4,22 +4,34 @@ Owner-approved November 2, 2026. [Requirements](../REQUIREMENTS.md) owns behavio
 
 ## What syncs
 
-SwiftData remains the immediate offline store. Supabase backs up journal snapshots, **Health / Wealth / Mood / Time only**, one compact raw session per real Talk, both speakers’ ordered assembled turns, and per-conversation extraction receipts. Unmarked old development sessions, legacy drafts and all audio stay local. Existing Sheets journal-only sync remains independent.
+SwiftData remains the immediate offline store. Supabase backs up journal snapshots, **Health / Wealth / Mood / Time only**, one compact raw session per real Talk, both speakers’ complete speaker-labelled transcript, and per-session organization receipts. Unmarked old development sessions, legacy drafts and all audio stay local. Existing Sheets journal-only sync remains independent.
 
 `SupabaseBackup` owns email sign-in, preview/approval, immutable snapshots, revision receipts, pause/retry and restore. `SupabaseSnapshots` maps all fields without normalizing old time/hour strings. `SupabaseSettingsView` is pushed from Settings; no extra tab or normal-screen transcript display. Automatic backup runs every 30 seconds while active and after a saved talk; iOS background delivery is not guaranteed. In-flight changes remain different from the acknowledged hash for the next pass. Sheets success never acknowledges Supabase, or vice versa.
 
 ## Save and upload timing
 
 - Start and every received user/assistant caption fragment save immediately to SwiftData; microphone audio stays local. Local persistence protects against network loss/restart and is not proof of cloud receipt.
-- End marks the conversation locally. Independently validated organization sections now update the daily entry with a local retry checkpoint atomically; accepted changes can back up to Supabase/Sheets while failed sections stay pending. The immutable contribution receipt is created only on complete resolution. Private proposal/checkpoint drafts remain local; a restored partially saved session without its ledger blocks automatic append and requires review. [Recovery contract](ORGANIZATION_RECOVERY.md).
+- End freezes the final script locally. A matching raw session/revision acknowledgment precedes the full organizer request. The provider result persists before one atomic journal/receipt application; the joint cloud digest acknowledgment is recorded for audio cleanup. Older partial checkpoints remain compatibility data. [Recovery contract](ORGANIZATION_RECOVERY.md).
 - Raw session checkpoints run independently of extraction, including pending/read-only organization; new legacy conversation/fragment snapshot uploads are disabled. Approved, signed-in backup retries every 30 seconds while the app is active and is requested when a processed talk changes `savedDay`. Background/locked UI does not guarantee this foreground timer will run; the current nightly BG handler only drains Sheets. Do not claim guaranteed cloud delivery on End/background.
 - Sheets receives committed daily journal snapshots only (including supported partial progress), immediately after processing commits and through the existing foreground/manual/nightly retry queue. It never receives raw conversation dialogue. Its pending counter is about those daily snapshots, not failed/pending talks.
 
+## Scheduled HWMT backend — deployed, user activation pending
+
+The deployed migration adds three owner-scoped tables: one schedule per Auth owner, durable analysis jobs belonging to a journal day, and source links with composite FKs to both job and session. Existing daily_findings retains native-format results; guard/lease/revision checks separate worker ownership from mobile uploads. No new per-caption rows or transcript duplicates are stored in these tables. The worker/cron/secret activation is separate from migration and phone installation; the Edge worker and minute cron are verified active/idle, while client build 18 is installed and owner schedule activation remains pending. [Complete table purpose, stable keys, parent/child map, readers/writers, retries, JSON references and deletion contract](HWMT_BACKEND.md).
+
+## Manual journal input
+
+Journal plus/time saves commit locally before requesting the existing owner-approved `sync()` path. No organizer or other model call is made by saving. Offline/paused/unapproved backup retains the local entry and uses existing retry/approval behavior; local success is not cloud acknowledgment. Optional `wakeEditedAt` and `sleepEditedAt` payload fields preserve the per-field manual edit limit on cloud restore; missing historical values decode as nil. These are properties of the existing owner/day journal, not new tables or relationships. An old app that rewrites the payload can omit these markers; this is an app-level limit, not a database-enforced cross-version lock.
+
+## Schema-4 rollout
+
+`20261108173839_full_transcript_session_packages.sql` is deployed under hosted version `20261108190259` after explicit approval. Hosted synthetic rollback checks passed; do not reapply the tracked filename as a missing migration solely because the tool assigned a different timestamp. It adds full-script validation/receipts and exact source-revision protection using a parent row lock. No new table or history rewrite. Pending old requests replay their old format before promotion; existing history readers remain. [Rollout and rollback](TURN_CAPTURE_STAGE.md#rollout-and-rollback). Production evidence below describes the previously deployed schema-3 baseline.
+
 ## Schema and privacy
 
-New session implementation: `session_conversations` has owner/session primary key, owner/day index, compact payload/revision and guarded security-invoker RPC. It is additive and verified deployed, with client privileges narrowed by migration 20261106154616. The locally and hosted-SQL-tested additive receipt fix uses `session_contributions` with a canonical owner/session FK, journal-day FK and a trigger requiring a closed parent and recording its revision. Production records this migration, verified against source: the old `journal_contributions` FK is intentionally unchanged. New receipts wait for a durable raw acknowledgement; journals back up independently while raw uploads are pending/paused. Exact acknowledged legacy receipts stay legacy; unknown old receipts remain local and visible for review. Local Auth/REST/Swift SDK organization and restore acceptance passes; hosted rollback SQL and anonymous REST checks pass; real hosted owner JWT/SDK and physical acceptance remain pending. Existing conversation/fragment/daily rows remain read-only compatibility sources for this build; no history is deleted. Exact caption proofs and recovery ledgers stay on the phone. Restore recovers assembled turns with explicitly derived IDs and preserves matching original local events. See [session contract](TURN_CAPTURE_STAGE.md).
+Current session implementation: `session_conversations` stores schema-4 plain scripts with owner/session identity and revision. `session_contributions` links the exact closed source revision to its journal day and prevents duplicate application. Journals can back up while raw uploads are pending; receipts wait for raw acknowledgment. Build 15 reads only retained tables and filters authenticated retired source IDs. Old cloud conversation/fragment/daily tables and legacy receipts were removed by the approved retirement; local evidence and historical decoders remain. See [session contract](TURN_CAPTURE_STAGE.md) and [retirement evidence](LEGACY_SESSION_RETIREMENT.md).
 
-Project: `jkftnlojybmfasszikbx` (XJournal). Six original tables: `journal_entries`, `daily_findings`, `conversations`, `transcript_fragments`, `journal_contributions`, `import_batches`. Common columns: owner `user_id`, stable `record_key`, optional `day_key`/`conversation_key`, structured `payload` JSONB, server revision and updated timestamp. JSON payloads preserve the original model strings/timestamps and optional values; daily findings have only four content fields plus date/source metadata. No audio filenames or credentials are uploaded. `import_batches` is reserved for reviewed import bookkeeping; current per-record receipts are local.
+Project: `jkftnlojybmfasszikbx` (XJournal). Historical original schema (superseded by the deployed contract below): six original tables: `journal_entries`, `daily_findings`, `conversations`, `transcript_fragments`, `journal_contributions`, `import_batches`. Common columns: owner `user_id`, stable `record_key`, optional `day_key`/`conversation_key`, structured `payload` JSONB, server revision and updated timestamp. JSON payloads preserve the original model strings/timestamps and optional values; daily findings have only four content fields plus date/source metadata. No audio filenames or credentials are uploaded. The formerly reserved `import_batches` table was empty and is now retired; current per-record import receipts are local.
 
 Journal key is ISO local day, unique per owner; conversation key is the existing UUID; fragment key is the existing conversation/event identifier; contribution key is its conversation UUID. Composite foreign keys prevent cross-owner parent references. Auth identity references `auth.users`.
 
@@ -38,7 +50,7 @@ This is **not end-to-end encryption**: project administrators retain database ac
 
 ## Historical voice retrieval
 
-[Single-day memory](DAY_MEMORY.md) reuses the signed-in owner client to SELECT compact sessions for a requested day, alongside retained original/daily compatibility sources. Local reader code validates v2 proofs and uses their captions once, alongside original conversation/receipt metadata. Legacy sessions retain linked fragment pages; disagreements are explicit failures/coverage limits. No sync/restore call, historical write, local fallback, schema or RLS change. Installation acceptance is separate.
+[Single-day memory](DAY_MEMORY.md) uses the signed-in owner client to SELECT retained session scripts, journal entries, findings and session receipts. It normalizes these into local compatibility DTOs; those DTO names do not imply reads from deleted cloud tables. Source disagreements remain visible coverage limits. Build 15 authenticated phone reading passed; new physical Talk acceptance remains separate.
 
 ## First upload and restoration
 
@@ -64,7 +76,7 @@ After enrollment the Auth advisor reports [leaked-password protection disabled](
 
 ## Active compact sessions and retained compatibility
 
-The owner's session-per-row choice supersedes the daily raw-dialogue design. Schema 3 is deployed and installed in build 5; new backup excludes legacy raw snapshots. Old daily/fragment tables remain compatibility sources, and server privileges still permit older clients to write them. See [current session contract](TURN_CAPTURE_STAGE.md) and the [read-only inventory/reversible retirement plan](LEGACY_SESSION_RETIREMENT.md). No archival or deletion has been performed.
+The owner's session-per-row choice supersedes the daily raw-dialogue design. Build 15 and production now use schema-4 plain scripts. Legacy raw tables/RPCs are retired, schema-3 writes are rejected, and owner-scoped retired-ID checks prevent old phone copies returning. See [current session contract](TURN_CAPTURE_STAGE.md) and [completed retirement](LEGACY_SESSION_RETIREMENT.md).
 
 ## Historical daily conversation records
 
@@ -96,9 +108,9 @@ Use the metadata-only snapshot audit in [Verification](VERIFICATION.md#saving-st
 
 The reproducible native test harness, exact scope, direct-REST startup workaround and stopped-service evidence are in [Verification](VERIFICATION.md#real-local-auth-rest-and-concurrent-postgresql-gate). It never targets the hosted project. The local gate confirms that later legacy-only evidence requires explicit catch-up before cutover; successful independent uploads do not prove that this reconciliation happened.
 
-## Reviewed legacy-source reconciliation — deployed function, no historical conversion
+## Historical legacy-source reconciliation — now retired
 
-`20261106120805_reconcile_daily_conversation_sources.sql` is deployed after November 6 approval. The earlier local draft filename was 20261105232222; its SQL body is unchanged. Hosted rollback-only synthetic checks pass; no real historical session was reconciled by deployment. The explicit owner-invoker RPC accepts a reviewed canonical session plus expected session and original-conversation revisions. It freezes legacy writes while checking complete exact stored-source coverage, keeps prior raw proof bytes and all non-derived metadata, and changes only the target daily session's derived turns/proofs/revision. Exact retries are idempotent; stale snapshots conflict. Normal closed-checkpoint writes remain forbidden; old outbox retries return 40001 and preserve the phone copy.
+Historical only: this RPC was removed by the approved November 8 retirement. `20261106120805_reconcile_daily_conversation_sources.sql` was deployed after November 6 approval. The earlier local draft filename was 20261105232222; its SQL body is unchanged. Hosted rollback-only synthetic checks pass; no real historical session was reconciled by deployment. The explicit owner-invoker RPC accepts a reviewed canonical session plus expected session and original-conversation revisions. It freezes legacy writes while checking complete exact stored-source coverage, keeps prior raw proof bytes and all non-derived metadata, and changes only the target daily session's derived turns/proofs/revision. Exact retries are idempotent; stale snapshots conflict. Normal closed-checkpoint writes remain forbidden; old outbox retries return 40001 and preserve the phone copy.
 
 Actual local JWT/SDK readback and native restore verify the repaired fixture, with original fragments retained and also when restoring from daily proofs plus metadata alone. The engineering harness remains the caller for server-side repair. The staged app now discovers a repaired closed checkpoint and offers explicit local reviewed-copy acceptance, preserving original retries and acknowledgments; it does not auto-rewrite a stale outbox or journal source. A verified writer cutoff/catch-up and hosted/physical acceptance remain activation gates. [Detailed proof](VERIFICATION.md#sdk-source-reconciliation-and-narrow-day-recovery-november-5).
 
@@ -123,3 +135,32 @@ Active ordinary backup now uses `CaptureSelection.activeBackup`; receipt bootstr
 ## Durable profile decisions
 
 The additive `profile_decisions` row stores the approved decision subset for one owner, under the same Auth/allowlist and revision-checked sync RPC. It has no journal/day FK because decisions can outlive unavailable evidence; source validation still controls sharing. [Payload, grants, restore and rollout](PROFILE_BACKUP.md). No diagnostics, raw audio or derived timing/scan caches are sent.
+
+## Manual day rating
+
+New journal snapshots always contain `payload.rating` (number or JSON null). Existing JSONB and revision-checked `sync_journal_records` accept this without schema migration. Manual taps update the local entry and request this same authenticated writer; there is no OpenAI request or independent direct-table update. Confirmation requires the current snapshot digest to match its saved receipt. Missing/null rating is equivalent only for comparison, preserving historical receipts and missing-key restore without backfill. Existing numeric ratings, including legacy decimal companion values, remain supported.
+
+## Relationship and retirement discipline
+
+Follow AGENTS.md's database relationship checklist for every schema change. The active session receipt joins session source to journal day; it is not an empty duplicate of either. Tables may be independent entities without children. Historical retirement is tracked in [the retirement plan](LEGACY_SESSION_RETIREMENT.md); the approved removal is deployed and build 15 is installed.
+
+## Administrator journal display
+
+`public.journal_entries_readable` is a deployed security-invoker view extracting dated journal fields and rating from the existing payload. It stores no duplicate records and excludes technical IDs, revisions and update timestamps. All grants to PUBLIC, anon and authenticated are revoked; use the administrator Dashboard to view it. App writes, original table and RLS are unchanged. This is a browsing view, not a journal editor or multiuser registration rollout. Migration: `20261109011446_journal_entries_readable_admin_view.sql`.
+
+
+## Deployed retirement contract
+
+The owner has selected deletion of historical raw test conversations, preserving all organized journals/findings. The [retirement plan](LEGACY_SESSION_RETIREMENT.md) owns scope and rollout. The installed client's only raw cloud source is schema-4 `session_conversations`; only current `session_contributions` link exact closed source revisions to `journal_entries`. Their owner-scoped foreign keys and unique owner/session constraint remain. `daily_findings` belongs to its owner/day journal; `profile_decisions` belongs directly to its Auth owner. Independent entities need no artificial child.
+
+The private `journal_internal.retired_voice_sessions` table has one `(user_id, session_id)` stable key and an Auth-owner FK. It contains deletion identities and retirement time only, no words. Only the operator retirement migration writes it; authenticated owners have SELECT under RLS through the gated `retired_voice_session_ids()` RPC. Current checkpoint/direct-write guards reject these IDs. The app retains local evidence but does not re-upload retired sources or their receipts. Repeated reads are idempotent; the table is retained for as long as stale offline copies can return. Account deletion must remove these dependent identities explicitly (no automatic cascade added). It is not a public REST table.
+
+Removed cloud readers/writers are distinct from required local compatibility models. Full snapshot capture and historical decoders still support private backups and pre-existing phone stores. Missing old raw sources after this deliberate deletion are not a reason to erase journal or HWMT records; their surviving JSON evidence references may no longer resolve to a retained raw session. Current receipts remain fully linked. Production retirement and build-15 installation are verified in [Status](STATUS.md); new physical Talk acceptance remains separate.
+
+## Bounded month journal reads
+
+`SupabaseBackup.readJournalMonth` is read-only over the existing `journal_entries` owner/day records. It uses the signed-in SDK client, explicit owner filter, inclusive month start/exclusive next-month start, day ordering and limit 32. At most 31 distinct in-range days are accepted; owner/generation are checked before/after the request. No new schema, parent/child relationship, receipt, migration or write path is introduced. Month transport discloses omitted oversized entries instead of claiming complete coverage; exact-day readers remain unchanged. Synthetic actual-SDK request tests cover owner/range filters, wrong-month rejection and sign-out. Hosted RLS is existing; no production write or new hosted SDK acceptance is claimed.
+
+## HWMT recovery readiness candidate
+
+PR #1's additive `20261110180639_hwmt_recovery_readiness.sql` changes no table or data ownership. The job/source junction still links owner/day journal parents to canonical sessions; `session_contributions` is now also read by the service-only claim/finish RPCs as exact owner/session/day/revision finalization evidence for interrupted sessions. Only service-role SELECT is added, with no receipt write privilege or new public/client access. Claim defers unreceipted interrupted days; finish returns pre-existing premature leases to waiting. Source revision and duplicate-prevention guarantees remain unchanged. Worker `held/no_user_speech` is terminal only for that source-set fingerprint, preserving every source and allowing later days/new revisions to proceed. No deletion behavior changes. This migration and worker are locally verified candidates, not deployed. [Behavior, dependencies and pause/rollback](HWMT_BACKEND.md#pr-1-readiness-corrections--local-candidate).

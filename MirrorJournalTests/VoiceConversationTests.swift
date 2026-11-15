@@ -133,6 +133,30 @@ final class VoiceConversationTests: XCTestCase {
         XCTAssertTrue(policy.shouldPrompt(now: 136, microphoneActivity: 131, outputActive: false))
     }
 
+    func testInitialHistoryIsAvailableInSessionInputAndWithinProviderLimit() throws {
+        let history = String(repeating: "2020-07-05 [Journal]: I visited the park.\n", count: 600)
+        let event = try JournalVoicePrompt.configuration(today: "TODAY", opening: "Hello", history: history)
+        let session = try XCTUnwrap(event["session"] as? [String: Any])
+        let input = try XCTUnwrap(session["input"] as? [[String: Any]])
+        let content = try XCTUnwrap(input.first?["content"] as? [[String: Any]])
+        let text = try XCTUnwrap(content.first?["text"] as? String)
+        XCTAssertTrue(text.contains("2020-07-05"))
+        XCTAssertLessThan(text.utf8.count, 8192)
+        XCTAssertTrue((session["instructions"] as? String)?.contains("TODAY") == true)
+        let unicode = JournalVoicePrompt.bounded(String(repeating: "東京👩🏽‍💻", count: 8000), bytes: 1500)
+        XCTAssertLessThanOrEqual(unicode.utf8.count, 1500)
+        XCTAssertFalse(unicode.contains("�"))
+    }
+    func testBundledGuideHasSingleSectionsAndLeavesRoomForTodayNotes() throws {
+        let session = try XCTUnwrap(JournalVoicePrompt.configuration(today: String(repeating: "x", count: 8000))["session"] as? [String: Any])
+        let instructions = try XCTUnwrap(session["instructions"] as? String)
+        for heading in ["ROLE AND PURPOSE\n", "CONVERSATION METHOD\n", "CONTEXT AND MEMORY\n", "Delegation policy:\n", "JOURNAL CAPTURE AND PRIVACY\n"] {
+            XCTAssertEqual(instructions.components(separatedBy: heading).count - 1, 1, heading)
+        }
+        XCTAssertLessThan(instructions.utf8.count, 16_384)
+        XCTAssertTrue(instructions.hasSuffix(String(repeating: "x", count: 8000)))
+    }
+
     func testConversationMethodIsBundledAndBackgroundAudioIsEnabled() throws {
         let session = try XCTUnwrap(JournalVoicePrompt.configuration(today: "")["session"] as? [String: Any])
         let guide = try XCTUnwrap(session["instructions"] as? String)

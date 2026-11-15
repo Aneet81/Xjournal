@@ -200,7 +200,61 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         }
     }
 
-    func testCoordinatorOrganizationBacksUpJournalWhileRawPausedThenReceiptAndRestores() async throws {
+    func testLegacyClosedCompletionPromotesThroughActualSDKWithoutReviewOrHistoryRewrite() async throws {
+        let f = try fixture(), folder = try directory(), db = try database(folder.appending(path: "legacy-promotion.store"))
+        let sdk = client(f, storageURL: folder.appending(path: "auth.json")); try await authorize(sdk, fixture: f)
+        let id = UUID(), day = "2001-02-03", date = ISO8601DateFormatter().date(from: "2001-02-03T12:00:00Z")!
+        let captureFolder = folder.appending(path: "capture")
+        var capture = ConversationTurnCapture(enabled: true, directory: captureFolder)
+        capture.begin(id: id, startedAt: date, dayKey: day, timeZone: TimeZone(secondsFromGMT: 0)!)
+        let event = try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type":"session.output_transcript.delta", "event_id":"synthetic-a", "delta":"An exact synthetic greeting.","start_ms":0,"end_ms":100]), receivedAt: date)
+        capture.receive(event, sessionID: id); capture.finish(id: id, confirmed: false, at: date.addingTimeInterval(2))
+        let file = captureFolder.appending(path: "outbox.json")
+        var archive = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var records = try XCTUnwrap(archive["records"] as? [[String: Any]])
+        var session = try XCTUnwrap(records[0]["session"] as? [String: Any]); session.removeValue(forKey: "transcriptFinalized"); session.removeValue(forKey: "endedAt"); session["recoveryObservedAt"] = date.addingTimeInterval(2).timeIntervalSinceReferenceDate
+        records[0]["session"] = session; archive["records"] = records
+        try JSONSerialization.data(withJSONObject: archive).write(to: file)
+        capture = ConversationTurnCapture(enabled: true, directory: captureFolder)
+        struct Receipt: Decodable { var revision: Int }
+        var fixtureFailure: String?
+        await capture.sync(owner: f.ownerID.uuidString) { request in
+            do {
+                struct LegacyRequest: Encodable { var session_payload: [String: AnyJSON]; var expected_revision: Int }
+                let payload = try SupabaseRecord.make("daily_conversations", day, day: day, value: request.session_payload).payload
+                let ack: Receipt = try await sdk.rpc("checkpoint_daily_conversation", params: LegacyRequest(session_payload: payload, expected_revision: request.expected_revision)).execute().value
+                return ack.revision
+            } catch let error as PostgrestError {
+                fixtureFailure = "Synthetic legacy fixture: \(error.code ?? "unknown") \(error.message)"; throw error
+            }
+        }
+        XCTAssertFalse(capture.hasPending, fixtureFailure ?? capture.syncError ?? "Missing legacy acknowledgment")
+        func daily() async throws -> [SupabaseBackup.RemoteRow] {
+            let response: PostgrestResponse<[SupabaseBackup.RemoteRow]> = try await sdk.from("daily_conversations")
+                .select("record_key,day_key,conversation_key,payload,revision")
+                .eq("user_id", value: f.ownerID.uuidString).eq("record_key", value: day).execute()
+            return response.value
+        }
+        let before = try await daily()
+        XCTAssertEqual(before.count, 1, "The legacy daily fixture must exist before testing promotion")
+        _ = try XCTUnwrap(before.first)
+        try capture.completeTranscriptRecovery(sessionID: id, append: .init(operationID: UUID(), text: "Recovered synthetic words. Recovered synthetic words."))
+        let expected = try capture.transcriptPackage(sessionID: id)
+        let backup = SupabaseBackup(defaults: try defaults(f.ownerID), client: sdk); backup.turnCapture = capture; await backup.configure(db)
+        await backup.syncTurnCheckpoints()
+        XCTAssertFalse(capture.hasServerRecoveryHold(sessionID: id), backup.status)
+        XCTAssertTrue(capture.transcriptAcknowledged(sessionID: id, revision: expected.revision), capture.syncError ?? "Missing exact acknowledgment")
+        let rows: [SupabaseBackup.RemoteRow] = try await sdk.from("session_conversations").select("record_key,day_key,conversation_key,payload,revision").eq("user_id",value:f.ownerID.uuidString).eq("record_key",value:id.uuidString.lowercased()).execute().value
+        XCTAssertEqual(rows.count,1)
+        let row = try XCTUnwrap(rows.first)
+        let stored = try SupabaseRecord(table:"session_conversations",record_key:row.record_key,day_key:row.day_key,conversation_key:row.conversation_key,payload:row.payload).decode(StoredConversation.self)
+        XCTAssertEqual(stored.transcriptPackage,expected)
+        let after = try await daily(); XCTAssertEqual(after.map(\.payload),before.map(\.payload)); XCTAssertEqual(after.map(\.revision),before.map(\.revision))
+        let reopened = ConversationTurnCapture(enabled:true,directory:captureFolder); backup.turnCapture = reopened
+        await backup.syncTurnCheckpoints()
+        XCTAssertTrue(reopened.transcriptAcknowledged(sessionID:id,revision:expected.revision))
+    }
+    func testFullTranscriptWaitsForRawAckThenBacksUpJournalReceiptAndRestores() async throws {
         let fixture = try fixture(), folder = try directory(), db = try database(folder.appending(path: "organization.store"))
         let sdk = client(fixture, storageURL: folder.appending(path: "organization-auth.json"))
         try await authorize(sdk, fixture: fixture)
@@ -211,29 +265,31 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         db.mainContext.insert(talk); try db.mainContext.save()
         let day = try VoiceConversationStore.resolveDayKey(for: talk, context: db.mainContext)
         capture.begin(id: talk.id, startedAt: talk.startedAt, dayKey: day); try capture.setUploadsPaused(true)
-        let voice = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), turnCapture: capture, organizeOverride: { conversation in
-            let words = try VoiceConversationStore.userWords(for: conversation, context: db.mainContext)
-            XCTAssertEqual(words, "Again. Again.")
-            XCTAssertFalse(words.contains("Agent-only"))
-            _ = try VoiceConversationStore.apply(.init(organization: .empty, journal: .init(value: words, evidence: words)),
-                conversation: conversation, context: db.mainContext)
-        })
-        voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence(), syncTurns: { drain in
-            await backup.syncTurnCheckpoints(drainClosed: drain)
-        })
+        func makeVoice() -> VoiceJournalCoordinator {
+            let result = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), turnCapture: capture, organizeTranscript: { text in
+                XCTAssertEqual(text, "User: Again. \nAssistant: Agent-only suggestion.\nUser: Again.")
+                return FullJournalFields(wakeUp: "", studyHours: "", workHours: "", didRight: "", learned: "", forTomorrow: "", journal: "Again. Again.", didWrong: "", bedtime: "", rating: nil)
+            })
+            result.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence(), syncTurns: { drain in
+                await backup.syncTurnCheckpoints(drainClosed: drain)
+            })
+            backup.organizationConfirmed = { id, revision in try result.audioRecovery.confirmOrganization(id: id, revision: revision) }
+            return result
+        }
+        var voice = makeVoice()
         for (id, role, text, start) in [("u1", "user", "Again. ", 0), ("a1", "assistant", "Agent-only suggestion.", 50), ("u2", "user", "Again.", 200)] {
             let type = role == "user" ? "session.input_transcript.delta" : "session.output_transcript.delta"
             let event = try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type": type, "event_id": id, "delta": text, "start_ms": start, "end_ms": start + 100]), receivedAt: date)
             try voice.captureCaption(event, conversation: talk)
         }
         await voice.closed(confirmed: true, conversation: talk)
-        XCTAssertTrue(talk.applied); XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
+        XCTAssertFalse(talk.applied); XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 0)
         await backup.sync()
-        XCTAssertEqual(backup.deferredReceiptCount, 1)
+        XCTAssertEqual(backup.deferredReceiptCount, 0)
         struct Journal: Decodable { var payload: [String: AnyJSON] }
         let journals: [Journal] = try await sdk.from("journal_entries").select("payload")
             .eq("user_id", value: fixture.ownerID.uuidString).eq("record_key", value: day).execute().value
-        XCTAssertEqual(journals.first?.payload["journal"]?.stringValue, "Again. Again.")
+        XCTAssertTrue(journals.isEmpty)
         var receipts: [SupabaseBackup.RemoteRow] = try await sdk.from("session_contributions").select("record_key,day_key,conversation_key,payload,revision")
             .eq("user_id", value: fixture.ownerID.uuidString).eq("record_key", value: talk.id.uuidString).execute().value
         XCTAssertTrue(receipts.isEmpty)
@@ -242,7 +298,10 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         XCTAssertTrue(capture.uploadsPaused)
         try capture.setUploadsPaused(false); await backup.syncTurnCheckpoints()
         XCTAssertNil(capture.syncError); XCTAssertFalse(capture.hasPending)
+        voice = makeVoice(); await voice.recoverPending()
+        XCTAssertTrue(talk.applied, voice.error ?? "Organization missing")
         await backup.sync(); XCTAssertEqual(backup.deferredReceiptCount, 0)
+        XCTAssertTrue(voice.audioRecovery.eligibleForTranscriptCleanup(try XCTUnwrap(voice.audioRecovery.record(talk.id))))
         XCTAssertEqual(backup.status, "Backed up to Supabase")
         receipts = try await sdk.from("session_contributions").select("record_key,day_key,conversation_key,payload,revision")
             .eq("user_id", value: fixture.ownerID.uuidString).eq("record_key", value: talk.id.uuidString).execute().value
@@ -264,14 +323,17 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         XCTAssertEqual(afterAlias.first?.payload, receipts.first?.payload)
         XCTAssertEqual(afterAlias.first?.revision, receipts.first?.revision)
         let receipt = try SupabaseRecord(table: "session_contributions", record_key: talk.id.uuidString, payload: try XCTUnwrap(receipts.first).payload).decode(ContributionBackup.self)
-        XCTAssertEqual(receipt.userWords, "Again. Again.")
+        XCTAssertEqual(receipt.userWords, "")
+        XCTAssertEqual(receipt.sourceRevision, capture.snapshots.first?.revision)
         let memory = try await backup.readDayMemory(day)
-        XCTAssertTrue(memory.sources().0.contains { $0.kind == "user contribution transcript" && $0.text == "Again. Again." })
+        XCTAssertTrue(memory.sources().0.contains { $0.id.hasPrefix("journal_entries:") && $0.text == "Again. Again." })
         XCTAssertFalse(memory.sources().1.contains { $0.contains("unreadable") || $0.contains("Incomplete contribution") })
+        // The retired schema exposes no obsolete raw tables. Reads use only retained tables.
         for table in ["conversations", "transcript_fragments", "journal_contributions"] {
-            let missing: [SupabaseBackup.RemoteRow] = try await sdk.from(table).select("record_key,day_key,conversation_key,payload,revision")
-                .eq("user_id", value: fixture.ownerID.uuidString).eq(table == "conversations" ? "record_key" : "conversation_key", value: talk.id.uuidString).execute().value
-            XCTAssertTrue(missing.isEmpty)
+            do {
+                _ = try await sdk.from(table).select("record_key").execute()
+                XCTFail("Retired table remains exposed: \(table)")
+            } catch let error as PostgrestError { XCTAssertEqual(error.code,"PGRST205") }
         }
         // HWMT uses the same captured source and daily row, with no paid AI in this integration gate.
         let hwmtDefaults = try defaults(fixture.ownerID)
@@ -363,7 +425,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
             .select("record_key,day_key,conversation_key,payload,revision")
             .eq("user_id", value: fixture.ownerID.uuidString).eq("record_key", value: talk.id.uuidString.lowercased()).execute().value
         let row = try XCTUnwrap(rows.first)
-        XCTAssertEqual(try SupabaseRecord(table: "session_conversations", record_key: row.record_key, payload: row.payload).decode(StoredConversation.self), capture.snapshots.first.map(StoredConversation.init))
+        XCTAssertEqual(try SupabaseRecord(table: "session_conversations", record_key: row.record_key, payload: row.payload).decode(SessionTranscript.self), capture.snapshots.first.map { SessionTranscript(session: $0) })
         XCTAssertEqual(capture.snapshots.first?.turns.map(\.text).joined(), "Again. Again. ")
         let savedDay = try await backup.readDayMemory(day)
         XCTAssertTrue(savedDay.sources().0.contains { $0.text.contains("Again. Again.") })
@@ -500,7 +562,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
             try db.mainContext.save()
             struct Receipt: Decodable { var revision: Int }
             await capture.sync(owner: fixture.ownerID.uuidString, drainClosed: true) { request in
-                let receipt: Receipt = try await sdk.rpc("checkpoint_daily_conversation", params: SupabaseBackup.TurnUpload(request)).execute().value
+                let receipt: Receipt = try await sdk.rpc("checkpoint_daily_conversation", params: request).execute().value
                 if loseReceipt { throw URLError(.networkConnectionLost) }
                 return receipt.revision
             }
@@ -760,7 +822,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let first=StoredConversation(try XCTUnwrap(capture.snapshots.first))
         XCTAssertEqual(first.state,"ended");XCTAssertFalse(capture.hasPending)
         let ended=try await rows("session_conversations");XCTAssertEqual(ended.count,1);XCTAssertGreaterThan(ended[0].revision,active[0].revision)
-        XCTAssertEqual(try SupabaseRecord(table:"session_conversations",record_key:ended[0].record_key,payload:ended[0].payload).decode(StoredConversation.self),first)
+        XCTAssertEqual(try SupabaseRecord(table:"session_conversations",record_key:ended[0].record_key,payload:ended[0].payload).decode(SessionTranscript.self),SessionTranscript(session:try XCTUnwrap(capture.snapshots.first)))
         let second=VoiceConversation(date:date.addingTimeInterval(3600));second.isJournalSession=true;db.mainContext.insert(second);try db.mainContext.save()
         capture.begin(id:second.id,startedAt:second.startedAt,dayKey:day);try capture.setUploadsPaused(true)
         for i in 0..<70 {try voice.captureCaption(piece("provider-offline-\(i)","offline\(i) ",i<30 ? "user":"assistant",Double(i)*100),conversation:second)}
@@ -769,10 +831,11 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         capture=ConversationTurnCapture(enabled:true,directory:outbox);backup.turnCapture=capture
         XCTAssertTrue(capture.uploadsPaused);XCTAssertEqual(capture.snapshots.first{$0.conversationID==second.id.uuidString}?.state,"interrupted")
         try capture.setUploadsPaused(false);await backup.syncTurnCheckpoints()
+        XCTAssertNil(capture.syncError); XCTAssertFalse(capture.hasPending)
         let final=try await rows("session_conversations");XCTAssertEqual(final.count,2)
         for row in final {
             let source=try SupabaseRecord(table:"session_conversations",record_key:row.record_key,payload:row.payload).decode(StoredConversation.self)
-            XCTAssertEqual(source,StoredConversation(try XCTUnwrap(capture.snapshots.first{$0.conversationID.lowercased()==row.record_key})))
+            XCTAssertEqual(source.transcriptPackage,SessionTranscript(session:try XCTUnwrap(capture.snapshots.first{$0.conversationID.lowercased()==row.record_key})))
             let json=String(decoding:try JSONEncoder().encode(source),as:UTF8.self)
             for forbidden in ["provider-caption","provider-offline","fragmentIDs","sourceEventIDs","sourcePieces","sourceHashes"] {XCTAssertFalse(json.contains(forbidden),forbidden)}
         }

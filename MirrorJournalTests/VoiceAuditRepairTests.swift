@@ -98,50 +98,31 @@ final class VoiceAuditRepairTests: XCTestCase {
         XCTAssertEqual(old.state, "readOnly")
     }
 
-    func testExtractionKeepsPinnedDateAndTreatsHistoricalRecallAsContextOnly() async throws {
-        let session=session([try response(sentenceIDs:[1])])
-        let result=try await VoiceJournalExtractor.extract(userWords:"What did I learn on April 12? I walked today.",conversation:"assistant: On April 12 you learned planning.",key:"fixture",session:session,journalDay:"2026-11-03")
-        XCTAssertEqual(result.journal?.value,"I walked today.")
+    func testFullOrganizationReceivesLabelledDialogueWithoutDateMetadata() async throws {
+        let client=session([try response(journal: "I walked today.")]); defer { client.invalidateAndCancel() }
+        let text="User: What did I learn on April 12? I walked today.\nAssistant: On April 12 you learned planning."
+        let result=try await FullTranscriptOrganizer.organize(text,key:"fixture",session:client)
+        XCTAssertEqual(result.journal,"I walked today.")
         let request=try XCTUnwrap(VoiceExtractionStub.requests.first)
-        XCTAssertTrue((request["input"] as? String ?? "").contains("JOURNAL_DATE: 2026-11-03"))
-        XCTAssertTrue((request["instructions"] as? String ?? "").contains("questions about past entries"))
+        XCTAssertEqual(request["input"] as? String,text)
+        XCTAssertFalse((request["input"] as? String ?? "").contains("JOURNAL_DATE:"))
+        XCTAssertTrue((request["instructions"] as? String ?? "").contains("must not become facts about the user"))
     }
 
-    func testRecentHistoryAndHistoricalFollowupStaySeparateFromTodaysSavedFactWithControlledExtraction() async throws {
-        let db = try container()
-        let now = Date.now
-        let today = DateKeys.dayKey(for: now)
-        let previous = DailyEntry(date: Calendar.current.date(byAdding: .day, value: -1, to: now)!)
-        previous.journal = "I learned patience."
-        db.mainContext.insert(previous); try db.mainContext.save()
-        let coordinator = VoiceJournalCoordinator(savesTalks: false)
-        coordinator.configure(context: db.mainContext, cloud: CloudSyncCoordinator(configuration: { nil }), persistence: JournalPersistence())
-        let recent = try coordinator.recentJournalContext(today: today, calendar: .current)
-        XCTAssertTrue(recent.contains("I learned patience."))
-        var contextEvents: [[String: Any]] = []
-        try await coordinator.live.sendRecentContext(recent) { contextEvents.append($0) }
-        XCTAssertEqual(contextEvents.first?["type"] as? String, "session.thinking.append")
-        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), 0)
-        let talk = VoiceConversation(date: now); talk.isJournalSession = true
-        db.mainContext.insert(talk)
-        let words = "What did I learn yesterday? Was that when I learned patience? I walked today."
-        try VoiceConversationStore.receive(.init(conversation: talk, eventID: "user", speaker: "user", text: words), conversation: talk, context: db.mainContext)
-        try VoiceConversationStore.receive(.init(conversation: talk, eventID: "agent", speaker: "assistant", text: "Yesterday you learned patience."), conversation: talk, context: db.mainContext)
-        let client = session([try response(sentenceIDs: [2])])
-        defer { client.invalidateAndCancel() }
-        let result = try await VoiceJournalExtractor.extract(userWords: VoiceConversationStore.userWords(for: talk, context: db.mainContext), conversation: "assistant: Yesterday you learned patience.", key: "fixture", session: client, journalDay: today)
-        talk.endedAt = now
-        let saved = try VoiceConversationStore.apply(result, conversation: talk, context: db.mainContext, now: now)
-        XCTAssertEqual(saved.dayKey, today)
-        XCTAssertEqual(saved.journal, "I walked today.")
-        XCTAssertEqual(previous.journal, "I learned patience.")
-        XCTAssertTrue(saved.learned.isEmpty)
-        let request = try XCTUnwrap(VoiceExtractionStub.requests.first)
-        let input = request["input"] as? String ?? ""
-        XCTAssertFalse(input.contains("Partial recent journal excerpts"))
-        XCTAssertFalse(input.contains("local DailyEntry/"))
-        XCTAssertTrue((request["instructions"] as? String ?? "").contains("questions about past entries"))
-        // This proves storage/request separation with a controlled selector, not real-model temporal judgment.
+    func testRecentHistoryIsNotAddedToTheOrganizationPayload() async throws {
+        let db=try container(), now=Date.now
+        let previous=DailyEntry(date:Calendar.current.date(byAdding:.day,value:-1,to:now)!)
+        previous.journal="I learned patience.";db.mainContext.insert(previous);try db.mainContext.save()
+        let coordinator=VoiceJournalCoordinator(savesTalks:false)
+        coordinator.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        XCTAssertTrue(try coordinator.recentJournalContext(today:DateKeys.dayKey(for:now),calendar:.current).contains("I learned patience."))
+        let transcript="User: What did I learn yesterday? I walked today.\nAssistant: Yesterday you learned patience."
+        let client=session([try response(journal:"I walked today.")]);defer{client.invalidateAndCancel()}
+        let result=try await FullTranscriptOrganizer.organize(transcript,key:"fixture",session:client)
+        XCTAssertEqual(result.journal,"I walked today.")
+        XCTAssertEqual(VoiceExtractionStub.requests.first?["input"] as? String,transcript)
+        XCTAssertEqual(previous.journal,"I learned patience.")
+        // Controlled output verifies routing, not the real model's historical-fact judgment.
     }
 
     private func event(_ speaker: String, _ text: String, id: String, start: Double = 0, end: Double = 1) throws -> LiveVoiceEvent {
@@ -164,8 +145,8 @@ final class VoiceAuditRepairTests: XCTestCase {
         }
         XCTAssertNil(guide.guidance(now: 30, microphoneActivity: 21, outputActive: true))
         XCTAssertNil(guide.guidance(now: 30, microphoneActivity: 29.5, outputActive: false))
-        XCTAssertNotNil(guide.guidance(now: 32, microphoneActivity: 29.5, outputActive: false))
-        XCTAssertNil(guide.guidance(now: 100, microphoneActivity: 29.5, outputActive: false))
+        XCTAssertNotNil(guide.guidance(now: 212, microphoneActivity: 29.5, outputActive: false))
+        XCTAssertNil(guide.guidance(now: 300, microphoneActivity: 29.5, outputActive: false))
     }
 
     func testLateAndDuplicateCaptionsCannotCreateExtraGuideChecks() throws {
@@ -210,74 +191,47 @@ final class VoiceAuditRepairTests: XCTestCase {
         return URLSession(configuration: config)
     }
 
-    private func response(sentenceIDs: [Int] = [0]) throws -> [String: Any] {
-        var sections = Dictionary(uniqueKeysWithValues:VoiceOrganizationRecovery.names.map { ($0,NSNull() as Any) })
-        sections["journal"] = sentenceIDs
-        let json = String(decoding:try JSONSerialization.data(withJSONObject:sections),as:UTF8.self)
+    private func response(journal: String = "I walked.") throws -> [String: Any] {
+        var fields=Dictionary(uniqueKeysWithValues:FullJournalFields.textNames.map { ($0,"" as Any) })
+        fields["journal"]=journal;fields["rating"]=NSNull()
+        let json=String(decoding:try JSONSerialization.data(withJSONObject:fields),as:UTF8.self)
         return ["status":"completed","output":[["content":[["type":"output_text","text":json]]]]]
     }
 
-    func testLongTalkSendsBoundedRequestsAndCommitsOnlyCombinedResult() async throws {
-        let text = String(repeating: "I walked. ", count: 310)
-        let count = VoiceJournalExtractor.chunks(text).count
-        let client = session(try (0..<count).map { _ in try response() })
-        defer { client.invalidateAndCancel() }
-        let result = try await VoiceJournalExtractor.extract(userWords: text, conversation: String(repeating: "Context", count: 2000), key: "synthetic", session: client)
-        XCTAssertEqual(VoiceExtractionStub.requests.count, count)
-        XCTAssertEqual(result.journal?.value, Array(repeating: "I walked.", count: count).joined(separator: "\n"))
-        for body in VoiceExtractionStub.requests {
-            XCTAssertLessThanOrEqual((body["input"] as? String)?.count ?? Int.max, 17000)
-            XCTAssertEqual(body["store"] as? Bool, false)
-        }
+    func testLongTalkUsesOneUncutRequestAndOneDirectResult() async throws {
+        let text="User: "+String(repeating:"I walked. 静かな朝 🙂 ",count:8000)+"\nAssistant: How was it?"
+        XCTAssertGreaterThan(text.count,100_000)
+        let client=session([try response(journal:text)]);defer{client.invalidateAndCancel()}
+        let result=try await FullTranscriptOrganizer.organize(text,key:"synthetic",session:client)
+        XCTAssertEqual(VoiceExtractionStub.requests.count,1)
+        XCTAssertEqual(VoiceExtractionStub.requests.first?["input"] as? String,text)
+        XCTAssertEqual(result.journal,text)
     }
 
-    func testRecoverableProviderUsesSentencePlacementWithoutGeneratedQuotesOrProse() async throws {
-        let body = #"{"journal":[0],"learned":[1]}"#
-        let client = session([["status":"completed","output":[["content":[["type":"output_text","text":body]]]]]])
-        defer { client.invalidateAndCancel() }
-        let source = "I walked. I learned patience."
-        let result = try await VoiceJournalExtractor.reportChunk(userWords:source,fullSource:source,
-            conversation:"assistant: private context is not user evidence",key:"synthetic",session:client,
-            journalDay:DateKeys.dayKey(for:.now),chunk:0,requested:["journal","learned"])
-        XCTAssertEqual(result.accepted["journal"]?.value,"I walked.")
-        XCTAssertEqual(result.accepted["learned"]?.value,"I learned patience.")
-        XCTAssertTrue(result.issues.isEmpty)
-        let request = try XCTUnwrap(VoiceExtractionStub.requests.first)
-        XCTAssertTrue((request["input"] as? String ?? "").contains("Requested sections: journal, learned"))
-        XCTAssertTrue((request["input"] as? String ?? "").contains("USER_SENTENCES:"))
-        let format = try XCTUnwrap((request["text"] as? [String:Any])?["format"] as? [String:Any])
-        let schema = try XCTUnwrap(format["schema"] as? [String:Any])
-        let properties = try XCTUnwrap(schema["properties"] as? [String:Any])
-        XCTAssertEqual((properties["journal"] as? [String:Any])?["type"] as? String,"array")
-        XCTAssertFalse(String(decoding:try JSONSerialization.data(withJSONObject:schema),as:UTF8.self).contains("evidence"))
-        XCTAssertEqual(request["model"] as? String,"gpt-4o-mini")
+    func testOrganizerAcceptsTypedFieldsWithoutQuoteOrSentenceValidation() async throws {
+        let client=session([try response(journal:"Returned original wording.")]);defer{client.invalidateAndCancel()}
+        let result=try await FullTranscriptOrganizer.organize("User: Source text.",key:"synthetic",session:client)
+        XCTAssertEqual(result.journal,"Returned original wording.")
+        let request=try XCTUnwrap(VoiceExtractionStub.requests.first)
+        XCTAssertEqual(request["model"] as? String,"gpt-6-luna")
         XCTAssertEqual(request["store"] as? Bool,false)
+        XCTAssertFalse(String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self).contains("sentence_ids"))
     }
 
-    func testProfileAndHistoricalFollowupAreNotInsertedAsTodaySentenceEvidence() async throws {
-        let client=session([["status":"completed","output":[["content":[["type":"output_text","text":#"{"journal":[0]}"#]]]]]])
-        defer { client.invalidateAndCancel() }
-        let source="I walked today. Yes, that was an old preference."
-        let context="Optional accepted profile: source 2026-11-01: I prefer quiet mornings. assistant: Do you still prefer quiet mornings?"
-        let result=try await VoiceJournalExtractor.reportChunk(userWords:source,fullSource:source,conversation:context,key:"synthetic",session:client,journalDay:"2026-11-06",chunk:0,requested:["journal"])
-        XCTAssertEqual(result.accepted["journal"]?.value,"I walked today.")
-        let input=try XCTUnwrap(VoiceExtractionStub.requests.first?["input"] as? String)
-        let sentences=try XCTUnwrap(input.components(separatedBy:"USER_SENTENCES:\n").last?.components(separatedBy:"CONVERSATION_FOR_CONTEXT_ONLY:").first)
-        XCTAssertTrue(sentences.contains("old preference")); XCTAssertFalse(sentences.contains("quiet mornings"))
-        XCTAssertTrue(input.contains(context)) // Selector receives separate context; this controlled stub cannot establish model judgment.
+    func testProfileIsNotAttachedAsASecondOrganizationSource() async throws {
+        let client=session([try response(journal:"I walked today.")]);defer{client.invalidateAndCancel()}
+        let text="User: I walked today. Yes, that was an old preference.\nAssistant: Do you still prefer quiet mornings?"
+        _=try await FullTranscriptOrganizer.organize(text,key:"synthetic",session:client)
+        XCTAssertEqual(VoiceExtractionStub.requests.first?["input"] as? String,text)
     }
 
-    func testIncompleteOrRefusedChunkNeverReturnsPartialJournal() async throws {
-        for failure: [String: Any] in [
-            ["status": "incomplete", "output": []],
-            ["status": "completed", "output": [["content": [["type": "refusal"], ["type": "output_text", "text": "{}"]]]]],
-        ] {
-            let client = session([try response(), failure])
-            defer { client.invalidateAndCancel() }
-            do {
-                _ = try await VoiceJournalExtractor.extract(userWords: String(repeating: "I walked. ", count: 310), conversation: "", key: "synthetic", session: client)
-                XCTFail("A failed later chunk must fail the whole extraction")
-            } catch { XCTAssertTrue(error.localizedDescription.contains("incomplete")) }
+    func testIncompleteOrRefusedResponseNeverReturnsPartialJournal() async throws {
+        for failure:[String:Any] in [["status":"incomplete","output":[]],
+            ["status":"completed","output":[["content":[["type":"refusal"],["type":"output_text","text":"{}"]]]]]] {
+            let client=session([failure]);defer{client.invalidateAndCancel()}
+            do { _=try await FullTranscriptOrganizer.organize("User: I walked.",key:"synthetic",session:client);XCTFail("Incomplete response accepted") }
+            catch { XCTAssertTrue(error is FullTranscriptOrganizer.Failure) }
+            XCTAssertEqual(VoiceExtractionStub.requests.count,1)
         }
     }
 

@@ -11,26 +11,7 @@ struct MemoryDateResolver {
     static let months = ["january","february","march","april","may","june","july","august","september","october","november","december"]
     static func resolve(_ text: String, now: Date, timeZone: TimeZone, pending: Pending? = nil, selected: String? = nil) -> Resolution {
         var cal=Calendar(identifier:.gregorian); cal.timeZone=timeZone
-        var lower=text.lowercased().replacingOccurrences(of:"’",with:"'")
-        lower=lower.replacingOccurrences(of:#"(?<=[a-z])-(?=[a-z])"#,with:" ",options:.regularExpression)
-        // Captions sometimes spell dates aloud instead of using digits.
-        let small=["zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen"]
-        let tens=["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"]
-        func words(_ n:Int)->String { n<20 ? small[n] : tens[n/10]+(n%10==0 ? "" : " "+small[n%10]) }
-        var phrases:[(String,String)]=[]
-        for n in 0..<100 {
-            let value=String(2000+n)
-            phrases.append(("two thousand"+(n==0 ? "" : " "+words(n)),value))
-            if n>0 { phrases.append(("two thousand and "+words(n),value)) }
-            if n>=10 { phrases.append(("twenty "+words(n),value)) }
-        }
-        let ordinals=["first","second","third","fourth","fifth","sixth","seventh","eighth","ninth","tenth","eleventh","twelfth","thirteenth","fourteenth","fifteenth","sixteenth","seventeenth","eighteenth","nineteenth","twentieth"]
-        for (i,name) in ordinals.enumerated() { phrases.append((name,String(i+1))) }
-        for n in 21...29 { phrases.append(("twenty "+ordinals[n-21],String(n))) }
-        phrases += [("thirtieth","30"),("thirty first","31")]
-        for (phrase,value) in phrases.sorted(by:{$0.0.count>$1.0.count}) {
-            lower=lower.replacingOccurrences(of:"\\b"+phrase+"\\b",with:value,options:.regularExpression)
-        }
+        let lower = normalized(text)
         func matches(_ pattern:String) -> [[String]] {
             guard let regex=try? NSRegularExpression(pattern:pattern) else { return [] }
             let ns=lower as NSString
@@ -88,4 +69,36 @@ struct MemoryDateResolver {
         if pending != nil { return .clarify("Which year was that?",pending) }
         return .noDate
     }
+    static func normalized(_ text: String) -> String {
+        var lower=text.lowercased().replacingOccurrences(of:"’",with:"'")
+        lower=lower.replacingOccurrences(of:#"(?<=[a-z])-(?=[a-z])"#,with:" ",options:.regularExpression)
+        // Captions sometimes spell dates aloud instead of using digits.
+        let small=["zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen"]
+        let tens=["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"]
+        func words(_ n:Int)->String { n<20 ? small[n] : tens[n/10]+(n%10==0 ? "" : " "+small[n%10]) }
+        var phrases:[(String,String)]=[]
+        for n in 0..<100 {
+            let value=String(2000+n)
+            phrases.append(("two thousand"+(n==0 ? "" : " "+words(n)),value))
+            if n>0 { phrases.append(("two thousand and "+words(n),value)) }
+            if n>=10 { phrases.append(("twenty "+words(n),value)) }
+        }
+        let ordinals=["first","second","third","fourth","fifth","sixth","seventh","eighth","ninth","tenth","eleventh","twelfth","thirteenth","fourteenth","fifteenth","sixteenth","seventeenth","eighteenth","nineteenth","twentieth"]
+        for (i,name) in ordinals.enumerated() { phrases.append((name,String(i+1))) }
+        for n in 21...29 { phrases.append(("twenty "+ordinals[n-21],String(n))) }
+        phrases += [("thirtieth","30"),("thirty first","31")]
+        for (phrase,value) in phrases.sorted(by:{$0.0.count>$1.0.count}) {
+            lower=lower.replacingOccurrences(of:"\\b"+phrase+"\\b",with:value,options:.regularExpression)
+        }
+        // A spoken cardinal day ("June fifteen") is still a date, not a month query.
+        let dayWords = Dictionary(uniqueKeysWithValues: (1...31).map { (words($0), String($0)) })
+        let monthNames = months.flatMap { [$0, String($0.prefix(3))] }.joined(separator: "|")
+        let spoken = try! NSRegularExpression(pattern: "\\b(?:" + monthNames + ")\\s+(?:the\\s+)?(" + dayWords.keys.sorted { $0.count > $1.count }.joined(separator: "|") + ")\\b")
+        let ns = lower as NSString
+        for match in spoken.matches(in: lower, range: NSRange(location: 0, length: ns.length)).reversed() {
+            if let replacement = dayWords[ns.substring(with: match.range(at: 1))], let range = Range(match.range(at: 1), in: lower) { lower.replaceSubrange(range, with: replacement) }
+        }
+        return lower
+    }
+
 }
