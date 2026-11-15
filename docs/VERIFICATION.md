@@ -2,6 +2,14 @@
 
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
+## Physical-device connection for installation
+
+Use the already paired iPhone over the local network when reachable; do not routinely ask the owner to connect a USB cable. Keep the Mac and iPhone on the same reachable local network. If discovery fails, first check phone availability/unlock and network reachability; a cable may be needed to recover pairing or connectivity. Reuse the existing device identifier, `com.aneet.mirrorjournal` identity and canonical build output for in-place updates.
+
+On November 12, 2026, the owner unplugged the cable and a read-only `devicectl device info details` check reported Device State `connected`, Pairing State `paired` and Transport Type `localNetwork`. This verifies wireless device connectivity, not an actual wireless installation. No setting change, build, install, process termination or phone-data backup was performed for this check. The current Device Hub UI had no visible “Connect via network” switch; no additional pairing change was needed to obtain the network connection.
+
+Wireless transport does not change the current device-update policy: coordinate with any active device-testing thread, preserve unsynced/local-only data, disclose its risks and verify valid app/widget signing before an authorized installation. Historical installation entries below describe earlier procedures; they do not authorize fresh phone-data backups to the Mac.
+
 ## Device-update policy — no new Mac snapshots
 
 Owner removed the routine pre-install phone-to-Mac backup requirement. Use [the current coverage/risk preflight](DEVICE_UPDATE_POLICY.md); flag unsynced work, recordings and local-only state, preserve existing data/backups, and keep in-place/idle/notice and destructive-action gates. Older backup/installation descriptions below are retained historical evidence, not requirements to create another snapshot. This documentation update made no phone copy, install, deletion or production change.

@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Age rating — draft only; audience and AI content evaluation pending
+
+A separate documentation audit maps current capabilities to Apple’s public descriptors. Private journals are distinguished from broad-distribution UGC and AI dialogue from member messaging; wellness is present. Open-ended generated/read-back content frequencies, intended audience and safety controls need decisions/evidence before a calculated rating can be claimed. No App Store Connect submission, runtime change, paid call or deployment. [Draft answers, evidence and gates](app-store/AGE_RATING_DRAFT.md).
+
 ## Device-update policy — no new Mac snapshots
 
 Owner removed the routine pre-install phone-to-Mac backup requirement. Use [the current coverage/risk preflight](DEVICE_UPDATE_POLICY.md); flag unsynced work, recordings and local-only state, preserve existing data/backups, and keep in-place/idle/notice and destructive-action gates. Older backup/installation descriptions below are retained historical evidence, not requirements to create another snapshot. This documentation update made no phone copy, install, deletion or production change.
