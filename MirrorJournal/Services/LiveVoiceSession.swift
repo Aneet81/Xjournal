@@ -127,6 +127,7 @@ final class LiveVoiceSession {
     private var contextScope: () -> String? = { nil }
     private var startingScope: String?
     var onEvent: ((LiveVoiceEvent) throws -> Void)?
+    var onClosing: (() -> Void)?
     var onClosed: ((Bool) -> Void)?
     var onPlaybackObservation: ((TurnPlayback) -> Void)?
     private var socket: URLSessionWebSocketTask?
@@ -154,7 +155,8 @@ final class LiveVoiceSession {
     private var usageRecorder: VoiceUsageRecorder?
     private var usageStart: TimeInterval?
     init(usageLedger: AIUsageLedger = .shared, memoryDelivery: VoiceLookupDelivery? = nil,
-         recentDelivery: RecentJournalContextDelivery? = nil) {
+         recentDelivery: RecentJournalContextDelivery? = nil, audio: LiveVoiceAudio? = nil) {
+        self.audio = audio
         self.usageLedger = usageLedger
         let delivery = memoryDelivery ?? VoiceLookupDelivery()
         self.memoryDelivery = delivery
@@ -559,6 +561,7 @@ final class LiveVoiceSession {
     private func finish(confirmed: Bool) {
         guard !didClose else { return }
         didClose = true
+        onClosing?() // Bind coordinator ownership before asynchronous hardware teardown.
         if let usageRecorder {
             let outcome: AIUsageLedger.Outcome = confirmed ? .completed : (state == .failed ? .failed : .interrupted)
             usageRecorder.finish(outcome: outcome, elapsed: usageElapsed)

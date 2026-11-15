@@ -6,7 +6,7 @@ import UIKit
 
 @MainActor @Observable
 final class VoiceJournalCoordinator {
-    let live = LiveVoiceSession()
+    let live: LiveVoiceSession
     private let diagnostics: AppDiagnostics
     private var diagnosticStart: AppDiagnostics.Context?
     private var diagnosticContexts: [UUID:AppDiagnostics.Context] = [:]
@@ -83,6 +83,7 @@ final class VoiceJournalCoordinator {
     private(set) var savedDay: String?
     private(set) var organizationNeedsRetry = false
     private var current: VoiceConversation?
+    private var closingConversation: VoiceConversation?
     private var monthRead: ((String) async throws -> [DayMemory])?
     private var memoryRead: ((String) async throws -> DayMemory)?
     private var topicSearch: ((TopicMemoryQuery) async throws -> [String])?
@@ -116,7 +117,8 @@ final class VoiceJournalCoordinator {
          saveCaption: @escaping (ModelContext) throws -> Void = { try $0.save() },
          captionRecovery: LegacyCaptionRecovery? = nil,
          lookupCaption: ((ModelContext, String) throws -> VoiceTranscriptFragment?)? = nil,
-         diagnostics: AppDiagnostics = .shared) {
+         diagnostics: AppDiagnostics = .shared, live: LiveVoiceSession? = nil) {
+        self.live = live ?? LiveVoiceSession()
         self.diagnostics=diagnostics
         self.savesTalks = savesTalks
         self.saveRecoveryChoice = saveRecoveryChoice
@@ -310,14 +312,18 @@ final class VoiceJournalCoordinator {
         }
         live.onEvent = { [weak self] event in try self?.receive(event) }
         live.onPlaybackObservation = { [weak self] observation in
-            guard let self, let id = self.current?.id else { return }
+            guard let self, let id = (self.closingConversation ?? self.current)?.id else { return }
             self.turnCapture.observePlayback(observation, sessionID: id)
+        }
+        live.onClosing = { [weak self] in
+            guard let self else { return }
+            self.closingConversation = self.current
+            self.isFinalizing = true
         }
         live.onClosed = { [weak self] confirmed in
             guard let self else { return }
-            // Bind finalization to this session before another Start or activation can run.
-            let conversation = self.current
-            self.isFinalizing = true
+            let conversation = self.closingConversation
+            self.closingConversation = nil
             Task { await self.closed(confirmed: confirmed, conversation: conversation) }
         }
         if !isActive { JournalVoiceActivity.removeStale() }

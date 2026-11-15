@@ -177,6 +177,7 @@ final class VoiceConversationTests: XCTestCase {
         let event = try LiveVoiceEvent(data: Data(
             #"{"type":"session.input_transcript.delta","event_id":"test","delta":"Development only"}"#.utf8))
         try coordinator.live.onEvent?(event)
+        coordinator.live.onClosing?()
         coordinator.live.onClosed?(true)
         await coordinator.recoverPending()
         await coordinator.reflectCompletedDay()
