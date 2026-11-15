@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Private Release resources — isolated packaging candidate
+
+Separate from PR #4/#5: Release excludes the ignored owner archive and raw fixtures, retains the conversation guide/Live Activity/dependency privacy resources, and skips personal seed import without a missing-resource error. A completed-build wrapper and strict final-artifact allowlist checker pass on the fresh Simulator Release app; real app/extension synthetic JSON exclusion and unchanged-source incremental wrapper rejection are verified. Original archive bytes/metadata and all user stores are preserved; no phone/deployment/merge. Signed/exported device artifact verification and the separate credential, account and consent work remain release gates. [Proof and limits](RELEASE_RESOURCE_PRIVACY.md).
+
 ## Development and release workflow
 
 [Workflow](DEVELOPMENT_RELEASE_WORKFLOW.md) separates verified Debug/Release/shared identity from proposed approved-commit checkout, archive/signing, TestFlight and publication gates. GitHub Actions currently reports zero runs; no native release automation is established. Documentation only; no build, tag, merge, deployment, install or phone-data copy. Based on PR #14 device policy; other release PRs remain separate.
