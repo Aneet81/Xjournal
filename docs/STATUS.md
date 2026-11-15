@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Durable main-source checkout — local workflow
+
+[Local checkout and guards](LOCAL_RELEASE_CHECKOUT.md): independent source clone at `~/Developer/Xjournal-Release/checkout`, clean/detached at fetched main `abbd66097e664d1b8cce8e7a3fd91c5a1e77342e`; development files/branch and untracked `server/` remain untouched. Owner-approved exact SSH-file copies live outside Git under `~/.ssh/xjournal-release/` (directory `0700`, files `0600`, originals unchanged); foreground and real background GitHub reads pass with strict host verification. The LaunchAgent is enabled at login/900-second intervals. Busy-source preservation, full real idle sync, the actual launcher opening the correct project, rejection of competing sync, launcher exit zero/lock release and successful background resumption all pass. Idle runs are manually triggered through the registered agent; the natural interval is configured, not separately timed. All 34 release-workflow tests pass, including 25 synthetic Git cases; independent static/follow-up review finds no confirmed defect. Main-source synchronization does not approve release readiness or integrate pending PRs. No app run/build, phone copy, install, archive, tag, merge or production action.
+
 ## Manual unsigned candidate preparation — pending activation
 
 [Workflow and limits](MANUAL_RELEASE_PREPARATION.md): manual-only main-reachable SHA/tag gate, synthetic privacy checks, unsigned Simulator compilation and provenance summary. Depends on PR #15/#14 and selected source containing PR #6/#7 checks. No hosted run, build/sign/upload/deploy/install/merge or phone copy. Original development checkout preserved; separate detached staging is explicitly UNAPPROVED.
