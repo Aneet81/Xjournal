@@ -470,9 +470,8 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertEqual(app.sheets.count, 0)
         app.buttons["Let’s Talk"].tap()
         app.buttons["Settings"].tap()
-        app.buttons["Google Sheets"].tap()
-        XCTAssertTrue(app.textFields["Apps Script deployment URL"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.secureTextFields["Sync token"].exists)
+        XCTAssertFalse(app.buttons["Google Sheets"].exists)
+        XCTAssertTrue(app.buttons["Supabase"].exists)
     }
 
     @MainActor

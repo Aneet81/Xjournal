@@ -116,7 +116,7 @@ import XCTest
     func testCoordinatorUsesCommittedEvidenceWithoutClaimingEmptyStoreIsFirstEverUse() throws {
         let db=try ModelContainer(for:VoiceDatabase.schema,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
         let coordinator=VoiceJournalCoordinator(savesTalks:false)
-        coordinator.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        coordinator.configure(context:db.mainContext,persistence:JournalPersistence())
         XCTAssertTrue(coordinator.openingPrompt(today:"").contains("No usable prior context"))
         let entry=DailyEntry(date:instant);entry.journal="Historical sentence"
         db.mainContext.insert(entry);try db.mainContext.save()

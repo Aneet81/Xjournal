@@ -2,6 +2,10 @@
 
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
+## Google journal-sync retirement
+
+Candidate branch `cleanup/remove-google-sheets` removes the native Sheets queue/settings/credential-import paths and Apps Script tools. Stored model fields/types/defaults and Supabase/HWMT contracts are retained. `/tmp/journal-sheets-build-final.log` and `/tmp/journal-sheets-ui-build.log` compile successfully; UI runner metadata extraction reports its existing no-AppIntents dependency warning. `/tmp/journal-sheets-offline.log` and `.xcresult`: 673 XCTest executed, one private-metadata skip, zero failures; 11 Swift Testing passed. Paid Live/native Supabase/personal archive cases excluded. New persistent-reopen/Supabase-payload and HWMT scheduling tests pass. Initial compile failed on a test payload type name, corrected before this final run. `/tmp/journal-sheets-ui.log` / `.xcresult` passes the synthetic history/rating/Settings case: Sheets absent, Supabase available. Independent review remains pending. No phone, hosted writes, credential changes or deployment.
+
 ## Device installation and test handoff
 
 The owner requested removal of the repeated “ready → closed → open normally → entries visible → start test” conversation loop. Installation still preserves app identity and data; reducing manual handoffs does not turn an unobserved check into a pass.
@@ -541,7 +545,7 @@ Archive verification compares dates/cells without printing journal text. Keep so
 - Repeat/retry: second talk appends; same event/job retry does not duplicate; failed extraction retains pending conversation/audio; relaunch recovers. Check pinned date around midnight and unresolved old-recovery edit boundary.
 - Storage: original on-disk schema upgrade, reopen, retain text/ratings/import versions. Database opening/save failure must be retryable without resetting data or claiming success.
 - Calendar/manual: rate/change/clear, relaunch, inspect colors, read old dates inline, today/yesterday editable only, future disabled, manual hidden by default. Historical blank date must not create a record.
-- Cloud: compare the exact current dated local snapshot with the actual Sheet; repeat update with a new revision and retry the old submission. Exactly one row/date, matching fields/receipt, edits during upload still pending. See [server procedure](../GoogleAppsScript/README.md).
+- Cloud: compare the exact current dated local snapshot with the actual Sheet; repeat update with a new revision and retry the old submission. Exactly one row/date, matching fields/receipt, edits during upload still pending. Historical Sheets procedure is retired; see [retirement](SHEETS_RETIREMENT.md).
 - Lock Screen: start while unlocked, connect, lock, hear continuing talk, see public panel/timer, tap End and confirm actual session stops. Audio route quality requires physical checks.
 - Reflection: minimum words, imported-only exclusions, pending-session gating, once/completed-day, source revision, failures retain journals. Extraction has no once/day lockout.
 

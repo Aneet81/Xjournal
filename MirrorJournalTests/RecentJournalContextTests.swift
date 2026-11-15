@@ -150,7 +150,7 @@ final class RecentJournalContextTests: XCTestCase {
         let context = db.mainContext
         context.autosaveEnabled = false
         let coordinator = VoiceJournalCoordinator(savesTalks: false)
-        coordinator.configure(context: context, cloud: CloudSyncCoordinator(configuration: { nil }), persistence: JournalPersistence())
+        coordinator.configure(context: context, persistence: JournalPersistence())
         XCTAssertEqual(try coordinator.recentJournalContext(today: "2026-11-06", calendar: calendar), "")
         let previous = DailyEntry(date: try XCTUnwrap(DateKeys.date(forDayKey: "2026-11-05", calendar: calendar)), calendar: calendar)
         previous.journal = "Saved report. Saved report."

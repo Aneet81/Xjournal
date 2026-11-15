@@ -1,5 +1,9 @@
 # Current status and open items
 
+## Google journal-sync retirement candidate
+
+Sheets settings, native sender/queue, setup paths and Apps Script tools are removed on the task branch. SwiftData legacy metadata is retained; Supabase and HWMT paths remain. Simulator compilation and offline verification pass (673 XCTest executed, one skip, zero failures; 11 Swift Testing passed). Synthetic history/rating/Settings UI validation passes; no installation or hosted retirement is claimed. [Scope and external follow-up](SHEETS_RETIREMENT.md).
+
 The current PR-resolution candidate combines the reviewed voice/typed-organization stack with main gateway, consent, packaging and SELF TALK naming. Historical branch/build sections below retain their original evidence scope; they do not imply the combined source is installed or deployed. The teardown and typed-consent integration regressions are fixed and independently reviewed; the combined offline suite passes 680 XCTest and 11 Swift Testing cases with one private-metadata skip. Four synthetic UI cases and the Simulator Release resource/signature checks now pass; [combined evidence and failed-run disposition](VERIFICATION.md#combined-typed-organization-and-consent-boundary) retain their exact scope. Hosted activation and physical-phone/distribution acceptance remain separate.
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
@@ -367,7 +371,7 @@ The final native gate passes 139 focused tests, zero failures/skips, including p
 
 New managed audio uses conditional 48-hour expiry after stop; legacy/unresolved audio stays held. Local transcripts have no age-based eviction: the intended 30-day window remains unimplemented until independently verified backup/restore and safe cutover support exact scoped cleanup. Supabase excludes raw audio, profile, recovery attempts, partial organization checkpoints and usage history. No end-to-end encryption, secure-erasure or full device-loss recovery claim. True simultaneous SDK auth adaptation, fresh hosted isolation, physical lock/reboot, separate-device restore and coverage gaps remain gates. No paid upgrade, provider call, deployment, installation or GitHub push; this stage stops for review.
 
-## Google Sheets paused by owner
+## Google Sheets pause — historical, superseded by retirement
 
 Pause is implemented and installed in place after a fresh integrity-checked backup. The shared queue blocks every foreground/manual/background send; nightly requests are canceled. Default remains paused across launches until explicit Settings → Google Sheet → Resume. Pending snapshots and credentials remain intact; Supabase is unchanged. Installed health at `2026-11-04T17:27:19Z`: pause true, not syncing, two pending snapshots, 389 dates, all 128 imported 2025 dates and no local-save failure. 22 focused tests passed (nine reliability and 13 organization recovery); signed build/signature passed. No Sheets sends were used to test the pause.
 

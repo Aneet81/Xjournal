@@ -4,16 +4,12 @@ import SwiftUI
 @main
 struct MirrorJournalApp: App {
     @State private var persistence = JournalPersistence()
-    @State private var cloud = CloudSyncCoordinator()
     @State private var container: ModelContainer?
     @State private var storageError: String?
     @State private var documentImportError: String?
 
     init() {
         do {
-#if DEBUG
-            try KeychainStore.importCloudSetupIfPresent()
-#endif
 #if DEBUG && targetEnvironment(simulator)
             if let testID = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] {
                 let url = URL.documentsDirectory.appending(path: "ui-test-\(testID).store")
@@ -105,7 +101,6 @@ struct MirrorJournalApp: App {
                         }
                     }
                 }
-                _cloud = State(initialValue: CloudSyncCoordinator(configuration: { nil }))
                 return
             }
 #endif
@@ -125,7 +120,6 @@ struct MirrorJournalApp: App {
             if let container {
                 AppRootView(importError: documentImportError)
                     .environment(persistence)
-                    .environment(cloud)
                     .modelContainer(container)
             } else {
                 VStack(spacing: 16) {
@@ -150,13 +144,12 @@ struct MirrorJournalApp: App {
     private func performNightlyBackup() async {
         guard let container else { return }
         NightlyBackup.schedule()
-        _ = await cloud.syncPending(in: container, persistence: persistence)
         // Best effort only: owner authentication, protected files or connectivity may be unavailable.
         // The same durable queue is retried on foreground activation; no midnight guarantee.
         let backup = SupabaseBackup()
         await backup.configure(container)
         let voice = VoiceJournalCoordinator()
-        voice.configure(context: ModelContext(container), cloud: cloud, persistence: persistence,
+        voice.configure(context: ModelContext(container), persistence: persistence,
                         memoryScope: { backup.memoryScope }, reflectionScope: { backup.profileScope })
         await voice.hwmt.pump()
         await backup.sync()

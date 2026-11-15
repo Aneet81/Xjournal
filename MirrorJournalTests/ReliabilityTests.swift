@@ -5,114 +5,36 @@ import XCTest
 
 @MainActor
 final class ReliabilityTests: XCTestCase {
-    func testSheetsPauseKeepsPendingEntriesAndResumeUsesExistingQueue() async throws {
-        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let entry = DailyEntry(date: .now)
-        entry.journal = "Synthetic pending journal"
-        entry.needsCloudSync = true
-        container.mainContext.insert(entry)
-        try container.mainContext.save()
-        var paused = true
-        var sends = 0
-        var configurationReads = 0
-        let cloud = CloudSyncCoordinator(configuration: {
-            configurationReads += 1
-            return .init(url: "https://example.invalid", token: "synthetic")
-        }, isPaused: { paused }) { payload, _ in
-            sends += 1
-            return CloudSyncReceipt(date: payload.date, row: 2)
+    func testRetiredSheetsMetadataSurvivesReopenAndDoesNotChangeSupabasePayload() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "sheets-retirement-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "fixture.store")
+        let timestamp = Date(timeIntervalSince1970: 1_800_000_000)
+        try autoreleasepool {
+            let db = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(url: url))
+            let entry = DailyEntry(date: timestamp)
+            entry.journal = "Synthetic retained journal"
+            entry.needsCloudSync = true
+            entry.lastCloudSyncAt = timestamp
+            db.mainContext.insert(entry)
+            try db.mainContext.save()
         }
-        cloud.refresh(container.mainContext)
-        let blocked = await cloud.syncPending(container.mainContext, persistence: JournalPersistence())
-        XCTAssertFalse(blocked)
-        XCTAssertEqual(sends, 0)
-        XCTAssertEqual(configurationReads, 0)
+        let db = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(url: url))
+        let entry = try XCTUnwrap(db.mainContext.fetch(FetchDescriptor<DailyEntry>()).first)
+        XCTAssertEqual(entry.journal, "Synthetic retained journal")
         XCTAssertTrue(entry.needsCloudSync)
-        XCTAssertNil(entry.lastCloudSyncAt)
-        XCTAssertEqual(cloud.status, "Google Sheets sync paused")
-        paused = false
-        let resumed = await cloud.syncPending(container.mainContext, persistence: JournalPersistence())
-        XCTAssertTrue(resumed)
-        XCTAssertEqual(sends, 1)
-        XCTAssertFalse(entry.needsCloudSync)
-        XCTAssertEqual(entry.journal, "Synthetic pending journal")
+        XCTAssertEqual(entry.lastCloudSyncAt, timestamp)
+        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+        let before = try encoder.encode(JournalBackup(entry))
+        entry.needsCloudSync = false; entry.lastCloudSyncAt = nil
+        XCTAssertEqual(try encoder.encode(JournalBackup(entry)), before)
     }
 
-    func testPauseDuringUploadStopsBeforeNextPendingEntry() async throws {
-        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let first = DailyEntry(date: .now)
-        let second = DailyEntry(date: .now.addingTimeInterval(-86400))
-        first.needsCloudSync = true; second.needsCloudSync = true
-        container.mainContext.insert(first); container.mainContext.insert(second)
-        var paused = false
-        var sends = 0
-        let cloud = CloudSyncCoordinator(configuration: { .init(url: "https://example.invalid", token: "synthetic") }, isPaused: { paused }) { payload, _ in
-            sends += 1
-            paused = true
-            return CloudSyncReceipt(date: payload.date, row: 2)
-        }
-        let result = await cloud.syncPending(container.mainContext, persistence: JournalPersistence())
-        XCTAssertFalse(result)
-        XCTAssertEqual(sends, 1)
-        XCTAssertEqual([first, second].filter(\.needsCloudSync).count, 1)
-        XCTAssertEqual(cloud.status, "Google Sheets sync paused")
-    }
-
-    func testEditsDuringUploadStayPending() async throws {
-        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let context = container.mainContext
-        let entry = DailyEntry(date: .now)
-        entry.journal = "Version one"
-        entry.needsCloudSync = true
-        context.insert(entry)
-        let cloud = CloudSyncCoordinator(configuration: { .init(url: "https://example.invalid", token: "test") }, isPaused: { false }) { payload, _ in
-            XCTAssertEqual(payload.journal, "Version one")
-            entry.journal = "Version two typed during upload"
-            return CloudSyncReceipt(date: payload.date, row: 2)
-        }
-        let result = await cloud.syncPending(context, persistence: JournalPersistence())
-        XCTAssertFalse(result)
-        XCTAssertTrue(entry.needsCloudSync)
-        XCTAssertTrue(cloud.canRetry)
-    }
-
-    func testSecondDoneDuringUploadIsDrainedWithoutLosingChanges() async throws {
-        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let context = container.mainContext
-        let persistence = JournalPersistence()
-        let entry = DailyEntry(date: .now)
-        entry.journal = "First"
-        entry.needsCloudSync = true
-        context.insert(entry)
-        var sent: [String] = []
-        var cloud: CloudSyncCoordinator!
-        cloud = CloudSyncCoordinator(configuration: { .init(url: "https://example.invalid", token: "test") }, isPaused: { false }) { payload, _ in
-            sent.append(payload.journal)
-            if sent.count == 1 {
-                entry.journal = "Second"
-                _ = await cloud.syncPending(context, persistence: persistence)
-            }
-            return CloudSyncReceipt(date: payload.date, row: 2)
-        }
-        let result = await cloud.syncPending(context, persistence: persistence)
-        XCTAssertTrue(result)
-        XCTAssertEqual(sent, ["First", "Second"])
-        XCTAssertFalse(entry.needsCloudSync)
-    }
-
-    func testRejectedUploadKeepsEntryPending() async throws {
-        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let entry = DailyEntry(date: .now)
-        entry.needsCloudSync = true
-        container.mainContext.insert(entry)
-        let cloud = CloudSyncCoordinator(configuration: { .init(url: "https://example.invalid", token: "test") }, isPaused: { false }) { _, _ in
-            throw CloudSyncError.rejected("unauthorized")
-        }
-        let result = await cloud.syncPending(container.mainContext, persistence: JournalPersistence())
-        XCTAssertFalse(result)
-        XCTAssertTrue(entry.needsCloudSync)
-        XCTAssertNil(entry.lastCloudSyncAt)
-        XCTAssertTrue(cloud.status.contains("Sync token mismatch"))
+    func testHWMTBackgroundRequestDoesNotRequireSheetsConfiguration() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(NightlyBackup.requestedDate(after: now, hwmtEnabled: true), NightlyBackup.nextHWMTDate(after: now))
+        XCTAssertNil(NightlyBackup.requestedDate(after: now, hwmtEnabled: false))
     }
 
     func testSaveFailureIsVisibleAndOnlySuccessfulRetryClearsIt() {

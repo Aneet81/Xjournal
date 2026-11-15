@@ -111,7 +111,7 @@ final class AppDiagnosticsTests:XCTestCase {
         capture.begin(id:talk.id,startedAt:talk.startedAt,dayKey:try VoiceConversationStore.resolveDayKey(for:talk,context:context))
         var fail=true
         let voice=VoiceJournalCoordinator(recoveryDirectory:captureDirectory.appending(path:"Recovery"),turnCapture:capture,saveCaption:{c in if fail{fail=false;throw CocoaError(.fileWriteOutOfSpace)};try c.save()},diagnostics:log)
-        voice.configure(context:context,cloud:CloudSyncCoordinator(),persistence:JournalPersistence())
+        voice.configure(context:context,persistence:JournalPersistence())
         func event(_ id:String)throws->LiveVoiceEvent {try LiveVoiceEvent(data:JSONSerialization.data(withJSONObject:["type":"session.input_transcript.delta","event_id":id,"delta":"PRIVATE TEST WORDS"]))}
         XCTAssertThrowsError(try voice.captureCaption(event("a"),conversation:talk))
         try voice.captureCaption(event("b"),conversation:talk)

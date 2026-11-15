@@ -1,6 +1,6 @@
 # SELF TALK
 
-A personal native SwiftUI iOS journal. Talk with an AI companion, end the conversation, then read the organized day beneath a rating-colored calendar. Local SwiftData saves first. Approved owner-only Supabase backup covers journals, four AI pillars and both speakers’ real-journal transcripts; audio stays on the iPhone. Google Sheets continues as an independent journal-only backup. Initial Supabase upload requires sign-in and preview approval.
+A personal native SwiftUI iOS journal. Talk with an AI companion, end the conversation, then read the organized day beneath a rating-colored calendar. Local SwiftData saves first. Approved owner-only Supabase backup covers journals, four AI pillars and both speakers’ real-journal transcripts; audio stays on the iPhone. Initial Supabase upload requires sign-in and preview approval.
 
 Start with [AGENTS.md](AGENTS.md) for workflow and the document map. [Requirements](REQUIREMENTS.md) describe the product; [Status](docs/STATUS.md) distinguishes implementation, deployment and verification; [Architecture](docs/ARCHITECTURE.md) maps the source.
 
@@ -11,10 +11,10 @@ See [Development and release workflow](docs/DEVELOPMENT_RELEASE_WORKFLOW.md) for
 - Open the root `MirrorJournal.xcodeproj`; scheme `MirrorJournal`. The obsolete `outputs/MirrorJournal-iOS` export was moved to Trash; do not recreate it.
 - iOS deployment target: 17.0; native Apple frameworks plus the pinned official supabase-swift client. Local speech recovery uses iOS 26 APIs; live conversation does not require Apple Intelligence.
 - Physical installation needs an active Xcode Apple account and valid profiles for both app and Live Activity extension. This is development distribution, not an App Store release. For the verified wireless connection and when a cable is needed, see [device connection guidance](docs/VERIFICATION.md#physical-device-connection-for-installation).
-- Configure the existing OpenAI key and Sheets URL/token through Let’s Talk → Settings. Credentials belong in Keychain; never paste secrets into tracked files.
+- Configure the existing OpenAI key through Let’s Talk → Settings. Credentials belong in Keychain; never paste secrets into tracked files.
 - The private 2025 archive is intentionally absent from Git. Personal Debug bootstrap may use the existing local file; Release never seeds personal history. Existing stores and cloud restoration are unchanged. Never distribute the personal Debug build. [Release resource gate](docs/RELEASE_RESOURCE_PRIVACY.md).
 
-See [Verification](docs/VERIFICATION.md) for test commands, device checks and backup precautions, and [Google sync](GoogleAppsScript/README.md) for server deployment. Current code: private [Aneet81/Xjournal](https://github.com/Aneet81/Xjournal).
+See [Verification](docs/VERIFICATION.md) for test commands, device checks and backup precautions. Current code: private [Aneet81/Xjournal](https://github.com/Aneet81/Xjournal).
 
 Supabase setup, privacy, migration and first-upload instructions: [docs/SUPABASE.md](docs/SUPABASE.md).
 

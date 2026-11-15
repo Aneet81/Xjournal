@@ -24,7 +24,7 @@ final class CaptionProjectionRecoveryTests: XCTestCase {
         let voice = VoiceJournalCoordinator(recoveryDirectory: folder(), turnCapture: capture)
         let uploaded = expectation(description: "End drains a closed checkpoint through configured backup")
         var requests: [TurnCheckpoint] = []
-        voice.configure(context: context, cloud: CloudSyncCoordinator(), persistence: JournalPersistence(), syncTurns: { drainClosed in
+        voice.configure(context: context, persistence: JournalPersistence(), syncTurns: { drainClosed in
             XCTAssertTrue(drainClosed)
             await capture.sync(owner: "synthetic-owner", drainClosed: drainClosed) { checkpoint in
                 requests.append(checkpoint)
@@ -61,7 +61,7 @@ final class CaptionProjectionRecoveryTests: XCTestCase {
             if fail { fail = false; throw JournalRecordingError.message("Synthetic disk failure") }
             try c.save()
         })
-        voice.configure(context: context, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        voice.configure(context: context, persistence: JournalPersistence())
         XCTAssertThrowsError(try voice.captureCaption(event("first", "First. ", at: talk.startedAt, start: 0), conversation: talk))
         XCTAssertEqual(capture.snapshots[0].turns.map(\.text).joined(), "First. ")
         try voice.captureCaption(event("second", "Second.", at: talk.startedAt.addingTimeInterval(1), start: 200), conversation: talk)
@@ -90,7 +90,7 @@ final class CaptionProjectionRecoveryTests: XCTestCase {
             let voice = VoiceJournalCoordinator(recoveryDirectory: folder(), transcribeAudio: { _,_ in "First. Second." }, turnCapture: capture, saveCaption: { context in
                 if fail { fail = false; throw JournalRecordingError.message("One synthetic failure") }; try context.save()
             })
-            voice.configure(context: c, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+            voice.configure(context: c, persistence: JournalPersistence())
             let first = try event("first", "First. ", at: oldDate, start: 0)
             XCTAssertThrowsError(try voice.captureCaption(first, conversation: talk))
             XCTAssertTrue(voice.captionProjectionNeedsRetry)
@@ -115,7 +115,7 @@ final class CaptionProjectionRecoveryTests: XCTestCase {
         let talk = try XCTUnwrap(c.fetch(FetchDescriptor<VoiceConversation>()).first { $0.id == id })
         let capture = ConversationTurnCapture(enabled: true, directory: captureURL)
         let voice = VoiceJournalCoordinator(recoveryDirectory: folder(), turnCapture: capture)
-        voice.configure(context: c, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        voice.configure(context: c, persistence: JournalPersistence())
         try voice.reconcileStagedCaptions(for: talk)
         XCTAssertEqual(try VoiceConversationStore.fragments(for: talk, context: c).map(\.sequence), [0, 1])
         XCTAssertEqual(try VoiceConversationStore.userWords(for: talk, context: c), "First. Second.")
@@ -130,14 +130,14 @@ final class CaptionProjectionRecoveryTests: XCTestCase {
             let capture = ConversationTurnCapture(enabled: true, directory: captureURL)
             capture.begin(id: talk.id, startedAt: talk.startedAt, dayKey: DateKeys.dayKey(for: talk.date))
             let voice = VoiceJournalCoordinator(recoveryDirectory: folder(), turnCapture: capture, saveCaption: { _ in throw JournalRecordingError.message("Disk full fixture") })
-            voice.configure(context: c, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+            voice.configure(context: c, persistence: JournalPersistence())
             XCTAssertThrowsError(try voice.captureCaption(event("first", "First.", at: oldDate.addingTimeInterval(0.123456789), start: 0), conversation: talk))
             XCTAssertEqual(try c.fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), 0)
         }
         let db = try database(dbURL), c = db.mainContext
         let capture = ConversationTurnCapture(enabled: true, directory: captureURL)
         let voice = VoiceJournalCoordinator(recoveryDirectory: folder(), transcribeAudio: { _,_ in "First." }, turnCapture: capture)
-        voice.configure(context: c, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        voice.configure(context: c, persistence: JournalPersistence())
         await voice.recoverPending(explicitRetry: true)
         let talk = try XCTUnwrap(c.fetch(FetchDescriptor<VoiceConversation>()).first)
         XCTAssertEqual(try VoiceConversationStore.userWords(for: talk, context: c), "First.")
@@ -154,7 +154,7 @@ final class CaptionProjectionRecoveryTests: XCTestCase {
         let capture = ConversationTurnCapture(enabled: true, directory: folder())
         capture.begin(id: talk.id, startedAt: talk.startedAt, dayKey: DateKeys.dayKey(for: talk.date))
         let voice = VoiceJournalCoordinator(recoveryDirectory: folder(), turnCapture: capture)
-        voice.configure(context: c, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        voice.configure(context: c, persistence: JournalPersistence())
         XCTAssertThrowsError(try voice.captureCaption(event("first", "Other checkpoint version.", at: oldDate, start: 0), conversation: talk))
         XCTAssertEqual(try VoiceConversationStore.userWords(for: talk, context: c), "Existing original.")
         XCTAssertEqual(capture.snapshots[0].turns[0].text, "Other checkpoint version.")
@@ -180,7 +180,7 @@ final class CaptionProjectionRecoveryTests: XCTestCase {
         let voice = VoiceJournalCoordinator(recoveryDirectory: folder(), turnCapture: capture, saveCaption: { context in
             if fail { fail = false; throw JournalRecordingError.message("One failed save") }; try context.save()
         })
-        voice.configure(context: c, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        voice.configure(context: c, persistence: JournalPersistence())
         XCTAssertThrowsError(try voice.captureCaption(event("first", "First. ", at: talk.startedAt, start: 0), conversation: talk))
         try voice.captureCaption(event("second", "Second.", at: talk.startedAt.addingTimeInterval(1), start: 200), conversation: talk)
         talk.endedAt = .now; talk.closeConfirmed = true; talk.state = "pending"; try c.save()
@@ -206,7 +206,7 @@ final class CaptionProjectionRecoveryTests: XCTestCase {
             if fail {fail=false;throw JournalRecordingError.message("Synthetic legacy save failure")}
             try context.save()
         })
-        voice.configure(context:c,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        voice.configure(context:c,persistence:JournalPersistence())
         let first=try event("legacy-first","First. ",at:oldDate,start:0)
         XCTAssertNoThrow(try voice.captureCaption(first,conversation:talk))
         XCTAssertTrue(voice.captionProjectionNeedsRetry);XCTAssertNotNil(voice.error)

@@ -12,7 +12,7 @@ struct PersonalProfileSettingsView: View {
         Form {
             Section {
                 Text("A small sample of past journal reports for Talk, plus optional reviewed preferences, routines and goals. This is incomplete context, not a personality assessment. You can correct, dismiss or disable it.")
-                Text("Accepted statements, corrections, dismissals and sharing choices join your approved Supabase backup. Scan and timing caches stay on this phone and can be rebuilt. Different local/cloud choices are held, never silently merged. Google Sheets does not include this profile.").font(.caption)
+                Text("Accepted statements, corrections, dismissals and sharing choices join your approved Supabase backup. Scan and timing caches stay on this phone and can be rebuilt. Different local/cloud choices are held, never silently merged.").font(.caption)
                 Text(backup.status).font(.caption)
                 if let warning=backup.profileBackupWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
                 Button("Back up profile decisions") { Task { await backup.sync() } }.disabled(busy || backup.isBusy || !backup.enabled)

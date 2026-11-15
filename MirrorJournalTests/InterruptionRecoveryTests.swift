@@ -22,7 +22,7 @@ final class InterruptionRecoveryTests: XCTestCase {
     }
     private func coordinator(_ db: ModelContainer, directory: URL, recover: @escaping (String, URL) async throws -> String) -> VoiceJournalCoordinator {
         let voice = VoiceJournalCoordinator(recoveryDirectory: directory, transcribeAudio: recover)
-        voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        voice.configure(context: db.mainContext, persistence: JournalPersistence())
         return voice
     }
     func testUnexpectedServerCloseIsInterruptedAndNotifiesOnlyOnce() {
@@ -265,12 +265,12 @@ final class InterruptionRecoveryTests: XCTestCase {
         // Configure the existing recognizer dependency without requesting an actual microphone/model.
         // Exercise the retained legacy-choice recovery contract; production full-transcript conversion is covered separately.
         let recovering=VoiceJournalCoordinator(transcribeAudio:{ _,_ in "A recovered candidate." },recoveryLedger:ledger,organizeOverride:{ _ in })
-        recovering.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        recovering.configure(context:db.mainContext,persistence:JournalPersistence())
         try ledger.register(id:talk.id,audioName:talk.audioName)
         await recovering.recoverPending()
         if priorRecovered != nil { await recovering.retryAudioRecovery(talk.id) }
         try ledger.update(talk.id) { $0.stoppedAt=Date.now.addingTimeInterval(-3 * 86400) }
-        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        voice.configure(context:db.mainContext,persistence:JournalPersistence())
         armed=true
         await voice.chooseRecovery(talk.id,useRecovered:true)
         let pending=try XCTUnwrap(ledger.record(talk.id)); XCTAssertNotNil(pending.pendingChoice,stage); XCTAssertFalse(pending.resolved,stage)
@@ -282,7 +282,7 @@ final class InterruptionRecoveryTests: XCTestCase {
         restored.closeConfirmed=true; try reopenedDB.mainContext.save() // Normal-close flags cannot bypass the choice hold.
         let reopenedLedger=AudioRecoveryLedger(directory:directory)
         let reopened=VoiceJournalCoordinator(transcribeAudio:{ _,_ in XCTFail("Pending choice must not rerun recognition"); return "Unexpected." },recoveryLedger:reopenedLedger,organizeOverride:{ value in organized.append(try VoiceConversationStore.userWords(for:value,context:reopenedDB.mainContext)) })
-        reopened.configure(context:reopenedDB.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        reopened.configure(context:reopenedDB.mainContext,persistence:JournalPersistence())
         await reopened.recoverPending(); XCTAssertTrue(organized.isEmpty,stage)
         await reopened.retryAudioRecovery(talk.id); XCTAssertTrue(organized.isEmpty,stage); XCTAssertNotNil(reopenedLedger.record(talk.id)?.pendingChoice)
         await reopened.chooseRecovery(talk.id,useRecovered:!keepExisting)
@@ -303,7 +303,7 @@ final class InterruptionRecoveryTests: XCTestCase {
         let (db,talk)=try fixture(); talk.date=DateKeys.startOfDay(for:.now); talk.journalDayKey=DateKeys.dayKey(for:.now); talk.recoveredUserWords="Unverified old projection."; talk.closeConfirmed=true; try db.mainContext.save()
         var organized=0, calls=0
         let voice=VoiceJournalCoordinator(recoveryDirectory:folder(),transcribeAudio:{ _,_ in calls += 1; return "I tried. I tried." },organizeOverride:{ _ in organized += 1 })
-        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        voice.configure(context:db.mainContext,persistence:JournalPersistence())
         await voice.recoverPending(); XCTAssertEqual(calls,0); XCTAssertEqual(organized,0)
         await voice.retryAudioRecovery(talk.id); XCTAssertEqual(calls,1); XCTAssertEqual(organized,0)
         XCTAssertFalse(try XCTUnwrap(voice.audioRecovery.record(talk.id)).resolved)
@@ -320,7 +320,7 @@ final class InterruptionRecoveryTests: XCTestCase {
         let talk=try XCTUnwrap(db.mainContext.fetch(FetchDescriptor<VoiceConversation>()).first)
         var organized=0
         let voice=VoiceJournalCoordinator(recoveryDirectory:folder(),transcribeAudio:{ _,_ in XCTFail("Held restore must not auto-recognize"); return "Unused." },organizeOverride:{ _ in organized += 1 })
-        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        voice.configure(context:db.mainContext,persistence:JournalPersistence())
         await voice.recoverPending(); XCTAssertEqual(organized,0); XCTAssertEqual(talk.failure,AudioRecoveryLedger.choiceHoldMessage)
         XCTAssertTrue(try XCTUnwrap(voice.audioRecovery.record(talk.id)).needsReview)
         await voice.chooseRecovery(talk.id,useRecovered:false)
@@ -336,11 +336,11 @@ final class InterruptionRecoveryTests: XCTestCase {
         let (db,talk)=try fixture(); talk.date=DateKeys.startOfDay(for:.now); talk.journalDayKey=DateKeys.dayKey(for:.now); try db.mainContext.save()
         let directory=folder(); var organized=0
         let first=VoiceJournalCoordinator(recoveryDirectory:directory,transcribeAudio:{ _,_ in "A recovered candidate." },organizeOverride:{ _ in organized += 1 })
-        first.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        first.configure(context:db.mainContext,persistence:JournalPersistence())
         await first.recoverPending(); await first.chooseRecovery(talk.id,useRecovered:true); XCTAssertEqual(organized,1)
         talk.recoveredUserWords=nil; try db.mainContext.save() // Simulate independently restored older SQL with newer JSON.
         let reopened=VoiceJournalCoordinator(recoveryDirectory:directory,transcribeAudio:{ _,_ in XCTFail("Mismatched choice must stay held"); return "Unused." },organizeOverride:{ _ in organized += 1 })
-        reopened.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        reopened.configure(context:db.mainContext,persistence:JournalPersistence())
         await reopened.recoverPending(); XCTAssertEqual(organized,1)
         XCTAssertNotNil(reopened.audioRecovery.record(talk.id)?.pendingChoice)
         XCTAssertFalse(try XCTUnwrap(reopened.audioRecovery.record(talk.id)).resolved)

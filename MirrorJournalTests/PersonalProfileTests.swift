@@ -190,7 +190,7 @@ import XCTest
         let (db,s,_) = try fixture()
         for i in 1...7 { try entry(db,day:"2026-10-" + String(20+i),text:"I am unsure whether to move on day \(i).") }
         let coordinator = VoiceJournalCoordinator(savesTalks:false)
-        coordinator.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence(),startupContext:{ day,calendar in s.startupContext(today:day,calendar:calendar) })
+        coordinator.configure(context:db.mainContext,persistence:JournalPersistence(),startupContext:{ day,calendar in s.startupContext(today:day,calendar:calendar) })
         XCTAssertTrue(coordinator.startupJournalContext(today:"2026-11-06",calendar:calendar).contains("unsure whether"))
         try s.setAutomaticEnabled(false)
         XCTAssertEqual(coordinator.startupJournalContext(today:"2026-11-06",calendar:calendar), "")
@@ -372,7 +372,7 @@ import XCTest
         let (db,s,_) = try fixture(); try entry(db,text:"I prefer quiet mornings."); refresh(s); try accept(s,XCTUnwrap(s.items.first)); try s.setUseInTalk(true)
         let today=try entry(db,day:"2026-11-06",text:"Today's separate report.")
         let coordinator=VoiceJournalCoordinator(savesTalks:false)
-        coordinator.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence(),profileContext:{s.talkContext(now:self.now)})
+        coordinator.configure(context:db.mainContext,persistence:JournalPersistence(),profileContext:{s.talkContext(now:self.now)})
         let context=coordinator.startupJournalContext(today:"2026-11-06",calendar:calendar)
         XCTAssertTrue(context.contains("Optional accepted profile")); XCTAssertTrue(context.contains("Partial recent journal excerpts")); XCTAssertFalse(context.contains("Today's separate report"))
         XCTAssertEqual(today.journal,"Today's separate report."); XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceTranscriptFragment>()),0)

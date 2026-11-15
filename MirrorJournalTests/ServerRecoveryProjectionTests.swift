@@ -15,7 +15,7 @@ import XCTest
         let talk = VoiceConversation(); talk.isJournalSession = true; db.mainContext.insert(talk)
         try VoiceConversationStore.receive(.init(conversation: talk, eventID: "original", speaker: "user", text: "Original phone words."), conversation: talk, context: db.mainContext)
         let voice = VoiceJournalCoordinator(recoveryDirectory: directory.appending(path: "recovery"), turnCapture: capture)
-        voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        voice.configure(context: db.mainContext, persistence: JournalPersistence())
         XCTAssertNil(capture.retainedPieces(for: talk.id))
         XCTAssertThrowsError(try voice.reconcileStagedCaptions(for: talk))
         XCTAssertTrue(voice.captionProjectionNeedsRetry)

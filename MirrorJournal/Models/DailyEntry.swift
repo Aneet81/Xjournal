@@ -29,6 +29,8 @@ final class DailyEntry {
     }
     var hasRating: Bool { rating != nil || ratingNumber != nil }
     var updatedAt: Date
+    // Legacy Sheets metadata retained unchanged for SwiftData store compatibility.
+    // No runtime sender consumes these fields.
     var lastCloudSyncAt: Date?
     // Legacy stores predate this field. Queue their existing records on upgrade;
     // newly created blank entries explicitly start false in init below.

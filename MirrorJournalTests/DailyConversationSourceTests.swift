@@ -193,7 +193,7 @@ final class DailyConversationSourceTests: XCTestCase {
             let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString); folders.append(folder)
             var organized = false
             let coordinator = VoiceJournalCoordinator(recoveryDirectory: folder, organizeOverride: { _ in organized = true })
-            coordinator.configure(context: c, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+            coordinator.configure(context: c, persistence: JournalPersistence())
             let now = try XCTUnwrap(DateKeys.date(forDayKey: day)).addingTimeInterval(3600)
             await coordinator.recoverPending(now: now)
             await coordinator.recoverPending(now: now, explicitRetry: true)

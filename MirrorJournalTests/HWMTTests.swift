@@ -285,7 +285,7 @@ import SwiftData
         let recovered=words(1200);var sections=VoiceJournalSections(organization:.empty,journal:.init(value:recovered,evidence:recovered));sections.sourceKind="recoveredAudio"
         let receipt=VoiceJournalContribution(conversation:talk,sections:try JSONEncoder().encode(sections),userWords:recovered,dayKey:day);db.mainContext.insert(receipt);try db.mainContext.save()
         let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture)
-        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence())
+        voice.configure(context:db.mainContext,persistence:JournalPersistence())
         let snapshots=try voice.hwmtSources(owner:owner)
         XCTAssertEqual(snapshots.first?.state,"interrupted")
         let job=try XCTUnwrap(HWMT.next(sessions:snapshots,state:state(),threshold:1200,now:now))

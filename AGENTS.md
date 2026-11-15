@@ -44,7 +44,7 @@ At the beginning of each new task, and after context compaction, read ENGINEERIN
 | [Single-day voice memory](docs/DAY_MEMORY.md) | Before date resolution, historical retrieval, delegation, source attribution or follow-up caching. |
 | [Organization recovery](docs/ORGANIZATION_RECOVERY.md) | Before extraction validation, partial application, retry or diagnostic changes. |
 | [Supabase backend](docs/SUPABASE.md) | Before auth, cloud snapshots, RLS, migrations, first upload or restoration. |
-| [Google sync](GoogleAppsScript/README.md) | Before changing or deploying the Sheets contract/server. |
+| [Sheets retirement](docs/SHEETS_RETIREMENT.md) | Legacy storage compatibility and external deployment boundaries. |
 | [Resolved doc conflicts](docs/CONFLICTS.md) | For the November 1 consolidation rationale and identified code gaps. |
 | [History](docs/history/README.md) | Only for provenance or a legacy feature; never use archived overrides as current instructions. |
 
