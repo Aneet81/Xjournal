@@ -777,6 +777,31 @@ private struct TurnOutbox: Codable {
               remote.revision == record.acknowledgedRevision, remote.revision <= record.session.revision,
               record.acceptedServerDigest == nil, (record.serverCopies ?? []).isEmpty,
               record.conflictingPieces.isEmpty else { return false }
+        if record.acknowledgedStorageVersion == 4 {
+            // Compact readback reconstructs local proof turns with compatibility IDs.
+            // Those IDs are not part of the acknowledged wire transcript.
+            _ = try DailyConversationSource.validatedClosedPieces(remote)
+            let localPieces = try DailyConversationSource.validatedClosedPieces(record.session)
+            guard localPieces == record.pieces.sorted(by: { $0.sequence < $1.sequence }) else { return false }
+            if let pending = record.inFlight {
+                guard pending.storageVersion == 4,
+                      pending.expected_revision == record.acknowledgedRevision else { return false }
+                if let frozenRecovery = pending.session_payload.recoveryAppend {
+                    guard frozenRecovery == record.session.recoveryAppend else { return false }
+                }
+                _ = try DailyConversationSource.validatedClosedPieces(pending.session_payload)
+                try requireProofSubset(remote, of: pending.session_payload)
+                try requireProofSubset(pending.session_payload, of: record.session)
+            } else { try requireProofSubset(remote, of: record.session) }
+            var acknowledgedBase = record.session
+            acknowledgedBase.revision = remote.revision
+            if remote.recoveryAppend == nil, acknowledgedBase.recoveryAppend != nil {
+                guard record.session.revision > remote.revision,
+                      record.session.transcriptFinalized == true else { return false }
+                acknowledgedBase.recoveryAppend = nil
+            }
+            return SessionTranscript(session: acknowledgedBase) == SessionTranscript(session: remote)
+        }
         if let pending = record.inFlight {
             guard pending.storageVersion == 3, pending.session_payload == remote else { return false }
         }

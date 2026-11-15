@@ -449,6 +449,10 @@ final class VoiceJournalCoordinator {
                     try VoiceOrganizationRecovery.requireKnownOrganization(conversation)
                     try reconcileStagedCaptions(for: conversation)
                     if turnCapture.hasSession(conversation.id), organizeOverride == nil {
+                        // Checkpoint sync owns automatic retries while this exact source waits
+                        // for acknowledgment. Re-entering preparation here cycles the saving UI.
+                        // Source checks above still expose a newly discovered recovery hold.
+                        if conversation.state == "awaitingTranscriptAck", !explicitRetry { continue }
                         try await process(conversation)
                         continue
                     }
@@ -910,7 +914,8 @@ final class VoiceJournalCoordinator {
         for talk in allTalks where talk.state == "readOnly" && turnCapture.hasSession(talk.id) {
             try? reconcileStagedCaptions(for: talk)
         }
-        for talk in allTalks where !talk.applied && talk.state != "readOnly" && needsTranscriptFallback(talk) && turnCapture.hasSession(talk.id) && organizeOverride == nil {
+        for talk in allTalks where !talk.applied && talk.state != "readOnly" && needsTranscriptFallback(talk) && turnCapture.hasSession(talk.id) && organizeOverride == nil
+            && (explicitRetry || talk.state != "awaitingTranscriptAck") {
             do { try await recoverTranscriptAudio(talk, context: context, now: now) }
             catch { self.error = error.localizedDescription }
         }
