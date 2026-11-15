@@ -3,6 +3,49 @@ import Supabase
 @testable import MirrorJournal
 
 @MainActor final class SingleDayMemoryTests: XCTestCase {
+    func testCompletedEmptyDateAndBlankPlaceholderAreNotReadFailures() async throws {
+        for records in [[],[row("journal_entries","blank",text:"")]] {
+            let memory=SingleDayMemory(read:{day in DayMemory(day:day,records:records,issues:[])},answer:{_,_,_,_ in XCTFail("No model needed for an empty result");return ""})
+            let result=try await memory.reply(to:"Read April 12 2026",now:now,timeZone:ny)
+            XCTAssertTrue(result.contains("no saved entry for 2026-04-12"))
+            XCTAssertFalse(result.contains("could not read"))
+        }
+    }
+    func testEmptyLocalPlaceholderChecksCloudAndFindsExistingContent() async throws {
+        var reads=0
+        let memory=SingleDayMemory(read:{day in reads += 1;return DayMemory(day:day,records:[self.row("journal_entries",day,text:"Existing cloud entry.")],issues:[])},journalRead:{day in DayMemory(day:day,records:[self.row("journal_entries",day,text:"")],issues:[])},answer:{_,sources,_,_ in sources.map(\.text).joined()})
+        let result=try await memory.reply(to:"Remember April 12 2026",now:now,timeZone:ny)
+        XCTAssertEqual(reads,1);XCTAssertTrue(result.contains("Existing cloud entry."))
+    }
+    func testCloudFailureAfterEmptyLocalIsNeverReportedAsNoEntry() async throws {
+        let memory=SingleDayMemory(read:{_ in throw URLError(.notConnectedToInternet)},journalRead:{day in DayMemory(day:day,records:[],issues:[])},answer:{_,_,_,_ in XCTFail();return ""})
+        do { _ = try await memory.reply(to:"Remember April 12 2026",now:now,timeZone:ny);XCTFail("Failure must propagate") }
+        catch { XCTAssertTrue(error is URLError) }
+    }
+    func testIncompleteResultDoesNotClaimNoEntry() async throws {
+        let memory=SingleDayMemory(read:{day in DayMemory(day:day,records:[],issues:["Source could not be validated"])},answer:{_,_,_,_ in XCTFail();return ""})
+        let result=try await memory.reply(to:"Remember April 12 2026",now:now,timeZone:ny)
+        XCTAssertFalse(result.contains("no saved entry for"));XCTAssertTrue(result.contains("could not read"))
+    }
+    func testEmptyDateIsRecheckedAfterEntryArrives() async throws {
+        var available=false,reads=0
+        let memory=SingleDayMemory(read:{day in reads += 1;return DayMemory(day:day,records:available ? [self.row("journal_entries",day,text:"New saved entry.")]:[],issues:[])},answer:{_,sources,_,_ in sources.map(\.text).joined()})
+        _ = try await memory.reply(to:"Remember April 12 2026",now:now,timeZone:ny)
+        available=true
+        let result=try await memory.reply(to:"Check April 12 2026",now:now,timeZone:ny)
+        XCTAssertEqual(reads,2);XCTAssertTrue(result.contains("New saved entry."))
+    }
+    func testActualReaderEmptyAndMetadataOnlyRowsForDiscussionAndReadback() async throws {
+        for question in ["Remember April 12 2026","Read April 12 2026"] {
+            let empty=SingleDayMemory(read:{day in try await DayMemoryReader.read(day:day) {_,_,_,_ in []}},answer:{_,_,_,_ in XCTFail();return ""})
+            let emptyResult=try await empty.reply(to:question,now:now,timeZone:ny)
+            XCTAssertTrue(emptyResult.contains("no saved entry for 2026-04-12"))
+            let broken=SupabaseRecord(table:"journal_entries",record_key:"bad",day_key:"2026-04-12",conversation_key:nil,payload:["dayKey":.string("2026-04-12")])
+            let malformed=SingleDayMemory(read:{day in try await DayMemoryReader.read(day:day) {table,_,_,_ in table == "journal_entries" ? [broken]:[]}},answer:{_,_,_,_ in XCTFail();return ""})
+            let result=try await malformed.reply(to:question,now:now,timeZone:ny)
+            XCTAssertFalse(result.contains("no saved entry for"));XCTAssertTrue(result.contains("could not read"))
+        }
+    }
     func testLocalJournalDiscussionAndReadbackSkipCloudAndSelector() async throws {
         let row = DailyEntry(date: DateKeys.date(forDayKey: "2020-07-05")!)
         row.journal = "I visited the park."

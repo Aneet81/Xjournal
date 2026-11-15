@@ -1,5 +1,7 @@
 # Compact sessions and reversible legacy retirement
 
+Current development-install rules are in [Device-update policy](DEVICE_UPDATE_POLICY.md): no new phone-to-Mac snapshots; preserve existing backups and explicitly flag gaps in Supabase coverage. Historical backup/retirement evidence below is retained, not a recurring install requirement.
+
 ## Approved scope; production retirement completed
 
 The owner chose **remove old raw test conversations, keep every organized journal entry and HWMT finding**. This supersedes the earlier plan to convert all historical raw words. Build 15 is installed from application source `882af8c`; the owner approved the exact deletion scope after verification.
