@@ -63,7 +63,7 @@ This is a design boundary, not a new schema proposal to deploy. Before implement
 - Immediate permanent removal or reversible trash/undo, and for how long? What does a new journal on the same date mean?
 - Are independent Sheets copies, exports, diagnostic/usage records and provider/server/device backups in scope? What retention can actually be verified, and what cannot be erased immediately?
 - How long must a minimal owner-scoped tombstone remain to block offline/old-backup resurrection? Account deletion and all-account credentials/consent are separate scopes.
-- Then implement an owner/generation-fenced end-to-end protocol and test old clients, offline delete/retry, delayed upload/model response, cross-account access, restore/reinstall and worker races before any production change. A signed phone build needs the usual fresh backup/idle/notice gates. No runtime deletion feature is delivered by this checkpoint.
+- Then implement an owner/generation-fenced end-to-end protocol and test old clients, offline delete/retry, delayed upload/model response, cross-account access, restore/reinstall and worker races before any production change. A signed phone build needs the [current device-update coverage/risk preflight](DEVICE_UPDATE_POLICY.md), idle-phone and advance-notice gates; do not create a phone-to-Mac data copy. No runtime deletion feature is delivered by this checkpoint.
 
 ## Reproduction and evidence
 

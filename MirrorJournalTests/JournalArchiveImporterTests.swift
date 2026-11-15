@@ -5,7 +5,19 @@ import XCTest
 
 @MainActor
 final class JournalArchiveImporterTests: XCTestCase {
-    func testBundledArchiveHasExpectedDateRangeAndCounts() throws {
+    func testDisabledPrivateBootstrapPreservesLocalJournal() throws {
+        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        let entry = DailyEntry(date: .now); entry.journal = "Synthetic existing journal."; context.insert(entry); try context.save()
+        XCTAssertNil(try JournalArchiveImporter.importBundledArchive(into: context, allowBundledImport: false))
+        XCTAssertEqual(try context.fetch(FetchDescriptor<DailyEntry>()).count, 1)
+        XCTAssertEqual(entry.journal, "Synthetic existing journal.")
+        XCTAssertFalse(context.hasChanges)
+    }
+    func testOwnerPrivateArchiveMetadataOptIn() throws {
+        guard ProcessInfo.processInfo.environment["JOURNAL_VERIFY_PRIVATE_ARCHIVE"] == "1" else {
+            throw XCTSkip("Owner-only private archive metadata gate; normal tests use synthetic fixtures.")
+        }
         let resourceURL = try XCTUnwrap(
             Bundle.main.url(
                 forResource: "JournalEntries2025",

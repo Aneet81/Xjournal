@@ -1,14 +1,27 @@
 # Journal Voice: start here
 
+At the beginning of each new task, and after context compaction, read ENGINEERING_PRINCIPLES.md and apply its engineering philosophy throughout your work.
+
 ## Repository and privacy rules
 
 - Canonical repository: `git@github.com:Aneet81/Xjournal.git` (private).
 - Use only the root `MirrorJournal.xcodeproj` in this workspace. Do not create another project/export copy or similarly named app project unless the owner explicitly requests one. Build products and private data backups are not project copies.
 - Reuse the existing Journal Voice app identity (`com.aneet.mirrorjournal`) and update installations in place. Do not create version-named app copies or separate user installations. Use the existing canonical build-output location; Simulator/test products are distinct from installed apps and their data containers must be inspected before cleanup.
-- The owner requests that each completed change be committed and pushed to this repository after relevant verification. This is standing authorization to push completed work; report any push failure or work left unpushed.
-- Use focused commits with descriptions of the actual change. Do not force-push or overwrite unrelated work.
+- Before treating any Release product as distributable, run `scripts/verify_release_artifact.py` on the completed app/archive (and the final exported app). Keep its resource allowlist reviewed; Git ignore does not exclude build resources. Never distribute the personal Debug seed archive. See docs/RELEASE_RESOURCE_PRIVACY.md.
 - Before committing, inspect the staged diff. Never commit credentials, personal journal data, transcripts, recordings, device backups, or build/test artifacts. Keep the existing private-file exclusions in `.gitignore`.
-- Report the pushed commit and distinguish code verification from installation and physical-phone verification.
+
+## Git workflow, review and release gates
+
+- Treat `main` as stable. Do not commit or push directly to `main` without explicit owner approval; standing authorization below applies to task branches, not `main`.
+- Before editing, inspect the working tree, current branch and relevant diff/history. Preserve unrelated changes; do not reset, overwrite or silently include another task's work.
+- Use a dedicated feature/task branch for each logical task, based on the appropriate branch. Use stable `main` for independent work, or the relevant feature branch when the task depends on its unmerged changes; state that dependency and use the appropriate PR base. Reuse the task branch for follow-up fixes rather than creating duplicate projects or unrelated branches.
+- Verify locally with relevant tests and checks before committing. Assess effects on existing behavior, stored data, privacy, compatibility and external services. Scale verification to the change; documentation-only work does not require an app rebuild. Disclose failures, skipped checks and unverified behavior.
+- The owner authorizes committing and pushing completed, verified task-branch changes and creating or updating their PR. Use focused commits describing the actual change; inspect the staged diff first and obey the privacy exclusions above. Do not force-push, rewrite shared history or overwrite unrelated work. Report any push/PR failure or work left unpublished.
+- Obtain independent review for significant changes before declaring them ready to merge or release, especially changes to saving/recovery, account access, data handling, schemas, AI behavior or external services. Report the review findings and their disposition. This review requirement authorizes a narrowly scoped read-only reviewer agent when needed; otherwise retain the one-agent workflow below. If independent review is unavailable, report that gate as pending rather than calling self-review independent.
+- Physical-device testing may use a feature-branch build before merge. Preserve the existing app identity and data, verify idle/settled state, follow the [device-update coverage/risk preflight](docs/DEVICE_UPDATE_POLICY.md), and give advance notice before installation. Do not create or require iPhone app-data copies on the Mac; retain existing backups and flag unsynced/local-only data before installs or data-affecting actions. Physical testing does not authorize a merge or backend deployment.
+- Never merge a PR without explicit owner approval. Approval to implement, commit, push, create a PR, review or test is not approval to merge.
+- Production backend deployments and database migrations each require separate explicit owner approval for their concrete scope. A PR approval/merge or phone installation does not authorize either action. Keep the existing backup, rollback and exact-scope permanent-deletion gates.
+- Report the branch, PR, pushed commit, affected functionality, verification/review results, risks and remaining gates. Distinguish local code/tests, hosted verification, deployed backend, installed build and physical-phone acceptance; never imply one proves the others.
 
 ## Voice constraint
 
@@ -18,12 +31,14 @@
 
 | Document | When to read |
 | --- | --- |
+| [Engineering principles](ENGINEERING_PRINCIPLES.md) | Engineering philosophy for every task and after context compaction. |
 | [README.md](README.md) | Opening/building the project or orienting a new session. |
 | [REQUIREMENTS.md](REQUIREMENTS.md) | Before changing user-visible behavior, data handling or constraints. |
 | [Architecture and file map](docs/ARCHITECTURE.md) | Before choosing which source files to inspect or change. |
 | [Status and open items](docs/STATUS.md) | Before continuing work, claiming something works, or asking for a blocker to be resolved. |
 | [Decisions](docs/DECISIONS.md) | Before changing a previous owner choice; distinguishes active, superseded and proposed decisions. |
 | [Verification](docs/VERIFICATION.md) | Before tests, installation, migrations or live service checks. |
+| [Device-update policy](docs/DEVICE_UPDATE_POLICY.md) | Before installs, updates, rollback or data-affecting actions; no new phone-to-Mac snapshots. |
 | [Private diagnostics](docs/DIAGNOSTICS.md) | When asked to check app logs, trace failures or inspect technical activity; never treat content-bearing recovery files as this log. |
 | [Turn capture staging](docs/TURN_CAPTURE_STAGE.md) | Before dialogue grouping, checkpoint saving, or any cutover/migration approval. |
 | [Single-day voice memory](docs/DAY_MEMORY.md) | Before date resolution, historical retrieval, delegation, source attribution or follow-up caching. |
@@ -39,7 +54,7 @@
 - Requirements own intended behavior; architecture owns implementation; status owns evidence/gaps; decisions own rationale. Keep links between them.
 - Code establishes implemented behavior, not automatic completion of every requirement. Record a mismatch in Status rather than silently changing an owner constraint.
 - Use the latest explicit owner decision for intent. Keep superseded decisions in History; mark unverified claims and proposals clearly. Never turn a proposed integration into an implemented feature in prose.
-- After compaction, read this file and Status first, then the relevant document/file-map row. Work with one agent unless the owner authorizes delegation.
+- After compaction, read this file and Status first, then the relevant document/file-map row. Work with one agent unless the owner authorizes delegation or the scoped independent-review rule above applies.
 
 ## Database relationships and retirement
 
@@ -52,6 +67,6 @@
 ## Storage upkeep
 
 - Keep Xjournal as the active build focus. Avoid retaining obsolete generated exports, duplicate build products, temporary dependency installs and disposable caches after their task is complete.
-- During active work, review storage on the first work session when five days have elapsed since the last review (last reviewed November 5, 2026; next due November 10); record each completed review date here. This is an agent-work instruction, not a background scheduler.
+- During active work, review storage on the first work session when five days have elapsed since the last review (last reviewed November 14, 2026; next due November 19); record each completed review date here. This is an agent-work instruction, not a background scheduler.
 - Before cleanup, verify exact paths are rebuildable artifacts and have no active build or open files. Move eligible inactive artifacts to macOS Trash; do not empty Trash automatically. Preserve the current Xjournal build and required dependencies.
 - Never treat source projects, documents, journal data, recordings, databases, backups, simulator data or ambiguous files as disposable caches. Leave them intact and report uncertainty. Keep scans targeted and lightweight; avoid builds or large copies for storage review.

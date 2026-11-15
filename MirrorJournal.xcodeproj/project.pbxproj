@@ -407,6 +407,40 @@
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = (
+					"$(inherited)",
+					"*.json",
+					"*.jsonl",
+					"*.ndjson",
+					"*.csv",
+					"*.tsv",
+					"*.txt",
+					"*.md",
+					"*.markdown",
+					"*.sqlite",
+					"*.sqlite-*",
+					"*.sqlite3",
+					"*.db",
+					"*.db-*",
+					"*.caf",
+					"*.wav",
+					"*.m4a",
+					"*.mp3",
+					"*.aiff",
+					"*.zip",
+					"*.tar",
+					"*.gz",
+					"*.doc",
+					"*.docx",
+					"*.pdf",
+					"*.xlsx",
+					"*.log",
+					"*.ips",
+					".env*",
+					"*.pem",
+					"*.key",
+					"*.p12",
+				);
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -454,6 +488,10 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = H2Y98P9DAR;
 				GENERATE_INFOPLIST_FILE = NO;
+				INCLUDED_SOURCE_FILE_NAMES = (
+					"$(inherited)",
+					ConversationGuide.txt,
+				);
 				INFOPLIST_FILE = Config/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 1.0;
