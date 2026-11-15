@@ -1,5 +1,7 @@
 import XCTest
 import SwiftData
+import Observation
+import os
 @testable import MirrorJournal
 
 final class FullTranscriptOrganizerTests: XCTestCase {
@@ -202,6 +204,54 @@ final class FullTranscriptOrganizerTests: XCTestCase {
                         memoryScope:{"verified-runtime"},syncTurns:{ _ in
             await capture.sync(owner:self.resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4,upload:upload)
         },reflectionScope:{"account:"+self.resumeOwner})
+    }
+    func testAutomaticRecoveryDoesNotRestartSavingWhileAwaitingCloudAck() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        var syncChecks=0, organizationCalls=0
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),
+            transcribeAudio:{_,_ in "I tried. I tried."},turnCapture:capture,
+            organizeTranscript:{_ in organizationCalls += 1; return self.fields("I tried. I tried.")})
+        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence(),
+            memoryScope:{"verified-runtime"},syncTurns:{_ in
+                syncChecks += 1
+                await capture.sync(owner:self.resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4) {_ in throw URLError(.notConnectedToInternet)}
+            },reflectionScope:{"account:"+self.resumeOwner})
+        try captions(voice,talk)
+        await voice.closed(confirmed:false,conversation:talk)
+        XCTAssertEqual(talk.state,"awaitingTranscriptAck")
+        let waitingError=voice.conversationError
+        let processingChanges=OSAllocatedUnfairLock(initialState:0)
+        withObservationTracking { _ = voice.isProcessing } onChange: { processingChanges.withLock { $0 += 1 } }
+        await voice.recoverPending(); await voice.recoverPending()
+        XCTAssertEqual(processingChanges.withLock { $0 },0,"Automatic recovery must not cycle the processing UI")
+        XCTAssertEqual(voice.conversationError,waitingError)
+        XCTAssertFalse(voice.isProcessing); XCTAssertEqual(organizationCalls,0)
+        let checksBeforeExplicitRetry=syncChecks
+        await voice.recoverPending(explicitRetry:true)
+        XCTAssertGreaterThan(syncChecks,checksBeforeExplicitRetry,"An explicit retry still attempts saving")
+        await capture.sync(owner:resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4) {$0.session_payload.revision}
+        await voice.resumeAcknowledgedOrganization()
+        XCTAssertTrue(talk.applied,voice.error ?? "")
+        XCTAssertEqual(organizationCalls,1)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
+    }
+    func testNewSourceHoldStillSurfacesWhileWaitingForCloudAck() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+            organizeTranscript:{_ in XCTFail("Held source must not organize");return self.fields("")})
+        resumeConfigure(voice,db,capture) {_ in throw URLError(.notConnectedToInternet)}
+        try captions(voice,talk); await voice.closed(confirmed:true,conversation:talk)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(talk.state,"awaitingTranscriptAck")
+        var remote=try XCTUnwrap(capture.snapshots.first { $0.conversationID == talk.id.uuidString })
+        remote.revision += 10; remote.turns[0].text="Conflicting synthetic source."
+        await capture.sync(owner:resumeOwner,inspect:{_ in [remote]},inspectOnly:true) {_ in XCTFail("No upload during inspection");return -1}
+        XCTAssertTrue(capture.hasServerRecoveryHold(sessionID:talk.id))
+        await voice.recoverPending(); await voice.resumeAcknowledgedOrganization()
+        XCTAssertTrue(voice.captionProjectionIsSourceReview)
+        XCTAssertNotNil(voice.sourceReviewNoticeKey)
+        XCTAssertFalse(talk.applied)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),0)
     }
     func testOfflineNormalEndResumesAfterAckWithoutAudioQueueOrActivationAndReplaysOnce() async throws {
         let (db,talk,capture,folder)=try fixture()
