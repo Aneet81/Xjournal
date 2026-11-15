@@ -18,12 +18,34 @@ final class JournalFlowTests: XCTestCase {
     }
     @MainActor func testSettingsConsentPersistsAndWithdrawalSurvivesRelaunch() {
         let app = launch()
-        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
-        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5)); app.buttons["allow-ai-sharing"].tap()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        guard app.navigationBars["Settings"].waitForExistence(timeout: 5) else { XCTFail("Settings navigation did not complete"); return }
+        let sharing = app.buttons["AI sharing"]
+        XCTAssertTrue(sharing.waitForExistence(timeout: 5))
+        sharing.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        XCTAssertTrue(app.navigationBars["AI sharing"].waitForExistence(timeout: 5))
+        let allow = app.buttons["allow-ai-sharing"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        reveal(allow, in: app, upwards: true)
+        allow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        // choose(true) dismisses only after its durable writes succeed.
+        guard app.navigationBars["Settings"].waitForExistence(timeout: 5) else {
+            XCTFail("Grant did not complete before relaunch: " + app.debugDescription); return
+        }
         app.terminate(); app.launch()
-        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
-        XCTAssertTrue(app.buttons["stop-ai-sharing"].waitForExistence(timeout: 5)); app.buttons["stop-ai-sharing"].tap()
-        XCTAssertTrue(app.buttons["allow-ai-sharing"].exists)
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        guard app.navigationBars["Settings"].waitForExistence(timeout: 5) else { XCTFail("Settings navigation did not complete after relaunch"); return }
+        XCTAssertTrue(sharing.waitForExistence(timeout: 5))
+        sharing.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        XCTAssertTrue(app.navigationBars["AI sharing"].waitForExistence(timeout: 5))
+        let stop = app.buttons["stop-ai-sharing"]
+        guard stop.waitForExistence(timeout: 5) else { XCTFail("Persisted consent missing after acknowledged grant"); return }
+        reveal(stop, in: app, upwards: true)
+        stop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
         app.terminate(); app.launch(); app.buttons["live-voice-toggle"].tap()
         XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
     }
