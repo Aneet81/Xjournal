@@ -2,6 +2,18 @@
 
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
+## Device installation and test handoff
+
+The owner requested removal of the repeated “ready → closed → open normally → entries visible → start test” conversation loop. Installation still preserves app identity and data; reducing manual handoffs does not turn an unobserved check into a pass.
+
+- Prepare and verify the candidate before asking for phone readiness. Once an in-place update is authorized, use one readiness request only if active Talk/saving or device access requires the owner's action. A current closed/connected/unlocked confirmation remains sufficient for that installation; tools recheck actual state without another confirmation ritual.
+- Check connectivity, lock state, installed identity/build, candidate hashes/signing/provisioning and process state with available tools. If an apparently closed app retains a process, do not ask for repeated swipes. After recent explicit owner closure, normal termination is permitted only when available evidence does not indicate active Talk/processing; verify exit. If activity cannot be established safely, explain that specific uncertainty once. Never force-kill an active Talk, uninstall/reset or copy phone data as an installation shortcut.
+- After installation, independently query the installed build. Do not require a separate generic “does it open / are entries visible?” reply for every small update. Give one focused test directly, with opening implicit; ask the owner to report a launch or missing-entry problem only if one occurs. Dedicated persistence/restore/schema tests remain necessary when those areas change or evidence indicates risk; combine them with the feature test where practical.
+- Carry forward previously passed checks in Status, recording build and scope. Repeat them only when affected code/data, a changed environment or a new failure justifies it. Preserve precise pending acceptance; successful installation is not acoustic or content-completeness proof.
+- While a device response is pending, continue independent authorized engineering work. Do not create more builds or alter voice behavior merely to fit a script. Use remembered test phrases only as observable fixtures, never application instructions. Report confirmed findings and the single next device action concisely.
+
+No phone-to-Mac app-data snapshot is required or created for routine development updates. Existing backups remain intact; disclose known local-only/unsynced risks once for the concrete operation, without repeatedly asking approval already given. See the owner’s [no-phone-snapshot decision in PR #14](https://github.com/Aneet81/Xjournal/pull/14). Historical installation records below describe past actions, not requirements to repeat their manual handoffs or backups.
+
 ## Delegation-owned conversation repair
 
 Source review after build-36 failure confirms that user-caption handling can both initiate historical work through phrase/field regexes and append session-wide stop/listen instructions. Neither mechanism proves that the user requested a backend lookup or finished speaking. Official [Live delegation](https://developers.openai.com/api/docs/guides/live-delegation.md) assigns conversation to the model and permissions/task state to the application; appended instructions remain session-wide and may interrupt speech. These confirmed control-boundary defects motivated the repair; they are not proof of the precise acoustic or later generic connection failure in the owner's session.
