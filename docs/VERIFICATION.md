@@ -1106,3 +1106,20 @@ Isolated branch `feature/private-release-resources`, based on PR #1; separate fr
 - Actual Simulator Release source fixtures in app/extension were excluded. Completed artifact contains 18 approved files; guide, Live Activity, dependency privacy manifest and deep/strict signature pass. Unexpected synthetic incremental-product fixture rejects the build wrapper; removing only that owned fixture restores passing verification.
 - Independent review found executable-presence and unreadable-directory holes; both fixed and covered. Pre-sign sandbox/recursive-input experiments failed; the final wrapper intentionally checks after Xcode finishes. Plain Xcode success alone is not clearance.
 - No hosted mutation, deployment, merge, phone install, archive deletion or real voice. Final signed device/archive/export scan and physical startup remain pending; no overall public-release readiness claim.
+
+## App Store privacy declarations and audit
+
+`feature/app-privacy-manifest` adds resources/validation/docs only, based on PR #6 and not combined with PR #4/#5. [Evidence, draft labels, primary references and gates](APP_STORE_PRIVACY.md).
+
+- All 25 script tests pass, including 3 manifest contract tests + 11 synthetic artifact checker tests. Missing/changed main manifest rejects; reason/data-type/purpose sets and nontracking booleans are checked.
+- Actual canonical Simulator Release build, final source-matched manifest inventory (19 approved files) and deep/strict signature pass. SDK Crypto manifest retained; private packaging exclusions unchanged.
+- No new native executable behavior; native/full/provider tests not rerun for declarations. No paid calls, production changes, archive export, labels/policy publication, phone installation or App Store Connect submission.
+- Independent read-only review confirms current reason codes and final local changes, with no remaining local blocker after unsupported Sensitive/Financial declarations were removed. Audio-retention reconciliation, Supabase Storage API/SDK-manifest concern and final signed-device aggregate privacy report/provider/host checks remain release blockers/gates, not covered by passing local schema tests.
+
+### PR #7 audio/provider and SDK follow-up
+
+Read-only source/current vendor/account checks are detailed in [the audio retention follow-up](APP_STORE_PRIVACY.md#audio-retention-follow-up--code-hosted-metadata-and-account-settings). XJournal Storage aggregate returns 1 bucket / 0 objects, not evidence about all historical/external copies. Existing signed-in OpenAI organization UI shows logging enabled for all projects and input/output sharing disabled; no change, key read, stored-content read or installed-key/project/ZDR binding. Do not infer zero retention.
+
+- 13 synthetic tests pass: 7 TranscriptRecoveryLifecycle, 3 PrivacyBackup and 3 FullTranscriptOrganizer. A second nonoverlapping run passes 2 FullTranscriptApplication + 9 FullTranscriptCoordinator; **24 focused cases total, zero failures/skips**. Logs `/tmp/journal-privacy-label-audit/audio-retention-tests.log` and `audio-coordinator-tests.log`.
+- Vendor fix b98cd5e explicitly adds SDK-owned FileTimestamp/C617.1 manifest/resource for file-size API; current main contains it, clean pinned 63fa5a8 does not. Latest published API release remains 2.55.6; compare is diverged (121 ahead / 15 behind). No package upgrade/checkout edit/app-level substitute introduced.
+- Independent read-only review found no factual correction or blocker in this follow-up; policy/SDK release gates remain. No new manifest/validation defect established beyond already documented policy/SDK gates, so this follow-up changes documentation only. Prior 25-script/Release19 evidence remains applicable; no redundant app build or full/native-provider suite. No microphone, physical phone, paid request, production mutation, App Store submission, merge or install.
