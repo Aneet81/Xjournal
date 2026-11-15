@@ -182,12 +182,13 @@ private final class PrivacyHTTP: URLProtocol {
         let oldRead = Task { await backup.refreshHWMTBackend() }
         try await waitFor { PrivacyHTTP.schedulePending }
         let readsBefore = PrivacyHTTP.calls.filter { $0.hasSuffix("/hwmt_backend_settings") }.count
-        let saved = await backup.saveHWMTSchedule(enabled: false, minute: 1320, threshold: 1200)
-        XCTAssertTrue(saved)
+        let saving = Task { await backup.saveHWMTSchedule(enabled: false, minute: 1320, threshold: 1200) }
+        try await waitFor { backup.hwmtSchedule?.enabled == false }
         XCTAssertEqual(backup.hwmtSchedule?.enabled, false)
         XCTAssertEqual(backup.hwmtSchedule?.hasAIConsent, false)
         PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule()
         await oldRead.value
+        let saved = await saving.value; XCTAssertTrue(saved)
         try await waitFor { PrivacyHTTP.calls.filter { $0.hasSuffix("/hwmt_backend_settings") }.count > readsBefore }
         try await waitFor { PrivacyHTTP.calls.contains { $0.hasSuffix("/hwmt_backend_jobs") } }
         XCTAssertEqual(backup.hwmtSchedule?.enabled, false)

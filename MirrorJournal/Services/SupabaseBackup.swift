@@ -292,18 +292,21 @@ import CryptoKit
     private var hwmtScheduleBusy = false
     private var hwmtScheduleSaveBusy = false
     private var hwmtScheduleRevision = UUID()
-    private var hwmtScheduleRefreshPending = false
+    private var hwmtScheduleReadWaiters: [CheckedContinuation<Void, Never>] = []
 
-    private func resumeHWMTScheduleRefresh() {
-        guard hwmtScheduleRefreshPending, !hwmtScheduleBusy, !hwmtScheduleSaveBusy else { return }
-        hwmtScheduleRefreshPending = false
-        Task { await refreshHWMTBackend() }
+    private func waitForHWMTScheduleRead() async {
+        guard hwmtScheduleBusy else { return }
+        await withCheckedContinuation { hwmtScheduleReadWaiters.append($0) }
     }
-    func refreshHWMTBackend() async {
-        guard let client, let owner = userID, let container else { return }
-        guard !hwmtScheduleBusy, !hwmtScheduleSaveBusy else { hwmtScheduleRefreshPending = true; return }
+    func refreshHWMTBackend(allowDuringSave: Bool = false) async {
+        guard let client, let owner = userID, let container,
+              !hwmtScheduleBusy, !hwmtScheduleSaveBusy || allowDuringSave else { return }
         hwmtScheduleBusy = true
-        defer { hwmtScheduleBusy = false; resumeHWMTScheduleRefresh() }
+        defer {
+            hwmtScheduleBusy = false
+            let waiters = hwmtScheduleReadWaiters; hwmtScheduleReadWaiters.removeAll()
+            waiters.forEach { $0.resume() }
+        }
         let revision = hwmtScheduleRevision
         let token = generation, scope = "account:" + owner.uuidString
         do {
@@ -373,8 +376,7 @@ import CryptoKit
         guard !hwmtScheduleSaveBusy, !enabled || (!isBusy && !hwmtScheduleBusy) else { hwmtScheduleStatus = "Wait for the current schedule change, then retry"; return false }
         hwmtScheduleSaveBusy = true
         hwmtScheduleRevision = UUID() // Reads begun before this mutation cannot restore old consent.
-        hwmtScheduleRefreshPending = true
-        defer { hwmtScheduleSaveBusy = false; resumeHWMTScheduleRefresh() }
+        defer { hwmtScheduleSaveBusy = false }
         let token = generation
         do {
             // Do not discard an uncommitted local model job during handover.
@@ -396,6 +398,10 @@ import CryptoKit
                           : (saved.ai_consent_version == nil && saved.ai_consent_at == nil && saved.ai_consent_id == nil) else { throw SupabaseBackupError.invalidRecord }
             hwmtSchedule = saved; hwmtScheduleStatus = enabled ? "Automatic server analysis enabled" : "Server analysis paused"
             defaults.set(true, forKey: "hwmt.backendManaged.account:" + owner.uuidString)
+            // The server withdrawal and cached deny are already committed; only refresh waits.
+            await waitForHWMTScheduleRead()
+            try await requireOwner(owner, token: token)
+            await refreshHWMTBackend(allowDuringSave: true)
             return true
         } catch { hwmtScheduleStatus = "Schedule not saved · reconnect and retry"; return false }
     }
