@@ -612,8 +612,9 @@ enum PersonalProfileError: LocalizedError {
         guard accessible else {return []}
         return Array((shareableTiming()?.current.values.filter{$0.held == nil && $0.parserRevision == PersonalTiming.parserRevision}.flatMap(\.reports) ?? []).sorted{$0.source.day == $1.source.day ? $0.id<$1.id : $0.source.day>$1.source.day}.prefix(8))
     }
-    func refreshTiming(now: Date = .now, calendar: Calendar = .current) {
-        guard accessible, archive.owner == scope(), let container else {return}
+    @discardableResult
+    func refreshTiming(now: Date = .now, calendar: Calendar = .current) -> Int {
+        guard accessible, archive.owner == scope(), let container else {return 0}
         do {
             let today=DateKeys.dayKey(for:now,calendar:calendar)
             let headers=try TimingEvidenceReader.headers(container:container,today:today)
@@ -624,8 +625,18 @@ enum PersonalProfileError: LocalizedError {
             let probes=Array((existing.filter{$0>(state.recheckAfter ?? "")}+existing.filter{$0<=(state.recheckAfter ?? "")}).prefix(4))
             let selected=Array(Set(Array(changed.prefix(16))+probes))
             let inputs=try TimingEvidenceReader.read(container:container,headers:headers,days:selected)
+            var parsed = 0
             for input in inputs {
+                // Rotating body reads still discover edits that preserve updatedAt.
+                // Reuse parsing only when both body evidence and hold/version match.
+                if var prior = state.current[input.day], prior.fingerprint == input.fingerprint,
+                   prior.held == input.held, prior.parserRevision == PersonalTiming.parserRevision {
+                    prior.checkedAt = now
+                    state.current[input.day] = prior
+                    continue
+                }
                 let next=PersonalTiming.parse(input,now:now)
+                parsed += 1
                 if let prior=state.current[input.day], prior.fingerprint != next.fingerprint || prior.held != next.held || prior.parserRevision != next.parserRevision {
                     if !prior.reports.isEmpty || !prior.contexts.isEmpty {state.superseded.append(prior)}
                 }
@@ -635,7 +646,8 @@ enum PersonalProfileError: LocalizedError {
             state.recheckAfter=probes.last;state.checkedAt=now;state.knownDays=headers.count
             state.pendingDays=headers.keys.filter{state.current[$0]?.header != headers[$0]?.digest || state.current[$0]?.parserRevision != PersonalTiming.parserRevision || state.current[$0]?.held != nil}.count
             try commit{$0.timing=state};timingWarning=nil
-        } catch {timingWarning="Timing context is pending; existing cache and original journals are preserved."}
+            return parsed
+        } catch {timingWarning="Timing context is pending; existing cache and original journals are preserved."; return 0}
     }
     // A derived timing view must never bypass an existing correction/dismissal.
     // Keep the original cache for provenance; do not reinterpret corrected prose as clock evidence.

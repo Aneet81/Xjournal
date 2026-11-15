@@ -7,7 +7,8 @@ enum ProfileKind: String, Codable { case preference, routine, goal }
 enum ProfileDigest {
     static func make(_ values: [String]) -> String {
         let data = (try? JSONEncoder().encode(values)) ?? Data()
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let hex = Array("0123456789abcdef".utf8)
+        return String(decoding: SHA256.hash(data: data).flatMap { [hex[Int($0 >> 4)], hex[Int($0 & 15)]] }, as: UTF8.self)
     }
     static func canonical(_ text: String) -> String {
         text.lowercased().components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ").trimmingCharacters(in: .punctuationCharacters)

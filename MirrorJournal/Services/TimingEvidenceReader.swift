@@ -14,15 +14,26 @@ import SwiftData
         var talks=FetchDescriptor<VoiceConversation>(predicate:#Predicate{$0.isJournalSession});talks.includePendingChanges=false;talks.fetchLimit=5001
         talks.propertiesToFetch=[\.id,\.journalDayKey,\.state,\.applied,\.failure]
         let voices=try c.fetch(talks);guard voices.count<=5000 else {throw PersonalProfileError.boundedRead}
-        let unknown=voices.contains{$0.journalDayKey == nil && !$0.applied && $0.state != "empty"}
+        // Read SwiftData properties once, not once per journal date. Group plain
+        // values so header construction is O(days + voices), not O(days * voices).
+        struct VoiceStatus { let id: String; let state: String; let applied: Bool; let choiceHeld: Bool }
+        var byDay: [String: [VoiceStatus]] = [:]
+        var unknown = false
+        for voice in voices {
+            let value = VoiceStatus(id: voice.id.uuidString, state: voice.state, applied: voice.applied,
+                                    choiceHeld: voice.failure == AudioRecoveryLedger.choiceHoldMessage)
+            if let day = voice.journalDayKey { byDay[day, default: []].append(value) }
+            else if !value.applied && value.state != "empty" { unknown = true }
+        }
         return Dictionary(uniqueKeysWithValues: rows.filter{DateKeys.isValidDayKey($0.dayKey) && $0.dayKey<=today}.map { entry in
-            let relevant=voices.filter{$0.journalDayKey == entry.dayKey}
-            let held=(unknown && (entry.archiveImportVersion==0 || !relevant.isEmpty)) || relevant.contains{(!$0.applied && $0.state != "empty") || $0.failure==AudioRecoveryLedger.choiceHoldMessage}
-            let status=relevant.sorted{$0.id.uuidString<$1.id.uuidString}.flatMap{[$0.id.uuidString,$0.state,String($0.applied),String($0.failure==AudioRecoveryLedger.choiceHoldMessage)]}
+            let relevant = byDay[entry.dayKey] ?? []
+            let held=(unknown && (entry.archiveImportVersion==0 || !relevant.isEmpty)) || relevant.contains{(!$0.applied && $0.state != "empty") || $0.choiceHeld}
+            let status=relevant.sorted{$0.id<$1.id}.flatMap{[$0.id,$0.state,String($0.applied),String($0.choiceHeld)]}
             let digest=ProfileDigest.make([entry.dayKey,String(entry.updatedAt.timeIntervalSinceReferenceDate),entry.wakeUp,entry.bedtime,String(entry.archiveImportVersion),String(held)]+status)
             return (entry.dayKey,Header(day:entry.dayKey,digest:digest,updatedAt:entry.updatedAt,imported:entry.archiveImportVersion != 0,held:held ? "Pending, unresolved or recovery-held voice source":nil))
         })
     }
+
     static func read(container: ModelContainer, headers: [String: Header], days: [String]) throws -> [PersonalTiming.Input] {
         guard days.count<=32 else {throw PersonalProfileError.boundedRead}
         let c=ModelContext(container);c.autosaveEnabled=false
