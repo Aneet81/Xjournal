@@ -33,9 +33,9 @@ A separate [manual preparation workflow](MANUAL_RELEASE_PREPARATION.md) is now p
 5. **TestFlight gate.** Confirm Apple Developer membership, App Store Connect app/bundle access and distribution signing first. Upload only the approved archive through an explicitly authorized action, wait for processing, resolve export-compliance/privacy declarations and choose testers. Record the exact App Store Connect version/build and upload result. Test the delivered TestFlight artifact on a physical device, including account/consent, existing-data continuity, Talk/End, interruption/offline retry, cloud acknowledgments and recall. Follow the no-snapshot device preflight. Report real model/hosted/physical evidence separately; do not activate microphones or paid services unattended.
 6. **Publish separately.** TestFlight acceptance is not public release approval. Obtain explicit submission/publication approval and satisfy listing, age, privacy, export, support and backend gates. Track phased release/monitoring and a reviewed rollback plan. An older binary can be incompatible with newer schema or consent requirements; never uninstall/reset or reverse production migrations as an assumed rollback.
 
-## Open dependencies and where their detail lives
+## Historical PR dependencies and current release gates
 
-Remote open PRs were inspected on November 12. This map describes dependencies; it does not merge them or declare them accepted. Recheck exact heads before integration.
+The table below preserves the November 12 integration dependency map. It is historical: the stack is now resolved in main. See [current delivery](STATUS.md#current-delivery-baseline) and [remaining service/artifact dependencies](ARCHITECTURE_FOLLOW_UP.md#3-release-dependencies-before-architectural-refactoring). Do not recreate or reapply these PRs. Source integration does not satisfy hosted activation or distribution gates.
 
 | Work | Current dependency / guidance |
 | --- | --- |
@@ -48,7 +48,7 @@ Remote open PRs were inspected on November 12. This map describes dependencies; 
 | Export compliance | [PR #12](https://github.com/Aneet81/Xjournal/pull/12), base #11; `docs/EXPORT_COMPLIANCE_DRAFT.md`. Draft evidence is not a filed declaration or legal determination. |
 | Device-update policy | [PR #14](https://github.com/Aneet81/Xjournal/pull/14), base #1; [DEVICE_UPDATE_POLICY](DEVICE_UPDATE_POLICY.md). Supersedes old snapshot gates in pending branches. |
 
-Only #1, #3–#12 and #14 were returned as open. PR #13 (SELF TALK naming) is confirmed merged on November 11 at 20:09:24 UTC into its listing base, not main; #9 remains open. Merging into an unmerged dependency does not release those naming changes. Inspect actual integrated source/artifacts.
+At that November 12 inspection, only #1, #3–#12 and #14 were returned as open. PR #13 (SELF TALK naming) is confirmed merged on November 11 at 20:09:24 UTC into its listing base, not main; #9 remains open. Merging into an unmerged dependency does not release those naming changes. Inspect actual integrated source/artifacts.
 
 ## Release provenance record
 
