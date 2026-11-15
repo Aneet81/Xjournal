@@ -206,6 +206,12 @@ private struct TurnOutbox: Codable {
     private let url: URL
     private let write: (Data, URL) throws -> Void
     private var archive = Archive()
+    // RAM-only proof of exact bytes already fully decoded, or encoded by this writer.
+    // Disk is still read/hashed on every persist; metadata alone is never trusted.
+    @ObservationIgnored private var verifiedDisk: (digest: SHA256.Digest, generation: Int)?
+    #if DEBUG
+    @ObservationIgnored private(set) var diskValidationDecodeCount = 0
+    #endif
     private var loadFailed = false
     private var localConflict = false
     private var diskCurrent = true
@@ -283,7 +289,8 @@ private struct TurnOutbox: Codable {
         self.url = directory.appending(path: "outbox.json"); self.write = write
         do {
             if FileManager.default.fileExists(atPath: url.path) {
-                archive = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: url))
+                let data = try Data(contentsOf: url)
+                archive = try JSONDecoder().decode(Archive.self, from: data)
                 guard archive.version == 1 else { throw CaptureError.invalid }
                 for record in archive.records {
                     for copy in record.serverCopies ?? [] {
@@ -292,6 +299,7 @@ private struct TurnOutbox: Codable {
                     }
                     if record.acceptedServerDigest != nil, acceptedCopy(record) == nil { throw CaptureError.invalid }
                 }
+                verifiedDisk = (SHA256.hash(data: data), archive.generation)
                 for i in archive.records.indices where archive.records[i].session.state == "capturing" {
                     archive.records[i].session.state = "interrupted"
                     // The restart time is not the actual time speech stopped.
@@ -611,13 +619,24 @@ private struct TurnOutbox: Codable {
     private func persist() throws {
         // One app writer, serialized by MainActor. Reject a second instance's stale disk snapshot.
         if FileManager.default.fileExists(atPath: url.path) {
-            let disk = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: url))
-            guard disk.generation == archive.generation else { throw CaptureError.conflict }
+            let data = try Data(contentsOf: url)
+            let digest = SHA256.hash(data: data)
+            if verifiedDisk?.generation != archive.generation || verifiedDisk?.digest != digest {
+                #if DEBUG
+                diskValidationDecodeCount += 1
+                #endif
+                // Changed bytes still undergo the original complete decode. A matching
+                // generation alone must not accept malformed records or a stale writer.
+                let disk = try JSONDecoder().decode(Archive.self, from: data)
+                guard disk.generation == archive.generation else { throw CaptureError.conflict }
+            }
         }
         var next = archive; next.generation += 1
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try write(JSONEncoder().encode(next), url)
+        let data = try JSONEncoder().encode(next)
+        try write(data, url)
         archive.generation = next.generation
+        verifiedDisk = (SHA256.hash(data: data), next.generation)
     }
 
     /// Joining End callers wait for the existing serialized pass, not a new uploader.

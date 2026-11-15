@@ -8,6 +8,10 @@ Capture is always enabled for new talks. Settings retains upload pause and exist
 
 An immutable pending request keeps its original format for lost-ack replay. Retired legacy requests are excluded after authenticated retirement-ID lookup; the server no longer accepts schema 3. Their local evidence is retained. Receipts must match both session and revision. New cloud writes do not create legacy conversation/fragment rows. Local transcripts are retained after acknowledgment.
 
+## Local checkpoint disk validation
+
+Every persist still reads the actual on-disk outbox before its synchronous atomic write. A RAM-only SHA-256/generation pair records bytes fully decoded on successful opening or successfully encoded/written by this instance. Identical bytes at the same generation skip redundant full-archive decoding; any difference runs the original complete decode and generation comparison. File size, timestamps or generation alone never authorize reuse. The proof advances only after a successful write; unchanged schema, source ordering, upload receipts and corruption/stale-writer holds remain. This is not a cross-process locking guarantee: the original read/check/write race boundary is unchanged. No source is pruned or truncated. Whole-archive encoding and other caption work remain synchronous.
+
 ## Historical legacy completion-marker compatibility
 
 The following bridge describes the pre-retirement upgrade. It is not an available production write route after retirement; local decoders/evidence remain for recovery.

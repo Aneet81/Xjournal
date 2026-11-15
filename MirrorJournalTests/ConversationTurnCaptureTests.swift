@@ -18,6 +18,48 @@ import SwiftData
     private let day="2026-11-04"
     private let date=Date(timeIntervalSince1970:1793797200)
 
+    func testKnownDiskBytesAvoidFullArchiveDecodeAcrossCaptionsAndReceipts() async throws {
+        let folder = directory(), id = UUID()
+        let store = ConversationTurnCapture(enabled: true, directory: folder)
+        store.begin(id: id, startedAt: date, dayKey: day)
+        for index in 0..<30 {
+            store.receive(try event("cached-\(index)", "Original words. ", index.isMultiple(of: 2) ? "user" : "assistant", Double(index * 1000), Double(index * 1000 + 500)), sessionID: id)
+        }
+        store.finish(id: id, confirmed: true)
+        await store.sync(owner: "owner", drainClosed: true) { $0.session_payload.revision }
+        XCTAssertNil(store.localError)
+        XCTAssertEqual(store.diskValidationDecodeCount, 0)
+        XCTAssertFalse(store.hasPending)
+        let expected = store.snapshots[0]
+        let reopened = ConversationTurnCapture(enabled: true, directory: folder)
+        XCTAssertEqual(reopened.snapshots[0], expected)
+        XCTAssertEqual(reopened.diskValidationDecodeCount, 0)
+    }
+    func testChangedSameGenerationMalformedRecordsCannotUseVerifiedDiskCache() throws {
+        let folder = directory(), id = UUID(), url = folder.appending(path: "outbox.json")
+        let store = ConversationTurnCapture(enabled: true, directory: folder)
+        store.begin(id: id, startedAt: date, dayKey: day)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        object["records"] = "malformed records with unchanged generation"
+        let changed = try JSONSerialization.data(withJSONObject: object)
+        try changed.write(to: url, options: .atomic)
+        store.receive(try event("late", "Keep this pending."), sessionID: id)
+        XCTAssertEqual(store.diskValidationDecodeCount, 1)
+        XCTAssertNotNil(store.localError)
+        XCTAssertEqual(try Data(contentsOf: url), changed)
+    }
+    func testChangedValidSameGenerationBytesStillUseOriginalGenerationValidation() throws {
+        let folder = directory(), id = UUID(), url = folder.appending(path: "outbox.json")
+        let store = ConversationTurnCapture(enabled: true, directory: folder)
+        store.begin(id: id, startedAt: date, dayKey: day)
+        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
+        try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]).write(to: url, options: .atomic)
+        store.receive(try event("next", "Saved after equivalent JSON formatting."), sessionID: id)
+        XCTAssertNil(store.localError)
+        XCTAssertEqual(store.diskValidationDecodeCount, 1)
+        store.receive(try event("last", " Still saved.", "user", 200, 300), sessionID: id)
+        XCTAssertEqual(store.diskValidationDecodeCount, 1)
+    }
     func testJoiningEndWaitsForFinalClosedAckWithOneUploaderAndMultipleWaiters() async throws {
         let store=ConversationTurnCapture(enabled:true,directory:directory()),id=UUID()
         store.begin(id:id,startedAt:date,dayKey:day)
