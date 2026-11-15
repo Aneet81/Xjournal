@@ -205,6 +205,37 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             await capture.sync(owner:self.resumeOwner,drainClosed:true,waitForCompletion:true,immutableSessionStorage:true,storageVersion:4,upload:upload)
         },organizationSaved:organizationSaved,reflectionScope:{"account:"+self.resumeOwner})
     }
+    func testDateLookupDoesNotExcludeLaterDialogueFromTheFullSavedSource() async throws {
+        let (db,talk,capture,folder)=try fixture()
+        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
+            organizeTranscript:{_ in self.fields("Later synthetic day note.")})
+        resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
+        let started=expectation(description:"Historical read suspended")
+        var pending:CheckedContinuation<DayMemory,Never>?
+        let memory=SingleDayMemory(read:{ day in
+            await withCheckedContinuation {pending=$0;started.fulfill()}
+        },answer:{_,_,_,_ in ""})
+        voice.live.recall.configure(scope:{"fixture"},active:{true},settleDelay:.milliseconds(5),load:{question,prior,resolved in
+            .init(text:try await memory.reply(to:question,priorRequests:prior,didResolve:resolved))
+        },send:{_ in})
+        let lines=[("user","Earlier synthetic day note."),("user","Read August 3, 2026."),("assistant","Checking that day."),("user","Later synthetic day note."),("assistant","What happened next?")]
+        for (index,line) in lines.enumerated() {
+            let event=try LiveVoiceEvent(data:JSONSerialization.data(withJSONObject:["type":line.0 == "user" ? "session.input_transcript.delta":"session.output_transcript.delta","event_id":"date-source-\(index)","delta":line.1,"start_ms":index*1000,"end_ms":index*1000+500]))
+            voice.live.recall.receive(event)
+            try voice.captureCaption(event,conversation:talk)
+            if index == 1 {
+                voice.live.recall.delegate(id:"synthetic-date-lookup",offsetMS:1600)
+                await fulfillment(of:[started],timeout:2)
+            }
+        }
+        voice.live.recall.cancel()
+        pending?.resume(returning:DayMemory(day:"2026-08-03",records:[],issues:[]))
+        await voice.closed(confirmed:true,conversation:talk)
+        let raw=try capture.transcriptPackage(sessionID:talk.id).transcript
+        for line in lines {XCTAssertTrue(raw.contains(line.1))}
+        XCTAssertTrue(talk.applied)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
+    }
     func testDurableReceiptTriggersBackupForEmptyAndNonemptyResultsWithoutNavigation() async throws {
         for text in ["", "I tried. I tried."] {
             let (db,talk,capture,folder)=try fixture()

@@ -32,7 +32,7 @@ struct SessionTranscript: Codable, Equatable {
     }
 
     /// Identity deduplicates an operation, never words within its result.
-    struct RecoveryAppend: Codable, Equatable {
+    struct RecoveryAppend: Codable, Equatable, Sendable {
         let operationID: UUID
         let text: String
     }

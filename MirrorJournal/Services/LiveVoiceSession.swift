@@ -356,8 +356,9 @@ final class LiveVoiceSession {
                                 }
                             }
                         } catch {
-                            if self?.generation == token {
-                                self?.fail("Audio couldn't be sent. Check the connection and try again.")
+                            if let self, self.generation == token, !self.didClose {
+                                AppDiagnostics.shared.record(.voiceSendFailed, context: AppDiagnostics.shared.context(sessionID: self.diagnosticSessionID), failure: .category(error))
+                                self.fail("Audio couldn't be sent. Check the connection and try again.")
                             }
                         }
                     }
@@ -389,6 +390,7 @@ final class LiveVoiceSession {
             }
         } catch {
             if !didClose, generation == token {
+                AppDiagnostics.shared.record(.voiceReceiveFailed, context: AppDiagnostics.shared.context(sessionID: diagnosticSessionID), failure: .category(error), count: socket.map { Int($0.closeCode.rawValue) })
                 fail("Voice disconnected. Check the key, credit, and connection.")
             }
         }
@@ -434,6 +436,7 @@ final class LiveVoiceSession {
     }
 
     func receivedServerClose() {
+        AppDiagnostics.shared.record(.voiceRemoteClosed, context: AppDiagnostics.shared.context(sessionID: diagnosticSessionID), confirmed: state == .closing)
         if state == .closing { finish(confirmed: true) }
         else { fail("Voice ended unexpectedly. Saved microphone audio is queued for recovery.") }
     }
@@ -484,7 +487,9 @@ final class LiveVoiceSession {
             // authentication, quota, session, server or moderation failures just because IDs match.
             let requestRejections: Set<String> = ["context_injection_incomplete", "invalid_request_error",
                 "invalid_event", "invalid_value", "invalid_parameter", "unsupported_parameter"]
-            if (recent || memory), requestRejections.contains(code) {
+            let missingCode = detail["code"] == nil || detail["code"] is NSNull
+            let unclassifiedRequestRejection = missingCode && detail["type"] as? String == "invalid_request_error"
+            if (recent || memory), requestRejections.contains(code) || unclassifiedRequestRejection {
                 AppDiagnostics.shared.record(.contextAppendRejected, context: memoryRequest?.trace ?? AppDiagnostics.shared.context(sessionID: diagnosticSessionID), failure: .validation)
                 if recent { recentDelivery.cancel() }
                 if memory, memoryRequest?.request == memoryDelivery.requestIdentity { recall.cancel() }
@@ -498,6 +503,9 @@ final class LiveVoiceSession {
             pendingContext.remove(id)
             return
         }
+        let classification: AppDiagnostics.Failure = ["invalid_api_key", "authentication_error", "permission_denied"].contains(code) ? .permission
+            : (detail["type"] as? String == "invalid_request_error" ? .validation : .operation)
+        AppDiagnostics.shared.record(.voiceCommandRejected, context: AppDiagnostics.shared.context(sessionID: diagnosticSessionID), failure: classification)
         fail("Voice error (\(code)). Try again.")
     }
 

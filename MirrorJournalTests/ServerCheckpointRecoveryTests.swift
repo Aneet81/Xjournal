@@ -24,6 +24,17 @@ final class ServerCheckpointRecoveryTests: XCTestCase {
         var session = store(folder(), id: id, events: events).snapshots[0]; session.revision = revision
         return session
     }
+    func testRecoveryFingerprintEncodingRunsOffMainAndKeepsExactDigestBytes() async throws {
+        let session=TurnSession(conversationID:UUID().uuidString,dayKey:day,timeZone:"UTC",startedAt:date,state:"ended")
+        let baseline=ConversationTurnCapture.RecoveryBaseline(session:session,pieces:[],conflicts:[],acknowledgedRevision:0,acknowledgedSourceIDs:[],inFlight:nil,acceptedServerDigest:nil)
+        let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
+        let expected=SHA256.hash(data:try encoder.encode(baseline)).map{String(format:"%02x",$0)}.joined()
+        let result=await ConversationTurnCapture.inspectionFingerprints([baseline],willHash:{XCTAssertFalse(Thread.isMainThread)})
+        XCTAssertEqual(result,[expected])
+        var changed=baseline;changed.acknowledgedRevision=1
+        let next=await ConversationTurnCapture.inspectionFingerprints([changed])
+        XCTAssertNotEqual(next,result,"Freshness must still include acknowledgment changes")
+    }
     func testSchema4InterruptedAcknowledgmentAllowsLocalRecoveryCompletion() async throws {
         let directory=folder(),id=UUID()
         let capture=ConversationTurnCapture(enabled:true,directory:directory)

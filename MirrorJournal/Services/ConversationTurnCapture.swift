@@ -3,7 +3,7 @@ import CryptoKit
 import Observation
 
 /// GPT-Live does not provide completed-turn IDs or word-aligned playback receipts.
-struct TurnPlayback: Codable, Equatable {
+struct TurnPlayback: Codable, Equatable, Sendable {
     var playedFrames: Int64 = 0
     var queuedFrames: Int64 = 0
     var stopped = false
@@ -28,7 +28,7 @@ struct CapturedTurn: Codable, Equatable, Identifiable {
     var changedAtRevision: Int
 }
 
-struct TurnSession: Codable, Equatable {
+struct TurnSession: Codable, Equatable, Sendable {
     var schemaVersion = 2
     var conversationID: String
     var dayKey: String
@@ -134,7 +134,7 @@ struct StoredConversation: Codable, Equatable {
     }
 }
 
-struct TurnCheckpoint: Codable, Equatable {
+struct TurnCheckpoint: Codable, Equatable, Sendable {
     var session_payload: TurnSession
     var expected_revision: Int
     // Persist the request format so upgrading cannot change a lost-ack replay.
@@ -142,7 +142,7 @@ struct TurnCheckpoint: Codable, Equatable {
 }
 
 /// Local event pieces are recovery evidence during staging, never new cloud rows in this protocol.
-struct TurnPiece: Codable, Equatable {
+struct TurnPiece: Codable, Equatable, Sendable {
     var id: String; var speaker: String; var text: String
     var startMS: Double?; var endMS: Double?; var sequence: Int; var receivedAt: Date
 }
@@ -742,18 +742,25 @@ private struct TurnOutbox: Codable {
         syncError = failures.first ?? archive.records.filter { !retiredCloudSessions.contains($0.session.conversationID.lowercased()) }.compactMap { $0.serverHold?.status }.first
     }
 
-    private struct RecoveryBaseline: Encodable {
+    struct RecoveryBaseline: Encodable, Sendable {
         var session: TurnSession; var pieces: [TurnPiece]; var conflicts: [TurnPiece]
         var acknowledgedRevision: Int; var acknowledgedSourceIDs: [String]; var inFlight: TurnCheckpoint?
         var acceptedServerDigest: String?
     }
-    private func encodedDigest<T: Encodable>(_ value: T) throws -> String {
+    nonisolated private static func encodedDigest<T: Encodable>(_ value: T) throws -> String {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         return SHA256.hash(data: try encoder.encode(value)).map { String(format: "%02x", $0) }.joined()
     }
-    private func serverDigest(_ session: TurnSession) throws -> String { try encodedDigest(session) }
+    nonisolated static func inspectionFingerprints(_ baselines: [RecoveryBaseline],
+                                                   willHash: (@Sendable () -> Void)? = nil) async -> [String?] {
+        await Task.detached(priority: .utility) {
+            willHash?()
+            return baselines.map { try? Self.encodedDigest($0) }
+        }.value
+    }
+    private func serverDigest(_ session: TurnSession) throws -> String { try Self.encodedDigest(session) }
     private func baseFingerprint(_ record: TurnOutbox) throws -> String {
-        try encodedDigest(RecoveryBaseline(session: record.session, pieces: record.pieces, conflicts: record.conflictingPieces,
+        try Self.encodedDigest(RecoveryBaseline(session: record.session, pieces: record.pieces, conflicts: record.conflictingPieces,
             acknowledgedRevision: record.acknowledgedRevision, acknowledgedSourceIDs: (record.acknowledgedSourceIDs ?? []).sorted(),
             inFlight: record.inFlight, acceptedServerDigest: record.acceptedServerDigest))
     }
@@ -847,12 +854,24 @@ private struct TurnOutbox: Codable {
     private func inspectClosed(owner: String, fingerprints: inout [String: String], skippingImmutable: Bool,
                                inspect: ([ServerCheckTarget]) async throws -> [TurnSession]) async {
         while diskCurrent && archive.owner == owner {
-            let targets = archive.records.compactMap { record -> (ServerCheckTarget, String)? in
-                guard !retiredCloudSessions.contains(record.session.conversationID.lowercased()), record.session.state != "capturing",
-                      !(skippingImmutable && [3, 4].contains(record.acknowledgedStorageVersion ?? 0) && record.serverHold == nil && record.inFlight == nil && record.acknowledgedRevision >= record.session.revision),
-                      let fingerprint = try? baseFingerprint(record),
-                      fingerprints[record.session.conversationID] != fingerprint else { return nil }
-                return (ServerCheckTarget(sessionID: record.session.conversationID, dayKey: record.session.dayKey), fingerprint)
+            // Snapshot only immutable values on MainActor. Sorted JSON encoding and
+            // hashing every retained source belongs off the UI executor.
+            let candidates = archive.records.filter { record in
+                !retiredCloudSessions.contains(record.session.conversationID.lowercased()) && record.session.state != "capturing"
+                    && !(skippingImmutable && [3, 4].contains(record.acknowledgedStorageVersion ?? 0)
+                         && record.serverHold == nil && record.inFlight == nil && record.acknowledgedRevision >= record.session.revision)
+            }.map { record in
+                RecoveryBaseline(session: record.session, pieces: record.pieces, conflicts: record.conflictingPieces,
+                    acknowledgedRevision: record.acknowledgedRevision,
+                    acknowledgedSourceIDs: (record.acknowledgedSourceIDs ?? []).sorted(),
+                    inFlight: record.inFlight, acceptedServerDigest: record.acceptedServerDigest)
+            }
+            guard !candidates.isEmpty else { return }
+            let calculated = await Self.inspectionFingerprints(candidates)
+            guard !Task.isCancelled, diskCurrent, archive.owner == owner else { return }
+            let targets = zip(candidates, calculated).compactMap { candidate, digest -> (ServerCheckTarget, String)? in
+                guard let digest, fingerprints[candidate.session.conversationID] != digest else { return nil }
+                return (ServerCheckTarget(sessionID: candidate.session.conversationID, dayKey: candidate.session.dayKey), digest)
             }
             guard !targets.isEmpty else { return }
             for scopedTarget in targets {

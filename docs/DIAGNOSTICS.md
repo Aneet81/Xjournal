@@ -45,3 +45,7 @@ Fixed events audioRouteObserved/Changed/Recovered/Failed/Channels expose numeric
 
 
 Conversational output cancellation adds the fixed `playbackInterrupted` event with only the number of discarded PCM frames. It identifies a local flush, not speech detection accuracy or provider cancellation. Captions, audio and user wording are never added to this event. The strict reader accepts this fixed label and continues to reject unknown fields/labels.
+
+## Unexpected Live termination origins
+
+Fixed events `voiceSendFailed`, `voiceReceiveFailed`, `voiceCommandRejected` and `voiceRemoteClosed` distinguish runtime paths. Send/receive failures use existing fixed failure categories; receive also records the numeric WebSocket close code in the bounded count field. Receive includes parsing/playback processing and is not proof of a transport-only fault. Fatal command rejection classifies only fixed authentication/request categories, never arbitrary codes or provider messages. Remote-close `confirmed` means the app was already closing; it is not proof of heard audio or transcript completeness. No error reason, transcript, token or URL is added. The strict reader recognizes only these explicit labels.

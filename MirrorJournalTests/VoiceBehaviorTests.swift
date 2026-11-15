@@ -133,6 +133,24 @@ import XCTest
         XCTAssertEqual((audio["output"] as? [String:String])?["voice"],"meridian")
     }
     func settle() async { for _ in 0..<20 { await Task.yield() } }
+    func testMissingCodeOptionalContextRejectionDoesNotEndConversation() async throws {
+        for nullCode in [false,true] {
+            let delivery=VoiceLookupDelivery(),live=LiveVoiceSession(memoryDelivery:delivery)
+            live.onClosed={_ in XCTFail("Optional context rejection must not finalize capture")}
+            var id=""
+            try await live.sendMemoryContext(requestID:delivery.requestIdentity,type:"session.thinking.append",delegation:"synthetic",content:"synthetic") {id=$0["event_id"] as? String ?? ""}
+            var error:[String:Any] = ["type":"invalid_request_error","client_event_id":id]
+            if nullCode { error["code"]=NSNull() }
+            live.handleVoiceError(error)
+            XCTAssertEqual(live.state,.idle)
+            XCTAssertTrue(live.pendingMemoryContext.isEmpty)
+        }
+    }
+    func testMissingCodeForUnknownOrAuthenticationErrorStillFailsClosed() {
+        for error:[String:Any] in [["type":"invalid_request_error","client_event_id":"unknown"],["type":"authentication_error"]] {
+            let live=LiveVoiceSession();live.handleVoiceError(error);XCTAssertEqual(live.state,.failed)
+        }
+    }
     func testOutOfOrderAppendAcknowledgmentsKeepTheirOriginatingRequestTrace() async throws {
         let delivery=VoiceLookupDelivery(),live=LiveVoiceSession(memoryDelivery:delivery)
         let log=AppDiagnostics.shared

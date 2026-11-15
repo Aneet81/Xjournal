@@ -2,6 +2,14 @@
 
 The original backup hang in builds 1/3/4 was fixed by avoiding discarded legacy raw snapshots in active backup. That repair remains present in build 29. It was not a guarantee against unrelated later main-thread work. The build-29 history and build-30 audio findings and local follow-ups are below; earlier installation evidence remains historical.
 
+## Build 37 recovery inspection hangs
+
+Physical reports match November 15 America/New_York stalls at 07:26:00.476 (558 ms) and 07:26:04.126 (513 ms). Both main-thread stacks enter `ConversationTurnCapture.inspectClosed` → `baseFingerprint` → sorted JSON encoding/SHA-256. These occur after the unexpected voice failure, so they do not establish its cause. Only technical Diagnostics and these two exact app reports were retrieved; no transcript, recording or recovery-content file was copied.
+
+The follow-up snapshots Sendable value baselines on MainActor and performs bulk JSON encoding/hashing in a utility detached task. After suspension it rechecks cancellation, current disk and owner, while existing response-side per-record baseline gates reject changed sources. Sorted encoding and digest inputs remain identical; there is no persisted schema or source rewrite. Individual response checks and other persistence still run on MainActor: this is a repair for the matched bulk scan, not a universal latency guarantee. [Apple responsiveness guidance](https://developer.apple.com/documentation/xcode/improving-app-responsiveness).
+
+Synthetic verification asserts the real hash worker runs off the main thread and produces identical digest bytes, plus changed acknowledgment revisions produce changed fingerprints. Existing owner/source mutation recovery tests pass. Final focused 186 and full 625 XCTest + 11 Swift Testing pass; paid/native network/private archive cases excluded. Actual phone remeasurement and unexpected-ending/source-completeness acceptance remain open. [Verification](VERIFICATION.md#build-37-transcript-continuity-and-unexpected-end-follow-up).
+
 ## Build 30 Bluetooth transition and End hardware waits
 
 The owner reported a brief screen hang switching live speaker output to Bluetooth; speech/capture continued afterward. The screenshot's 807 ms incident is matched by a build-30 physical report at **08:59:08.329–08:59:09.136 America/New_York, November 13**. All 80 main-thread samples pass through `LiveVoiceAudio.beginPlayback` → `AVAudioPlayerNode.play` → audio-clock I/O-cycle wait. Fixed-schema route diagnostics record recovery to 16 kHz input four milliseconds before the sampled stall. This is a hardware wait on MainActor, separate from the previously repaired journal-history CPU work.
