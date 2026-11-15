@@ -1,10 +1,13 @@
 # Journal Voice: start here
 
+At the beginning of each new task, and after context compaction, read ENGINEERING_PRINCIPLES.md and apply its engineering philosophy throughout your work.
+
 ## Repository and privacy rules
 
 - Canonical repository: `git@github.com:Aneet81/Xjournal.git` (private).
 - Use only the root `MirrorJournal.xcodeproj` in this workspace. Do not create another project/export copy or similarly named app project unless the owner explicitly requests one. Build products and private data backups are not project copies.
 - Reuse the existing Journal Voice app identity (`com.aneet.mirrorjournal`) and update installations in place. Do not create version-named app copies or separate user installations. Use the existing canonical build-output location; Simulator/test products are distinct from installed apps and their data containers must be inspected before cleanup.
+- Before treating any Release product as distributable, run `scripts/verify_release_artifact.py` on the completed app/archive (and the final exported app). Keep its resource allowlist reviewed; Git ignore does not exclude build resources. Never distribute the personal Debug seed archive. See docs/RELEASE_RESOURCE_PRIVACY.md.
 - Before committing, inspect the staged diff. Never commit credentials, personal journal data, transcripts, recordings, device backups, or build/test artifacts. Keep the existing private-file exclusions in `.gitignore`.
 
 ## Git workflow, review and release gates
@@ -28,6 +31,7 @@
 
 | Document | When to read |
 | --- | --- |
+| [Engineering principles](ENGINEERING_PRINCIPLES.md) | Engineering philosophy for every task and after context compaction. |
 | [README.md](README.md) | Opening/building the project or orienting a new session. |
 | [REQUIREMENTS.md](REQUIREMENTS.md) | Before changing user-visible behavior, data handling or constraints. |
 | [Architecture and file map](docs/ARCHITECTURE.md) | Before choosing which source files to inspect or change. |
@@ -63,6 +67,6 @@
 ## Storage upkeep
 
 - Keep Xjournal as the active build focus. Avoid retaining obsolete generated exports, duplicate build products, temporary dependency installs and disposable caches after their task is complete.
-- During active work, review storage on the first work session when five days have elapsed since the last review (last reviewed November 5, 2026; next due November 10); record each completed review date here. This is an agent-work instruction, not a background scheduler.
+- During active work, review storage on the first work session when five days have elapsed since the last review (last reviewed November 14, 2026; next due November 19); record each completed review date here. This is an agent-work instruction, not a background scheduler.
 - Before cleanup, verify exact paths are rebuildable artifacts and have no active build or open files. Move eligible inactive artifacts to macOS Trash; do not empty Trash automatically. Preserve the current Xjournal build and required dependencies.
 - Never treat source projects, documents, journal data, recordings, databases, backups, simulator data or ambiguous files as disposable caches. Leave them intact and report uncertainty. Keep scans targeted and lightweight; avoid builds or large copies for storage review.
