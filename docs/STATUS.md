@@ -4,6 +4,10 @@ The current PR-resolution candidate combines the reviewed voice/typed-organizati
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Encryption/export compliance — draft only
+
+Integrated PR #11 source/dependencies and a fresh Simulator Release app/extension were audited. Observed cryptography uses Apple OS facilities, including Swift Crypto's Apple-platform delegation; OS-only documentation treatment is a proposed path, not a final classification. Both export plist keys are absent and unchanged. Legal entity, territories, final device archive, App Store Connect records and any reporting/declaration requirements remain unresolved. No runtime/configuration change or submission. [Inventory, draft answers, official sources and proof limits](EXPORT_COMPLIANCE_DRAFT.md).
+
 ## Voice interaction — build 37 improves conversation; next candidate remains under verification
 
 PR #21 preserves GPT-Live semantic delegation and conversational style. The owner confirms build 37 opens with existing entries and improved natural back-and-forth. The owner now confirms the full session transcript is complete. The current omission concerns organized Journal: lookup questions and later historical discussion are absent despite being present in raw source. This supersedes the earlier report that the raw transcript was incomplete. Acoustic precision beyond that owner confirmation is not independently measured.
