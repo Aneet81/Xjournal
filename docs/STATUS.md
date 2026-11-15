@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Development and release workflow
+
+[Workflow](DEVELOPMENT_RELEASE_WORKFLOW.md) separates verified Debug/Release/shared identity from proposed approved-commit checkout, archive/signing, TestFlight and publication gates. GitHub Actions currently reports zero runs; no native release automation is established. Documentation only; no build, tag, merge, deployment, install or phone-data copy. Based on PR #14 device policy; other release PRs remain separate.
+
 ## Age rating — draft only; audience and AI content evaluation pending
 
 A separate documentation audit maps current capabilities to Apple’s public descriptors. Private journals are distinguished from broad-distribution UGC and AI dialogue from member messaging; wellness is present. Open-ended generated/read-back content frequencies, intended audience and safety controls need decisions/evidence before a calculated rating can be claimed. No App Store Connect submission, runtime change, paid call or deployment. [Draft answers, evidence and gates](app-store/AGE_RATING_DRAFT.md).
