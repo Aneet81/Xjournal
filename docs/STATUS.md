@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Encryption/export compliance — draft only
+
+Integrated PR #11 source/dependencies and a fresh Simulator Release app/extension were audited. Observed cryptography uses Apple OS facilities, including Swift Crypto's Apple-platform delegation; OS-only documentation treatment is a proposed path, not a final classification. Both export plist keys are absent and unchanged. Legal entity, territories, final device archive, App Store Connect records and any reporting/declaration requirements remain unresolved. No runtime/configuration change or submission. [Inventory, draft answers, official sources and proof limits](EXPORT_COMPLIANCE_DRAFT.md).
+
 ## Gateway and consent integration — review candidate only
 
 A dedicated integration branch combines PR #4 and the exact PR #5 head without changing either PR. Final gateway HTTP dispatch checks account and originating consent together; Live authorization renewal checks permission independently of UI updates. Synthetic regressions cover withdrawal during auth, final revoke/reallow and headless renewal. Follow-up also closes the Debug direct-HTTP actor-hop gap and replaces the private-fixture requirement in normal tests with synthetic archive proof plus an explicit opt-in gate. No production, deployment or installed behavior changes. [Dependencies, combined proof and remaining gates](GATEWAY_CONSENT_INTEGRATION.md).
