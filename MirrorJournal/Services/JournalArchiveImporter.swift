@@ -31,7 +31,16 @@ struct ArchivedJournalEntry: Decodable {
 
 @MainActor
 enum JournalArchiveImporter {
-    static func importBundledArchive(into modelContext: ModelContext) throws -> JournalArchiveImportReport {
+    nonisolated static var bundledImportEnabled: Bool {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }
+    static func importBundledArchive(into modelContext: ModelContext, allowBundledImport: Bool = true) throws -> JournalArchiveImportReport? {
+        guard bundledImportEnabled, allowBundledImport else { return nil }
+
         let resourceURL = Bundle.main.url(
             forResource: "JournalEntries2025",
             withExtension: "json",

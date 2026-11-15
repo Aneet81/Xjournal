@@ -4,7 +4,7 @@ import XCTest
 final class AppStoreScreenshotTests: XCTestCase {
     @MainActor func testCaptureSyntheticListingReferencesWithoutStartingVoice() {
         let app = XCUIApplication()
-        app.launchEnvironment["JOURNAL_UI_TEST_ID"] = "listing-" + UUID().uuidString
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
         app.launchEnvironment["JOURNAL_LISTING_PREVIEW"] = "1"
         app.launch()
         XCTAssertTrue(app.buttons["live-voice-toggle"].waitForExistence(timeout: 10))
@@ -22,7 +22,7 @@ final class AppStoreScreenshotTests: XCTestCase {
         reveal(journal, app: app)
         XCTAssertTrue(journal.label.contains("I walked through the park this morning."))
         XCTAssertFalse(journal.label.contains("synthetic day for testing"))
-        let plus = app.buttons["add-to-journal"]; reveal(plus, app: app); plus.tap()
+        let plus = app.buttons["add-to-journal"]; reveal(plus, app: app); plus.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let editor = app.textViews["journal-addition-text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         editor.tap(); editor.typeText("I want to make more time for quiet mornings.")
