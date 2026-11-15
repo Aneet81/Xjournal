@@ -1,6 +1,6 @@
 # Current requirements
 
-Personal app: **Journal Voice**. Make the real day legible through optional journaling and careful reflection of Health, Wealth, Mood and Time. Keep friction, words, buttons and dependencies low. This file owns current intent; [Architecture](docs/ARCHITECTURE.md) describes implementation and [Status](docs/STATUS.md) records gaps. Historical requests remain in [History](docs/history/README.md).
+Personal app: **SELF TALK**. Make the real day legible through optional journaling and careful reflection of Health, Wealth, Mood and Time. Keep friction, words, buttons and dependencies low. This file owns current intent; [Architecture](docs/ARCHITECTURE.md) describes implementation and [Status](docs/STATUS.md) records gaps. Historical requests remain in [History](docs/history/README.md).
 
 ## Experience
 

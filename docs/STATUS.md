@@ -2,6 +2,14 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## SELF TALK naming — local candidate, not installed on phone
+
+Product/display name, voice-home and Live Activity labels, app-name help strings and draft listing now use SELF TALK. Internal target/module/executable and canonical wrapper stay stable with unchanged bundle IDs, signing, URL/Keychain/storage identities and data schema. The branch is stacked on PR #9 only; other pending release work is separate. 18 focused tests and one synthetic Simulator UI case pass; Debug/Release app/extension names, stable identifiers/executables and signatures verify. [Exact proof and limitations](VERIFICATION.md#self-talk-productdisplay-name-candidate). Name availability/trademark clearance and final release screenshots remain pending; no live App Store change or installation. [Listing/name contract](app-store/README.md#self-talk-naming-follow-up).
+
+## App Store listing — unpublished draft kit
+
+Separate branch from PR #1: SELF TALK name/subtitle/description/keywords and an original SVG icon concept prepared; no tracked AppIcon/configured icon set found and no icon installed. Final synthetic Simulator capture case passes; three visually inspected 1206×2622 reference PNGs (home/calendar/manual addition) are retained outside Git. Lower-section/incorrect frames rejected. Metadata fits current Apple text limits. Final large-display/release UI refresh, branding/name clearance, icon integration, support/privacy URLs, pricing/review/age-rating and the separate release gates remain pending. Nothing published/submitted/deployed/physically installed. [Draft kit, source claim map, evidence and requirements](app-store/README.md).
+
 ## Individual entry deletion — boundary audit, feature not implemented
 
 Separate test/docs checkpoint from PR #1: no existing user-delete UI/RPC/day tombstone exists. Synthetic actual capture/restore shows local-only removal can return from cloud; local day deletion leaves findings/raw sources/receipts, and a fresh revision-zero upload can recreate an administratively removed cloud day. Existing test-session retirement prevents only its scoped raw-session resurrection. 52 focused native cases and new isolated PostgreSQL migration/boundary/rollback checks pass; seed Auth unchanged and owned server stopped. No runtime/deletion/schema change or real-data removal. Scope, undo, derived/raw evidence, external copies and deletion-generation decisions must precede an end-to-end implementation. Uninstall/offload/sign-out are not cloud/account deletion. [Trace, tests, proposed protocol and decisions](ENTRY_DELETION.md).

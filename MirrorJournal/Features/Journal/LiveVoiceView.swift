@@ -75,7 +75,7 @@ struct LiveVoiceView: View {
         .onChange(of: voice.sourceReviewNoticeKey, initial: true) { _, key in
             feedback.showSourceReviewIfNeeded(key: key)
         }
-        .navigationTitle("Journal Voice").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("SELF TALK").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             NavigationLink(value: JournalSettingsRoute.settings) {
                 Image(systemName: "gearshape")
