@@ -7,6 +7,7 @@ struct AppRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(JournalPersistence.self) private var persistence
     @Environment(CloudSyncCoordinator.self) private var cloud
+    @State private var consent = AISharingConsent.shared
     @State private var feedback = AppFeedback()
     @State private var voice = VoiceJournalCoordinator()
     @State private var profile = PersonalProfileStore()
@@ -45,6 +46,7 @@ struct AppRootView: View {
                     case .sheets: CloudSettingsView()
                     case .openAI: APIKeySheet()
                     case .usage: AIUsageSettingsView()
+                    case .aiSharing: AISharingConsentView()
                     case .profile: PersonalProfileSettingsView()
                     case .diagnostics: AppDiagnosticsSettingsView()
                     }
@@ -62,6 +64,9 @@ struct AppRootView: View {
 
         }
         .modifier(FeedbackToast())
+        .environment(consent)
+        .onChange(of: supabase.memoryScope, initial: true) { _, scope in consent.bind(supabase.aiSharingScope, session: scope) }
+        .onChange(of: consent.generation) { _, _ in voice.live.sharingPermissionChanged() }
         .environment(feedback)
         .onChange(of: scenePhase) { _, phase in if phase != .active { feedback.clear() } }
         .environment(voice)
@@ -70,6 +75,7 @@ struct AppRootView: View {
         .onChange(of:supabase.diagnosticsScope,initial:true) {_,scope in
             AppDiagnostics.shared.bindOwner(scope)
         }
+        .onChange(of: supabase.memoryScope) { _, _ in voice.live.authorizationScopeChanged() }
         .onOpenURL { url in Task { await supabase.handle(url) } }
         .task {
             #if DEBUG && targetEnvironment(simulator)
@@ -77,12 +83,17 @@ struct AppRootView: View {
             #endif
             AppDiagnostics.shared.bindOwner(supabase.diagnosticsScope)
             AppDiagnostics.shared.record(.appOpened,context:AppDiagnostics.shared.context())
+            supabase.aiSharingConsent = consent
             supabase.turnCapture = voice.turnCapture
             supabase.organizationConfirmed = { id, revision in
                 guard voice.audioRecovery.record(id)?.transcriptWorkflow == true else { return }
                 try voice.audioRecovery.confirmOrganization(id: id, revision: revision)
             }
             await supabase.configure(modelContext.container)
+            if let url = AIRequestGateway.configuredURL, !url.isEmpty {
+                AIRequestGateway.shared = try? AIRequestGateway(url: url,
+                    scope: { supabase.memoryScope }, authorize: { try await supabase.aiGatewayToken() })
+            }
             #if DEBUG
             do {
                 if try ManualTimeEditRepair.importIfPresent(ownerScope: supabase.profileScope, context: modelContext) { await supabase.sync() }

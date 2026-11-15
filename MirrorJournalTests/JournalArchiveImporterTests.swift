@@ -5,6 +5,24 @@ import XCTest
 
 @MainActor
 final class JournalArchiveImporterTests: XCTestCase {
+    func testSyntheticArchivePreservesDateRangeCountsAndExactFields() throws {
+        let archive = try JournalArchiveImporter.decodeArchive(Data(sampleArchive.utf8))
+        XCTAssertEqual(archive.version, 1)
+        XCTAssertEqual(archive.entries.map(\.date), ["2025-08-26", "2025-08-27"])
+        XCTAssertEqual(archive.entries.filter { !$0.journal.isEmpty }.count, 1)
+        let first = try XCTUnwrap(archive.entries.first)
+        XCTAssertEqual([first.wakeUp, first.studyHours, first.workHours, first.didRight, first.learned,
+                        first.forTomorrow, first.journal, first.didWrong, first.bedtime],
+                       ["6:30", "", "", "Woke up on time", "", "", "First archived day", "", ""])
+        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        let report = try JournalArchiveImporter.importArchive(Data(sampleArchive.utf8), into: context)
+        XCTAssertEqual(report.archiveCount, 2); XCTAssertEqual(report.insertedCount, 2)
+        let entries = try context.fetch(FetchDescriptor<DailyEntry>()).sorted { $0.dayKey < $1.dayKey }
+        XCTAssertEqual(entries.map(\.journal), ["First archived day", ""])
+        XCTAssertEqual(entries.map(\.dayKey), ["2025-08-26", "2025-08-27"])
+    }
+
     func testDisabledPrivateBootstrapPreservesLocalJournal() throws {
         let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = ModelContext(container)

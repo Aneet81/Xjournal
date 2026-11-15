@@ -19,7 +19,7 @@ import CryptoKit
     private var dayReviewScope: String?
     private var restorePreviewScope: String?
     private var client: SupabaseClient?
-    private var userID: UUID?
+    private var userID: UUID? { didSet { bindAIConsent() } }
     private var container: ModelContainer?
     private let diagnostics: AppDiagnostics
     var organizationConfirmed: ((UUID, Int) throws -> Void)?
@@ -40,7 +40,12 @@ import CryptoKit
     var configured: Bool { client != nil }
     var signedIn: Bool { userID != nil }
     private var retiredSessionIDs = Set<String>()
-    private var generation = UUID()
+    private var generation = UUID() { didSet { bindAIConsent() } }
+    private var aiConsentSuspended = false
+    var aiSharingScope: String? { aiConsentSuspended ? nil : profileScope }
+    var aiSharingConsent: AISharingConsent? { didSet { bindAIConsent() } }
+    private func bindAIConsent() { aiSharingConsent?.bind(aiSharingScope, session: memoryScope) }
+    private var signOutRevision = UUID()
     var turnCapture: ConversationTurnCapture?
     var profile: PersonalProfileStore?
     private(set) var profileBackupWarning: String?
@@ -115,6 +120,14 @@ import CryptoKit
         guard userID == owner, generation == token else { throw SupabaseBackupError.differentOwner }
         guard session.user.id == owner else { invalidateOwnerView(); throw SupabaseBackupError.differentOwner }
     }
+    func aiGatewayToken() async throws -> String {
+        guard let owner = userID, let client else { throw SupabaseBackupError.configuration }
+        let token = generation
+        try await requireOwner(owner, token: token)
+        let session = try await client.auth.session
+        guard userID == owner, generation == token, session.user.id == owner else { throw SupabaseBackupError.differentOwner }
+        return session.accessToken
+    }
     private func accept(_ id:UUID,email:String?) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
         if userID != id { invalidateOwnerView() }
@@ -129,6 +142,7 @@ import CryptoKit
               defaults.string(forKey:"supabase.localOwner").map({ $0 == id.uuidString }) ?? true else {
             invalidateOwnerView(); throw SupabaseBackupError.differentOwner
         }
+        aiConsentSuspended=false
         self.userID=id; self.email=email; status=enabled ? "Ready" : "Review existing records before backup"
         diagnostics.bindOwner(diagnosticsScope)
         await refreshHWMTBackend()
@@ -157,10 +171,18 @@ import CryptoKit
         }
     }
     func signOut() async {
-        guard !isBusy else { return }
-        await perform {
-            try await self.client?.auth.signOut()
-            self.invalidateOwnerView(); self.status="Signed out · local journal kept"
+        aiConsentSuspended = true; bindAIConsent()
+        // Stop local authority before the SDK's remote logout awaits; never delete pending data.
+        let signingOutClient = client
+        signOutRevision = UUID()
+        invalidateOwnerView()
+        let token = generation
+        status = "Signed out · local journal kept"
+        do {
+            try await signingOutClient?.auth.signOut()
+        } catch {
+            guard generation == token, userID == nil else { return }
+            status = "Signed out on this phone · remote sign-out not confirmed"
         }
     }
     private func captureAvailable(_ context: ModelContext) throws -> [SupabaseRecord] {
@@ -260,18 +282,39 @@ import CryptoKit
         var time_zone: String
         var word_threshold: Int
         var first_day: String
+        var ai_consent_version: Int?
+        var ai_consent_at: String?
+        var ai_consent_id: String?
+        var hasAIConsent: Bool { ai_consent_version == AISharingConsent.version && ai_consent_at != nil && ai_consent_id.flatMap(UUID.init(uuidString:)) != nil }
     }
     private(set) var hwmtSchedule: HWMTBackendSchedule?
     private(set) var hwmtScheduleStatus = "Checking server schedule…"
     private var hwmtScheduleBusy = false
-    func refreshHWMTBackend() async {
-        guard let client, let owner = userID, let container, !hwmtScheduleBusy else { return }
-        hwmtScheduleBusy = true; defer { hwmtScheduleBusy = false }
+    private var hwmtScheduleSaveBusy = false
+    private var hwmtScheduleRevision = UUID()
+    private var hwmtScheduleReadWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func waitForHWMTScheduleRead() async {
+        guard hwmtScheduleBusy else { return }
+        await withCheckedContinuation { hwmtScheduleReadWaiters.append($0) }
+    }
+    func refreshHWMTBackend(allowDuringSave: Bool = false) async {
+        guard let client, let owner = userID, let container,
+              !hwmtScheduleBusy, !hwmtScheduleSaveBusy || allowDuringSave else { return }
+        hwmtScheduleBusy = true
+        defer {
+            hwmtScheduleBusy = false
+            let waiters = hwmtScheduleReadWaiters; hwmtScheduleReadWaiters.removeAll()
+            waiters.forEach { $0.resume() }
+        }
+        let revision = hwmtScheduleRevision
         let token = generation, scope = "account:" + owner.uuidString
         do {
             try await requireOwner(owner, token: token)
+            guard revision == hwmtScheduleRevision else { return }
             let rows: [HWMTBackendSchedule] = try await client.from("hwmt_backend_settings").select().eq("user_id", value: owner.uuidString).limit(1).execute().value
             try await requireOwner(owner, token: token)
+            guard revision == hwmtScheduleRevision else { return }
             hwmtSchedule = rows.first
             defaults.set(true, forKey: "hwmt.backendKnown." + scope)
             defaults.set(rows.first?.managed ?? false, forKey: "hwmt.backendManaged." + scope)
@@ -281,6 +324,7 @@ import CryptoKit
                 let page: [RemoteRow] = try await client.from("daily_findings").select().eq("user_id", value: owner.uuidString)
                     .gte("day_key", value: schedule.first_day).order("day_key").range(from: offset, to: offset + 499).execute().value
                 try await requireOwner(owner, token: token)
+                guard revision == hwmtScheduleRevision else { return }
                 result += page; if page.count < 500 { break }; offset += 500
             }
             let c = ModelContext(container); c.autosaveEnabled = false
@@ -299,16 +343,18 @@ import CryptoKit
                 f.hwmtState = try JSONEncoder().encode(state)
                 updates.append((record, row.revision))
             }
+            guard revision == hwmtScheduleRevision else { return }
             guard generation == token, userID == owner else { throw SupabaseBackupError.differentOwner }
             try c.save()
             var acknowledged = try receipts()
             for (record, revision) in updates { acknowledged[record.identity] = Receipt(digest: try Self.digest(record), revision: revision) }
             defaults.set(try JSONEncoder().encode(acknowledged), forKey: receiptKey)
-            hwmtScheduleStatus = schedule.enabled ? "Automatic server analysis enabled" : "Server analysis paused"
+            hwmtScheduleStatus = schedule.enabled ? (schedule.hasAIConsent ? "Automatic server analysis enabled" : "Server AI sharing permission needed · review and save schedule") : "Server analysis paused"
             struct JobStatus: Decodable { var state: String; var error_code: String? }
             let jobs: [JobStatus] = try await client.from("hwmt_backend_jobs").select("state,error_code").eq("user_id", value: owner.uuidString)
                 .order("created_at", ascending: false).limit(20).execute().value
             try await requireOwner(owner, token: token)
+            guard revision == hwmtScheduleRevision else { return }
             if jobs.contains(where: { $0.state == "held" || $0.error_code == "source_changed" }) {
                 hwmtScheduleStatus = "Some saved conversations need analysis review · earlier findings are kept"
             } else if jobs.contains(where: { $0.state == "failed" }) {
@@ -316,6 +362,7 @@ import CryptoKit
             }
 
         } catch {
+            guard revision == hwmtScheduleRevision, generation == token, userID == owner else { return }
             // A pre-deployment client can retain its existing local route; a managed owner never silently reverts.
             if let error = error as? PostgrestError, error.code == "PGRST205", !defaults.bool(forKey: "hwmt.backendManaged." + scope) {
                 defaults.set(true, forKey: "hwmt.backendKnown." + scope)
@@ -323,24 +370,38 @@ import CryptoKit
             } else { hwmtScheduleStatus = "Server schedule/results unavailable · retry when connected" }
         }
     }
-    func saveHWMTSchedule(enabled: Bool, minute: Int, threshold: Int) async -> Bool {
-        guard let client, let owner = userID, let container else { hwmtScheduleStatus = "Sign in to Supabase before saving a server schedule"; return false }
-        guard !isBusy, !hwmtScheduleBusy else { hwmtScheduleStatus = "Wait for the current backup, then save the schedule"; return false }
+    func saveHWMTSchedule(enabled: Bool, minute: Int, threshold: Int, consentVersion: Int? = nil) async -> Bool {
+        guard !enabled || consentVersion == AISharingConsent.version else { hwmtScheduleStatus = "Review OpenAI sharing before enabling server analysis"; return false }
+        guard let client, let owner = userID else { hwmtScheduleStatus = "Sign in to Supabase before saving a server schedule"; return false }
+        guard !hwmtScheduleSaveBusy, !enabled || (!isBusy && !hwmtScheduleBusy) else { hwmtScheduleStatus = "Wait for the current schedule change, then retry"; return false }
+        hwmtScheduleSaveBusy = true
+        hwmtScheduleRevision = UUID() // Reads begun before this mutation cannot restore old consent.
+        defer { hwmtScheduleSaveBusy = false }
         let token = generation
         do {
             // Do not discard an uncommitted local model job during handover.
-            for f in try container.mainContext.fetch(FetchDescriptor<AIFinding>()) where f.dayKey >= DateKeys.dayKey(for: .now) {
-                if let data = f.hwmtState, let state = try? JSONDecoder().decode(HWMT.State.self, from: data), state.pending != nil {
-                    hwmtScheduleStatus = "Finish or resolve pending local HWMT before switching"; return false
+            if enabled {
+                guard let container else { throw SupabaseBackupError.configuration }
+                for f in try container.mainContext.fetch(FetchDescriptor<AIFinding>()) where f.dayKey >= DateKeys.dayKey(for: .now) {
+                    if let data = f.hwmtState, let state = try? JSONDecoder().decode(HWMT.State.self, from: data), state.pending != nil {
+                        hwmtScheduleStatus = "Finish or resolve pending local HWMT before switching"; return false
+                    }
                 }
             }
-            struct Params: Encodable { var p_enabled: Bool; var p_minute: Int; var p_zone: String; var p_threshold: Int }
+            struct Params: Encodable { var p_enabled: Bool; var p_minute: Int; var p_zone: String; var p_threshold: Int; var p_consent_version: Int? }
             try await requireOwner(owner, token: token)
-            let _: HWMTBackendSchedule = try await client.rpc("set_hwmt_schedule", params: Params(p_enabled: enabled, p_minute: minute,
-                p_zone: TimeZone.current.identifier, p_threshold: threshold)).execute().value
+            let saved: HWMTBackendSchedule = try await client.rpc("set_hwmt_schedule_consent", params: Params(p_enabled: enabled, p_minute: minute,
+                p_zone: TimeZone.current.identifier, p_threshold: threshold, p_consent_version: consentVersion)).execute().value
             try await requireOwner(owner, token: token)
+            guard saved.enabled == enabled, saved.managed,
+                  enabled ? saved.hasAIConsent
+                          : (saved.ai_consent_version == nil && saved.ai_consent_at == nil && saved.ai_consent_id == nil) else { throw SupabaseBackupError.invalidRecord }
+            hwmtSchedule = saved; hwmtScheduleStatus = enabled ? "Automatic server analysis enabled" : "Server analysis paused"
             defaults.set(true, forKey: "hwmt.backendManaged.account:" + owner.uuidString)
-            await refreshHWMTBackend()
+            // The server withdrawal and cached deny are already committed; only refresh waits.
+            await waitForHWMTScheduleRead()
+            try await requireOwner(owner, token: token)
+            await refreshHWMTBackend(allowDuringSave: true)
             return true
         } catch { hwmtScheduleStatus = "Schedule not saved · reconnect and retry"; return false }
     }
@@ -764,6 +825,10 @@ import CryptoKit
     }
     private func perform(trace:AppDiagnostics.Context? = nil,_ action:() async throws -> Void) async {
         guard !isBusy else { return }; isBusy=true; defer { isBusy=false }
-        do { try await action() } catch {diagnostics.record(.journalBackupFailed,context:trace,failure:.category(error));status="Supabase: \(error.localizedDescription)"}
+        let token=generation, logout=signOutRevision
+        do { try await action() } catch {
+            diagnostics.record(.journalBackupFailed,context:trace,failure:.category(error))
+            if logout == signOutRevision, token == generation || userID == nil { status="Supabase: \(error.localizedDescription)" }
+        }
     }
 }

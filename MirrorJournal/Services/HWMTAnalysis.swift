@@ -29,7 +29,7 @@ import SwiftData
         if defaults.object(forKey:"hwmt-feature-start") == nil { defaults.set(launchedAt,forKey:"hwmt-feature-start") }
         if let old=defaults.object(forKey:Self.thresholdKey) as? Int, old<1200 { defaults.set(1200,forKey:Self.thresholdKey) }
         self.analyze = analyze ?? { job in
-            guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else { throw JournalRecordingError.message("Add your OpenAI key in Settings for HWMT analysis.") }
+            guard let key = try AIRequestGateway.credential(), !key.isEmpty else { throw JournalRecordingError.message("Add your OpenAI key in Settings for HWMT analysis.") }
             return try await HWMTRequest.analyze(job, apiKey: key)
         }
     }

@@ -74,7 +74,13 @@ export async function runOne({rpc,respond,now}) {
     const prepared=await prepare(claim);
     if(prepared.words===0){await rpc('finish_hwmt_backend',{...params,p_state:'held',p_error:'no_user_speech'});return {state:'held'};}
     if(!prepared.eligible){await rpc('finish_hwmt_backend',{...params,p_state:'waiting'});return {state:'waiting'};}
+    if(claim.settings.ai_consent_version!==1 || !claim.settings.ai_consent_at || !claim.settings.ai_consent_id || await rpc('hwmt_ai_sharing_allowed',{p_owner:claim.job.user_id,p_consent_id:claim.settings.ai_consent_id})!==true) {
+      await rpc('finish_hwmt_backend',{...params,p_state:'waiting'}); return {state:'permission_required'};
+    }
     const answer=await respond(prepared.body,claim.job.id);
+    if(await rpc('hwmt_ai_sharing_allowed',{p_owner:claim.job.user_id,p_consent_id:claim.settings.ai_consent_id})!==true) {
+      await rpc('finish_hwmt_backend',{...params,p_state:'waiting'}); return {state:'permission_required'};
+    }
     const payload=commit(claim,prepared,answer,now?.()??new Date());
     const saved=await rpc('finish_hwmt_backend',{...params,p_state:'complete',p_payload:payload});
     return {state:saved?'complete':'held'};
