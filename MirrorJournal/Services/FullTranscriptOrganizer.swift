@@ -86,9 +86,9 @@ enum FullTranscriptOrganizer {
     What the user wants or plans to do tomorrow.
 
     journal:
-    The full account of the user's day in their own voice, including events,
-    thoughts, feelings and reflections. Keep this narrative complete even
-    when details also appear in other fields.
+    All of the user's spoken statements in their original order and wording,
+    including events, thoughts, feelings, reflections, questions and requests.
+    Keep this complete even when details also appear in other fields.
 
     didWrong:
     Things the user regrets or feels they did wrong.
@@ -103,6 +103,20 @@ enum FullTranscriptOrganizer {
     RULES
 
     Use the user's statements as the source of journal content.
+    Include every user utterance in journal, including greetings, questions,
+    historical date-lookup requests, clarifications, corrections, acknowledgments
+    and follow-up discussion. A request to retrieve a date is still something
+    the user said in this session; it is not a boundary that ends journaling.
+    Continue through the entire transcript, including all user speech during
+    and after historical recall or a topic change. Do not select only statements
+    that describe today's events. Preserve repetitions and unfinished wording.
+    Keep questions as questions, and historical statements with their original
+    dates and qualifications; do not turn them into new facts about today.
+    Agent readback, answers and tool-derived historical facts are context only:
+    do not copy them into journal or highlight fields as the user's words.
+    Highlight fields describe the current journal day. Do not fill wakeUp,
+    bedtime, hours, rating or other highlights from a requested historical day
+    or from the agent's answer; a lookup question is not a reported value.
     Do not turn agent suggestions into the user's experiences or commitments.
     Do not invent missing information.
     Keep ranges and meaningful qualifications as text; do not calculate

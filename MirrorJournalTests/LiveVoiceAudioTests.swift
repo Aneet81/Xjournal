@@ -1,5 +1,6 @@
 import AVFoundation
 import XCTest
+import SwiftData
 @testable import MirrorJournal
 
 private final class FakeVoiceHardware: VoiceAudioHardware, @unchecked Sendable {
@@ -57,6 +58,34 @@ final class LiveVoiceAudioTests: XCTestCase {
     }
     private func make(_ graph: FakeVoiceHardware, executor: VoiceAudioExecutor) -> LiveVoiceAudio {
         LiveVoiceAudio(audioURL: nil, executor: executor, hardware: { graph }, observeNotifications: false)
+    }
+    @MainActor
+    func testFailedLiveTeardownGatesCoordinatorUntilHardwareStops() async throws {
+        let executor = VoiceAudioExecutor(), graph = FakeVoiceHardware()
+        let gate = DispatchSemaphore(value: 0), entered = expectation(description: "deactivation blocked")
+        graph.blockDeactivate = gate; graph.onDeactivate = { entered.fulfill() }
+        let audio = make(graph, executor: executor)
+        _ = audio.startCapture(); await flush(executor)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "close-gate-" + UUID().uuidString)
+        defer { gate.signal(); try? FileManager.default.removeItem(at: folder) }
+        let live = LiveVoiceSession(audio: audio)
+        let capture = ConversationTurnCapture(enabled: true, directory: folder.appending(path: "capture"))
+        let voice = VoiceJournalCoordinator(recoveryDirectory: folder, turnCapture: capture, live: live)
+        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        live.receivedServerClose() // Actual failure -> finish -> hardware-stop callback path; no socket/provider.
+        await fulfillment(of: [entered], timeout: 2)
+        XCTAssertEqual(live.state, .failed)
+        XCTAssertTrue(voice.isFinalizing)
+        XCTAssertTrue(voice.isActive)
+        guard voice.isActive else { gate.signal(); await flush(executor); return }
+        await voice.start() // Must stop at the activity gate, before reading credentials or replacing a Talk.
+        XCTAssertNil(voice.error)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceConversation>()), 0)
+        gate.signal(); await flush(executor)
+        for _ in 0..<100 where voice.isFinalizing { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(voice.isFinalizing)
+        XCTAssertFalse(voice.isActive)
     }
     @MainActor
     func testBlockedPlaybackDoesNotBlockMainActorOrEndCapture() async throws {

@@ -44,7 +44,7 @@ final class JournalCategorizerTests: XCTestCase {
         let encoded = String(data: try JSONEncoder().encode(JournalOrganization.empty), encoding: .utf8)!
         let client = try session(["status": "completed", "output": [["content": [["type": "output_text", "text": encoded]]]]])
         defer { client.invalidateAndCancel() }
-        let result = try await JournalCategorizer.organize("I went for a walk.", apiKey: "synthetic-test-key", session: client)
+        let result = try await withSyntheticAIConsent { try await JournalCategorizer.organize("I went for a walk.", apiKey: "synthetic-test-key", session: client) }
         XCTAssertEqual(result, .empty)
         _ = try XCTUnwrap(CategorizerStub.observed)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: CategorizerStub.observedBody) as? [String: Any])
@@ -61,7 +61,7 @@ final class JournalCategorizerTests: XCTestCase {
         ] {
             let client = try session(body)
             do {
-                _ = try await JournalCategorizer.organize("Some words", apiKey: "synthetic", session: client)
+                _ = try await withSyntheticAIConsent { try await JournalCategorizer.organize("Some words", apiKey: "synthetic", session: client) }
                 XCTFail("Refusal/incomplete must fail")
             } catch { XCTAssertTrue(error.localizedDescription.contains("didn't finish")) }
             client.invalidateAndCancel()
@@ -71,7 +71,7 @@ final class JournalCategorizerTests: XCTestCase {
     func testUnauthorizedAndInvalidEvidenceAreRejected() async throws {
         let unauthorized = try session([:], status: 401)
         do {
-            _ = try await JournalCategorizer.organize("Some words", apiKey: "synthetic", session: unauthorized)
+            _ = try await withSyntheticAIConsent { try await JournalCategorizer.organize("Some words", apiKey: "synthetic", session: unauthorized) }
             XCTFail("401 must fail")
         } catch { XCTAssertTrue(error.localizedDescription.contains("401")) }
         unauthorized.invalidateAndCancel()
@@ -79,7 +79,7 @@ final class JournalCategorizerTests: XCTestCase {
         let json = String(data: try JSONEncoder().encode(invented), encoding: .utf8)!
         let client = try session(["status": "completed", "output": [["content": [["type": "output_text", "text": json]]]]])
         do {
-            _ = try await JournalCategorizer.organize("Some words", apiKey: "synthetic", session: client)
+            _ = try await withSyntheticAIConsent { try await JournalCategorizer.organize("Some words", apiKey: "synthetic", session: client) }
             XCTFail("Invented evidence must fail")
         } catch { XCTAssertTrue(error.localizedDescription.contains("isn't supported")) }
         client.invalidateAndCancel()

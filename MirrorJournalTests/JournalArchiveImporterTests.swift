@@ -16,7 +16,37 @@ final class JournalArchiveImporterTests: XCTestCase {
         XCTAssertThrowsError(try JournalArchiveImporter.importAvailableBundledArchive(into:db.mainContext,resourceURL:url))
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()),1)
     }
-    func testBundledArchiveHasExpectedDateRangeAndCounts() throws {
+    func testSyntheticArchivePreservesDateRangeCountsAndExactFields() throws {
+        let archive = try JournalArchiveImporter.decodeArchive(Data(sampleArchive.utf8))
+        XCTAssertEqual(archive.version, 1)
+        XCTAssertEqual(archive.entries.map(\.date), ["2025-08-26", "2025-08-27"])
+        XCTAssertEqual(archive.entries.filter { !$0.journal.isEmpty }.count, 1)
+        let first = try XCTUnwrap(archive.entries.first)
+        XCTAssertEqual([first.wakeUp, first.studyHours, first.workHours, first.didRight, first.learned,
+                        first.forTomorrow, first.journal, first.didWrong, first.bedtime],
+                       ["6:30", "", "", "Woke up on time", "", "", "First archived day", "", ""])
+        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        let report = try JournalArchiveImporter.importArchive(Data(sampleArchive.utf8), into: context)
+        XCTAssertEqual(report.archiveCount, 2); XCTAssertEqual(report.insertedCount, 2)
+        let entries = try context.fetch(FetchDescriptor<DailyEntry>()).sorted { $0.dayKey < $1.dayKey }
+        XCTAssertEqual(entries.map(\.journal), ["First archived day", ""])
+        XCTAssertEqual(entries.map(\.dayKey), ["2025-08-26", "2025-08-27"])
+    }
+
+    func testDisabledPrivateBootstrapPreservesLocalJournal() throws {
+        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        let entry = DailyEntry(date: .now); entry.journal = "Synthetic existing journal."; context.insert(entry); try context.save()
+        XCTAssertNil(try JournalArchiveImporter.importBundledArchive(into: context, allowBundledImport: false))
+        XCTAssertEqual(try context.fetch(FetchDescriptor<DailyEntry>()).count, 1)
+        XCTAssertEqual(entry.journal, "Synthetic existing journal.")
+        XCTAssertFalse(context.hasChanges)
+    }
+    func testOwnerPrivateArchiveMetadataOptIn() throws {
+        guard ProcessInfo.processInfo.environment["JOURNAL_VERIFY_PRIVATE_ARCHIVE"] == "1" else {
+            throw XCTSkip("Owner-only private archive metadata gate; normal tests use synthetic fixtures.")
+        }
         let resourceURL = try XCTUnwrap(
             Bundle.main.url(
                 forResource: "JournalEntries2025",

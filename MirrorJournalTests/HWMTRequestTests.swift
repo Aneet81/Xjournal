@@ -27,7 +27,7 @@ private final class HWMTHTTP: URLProtocol {
         let answer=HWMT.Answer(findings:[.init(pillar:.health,text:"The user reported exhaustion.",evidence:[.init(sourceID:job.excerpts[0].source.id,quote:"I was exhausted.")],replaces:[])])
         let text=String(decoding:try JSONEncoder().encode(answer),as:UTF8.self)
         HWMTHTTP.status=200;HWMTHTTP.response=["id":"hwmt-synthetic-response","status":"completed","usage":["input_tokens":123,"output_tokens":45,"total_tokens":168],"output":[["type":"message","content":[["type":"output_text","text":text]]]]]
-        let actual=try await HWMTRequest.analyze(job,apiKey:"synthetic-test-key",session:session)
+        let actual=try await withSyntheticAIConsent { try await HWMTRequest.analyze(job,apiKey:"synthetic-test-key",session:session) }
         XCTAssertEqual(actual,answer)
         let request=try XCTUnwrap(HWMTHTTP.observed);XCTAssertEqual(request.timeoutInterval,45);XCTAssertEqual(request.value(forHTTPHeaderField:"X-Client-Request-Id"),job.id)
         let body=try HWMTRequest.body(job);let json=try XCTUnwrap(JSONSerialization.jsonObject(with:body) as? [String:Any])
@@ -42,7 +42,7 @@ private final class HWMTHTTP: URLProtocol {
             (429,["error":["message":"Synthetic rate limit"]])]
         for (status,body) in cases {
             HWMTHTTP.status=status;HWMTHTTP.response=body
-            do { _ = try await HWMTRequest.analyze(job,apiKey:"synthetic-test-key",session:session);XCTFail("Must retain pending work on failed/incomplete response") } catch {}
+            do { _ = try await withSyntheticAIConsent { try await HWMTRequest.analyze(job,apiKey:"synthetic-test-key",session:session) };XCTFail("Must retain pending work on failed/incomplete response") } catch {}
         }
     }
 }

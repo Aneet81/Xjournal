@@ -202,6 +202,7 @@ private struct InlineDayView: View {
     @Environment(CloudSyncCoordinator.self) private var cloud
     @Environment(SupabaseBackup.self) private var backup
     @Environment(AppFeedback.self) private var feedback
+    @Environment(AISharingConsent.self) private var consent
     @Environment(TypedJournalOrganization.self) private var typedOrganization
     @Environment(VoiceJournalCoordinator.self) private var voice
     @State private var timeDraft = Date()
@@ -256,7 +257,7 @@ private struct InlineDayView: View {
                 Text("Organization needs review · your text is saved").font(.caption).foregroundStyle(.secondary)
             }
             if let jobs=try? TypedJournalOrganization.state(entry).jobs, !jobs.isEmpty {
-                Text(jobs.contains(where:{$0.held}) ? "Text changed · organization kept for review" : "Text saved · organization pending").font(.caption).foregroundStyle(.secondary)
+                Text(jobs.contains(where:{$0.held}) ? "Text changed · organization kept for review" : (!consent.allowed ? "Text saved · allow OpenAI sharing in Settings to organize" : "Text saved · organization pending")).font(.caption).foregroundStyle(.secondary)
                 if jobs.contains(where:{!$0.held && $0.attempts>=3}), let owner=backup.profileScope {
                     Button("Retry organization") {
                         Task {
@@ -350,7 +351,7 @@ private struct InlineDayView: View {
     }
 
     private func pumpTypedOrganization() async {
-        await typedOrganization.pump(context:context,scope:{backup.profileScope},stamp:{backup.memoryScope ?? backup.profileScope},idle:{!voice.isActive && !voice.isProcessing && !voice.isFinalizing},organize:{try await voice.organizeTypedTranscript($0)},backup:{await backup.sync()})
+        await typedOrganization.pump(context:context,sharingAllowed:{consent.allowed},scope:{backup.profileScope},stamp:{backup.memoryScope ?? backup.profileScope},idle:{!voice.isActive && !voice.isProcessing && !voice.isFinalizing},organize:{try await voice.organizeTypedTranscript($0)},backup:{await backup.sync()})
     }
 
     private func time(_ title: String, field: String, path: ReferenceWritableKeyPath<DailyEntry, String>) -> some View {

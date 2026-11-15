@@ -9,6 +9,7 @@ struct AIUsageSettingsView: View {
     @State private var analysisTime = Calendar.current.date(bySettingHour: 23, minute: 59, second: 0, of: .now)!
     @State private var serverEnabled = true
     @State private var savesSchedule = false
+    @State private var reviewServerConsent = false
     @State private var snapshot: AIUsageLedger.Snapshot?
     var body: some View {
         Form {
@@ -23,6 +24,7 @@ struct AIUsageSettingsView: View {
             }
             Section("Automatic HWMT time") {
                 Toggle("Run on server", isOn: $serverEnabled)
+                Text("Server permission is separate from this phone. Disabling and saving withdraws it only after the server confirms; offline changes cannot stop an existing server job.").font(.caption).foregroundStyle(.secondary)
                 DatePicker("Daily analysis", selection: $analysisTime, displayedComponents: .hourAndMinute)
                     .accessibilityIdentifier("hwmt-server-time")
                 Text("Runs automatically using conversations saved to your account, even with the app closed. After End, the word threshold still applies; at this time, shorter saved conversations are included. Network or server delays may shift completion. Uses OpenAI API credits.")
@@ -30,14 +32,9 @@ struct AIUsageSettingsView: View {
                 Text("Time zone: " + (backup.hwmtSchedule?.time_zone ?? TimeZone.current.identifier)).font(.caption).foregroundStyle(.secondary)
                 Text(backup.hwmtScheduleStatus).font(.caption).foregroundStyle(.secondary)
                 Button(savesSchedule ? "Saving…" : "Save schedule") {
-                    savesSchedule = true
-                    Task {
-                        let parts = Calendar.current.dateComponents([.hour, .minute], from: analysisTime)
-                        let saved = await backup.saveHWMTSchedule(enabled: serverEnabled, minute: (parts.hour ?? 23) * 60 + (parts.minute ?? 59), threshold: hwmtThreshold)
-                        feedback.show(saved ? .scheduleSaved : .scheduleFailed)
-                        savesSchedule = false
-                    }
-                }.disabled(savesSchedule || voice.hwmt.isRunning || voice.isActive || voice.isProcessing)
+                    if serverEnabled && backup.hwmtSchedule?.hasAIConsent != true { reviewServerConsent = true }
+                    else { saveSchedule(allow: serverEnabled) }
+                }.disabled(savesSchedule || (serverEnabled && (voice.hwmt.isRunning || voice.isActive || voice.isProcessing)))
                 .accessibilityIdentifier("save-hwmt-server-schedule")
             }
             if let snapshot {
@@ -80,6 +77,12 @@ struct AIUsageSettingsView: View {
                 Link("Current OpenAI pricing", destination: URL(string: "https://developers.openai.com/api/docs/pricing")!)
             }.font(.footnote)
         }
+        .alert("Allow scheduled OpenAI sharing?", isPresented: $reviewServerConsent) {
+            Button("Allow OpenAI and save") { saveSchedule(allow: true) }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("Supabase will send your saved User/Assistant dialogue and prior HWMT findings to OpenAI for Health, Wealth, Mood and Time analysis, even with this phone closed. This can include sensitive personal information. No audio is sent by this runner. Disable and save to stop future server sharing; this cannot recall already-sent data. Uses paid API credits. OpenAI may retain data under its API data policies.")
+        }
         .modifier(FeedbackToast())
         .navigationTitle("AI usage").navigationBarTitleDisplayMode(.inline)
         .task {
@@ -90,6 +93,15 @@ struct AIUsageSettingsView: View {
             }
         }
         .toolbar { Button("Refresh") { Task { await refresh() } } }
+    }
+    private func saveSchedule(allow: Bool) {
+        savesSchedule = true
+        Task {
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: analysisTime)
+            let saved = await backup.saveHWMTSchedule(enabled: allow, minute: (parts.hour ?? 23) * 60 + (parts.minute ?? 59), threshold: hwmtThreshold, consentVersion: allow ? AISharingConsent.version : nil)
+            feedback.show(saved ? .scheduleSaved : .scheduleFailed)
+            savesSchedule = false
+        }
     }
     private func refresh() async { snapshot = await AIUsageLedger.shared.snapshot() }
     private func outcome(_ row: AIUsageLedger.Record) -> String {

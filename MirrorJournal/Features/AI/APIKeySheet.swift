@@ -6,6 +6,7 @@ struct APIKeySheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
+        #if DEBUG
         Group {
             Form {
                 Section("OpenAI API key") {
@@ -31,6 +32,9 @@ struct APIKeySheet: View {
                 }
             }
         }
+        #else
+        Text("AI access uses your signed-in account.")
+        #endif
     }
 
     private func save() {

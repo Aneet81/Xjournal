@@ -1,0 +1,110 @@
+name: Prepare unsigned release candidate
+run-name: RC checks ${{ inputs.approved_sha }} (not a release)
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact approved main commit SHA (40 lowercase hex characters)
+        required: true
+        type: string
+      release_tag:
+        description: Optional existing tag; must resolve to that same main commit
+        required: false
+        type: string
+      approval_confirmed:
+        description: I have approval for this exact SHA and accept Actions compute usage
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: unsigned-release-preparation
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && inputs.approval_confirmed
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Read main history without retaining repository credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate provenance before executing candidate code
+        env:
+          CANDIDATE_SHA: ${{ inputs.approved_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_release_candidate.py --sha "$CANDIDATE_SHA" --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/candidate.json"
+          git checkout --detach "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test -f scripts/verify_release_artifact.py
+          test -f scripts/test_release_artifact.py
+          test -f scripts/test_privacy_manifest.py
+          test -f MirrorJournal/PrivacyInfo.xcprivacy
+          xcodebuild -version > "$RUNNER_TEMP/xcode-version.txt"
+          xcodebuild -showsdks > "$RUNNER_TEMP/sdks.txt"
+          shasum -a 256 MirrorJournal.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved > "$RUNNER_TEMP/package-lock.sha256"
+      - name: Synthetic release privacy checks (no native app execution)
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p test_release_artifact.py -v
+          python3 -m unittest discover -s scripts -p test_privacy_manifest.py -v
+      - name: Resolve reviewed package pins
+        run: |
+          set -euo pipefail
+          xcodebuild -resolvePackageDependencies -project MirrorJournal.xcodeproj -scheme MirrorJournal -onlyUsePackageVersionsFromResolvedFile -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages"
+          shasum -a 256 -c "$RUNNER_TEMP/package-lock.sha256"
+      - name: Compile Debug test targets without running them
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -project MirrorJournal.xcodeproj -scheme MirrorJournal -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/debug-derived" -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" -skipPackageUpdates -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= SUPABASE_URL=https://invalid.example SUPABASE_PUBLISHABLE_KEY=unconfigured
+      - name: Build unsigned Simulator Release and inspect final resources
+        run: |
+          set -euo pipefail
+          xcodebuild build -project MirrorJournal.xcodeproj -scheme MirrorJournal -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/release-derived" -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" -skipPackageUpdates -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= SUPABASE_URL=https://invalid.example SUPABASE_PUBLISHABLE_KEY=unconfigured
+          python3 scripts/verify_release_artifact.py --bundle "$RUNNER_TEMP/release-derived/Build/Products/Release-iphonesimulator/MirrorJournal.app"
+          shasum -a 256 -c "$RUNNER_TEMP/package-lock.sha256"
+          python3 - <<'PYCODE'
+          import hashlib, json, os, plistlib
+          from pathlib import Path
+          app = Path(os.environ['RUNNER_TEMP']) / 'release-derived/Build/Products/Release-iphonesimulator/MirrorJournal.app'
+          result = []
+          for bundle in [app, *sorted((app / 'PlugIns').glob('*.appex'))]:
+              info = plistlib.loads((bundle / 'Info.plist').read_bytes())
+              binary = bundle / info['CFBundleExecutable']
+              result.append({key: info.get(key) for key in ['CFBundleIdentifier', 'CFBundleShortVersionString', 'CFBundleVersion']})
+              result[-1]['unsigned_executable_sha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
+          (Path(os.environ['RUNNER_TEMP']) / 'unsigned-products.json').write_text(json.dumps(result, indent=2) + '\n')
+          PYCODE
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Summarize provenance and limits
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP'])
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as report:
+              report.write('# Unsigned candidate preparation — NOT a release\n\n')
+              report.write('Job status: ' + os.environ['JOB_STATUS'] + '\n\n')
+              report.write('Workflow source: `' + os.environ['WORKFLOW_SHA'] + '`\n\n')
+              for name in ['candidate.json', 'xcode-version.txt', 'sdks.txt', 'package-lock.sha256', 'unsigned-products.json']:
+                  path = root / name
+                  if path.exists():
+                      report.write('## ' + name + '\n\n```text\n' + path.read_text().replace('```', '') + '\n```\n\n')
+              report.write('Only synthetic Python privacy checks and unsigned Simulator compilation/resource checks are attempted. Native tests are compiled, not executed. No signing, device archive, install, upload, deployment, tag, merge or publication. No app binaries are uploaded. No production secrets are provided. Approval is an operator assertion, not a verified review. Logs remain subject to repository Actions retention. Failed or skipped checks are not acceptance.\n')
+          PY

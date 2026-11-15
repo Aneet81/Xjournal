@@ -1,6 +1,44 @@
 import XCTest
 
 final class JournalFlowTests: XCTestCase {
+    @MainActor func testTalkRequiresExplicitAIChoiceAndNotNowKeepsJournalUsable() {
+        let app = launch()
+        app.buttons["live-voice-toggle"].tap()
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["OpenAI on this phone"].exists)
+        let proof = XCTAttachment(screenshot: app.screenshot()); proof.lifetime = .keepAlways; add(proof)
+        app.buttons["Not now"].tap()
+        XCTAssertTrue(app.buttons["live-voice-toggle"].exists)
+        XCTAssertFalse(app.staticTexts["Connecting…"].exists)
+        app.buttons["Today’s Journal"].tap()
+        XCTAssertTrue(app.navigationBars["Today’s Journal"].exists)
+        app.terminate(); app.launch()
+        app.buttons["live-voice-toggle"].tap()
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
+    }
+    @MainActor func testSettingsConsentPersistsAndWithdrawalSurvivesRelaunch() {
+        let app = launch()
+        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5)); app.buttons["allow-ai-sharing"].tap()
+        app.terminate(); app.launch()
+        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
+        XCTAssertTrue(app.buttons["stop-ai-sharing"].waitForExistence(timeout: 5)); app.buttons["stop-ai-sharing"].tap()
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].exists)
+        app.terminate(); app.launch(); app.buttons["live-voice-toggle"].tap()
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
+    }
+    @MainActor func testServerScheduleNeedsSeparateExplicitPermission() {
+        let app = launch()
+        app.buttons["Settings"].tap(); app.buttons["AI usage"].tap()
+        XCTAssertTrue(app.navigationBars["AI usage"].waitForExistence(timeout: 5))
+        let save = app.buttons["save-hwmt-server-schedule"]; reveal(save, in: app, upwards: true); save.tap()
+        let review = app.alerts["Allow scheduled OpenAI sharing?"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertTrue(review.buttons["Allow OpenAI and save"].exists)
+        review.buttons["Cancel"].tap()
+        XCTAssertFalse(review.exists)
+    }
+
     @MainActor
     func testTypedYesterdayOrganizesAndUnratedControlDisappearsAfterSave() {
         let app=XCUIApplication()
@@ -13,10 +51,17 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(calendarDay.waitForExistence(timeout:10));calendarDay.tap()
         let rating=app.buttons["yesterday-rating-4"]
         XCTAssertTrue(rating.waitForExistence(timeout:5))
-        let plus=app.buttons["add-to-journal"];reveal(plus,in:app,upwards:true);plus.tap()
+        let plus=app.buttons["add-to-journal"];reveal(plus,in:app,upwards:true);plus.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap()
         let editor=app.textViews["journal-addition-text"]
         XCTAssertTrue(editor.waitForExistence(timeout:5));editor.tap();editor.typeText("My exact synthetic typed journal.")
         app.buttons["save-journal-addition"].tap()
+        XCTAssertTrue(app.staticTexts["Text saved · allow OpenAI sharing in Settings to organize"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["read-journal-"+yesterday].label.contains("My exact synthetic typed journal."))
+        app.buttons["Let’s Talk"].tap()
+        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout:5))
+        app.buttons["allow-ai-sharing"].tap()
+        app.buttons["Today’s Journal"].tap()
         let learned=app.staticTexts["read-learned-"+yesterday]
         let organized=XCTNSPredicateExpectation(predicate:NSPredicate(format:"label CONTAINS %@","Sorted synthetic lesson."),object:learned)
         XCTAssertEqual(XCTWaiter.wait(for:[organized],timeout:10),.completed)
@@ -280,7 +325,7 @@ final class JournalFlowTests: XCTestCase {
         let allow = system.buttons["Allow"]
         if allow.waitForExistence(timeout: 3) { allow.tap() }
         let picture = XCTAttachment(screenshot: system.screenshot())
-        picture.name = "Journal Voice Lock Screen panel"
+        picture.name = "SELF TALK Lock Screen panel"
         picture.lifetime = .keepAlways
         add(picture)
         end.tap()

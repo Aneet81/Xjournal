@@ -41,6 +41,7 @@ final class VoiceAuditRepairTests: XCTestCase {
         let db = try container()
         let coordinator = VoiceJournalCoordinator(savesTalks: false)
         coordinator.configure(context: db.mainContext, cloud: CloudSyncCoordinator(configuration: { nil }), persistence: JournalPersistence())
+        coordinator.live.onClosing?()
         coordinator.live.onClosed?(true)
         XCTAssertTrue(coordinator.isFinalizing)
         XCTAssertTrue(coordinator.isActive)
@@ -101,7 +102,7 @@ final class VoiceAuditRepairTests: XCTestCase {
     func testFullOrganizationReceivesLabelledDialogueWithoutDateMetadata() async throws {
         let client=session([try response(journal: "I walked today.")]); defer { client.invalidateAndCancel() }
         let text="User: What did I learn on April 12? I walked today.\nAssistant: On April 12 you learned planning."
-        let result=try await FullTranscriptOrganizer.organize(text,key:"fixture",session:client)
+        let result=try await withSyntheticAIConsent { try await FullTranscriptOrganizer.organize(text,key:"fixture",session:client) }
         XCTAssertEqual(result.journal,"I walked today.")
         let request=try XCTUnwrap(VoiceExtractionStub.requests.first)
         XCTAssertEqual(request["input"] as? String,text)
@@ -118,7 +119,7 @@ final class VoiceAuditRepairTests: XCTestCase {
         XCTAssertTrue(try coordinator.recentJournalContext(today:DateKeys.dayKey(for:now),calendar:.current).contains("I learned patience."))
         let transcript="User: What did I learn yesterday? I walked today.\nAssistant: Yesterday you learned patience."
         let client=session([try response(journal:"I walked today.")]);defer{client.invalidateAndCancel()}
-        let result=try await FullTranscriptOrganizer.organize(transcript,key:"fixture",session:client)
+        let result=try await withSyntheticAIConsent { try await FullTranscriptOrganizer.organize(transcript,key:"fixture",session:client) }
         XCTAssertEqual(result.journal,"I walked today.")
         XCTAssertEqual(VoiceExtractionStub.requests.first?["input"] as? String,transcript)
         XCTAssertEqual(previous.journal,"I learned patience.")
@@ -202,7 +203,7 @@ final class VoiceAuditRepairTests: XCTestCase {
         let text="User: "+String(repeating:"I walked. 静かな朝 🙂 ",count:8000)+"\nAssistant: How was it?"
         XCTAssertGreaterThan(text.count,100_000)
         let client=session([try response(journal:text)]);defer{client.invalidateAndCancel()}
-        let result=try await FullTranscriptOrganizer.organize(text,key:"synthetic",session:client)
+        let result=try await withSyntheticAIConsent { try await FullTranscriptOrganizer.organize(text,key:"synthetic",session:client) }
         XCTAssertEqual(VoiceExtractionStub.requests.count,1)
         XCTAssertEqual(VoiceExtractionStub.requests.first?["input"] as? String,text)
         XCTAssertEqual(result.journal,text)
@@ -210,7 +211,7 @@ final class VoiceAuditRepairTests: XCTestCase {
 
     func testOrganizerAcceptsTypedFieldsWithoutQuoteOrSentenceValidation() async throws {
         let client=session([try response(journal:"Returned original wording.")]);defer{client.invalidateAndCancel()}
-        let result=try await FullTranscriptOrganizer.organize("User: Source text.",key:"synthetic",session:client)
+        let result=try await withSyntheticAIConsent { try await FullTranscriptOrganizer.organize("User: Source text.",key:"synthetic",session:client) }
         XCTAssertEqual(result.journal,"Returned original wording.")
         let request=try XCTUnwrap(VoiceExtractionStub.requests.first)
         XCTAssertEqual(request["model"] as? String,"gpt-6-luna")
@@ -221,7 +222,7 @@ final class VoiceAuditRepairTests: XCTestCase {
     func testProfileIsNotAttachedAsASecondOrganizationSource() async throws {
         let client=session([try response(journal:"I walked today.")]);defer{client.invalidateAndCancel()}
         let text="User: I walked today. Yes, that was an old preference.\nAssistant: Do you still prefer quiet mornings?"
-        _=try await FullTranscriptOrganizer.organize(text,key:"synthetic",session:client)
+        _=try await withSyntheticAIConsent { try await FullTranscriptOrganizer.organize(text,key:"synthetic",session:client) }
         XCTAssertEqual(VoiceExtractionStub.requests.first?["input"] as? String,text)
     }
 
@@ -229,7 +230,7 @@ final class VoiceAuditRepairTests: XCTestCase {
         for failure:[String:Any] in [["status":"incomplete","output":[]],
             ["status":"completed","output":[["content":[["type":"refusal"],["type":"output_text","text":"{}"]]]]]] {
             let client=session([failure]);defer{client.invalidateAndCancel()}
-            do { _=try await FullTranscriptOrganizer.organize("User: I walked.",key:"synthetic",session:client);XCTFail("Incomplete response accepted") }
+            do { _=try await withSyntheticAIConsent { try await FullTranscriptOrganizer.organize("User: I walked.",key:"synthetic",session:client) };XCTFail("Incomplete response accepted") }
             catch { XCTAssertTrue(error is FullTranscriptOrganizer.Failure) }
             XCTAssertEqual(VoiceExtractionStub.requests.count,1)
         }
