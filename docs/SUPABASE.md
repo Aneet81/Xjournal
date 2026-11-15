@@ -1,5 +1,7 @@
 # Supabase backend
 
+For development installs/updates, follow [Device-update policy](DEVICE_UPDATE_POLICY.md): use existing acknowledged Supabase coverage and disclose gaps; do not create phone-to-Mac app-data snapshots. In-memory cloud payload snapshots and optional verification of an already-existing private export are separate from the retired pre-install copy requirement.
+
 Owner-approved November 2, 2026. [Requirements](../REQUIREMENTS.md) owns behavior; [Status](STATUS.md) separates deployed schema, builds and actual user acceptance.
 
 ## What syncs

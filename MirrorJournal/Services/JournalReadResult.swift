@@ -79,7 +79,7 @@ struct JournalReadResult: Codable {
                 revision:compact?.revision,state:compact?.state ?? value.state,closeConfirmed:value.closeConfirmed,
                 organizationConfirmed:compact?.schemaVersion == 4 && value.applied,turns:turns,transcript:compact?.transcriptPackage?.transcript))
         }
-        let evidence=DayMemory(day:day,records:records,issues:memory.issues + normalized.issues).sources()
+        let evidence=DayMemory(day:day,records:records,issues:memory.issues + normalized.issues,absenceNotices:memory.absenceNotices).sources()
         sources=evidence.0
         for index in sessions.indices {
             let evidenceID="journal_contributions:" + sessions[index].id + ":userWords"
