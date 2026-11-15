@@ -2,6 +2,10 @@
 
 Current implementation and rollout evidence are recorded below. Requirements own intent; code verification, production deployment, installation and physical acceptance remain separate. [Requirements](../REQUIREMENTS.md), [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md), [Verification](VERIFICATION.md).
 
+## Device-update policy — no new Mac snapshots
+
+Owner removed the routine pre-install phone-to-Mac backup requirement. Use [the current coverage/risk preflight](DEVICE_UPDATE_POLICY.md); flag unsynced work, recordings and local-only state, preserve existing data/backups, and keep in-place/idle/notice and destructive-action gates. Older backup/installation descriptions below are retained historical evidence, not requirements to create another snapshot. This documentation update made no phone copy, install, deletion or production change.
+
 ## Empty-date recall distinction — local candidate
 
 Physical recall of November 10/11 exposed confusing repeated lookup wording. Read-only metadata found no November 10 journal row and a November 11 placeholder with blank journal/timing/reflection fields and no rating. The reader now distinguishes informational source absence from read/validation problems, confirms empty local placeholders against cloud, explicitly reports completed empty dates, preserves malformed/failing lookups as failures and rechecks empty dates after new entries arrive. 30 focused and 550 XCTest +11 Swift Testing offline cases pass (live/native-network/private archive checks excluded). Independent review found no blocker; fresh PR review and physical wording/added-entry acceptance remain gates. Ready for review, not merge approval. Build 27 is still the installed app; this recall change is not installed. [Contract](DAY_MEMORY.md#confirmed-empty-dates-versus-failed-lookup).
@@ -20,7 +24,7 @@ Confirmed: normal End can wait for a raw checkpoint while the audio ledger is al
 
 ## PR #1 review fixes — local verification; rollout pending
 
-Three confirmed defects are corrected locally: empty/assistant-only backend jobs no longer wait forever and starve later days; interrupted cloud sessions wait for their exact organization receipt before HWMT claim/commit; both historical recall readers now use `ratingNumber` (including fractional values) with legacy `rating` fallback, matching journal display precedence. Raw capture, organizer, owner isolation and source-change review remain intact. The additive readiness migration and Edge worker need production review/deployment; the native recall correction needs the usual verified build/backup/idle/notice installation. No production mutation, install, paid call or PR merge in this stage. [Verification](VERIFICATION.md#pr-1-review-regressions), [backend contract](HWMT_BACKEND.md#pr-1-readiness-corrections--local-candidate).
+Three confirmed defects are corrected locally: empty/assistant-only backend jobs no longer wait forever and starve later days; interrupted cloud sessions wait for their exact organization receipt before HWMT claim/commit; both historical recall readers now use `ratingNumber` (including fractional values) with legacy `rating` fallback, matching journal display precedence. Raw capture, organizer, owner isolation and source-change review remain intact. The additive readiness migration and Edge worker need production review/deployment; the native recall correction needs the usual verified build and [device-update preflight](DEVICE_UPDATE_POLICY.md). No production mutation, install, paid call or PR merge in this stage. [Verification](VERIFICATION.md#pr-1-review-regressions), [backend contract](HWMT_BACKEND.md#pr-1-readiness-corrections--local-candidate).
 
 ## Conversation guide review — duplicate paste removed; focused tests pass
 
