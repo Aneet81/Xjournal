@@ -2,7 +2,7 @@
 
 ## Scope and decision
 
-November 11, 2026. Audited integrated PR #11 source `b3aea449082f30bedc3fd88467394c020bbb3c51`, which includes PR #4 gateway and PR #5 consent. This documentation branch targets PR #11; it does not integrate PR #6/#7 packaging/privacy work or other pending branches. This is an engineering inventory and draft questionnaire aid, not an ECCN, exemption, license, legal opinion or App Store Connect submission.
+November 11, 2026. Audited integrated PR #11 source `b3aea449082f30bedc3fd88467394c020bbb3c51`, which includes PR #4 gateway and PR #5 consent. The original inventory targeted PR #11. November 15 integration now includes the reviewed gateway/consent parent and main packaging/privacy/name work; the original build evidence below remains tied to its stated source, not a new distribution archive. This is an engineering inventory and draft questionnaire aid, not an ECCN, exemption, license, legal opinion or App Store Connect submission.
 
 **Confirmed:** the app uses cryptography. Inspected iOS paths use Apple OS networking/security/CryptoKit facilities; no proprietary cryptographic algorithm or app-managed bulk-content cipher was found. Swift Crypto's resolved Apple-platform path re-exports CryptoKit; its name and repository's vendored BoringSSL do not establish a separately bundled cipher in this iOS build. **Proposed path for confirmation:** Apple OS-only documentation treatment. Do not automatically encode that proposal as an exemption: `ITSAppUsesNonExemptEncryption` and `ITSEncryptionExportComplianceCode` remain absent, unchanged, pending final artifact/jurisdiction/account determination. An absent key is not a security defect; it leaves the upload questionnaire to App Store Connect.
 
