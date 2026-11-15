@@ -6,6 +6,7 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 | Decision | Reason / boundary |
 | --- | --- |
+| SELF TALK is the product and user-facing name | Owner-selected name. Preserve com.aneet.mirrorjournal, signing, internal module/executable/build paths and existing data. Availability/trademark clearance and live listing changes remain separate. |
 | Retire historical raw test data; retain all organized journals and HWMT findings | November 9 scope choice replaces whole-history conversion. Keep current schema-4 session sources and their active receipts; remove old formats after verified backup, dependency tests and exact action-time approval. Retained phone copies must not resurrect deleted cloud tests. No automatic deletion of journals, findings, profiles or phone audio. [Plan](LEGACY_SESSION_RETIREMENT.md). |
 | One full transcript, one organizer request and one session receipt | November 8 owner decision supersedes chunk/section retries and sentence-ID matching. gpt-6-luna arranges original wording; structure/type validation only. Conditional microphone recovery appends unchanged text, with its approved start position outside the transcript. Two transcription retries; two-day cleanup cadence. [Contract](FULL_TRANSCRIPT_IMPLEMENTATION.md). |
 | Latest-build review preserves useful recovery, not obsolete binary compatibility | November 7 full brief prioritizes durable user decisions, a coherent reader and justified cleanup. Retained history must stay retrievable/restorable; the earlier empty-view archive proposal is superseded. Imported history and recordings are not automatically demo data. Production mutations and uncertain deletion retain exact-scope gates. [Review and remaining priorities](LATEST_BUILD_REVIEW.md). |
@@ -27,10 +28,10 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 | Notifications off (October 17 request) | Clear existing reminders; background sync/Live Activity are separate mechanisms. |
 | Google Sheets sync paused until explicit owner resume (November 4) | Preserve pending snapshots/credentials and existing Sheet records. Supabase backup stays active; no Sheet fixes or writes during pause. |
 | Local-first SwiftData + owner-only Supabase; keep journal-only Sheets mirror | Offline persistence and readable backup. One date row/full snapshot; receipt required. Exact background timing not promised. |
-| Private archive is bundled locally, never in Git | Idempotent migration/import, preserve all 128 dates, manual changes, intentional clears and corrected hyperlink text. Prior Sheet upload approval persists for that destination only. |
+| Private archive is personal Debug-only, never in Release or Git | Idempotent migration/import, preserve all 128 dates, manual changes, intentional clears and corrected hyperlink text. Prior Sheet upload approval persists for that destination only. Release no longer auto-seeds private owner history; originals and existing stores are preserved. [Packaging gate](RELEASE_RESOURCE_PRIVACY.md). |
 | Import all supplied 2026 DOCX records and explicit “all day” ratings | Owner requires no omitted/mixed dates. Preserve missing ratings as unset; ask about backwards/blank/period dates and out-of-range 0 rather than guessing. Source content/assignment rules stay private. Historical import is an explicit exception to ordinary date editing, with baseline checks and idempotence. |
 | Existing Keychain key reused; direct OpenAI personal-client access accepted | No bundled secrets or automatic provider/key changes. `store:false` is not zero retention. API usage is paid; local-only journaling survives missing keys. |
-| In-place upgrades, private backup before schema changes, no resets/uninstall | Build success cannot prove data migration, sound quality or actual cloud delivery. |
+| In-place upgrades without new phone-to-Mac snapshots; preserve data and flag cloud-coverage gaps | Owner supersedes routine pre-install Mac copies. Use existing Supabase acknowledgments with explicit unsynced/audio/local-only risk disclosure; no resets/uninstall or deletion of existing backups. [Device-update policy](DEVICE_UPDATE_POLICY.md). |
 
 ## Daily append contract (November 4)
 
@@ -76,7 +77,7 @@ Use validated v2 daily rows for caption evidence while retaining original conver
 
 ## Preserve civil journal identity separately from absolute timestamps
 
-Restore must preserve both the explicit original journal day and the exact original Date; receiving timezones must not normalize either. A nullable local-only conversation pin carries that identity without changing existing backup JSON. Legacy pins require explicit strong evidence; no current-calendar guess or automatic historical redating. UI anchors are derived for display only. Unknowns are held with a warning, never discarded or reported fully backed up. The additive local schema is verified on synthetic migration/reopen; phone installation still requires a fresh verified backup.
+Restore must preserve both the explicit original journal day and the exact original Date; receiving timezones must not normalize either. A nullable local-only conversation pin carries that identity without changing existing backup JSON. Legacy pins require explicit strong evidence; no current-calendar guess or automatic historical redating. UI anchors are derived for display only. Unknowns are held with a warning, never discarded or reported fully backed up. The additive local schema is verified on synthetic migration/reopen; phone installation follows the [device-update policy](DEVICE_UPDATE_POLICY.md), without new phone-to-Mac snapshots.
 
 ## Explicit reconciliation of late legacy sources
 

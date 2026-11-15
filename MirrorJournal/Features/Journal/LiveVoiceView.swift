@@ -81,7 +81,7 @@ struct LiveVoiceView: View {
         .sheet(isPresented: $showAISharing) {
             NavigationStack { AISharingConsentView(onAllowed: { Task { await voice.start() } }) }
         }
-        .navigationTitle("Journal Voice").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("SELF TALK").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             NavigationLink(value: JournalSettingsRoute.settings) {
                 Image(systemName: "gearshape")

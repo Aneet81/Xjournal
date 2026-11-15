@@ -289,7 +289,7 @@ final class JournalFlowTests: XCTestCase {
         let allow = system.buttons["Allow"]
         if allow.waitForExistence(timeout: 3) { allow.tap() }
         let picture = XCTAttachment(screenshot: system.screenshot())
-        picture.name = "Journal Voice Lock Screen panel"
+        picture.name = "SELF TALK Lock Screen panel"
         picture.lifetime = .keepAlways
         add(picture)
         end.tap()

@@ -17,6 +17,15 @@ private final class PrivacyHTTP: URLProtocol {
     private static var pendingRefresh:PrivacyHTTP?
     private static var pendingCheckpoint:PrivacyHTTP?
     private static var pendingLogout:PrivacyHTTP?
+    static var holdSchedule = false
+    private static var pendingSchedule: PrivacyHTTP?
+    private static var heldSchedule: [[String: Any]] = []
+    static var scheduleRows: [[String: Any]] = []
+    static var schedulePending: Bool { pendingLock.lock(); defer { pendingLock.unlock() }; return pendingSchedule != nil }
+    static func releaseSchedule() {
+        pendingLock.lock(); let held = pendingSchedule; let rows = heldSchedule; pendingSchedule = nil; pendingLock.unlock()
+        held?.respond(rows)
+    }
     static var holdLogout=false
     static var logoutPending:Bool {pendingLock.lock();defer {pendingLock.unlock()};return pendingLogout != nil}
     static func releaseLogout(fail:Bool=false) {pendingLock.lock();let held=pendingLogout;pendingLogout=nil;pendingLock.unlock();if fail {held?.respond(["code":"validation_failed","message":"Synthetic logout rejected"],status:422)}else{held?.respond([:])}}
@@ -54,8 +63,15 @@ private final class PrivacyHTTP: URLProtocol {
         if path.hasSuffix("/logout"), Self.holdLogout {
             Self.pendingLock.lock(); Self.pendingLogout = self; Self.pendingLock.unlock(); return
         }
+        if path.hasSuffix("/hwmt_backend_settings") {
+            if Self.holdSchedule {
+                Self.pendingLock.lock(); Self.pendingSchedule = self; Self.heldSchedule = Self.scheduleRows; Self.pendingLock.unlock(); return
+            }
+            respond(Self.scheduleRows); return
+        }
         if path.hasSuffix("/set_hwmt_schedule_consent") {
-            respond(["enabled":false,"managed":true,"minute_of_day":1320,"time_zone":"America/New_York","word_threshold":1200,"first_day":"2026-11-09"]); return
+            let saved: [String: Any] = ["enabled":false,"managed":true,"minute_of_day":1320,"time_zone":"America/New_York","word_threshold":1200,"first_day":"2026-11-09"]
+            Self.scheduleRows = [saved]; respond(saved); return
         }
         if path.hasSuffix("/journal_entries") { Self.lastJournalURL = request.url }
         if path.hasSuffix("sync_journal_records"), Self.holdUpload {
@@ -115,6 +131,7 @@ private final class PrivacyHTTP: URLProtocol {
     }
 
     private func fixture(diagnostics:AppDiagnostics = .shared) async throws -> (SupabaseClient,SupabaseBackup,ModelContainer,UserDefaults,URLSession,UUID) {
+        PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule(); PrivacyHTTP.scheduleRows = []
         PrivacyHTTP.retirementIDs=[]; PrivacyHTTP.holdLogout=false; PrivacyHTTP.releaseLogout()
         PrivacyHTTP.calls=[]; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]; PrivacyHTTP.holdRefresh=false;PrivacyHTTP.holdCheckpoint=false
         let config=URLSessionConfiguration.ephemeral; config.protocolClasses=[PrivacyHTTP.self]
@@ -154,6 +171,29 @@ private final class PrivacyHTTP: URLProtocol {
         let saved = await backup.saveHWMTSchedule(enabled: false, minute: 1320, threshold: 1200)
         XCTAssertTrue(saved); XCTAssertTrue(PrivacyHTTP.calls.contains { $0.hasSuffix("/set_hwmt_schedule_consent") })
         XCTAssertEqual(f.hwmtState, bytes)
+    }
+    func testWithdrawalRejectsSuspendedOldScheduleAndRunsFreshRead() async throws {
+        let (_, backup, _, _, transport, _) = try await fixture()
+        defer { PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule(); transport.invalidateAndCancel() }
+        PrivacyHTTP.scheduleRows = [["enabled":true,"managed":true,"minute_of_day":1320,
+            "time_zone":"America/New_York","word_threshold":1200,"first_day":"2026-11-09",
+            "ai_consent_version":1,"ai_consent_at":"2026-11-09T00:00:00Z","ai_consent_id":UUID().uuidString]]
+        PrivacyHTTP.holdSchedule = true
+        let oldRead = Task { await backup.refreshHWMTBackend() }
+        try await waitFor { PrivacyHTTP.schedulePending }
+        let readsBefore = PrivacyHTTP.calls.filter { $0.hasSuffix("/hwmt_backend_settings") }.count
+        let saving = Task { await backup.saveHWMTSchedule(enabled: false, minute: 1320, threshold: 1200) }
+        try await waitFor { backup.hwmtSchedule?.enabled == false }
+        XCTAssertEqual(backup.hwmtSchedule?.enabled, false)
+        XCTAssertEqual(backup.hwmtSchedule?.hasAIConsent, false)
+        PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule()
+        await oldRead.value
+        let saved = await saving.value; XCTAssertTrue(saved)
+        try await waitFor { PrivacyHTTP.calls.filter { $0.hasSuffix("/hwmt_backend_settings") }.count > readsBefore }
+        try await waitFor { PrivacyHTTP.calls.contains { $0.hasSuffix("/hwmt_backend_jobs") } }
+        XCTAssertEqual(backup.hwmtSchedule?.enabled, false)
+        XCTAssertEqual(backup.hwmtSchedule?.hasAIConsent, false)
+        XCTAssertEqual(backup.hwmtScheduleStatus, "Server analysis paused")
     }
     private func checkpoint(_ backup:SupabaseBackup,defaults:UserDefaults,owner:UUID) throws -> (ConversationTurnCapture,URL) {
         defaults.set(owner.uuidString,forKey:"supabase.localOwner");defaults.set(true,forKey:"supabase.approved."+owner.uuidString)

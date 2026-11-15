@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>SELF TALK — unapproved icon concept</title>
+  <desc>Original open journal outline with a cyan voice waveform on an opaque dark square. Not installed in the app.</desc>
+  <rect width="1024" height="1024" fill="#0b0e14"/>
+  <g fill="none" stroke="#f4f6fa" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M512 347 C425 287 320 273 217 296 L217 698 C327 673 426 691 512 748 C598 691 697 673 807 698 L807 296 C704 273 599 287 512 347"/>
+    <path d="M512 347 L512 419 M512 667 L512 748"/>
+  </g>
+  <g stroke="#00baff" stroke-width="35" stroke-linecap="round">
+    <path d="M353 514 V566 M432 470 V610 M512 431 V649 M592 470 V610 M671 514 V566"/>
+  </g>
+</svg>

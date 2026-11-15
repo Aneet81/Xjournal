@@ -22,6 +22,16 @@ final class JournalArchiveImporterTests: XCTestCase {
         XCTAssertEqual(entries.map(\.journal), ["First archived day", ""])
         XCTAssertEqual(entries.map(\.dayKey), ["2025-08-26", "2025-08-27"])
     }
+
+    func testDisabledPrivateBootstrapPreservesLocalJournal() throws {
+        let container = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        let entry = DailyEntry(date: .now); entry.journal = "Synthetic existing journal."; context.insert(entry); try context.save()
+        XCTAssertNil(try JournalArchiveImporter.importBundledArchive(into: context, allowBundledImport: false))
+        XCTAssertEqual(try context.fetch(FetchDescriptor<DailyEntry>()).count, 1)
+        XCTAssertEqual(entry.journal, "Synthetic existing journal.")
+        XCTAssertFalse(context.hasChanges)
+    }
     func testOwnerPrivateArchiveMetadataOptIn() throws {
         guard ProcessInfo.processInfo.environment["JOURNAL_VERIFY_PRIVATE_ARCHIVE"] == "1" else {
             throw XCTSkip("Owner-only private archive metadata gate; normal tests use synthetic fixtures.")
