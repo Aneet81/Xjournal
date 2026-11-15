@@ -6,9 +6,25 @@ Current implementation and rollout evidence are recorded below. Requirements own
 
 [Workflow](DEVELOPMENT_RELEASE_WORKFLOW.md) separates verified Debug/Release/shared identity from proposed approved-commit checkout, archive/signing, TestFlight and publication gates. GitHub Actions currently reports zero runs; no native release automation is established. Documentation only; no build, tag, merge, deployment, install or phone-data copy. Based on PR #14 device policy; other release PRs remain separate.
 
+## Age rating — draft only; audience and AI content evaluation pending
+
+A separate documentation audit maps current capabilities to Apple’s public descriptors. Private journals are distinguished from broad-distribution UGC and AI dialogue from member messaging; wellness is present. Open-ended generated/read-back content frequencies, intended audience and safety controls need decisions/evidence before a calculated rating can be claimed. No App Store Connect submission, runtime change, paid call or deployment. [Draft answers, evidence and gates](app-store/AGE_RATING_DRAFT.md).
+
 ## Device-update policy — no new Mac snapshots
 
 Owner removed the routine pre-install phone-to-Mac backup requirement. Use [the current coverage/risk preflight](DEVICE_UPDATE_POLICY.md); flag unsynced work, recordings and local-only state, preserve existing data/backups, and keep in-place/idle/notice and destructive-action gates. Older backup/installation descriptions below are retained historical evidence, not requirements to create another snapshot. This documentation update made no phone copy, install, deletion or production change.
+
+## Empty-date recall distinction — local candidate
+
+Physical recall of November 10/11 exposed confusing repeated lookup wording. Read-only metadata found no November 10 journal row and a November 11 placeholder with blank journal/timing/reflection fields and no rating. The reader now distinguishes informational source absence from read/validation problems, confirms empty local placeholders against cloud, explicitly reports completed empty dates, preserves malformed/failing lookups as failures and rechecks empty dates after new entries arrive. 30 focused and 550 XCTest +11 Swift Testing offline cases pass (live/native-network/private archive checks excluded). Independent review found no blocker; fresh PR review and physical wording/added-entry acceptance remain gates. Ready for review, not merge approval. Build 27 is still the installed app; this recall change is not installed. [Contract](DAY_MEMORY.md#confirmed-empty-dates-versus-failed-lookup).
+
+## Force-close recovery source hold — schema-4 comparison verified locally
+
+The build 26 force-close test did not organize: user settings show phone r45/cloud r44, and cloud metadata confirms raw revision 44 without an organization receipt. Actual schema-4 synthetic reproduction identifies an acknowledged-base comparison that incorrectly includes reconstructed local turn IDs and rejects storage-4 frozen retries. A narrow wire-package/proof comparison fixes that path while retaining changed-source, suffix, owner and historical holds. 77 focused and 544 XCTest +11 Swift Testing offline cases pass (live/native-network/private archive checks excluded); independent review found no blocker after frozen-suffix hardening. Ready for fresh review and phone testing, not approved for merge. Build 27 is installed; user confirmed automatic recovery of the existing held Talk without Retry. Cloud session and organization receipt now both match r45. User estimated 25–30+ seconds; exact latency remains unmeasured. A fresh Airplane Mode test on build 27 then passed: waiting message steady, automatic journal addition after reconnect without Retry, matching cloud session/organization revision 62. Normal online End also passed on build 27: user-visible addition and matching ended session/receipt r179. Fresh Codex review of runtime `8cb4b68` found no major issues. Normal explicit offline End and remaining recall/audio-route/backend acceptance are separate; no merge approval. [Evidence and limits](VERIFICATION.md#schema-4-force-close-recovery-acknowledgment-comparison-november-12).
+
+## PR #1 phone acceptance — configuration corrected, offline-status fix verified locally, phone acceptance pending
+
+Build 25 (reviewed `2dd418f` source, existing public client configuration) is installed in place. User confirmed launch, existing journals and automatic organization of a pending Talk; cloud metadata matches session/organization revision 30. Build 24's missing ignored client configuration caused its wait, and built configuration is now explicitly checked. Interrupted Airplane Mode recovery saved automatically after reconnection, but its repeated status transitions did not pass acceptance. A locally reproduced automatic wait-state re-entry is fixed in this branch, preserving explicit retry and exact-ack/source holds; 542 XCTest + 11 Swift Testing pass with live/native-network/private archive checks excluded. Independent local review found no blocker; fresh PR review and physical acceptance remain pending a new installation. No production change, uninstall or phone-data copy. [Evidence and limits](VERIFICATION.md#pr-1-physical-acceptance-and-offline-status-re-entry-november-12).
 
 ## PR #1 acknowledgment recovery — local follow-up
 
@@ -168,11 +184,9 @@ Verified post-install flags: local turn capture enabled, uploads unpaused, Supab
 
 The only active Journal Voice project is the root `MirrorJournal.xcodeproj`. On November 5, the obsolete ignored `outputs/MirrorJournal-iOS` export (same app identifier, 27 files, no store/audio files) was moved to macOS Trash, preserving recoverability. No canonical source or private backup was deleted. Do not recreate project/export copies. A separately identified `Documents/ELO/mirror-ios/MirrorIOS.xcodeproj` has different source/app identity and was left untouched; it is not confirmed to be a duplicate of Journal Voice. Connected-phone inspection found one matching installed app: `com.aneet.mirrorjournal` (Journal Voice). No phone app was uninstalled. The canonical project was reopened in Xcode.
 
-## Unused-code audit and first cleanup
+## November 5 cleanup rollback
 
-November 5 owner-approved first batch removed only DailyEntryView, its EntryField enum and HistoricalEntrySheet (503 lines), after fresh caller checks. Debug build-for-testing passed for app/widget/unit/UI targets. Baseline UI initialization timed out waiting for accessibility; the post-removal run failed installing/launching its runner with Mach error -308. Neither selected UI test executed; voice/settings and journal/history acceptance remain unverified. Release Simulator compilation also passed for the app and Live Activity extension. No phone installation or cloud/data change.
-
-The existing AIView and JournalSentencePlacement edits remain byte-identical. A separate project-file rewrite appeared during verification and was preserved outside the cleanup change. Shared audio helpers, SwiftData models/fields, staged capture and paused Sheets code remain required. [Cleanup scope and remaining candidates](CODE_CLEANUP_AUDIT.md); [verification](VERIFICATION.md#first-unused-screen-cleanup-november-5).
+The rollback restores the three original Swift files for the old journal cards and popup reader and removes the unused-code audit checklist. The current app routes still open the live voice and inline journal screens. Xcode Simulator build-for-testing succeeded for the app, Live Activity extension and both test targets. Simulator test execution and phone installation were outside this verification.
 
 ## Implemented and last known evidence
 

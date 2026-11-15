@@ -2,6 +2,12 @@
 
 Exact-date recall remains one requested calendar day at a time, using build 21’s committed-local journal fast path and authenticated cloud fallback/dialogue lookup, with repeated date switches. A separate bounded calendar-month path reads original journal fields through the existing owner-scoped cloud client. Separately, Talk can receive bounded local recent-day context and perform bounded cloud keyword topic recall as described below. No new UI, semantic search, comparisons, trends, history edits, database migrations or dependencies.
 
+## Confirmed empty dates versus failed lookup
+
+A completed empty exact-date read returns a clear date/year-specific no-saved-entry instruction without a selector/model call or repeated promise to fetch. A valid blank journal placeholder counts as empty only when all available sources are empty and validation completed without errors. A metadata-only/malformed payload, invalid source, timeout, network/auth failure or incomplete read must not be described as no entry. Informational absence of journal/reflection/dialogue is kept separately from read/validation issues; the shared reader retains those notes.
+
+A blank committed-local result falls through to authenticated cloud lookup rather than declaring the date absent; cloud failure propagates. Nonempty local content retains its existing fast path. Empty results are rechecked on the next request so newly saved text can be found without permanent negative caching. Existing owner/request freshness checks, exact field reading and GPT voice remain. The app does not claim both local and cloud were checked when only one was read. Real spoken wording and empty-date → new-entry physical acceptance require the new build; no personal history or cloud data is rewritten by this change.
+
 ## Shared reader
 
 Talk and native authorized callers share the same authenticated date/session loader. [Versioned response, bounds and pending-state limits](JOURNAL_READING.md).
