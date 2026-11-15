@@ -40,16 +40,15 @@ struct ConversationGuideController {
 /// Captions are streaming fragments, not completed turns. This policy only reacts
 /// to fresh observed user text while output is pending; it never edits the source.
 struct VoiceInterruptionPolicy {
-    struct Decision { let clearPlayback: Bool; let sendInstruction: Bool }
-    static let direction = "Stop speaking and yield to the person now. Do not continue the interrupted answer or old reading. Listen until they finish; follow their latest request, correction or request to wait. Answer a direct question briefly unless they request a full reading. Do not add an unsolicited journal question."
+    struct Decision { let clearPlayback: Bool }
+
     private var seen = Set<String>()
     private var order: [String] = []
     private var userEnd: Double?
     private var lastUserAt: TimeInterval?
-    private var steered = false
     private var clearedPlayback = false
 
-    mutating func receive(_ event: LiveVoiceEvent, now: TimeInterval, outputPending: Bool, lookupPending: Bool = false) -> Decision? {
+    mutating func receive(_ event: LiveVoiceEvent, now: TimeInterval, outputPending: Bool) -> Decision? {
         guard event.speaker != nil, let text = event.text,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               seen.insert(event.id).inserted else { return nil }
@@ -64,13 +63,11 @@ struct VoiceInterruptionPolicy {
         }
         // Coalesce a continuous caption burst. This is a local debounce, not a
         // provider turn-completion signal or an instruction-ack playback gate.
-        if let lastUserAt, now - lastUserAt >= 1 { steered = false; clearedPlayback = false }
+        if let lastUserAt, now - lastUserAt >= 1 { clearedPlayback = false }
         lastUserAt = now
-        guard outputPending || lookupPending else { return nil }
-        let redirect = !steered
+        guard outputPending else { return nil }
         let clear = outputPending && !clearedPlayback
-        steered = true
         if clear { clearedPlayback = true }
-        return Decision(clearPlayback: clear, sendInstruction: redirect)
+        return Decision(clearPlayback: clear)
     }
 }

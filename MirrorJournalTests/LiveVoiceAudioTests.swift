@@ -357,14 +357,13 @@ final class LiveVoiceAudioTests: XCTestCase {
         let session = LiveVoiceSession()
         _ = audio.startCapture(); await flush(executor)
         try audio.play(pcm); await flush(executor)
-        var instructions = 0
         for index in 0..<30 {
             let event = try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: [
                 "type": "session.input_transcript.delta", "event_id": "synthetic-\(index)",
                 "delta": "word ", "start_ms": index * 100, "end_ms": index * 100 + 100]))
-            try await session.handleInterruption(event, now: Double(index) * 0.1,
-                outputPending: audio.hasPendingPlayback, lookupCommitted: false,
-                interruptOutput: { audio.interruptPlayback() }, send: { _ in instructions += 1 })
+            session.handleInterruption(event, now: Double(index) * 0.1,
+                outputPending: audio.hasPendingPlayback,
+                interruptOutput: { audio.interruptPlayback() })
             await flush(executor)
             // Continued provider audio is eligible without waiting for caption
             // silence or an instruction acknowledgment; input stays active too.
@@ -372,7 +371,6 @@ final class LiveVoiceAudioTests: XCTestCase {
             graph.emit(); await flush(executor)
         }
         XCTAssertEqual(graph.recorded.filter { $0 == "stopPlayer" }.count, 1)
-        XCTAssertEqual(instructions, 1)
         XCTAssertGreaterThan(graph.recorded.filter { $0 == "schedule" }.count, 1)
         XCTAssertTrue(graph.isPlaying)
         XCTAssertTrue(graph.isRunning)

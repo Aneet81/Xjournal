@@ -14,9 +14,9 @@ import XCTest
     func testFreshInterruptionActionsCoalesceUntilNextCaptionBurst() throws {
         var policy = VoiceInterruptionPolicy()
         _ = policy.receive(try caption("assistant", id: "a"), now: 0, outputPending: true)
-        XCTAssertTrue(try policy.receive(caption("user", id: "u", start: 100, end: 200), now: 1, outputPending: true)!.sendInstruction)
-        XCTAssertFalse(try policy.receive(caption("user", id: "u2", start: 200, end: 300), now: 1.1, outputPending: true)!.sendInstruction)
-        XCTAssertTrue(try policy.receive(caption("user", id: "u3", start: 900, end: 1100), now: 3, outputPending: true)!.sendInstruction)
+        XCTAssertTrue(try policy.receive(caption("user", id: "u", start: 100, end: 200), now: 1, outputPending: true)!.clearPlayback)
+        XCTAssertFalse(try policy.receive(caption("user", id: "u2", start: 200, end: 300), now: 1.1, outputPending: true)!.clearPlayback)
+        XCTAssertTrue(try policy.receive(caption("user", id: "u3", start: 900, end: 1100), now: 3, outputPending: true)!.clearPlayback)
     }
     func testLateEmptyAndDuplicateCaptionsDoNotStopAnAnswer() throws {
         var policy = VoiceInterruptionPolicy()
@@ -39,98 +39,31 @@ import XCTest
         _ = policy.receive(try caption("assistant", id: "a2", start: 1000, end: 1400), now: 1, outputPending: true)
         XCTAssertNotNil(try policy.receive(caption("user", id: "overlap", start: 500, end: 900), now: 1.1, outputPending: true))
     }
-    func testPlaybackYieldDoesNotCancelRecallWorkOwnedByCoordinator() async throws {
+    func testSilentBackendWorkDoesNotCauseConversationSteeringOrPlaybackActions() async throws {
         let delivery = VoiceLookupDelivery(), session = LiveVoiceSession(memoryDelivery: delivery)
         var suspended: CheckedContinuation<VoiceLookupReply, Never>?
-        var delivered = false, instructions = 0, flushes = 0
+        var delivered = false, flushes = 0
         delivery.begin(scope: { "synthetic-owner" }, isActive: { true }, load: { _ in
             await withCheckedContinuation { suspended = $0 }
         }, send: { _, _ in delivered = true })
         await settle()
-        XCTAssertNotNil(suspended)
-        try await session.handleInterruption(caption("user", id: "new", text: "wait PRIVATE_USER_MARKER"), now: 1,
-            outputPending: false, lookupCommitted: true, interruptOutput: { flushes += 1 }, send: { command in
-                XCTAssertEqual(command["type"] as? String, "session.instructions.append")
-                XCTAssertTrue(command["delegation_id"] is NSNull)
-                XCTAssertFalse((command["content"] as? String ?? "").contains("PRIVATE_USER_MARKER"))
-                instructions += 1
-            })
-        XCTAssertTrue(delivery.isLoading, "The request coordinator, not a playback caption, owns replacement/cancellation")
-        XCTAssertEqual(instructions, 1)
-        XCTAssertEqual(flushes, 0)
-        suspended?.resume(returning: .init(text: "superseded answer")); await settle()
+        session.handleInterruption(try caption("user", id: "ordinary", text: "What should I learn next?"), now: 1,
+            outputPending: false, interruptOutput: { flushes += 1 })
+        XCTAssertTrue(delivery.isLoading); XCTAssertEqual(flushes, 0)
+        suspended?.resume(returning: .init(text: "current result")); await settle()
         XCTAssertTrue(delivered)
     }
-    func testOriginalQuestionCaptionCollectionDoesNotCancelItsOwnLookup() async throws {
-        let delivery = VoiceLookupDelivery(), session = LiveVoiceSession(memoryDelivery: delivery)
-        var suspended: CheckedContinuation<VoiceLookupReply, Never>?
-        delivery.begin(scope: { "synthetic-owner" }, isActive: { true }, load: { _ in
-            await withCheckedContinuation { suspended = $0 }
-        }, send: { _, _ in })
-        await settle()
-        try await session.handleInterruption(caption("user", id: "original"), now: 1,
-            outputPending: false, lookupCommitted: false,
-            interruptOutput: { XCTFail("No output to interrupt") }, send: { _ in XCTFail("Still collecting the original question") })
-        XCTAssertTrue(delivery.isLoading)
-        delivery.cancel(); suspended?.resume(returning: .init(text: "unused")); await settle()
-    }
-    func testProgressSpeechCanYieldWithoutCancellingOriginalCaptionCollection() async throws {
-        let delivery = VoiceLookupDelivery(), session = LiveVoiceSession(memoryDelivery: delivery)
-        var suspended: CheckedContinuation<VoiceLookupReply, Never>?
-        var flushes = 0, instructions = 0
-        delivery.begin(scope: { "synthetic-owner" }, isActive: { true }, load: { _ in
-            await withCheckedContinuation { suspended = $0 }
-        }, send: { _, _ in })
-        await settle()
-        try await session.handleInterruption(caption("user", id: "question-continues"), now: 1,
-            outputPending: true, lookupCommitted: false,
-            interruptOutput: { flushes += 1 }, send: { _ in instructions += 1 })
-        XCTAssertEqual(flushes, 1)
-        XCTAssertEqual(instructions, 1)
-        XCTAssertTrue(delivery.isLoading)
-        delivery.cancel(); suspended?.resume(returning: .init(text: "unused")); await settle()
-    }
-    func testContinuousUserCaptionsAndStreamingOutputClearPlaybackOnce() async throws {
-        let session = LiveVoiceSession()
-        var flushes = 0, instructions = 0
+    func testContinuousUserCaptionsOnlyClearPlaybackOnceAndKeepBackendWork() throws {
+        let session = LiveVoiceSession(); var flushes = 0
         for index in 0..<68 {
-            try await session.handleInterruption(caption("user", id: "fragment-\(index)",
+            session.handleInterruption(try caption("user", id: "fragment-\(index)",
                 start: Double(index * 200), end: Double(index * 200 + 100)), now: Double(index) * 0.2,
-                outputPending: true, lookupCommitted: true,
-                interruptOutput: { flushes += 1 }, send: { _ in instructions += 1 })
-        }
-        XCTAssertEqual(flushes, 1, "Continuous captions must not create a repeated stop/restart loop")
-        XCTAssertEqual(instructions, 1)
-        // Incoming output remains independently eligible; no acknowledgment or
-        // caption-silence wait gate is added to audio playback by this policy.
-        try await session.handleInterruption(caption("user", id: "separate-interruption", start: 16000, end: 16200), now: 16,
-            outputPending: true, lookupCommitted: true,
-            interruptOutput: { flushes += 1 }, send: { _ in instructions += 1 })
-        XCTAssertEqual(flushes, 2)
-        XCTAssertEqual(instructions, 2)
-    }
-    func testSilentLookupPlaybackYieldCoalescesWithoutOrphaningWork() async throws {
-        let delivery = VoiceLookupDelivery(), session = LiveVoiceSession(memoryDelivery: delivery)
-        var suspended: CheckedContinuation<VoiceLookupReply, Never>?
-        var flushes = 0, instructions = 0, lateResult = false
-        delivery.begin(scope: { "synthetic-owner" }, isActive: { true }, load: { _ in
-            await withCheckedContinuation { suspended = $0 }
-        }, send: { _, _ in lateResult = true })
-        await settle()
-        try await session.handleInterruption(caption("user", id: "silent-lookup", end: 100), now: 0,
-            outputPending: false, lookupCommitted: true,
-            interruptOutput: { flushes += 1 }, send: { _ in instructions += 1 })
-        XCTAssertTrue(delivery.isLoading)
-        for index in 1...8 {
-            try await session.handleInterruption(caption("user", id: "continued-\(index)",
-                start: Double(index * 100), end: Double(index * 100 + 100)), now: Double(index) * 0.1,
-                outputPending: true, lookupCommitted: true,
-                interruptOutput: { flushes += 1 }, send: { _ in instructions += 1 })
+                outputPending: true, interruptOutput: { flushes += 1 })
         }
         XCTAssertEqual(flushes, 1)
-        XCTAssertEqual(instructions, 1)
-        suspended?.resume(returning: .init(text: "superseded")); await settle()
-        XCTAssertTrue(lateResult)
+        session.handleInterruption(try caption("user", id: "separate", start: 16000, end: 16200), now: 16,
+            outputPending: true, interruptOutput: { flushes += 1 })
+        XCTAssertEqual(flushes, 2)
     }
     func testCaptureAdaptsToMicrophoneRateAndChannelChangesInOneRecording() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".caf")

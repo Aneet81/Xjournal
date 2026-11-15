@@ -291,7 +291,6 @@ final class LiveVoiceSession {
                 guard contextScope() == startingScope else {
                     fail("The account changed. Start a new talk."); return
                 }
-                let recallWasPending = recall.ownsInteraction && !recall.isCollecting
                 recall.receive(event)
                 guide.receive(event, now: ProcessInfo.processInfo.systemUptime)
                 if event.speaker == "user", let text = event.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -302,10 +301,9 @@ final class LiveVoiceSession {
                     return
                 }
                 if state == .listening {
-                    try await handleInterruption(event, now: ProcessInfo.processInfo.systemUptime,
+                    handleInterruption(event, now: ProcessInfo.processInfo.systemUptime,
                         outputPending: audio?.hasPendingPlayback == true,
-                        lookupCommitted: recallWasPending,
-                        interruptOutput: { self.audio?.interruptPlayback() }, send: { try await self.send($0) })
+                        interruptOutput: { self.audio?.interruptPlayback() })
                 }
                 switch event.type {
                 case "session.started":
@@ -398,23 +396,11 @@ final class LiveVoiceSession {
 
     // Explicit action boundary also permits synthetic transport tests without a microphone.
     func handleInterruption(_ event: LiveVoiceEvent, now: TimeInterval, outputPending: Bool,
-                            lookupCommitted: Bool, interruptOutput: () -> Void,
-                            send: ([String: Any]) async throws -> Void) async throws {
-        guard let decision = interruptionPolicy.receive(event, now: now, outputPending: outputPending,
-            lookupPending: lookupCommitted) else { return }
-        // One interruption is many caption fragments. Clearing each fragment
-        // would fight the ongoing duplex stream with a stop/restart loop.
+                            interruptOutput: () -> Void) {
+        guard let decision = interruptionPolicy.receive(event, now: now, outputPending: outputPending) else { return }
         if decision.clearPlayback { interruptOutput() }
-        // Early caption fragments still belong to the question being collected,
-        // even when its progress acknowledgment is already playing.
-        // Recall revisions/stop decisions belong to the coordinator. A caption
-        // can be a continuation; playback yielding must not orphan its lookup.
-        if decision.sendInstruction {
-            let id = UUID().uuidString
-            pendingContext.insert(id)
-            try await send(["type": "session.instructions.append", "event_id": id,
-                            "delegation_id": NSNull(), "content": VoiceInterruptionPolicy.direction])
-        }
+        // Natural conversation belongs to GPT-Live. Delayed caption fragments must
+        // not append persistent stop/listen instructions or cancel retrieval here.
     }
 
     private func configureRecall(generation token: UUID) {

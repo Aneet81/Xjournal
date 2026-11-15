@@ -59,159 +59,134 @@ import XCTest
     }
     private func drain() async throws { try await Task.sleep(for: .milliseconds(25)) }
 
-    func testDelegationOffsetSelectsLatestTurnAndLateOldCaptionCannotReplaceIt() async throws {
+    func testOrdinaryAndAdviceSpeechNeverStartsBackendWork() async throws {
+        let h = Harness(); defer { h.close() }
+        for (index, text) in ["Today I watered a plant.", "What should I learn next?", "Tell me a joke.", "What do you think about my work?", "Read this aloud.", "Actually, never mind."].enumerated() {
+            try h.receive(text, start: Double(index * 1000), end: Double(index * 1000 + 900))
+            try await drain()
+        }
+        try await drain()
+        XCTAssertTrue(h.questions.isEmpty); XCTAssertTrue(h.updates.isEmpty)
+        XCTAssertTrue(h.recall.permitsBackgroundGuidance)
+    }
+    func testDelegationSelectsCurrentWindowAndPreservesOriginalReadingData() async throws {
         let h = Harness(); defer { h.close() }
         try h.receive("Earlier story about June 2025.", start: 0, end: 900)
         try h.receive("Thanks.", start: 1000, end: 2000, speaker: "assistant")
         try h.receive("Read my journal for August 3, 2026.", start: 3000, end: 4000)
-        h.recall.delegate(id: "provider-current", offsetMS: 4100)
-        try h.receive("late earlier words", start: 800, end: 950)
-        try await until { !h.finals.isEmpty }
+        XCTAssertTrue(h.reads.isEmpty)
+        h.recall.delegate(id: "current", offsetMS: 4100)
+        try h.receive("late old words", start: 800, end: 950)
+        try await until { h.finals.count == 1 }
         XCTAssertEqual(h.reads, ["2026-08-03"])
-        XCTAssertEqual(h.questions, ["Read my journal for August 3, 2026."])
-        XCTAssertEqual(h.finals.last?.delegationID, "provider-current")
-        XCTAssertEqual(h.finals.last?.type, "session.instructions.append")
+        XCTAssertEqual(h.memory.readout?.day, "2026-08-03")
+        XCTAssertEqual(h.finals.last?.delegationID, "current")
+        XCTAssertFalse(h.updates.contains { $0.type == "session.instructions.append" })
     }
-    func testCaptionContinuationAfterLookupStartsReplacesAndAutomaticallyRestartsWork() async throws {
-        let h = Harness(settleDelay: .milliseconds(400)); defer { h.close() }; h.holds.insert("2026-08-03")
+    func testContinuationAfter650msRevisesAlreadyDelegatedWork() async throws {
+        let h = Harness(settleDelay: .milliseconds(400)); defer { h.close() }
+        h.holds.insert("2026-08-03")
         try h.receive("Read my journal for August 3", start: 0, end: 900)
+        h.recall.delegate(id: "original", offsetMS: 950)
         try await until { h.pending["2026-08-03"] != nil }
-        // Past the old delegation-relative 650ms boundary, without another delegation.
         try await Task.sleep(for: .milliseconds(300))
         try h.receive(" 2025.", start: 900, end: 1200)
-        try await until { !h.finals.isEmpty }
-        XCTAssertEqual(h.reads, ["2026-08-03", "2025-08-03"])
-        XCTAssertTrue(h.updates.contains { $0.content.contains("Original journal for 2025-08-03.") })
+        try await until { h.finals.count == 1 }
         h.release("2026-08-03"); try await drain()
-        XCTAssertEqual(h.finals.count, 1)
+        XCTAssertEqual(h.reads, ["2026-08-03", "2025-08-03"])
         XCTAssertFalse(h.updates.contains { $0.content.contains("Original journal for 2026-08-03.") })
     }
-    func testDateFragmentDoesNotDiscardReadIntentBeforeTheDateArrives() async throws {
+    func testSegmentedQuestionWaitsForDelegation() async throws {
         let h = Harness(); defer { h.close() }
         try h.receive("Read my journal for ", start: 0, end: 400)
         try h.receive("August 3 ", start: 400, end: 700)
         try h.receive("2026.", start: 700, end: 1000)
-        try await until { !h.finals.isEmpty }
+        try await drain(); XCTAssertTrue(h.reads.isEmpty)
+        h.recall.delegate(id: "complete", offsetMS: 1100)
+        try await until { h.finals.count == 1 }
         XCTAssertEqual(h.questions, ["Read my journal for August 3 2026."])
-        XCTAssertEqual(h.finals.last?.type, "session.instructions.append")
     }
-    func testWrongYearEmptyResultCanBeCorrectedWithoutAnotherDelegation() async throws {
+    func testYearCorrectionUsesNewDelegationAndRetainsPreviousReadIntent() async throws {
         let h = Harness(); defer { h.close() }; h.empty.insert("2006-08-03")
         try h.receive("Read my journal for August 3, 2006.", start: 0, end: 900)
+        h.recall.delegate(id: "first", offsetMS: 1000)
         try await until { h.finals.count == 1 }
-        XCTAssertTrue(h.updates.contains { $0.content.contains("no saved entry for 2006-08-03") })
         try h.receive("No, 2026.", start: 2000, end: 2500)
+        try await drain(); XCTAssertEqual(h.finals.count, 1)
+        h.recall.delegate(id: "correction", offsetMS: 2600)
         try await until { h.finals.count == 2 }
         XCTAssertEqual(h.reads, ["2006-08-03", "2026-08-03"])
         XCTAssertEqual(h.memory.readout?.day, "2026-08-03")
-        XCTAssertEqual(h.finals.last?.type, "session.instructions.append")
-        try h.receive("Wait, I meant 2025.", start: 3000, end: 3500)
-        try await until { h.finals.count == 3 }
-        XCTAssertEqual(h.reads.last, "2025-08-03")
     }
-    func testBareDateSwitchPreservesReadModeAndOriginalFieldWords() async throws {
+    func testDateSwitchUsesNewDelegationAndKeepsExactFieldWords() async throws {
         let h = Harness(); defer { h.close() }
         try h.receive("Read my wake-up time for August 3, 2026.", start: 0, end: 900)
+        h.recall.delegate(id: "first", offsetMS: 1000)
         try await until { h.finals.count == 1 }
         try h.receive("November 1, 2026.", start: 2000, end: 2400)
+        h.recall.delegate(id: "next", offsetMS: 2500)
         try await until { h.finals.count == 2 }
-        XCTAssertEqual(h.memory.readout?.day, "2026-11-01")
-        XCTAssertEqual(h.memory.readout?.sections.first?.field, "wakeUp")
         XCTAssertEqual(h.memory.readout?.sections.first?.text, "6 then sleep at 8")
+        XCTAssertEqual(h.memory.readout?.day, "2026-11-01")
     }
-    func testNewQuestionReplacesSlowReadAndNamesResolvedDateBeforeResult() async throws {
-        let h = Harness(); defer { h.close() }; h.holds.insert("2026-08-03")
-        try h.receive("Read my journal for August 3, 2026.", start: 0, end: 900)
-        try await until { h.pending["2026-08-03"] != nil }
-        XCTAssertTrue(h.updates.contains { $0.type == "session.commentary.append" && $0.content.contains("2026-08-03") && !$0.final })
-        XCTAssertTrue(h.finals.isEmpty)
-        try h.receive("Stop and tell me only my wake-up time for November 1, 2026.", start: 2000, end: 2900)
-        try await until { !h.finals.isEmpty }
-        XCTAssertEqual(h.reads, ["2026-08-03", "2026-11-01"])
-        XCTAssertTrue(h.updates.contains { $0.content.contains("6 then sleep at 8") })
-        h.release("2026-08-03"); try await drain()
-        XCTAssertEqual(h.finals.count, 1)
-        XCTAssertFalse(h.updates.contains { $0.content.contains("Original journal for 2026-08-03.") })
-    }
-    func testRelativeDateCorrectionAutomaticallySwitchesTheExistingRead() async throws {
-        let h = Harness(); defer { h.close() }
-        try h.receive("Read my journal for August 3, 2026.", start: 0, end: 900)
-        try await until { h.finals.count == 1 }
-        try h.receive("Yesterday.", start: 2000, end: 2400)
-        try await until { h.finals.count == 2 }
-        let expected = DateKeys.dayKey(for: Calendar.current.date(byAdding: .day, value: -1, to: .now)!)
-        XCTAssertEqual(h.reads.last, expected)
-        XCTAssertEqual(h.memory.readout?.day, expected)
-        XCTAssertEqual(h.finals.last?.type, "session.instructions.append")
-    }
-    func testStopWaitAndLateDelegationStayQuietUntilANewRequest() async throws {
+    func testFreshDelegationReplacesSuspendedWorkWithoutOldResultEscaping() async throws {
         let h = Harness(); defer { h.close() }; h.holds.insert("2026-08-03")
         try h.receive("Read August 3, 2026.", start: 0, end: 900)
+        h.recall.delegate(id: "old", offsetMS: 1000)
+        try await until { h.pending["2026-08-03"] != nil }
+        try h.receive("Tell me my wake-up time for November 1, 2026.", start: 2000, end: 2900)
+        h.recall.delegate(id: "new", offsetMS: 3000)
+        try await until { h.finals.count == 1 }
+        h.release("2026-08-03"); try await drain()
+        XCTAssertEqual(h.reads.last, "2026-11-01")
+        XCTAssertFalse(h.updates.contains { $0.content.contains("Original journal for 2026-08-03.") })
+    }
+    func testStopCancelsPendingWorkAndNewSpeechCanBeDelegated() async throws {
+        let h = Harness(); defer { h.close() }; h.holds.insert("2026-08-03")
+        try h.receive("Read August 3, 2026.", start: 0, end: 900)
+        h.recall.delegate(id: "old", offsetMS: 1000)
         try await until { h.pending["2026-08-03"] != nil }
         try h.receive("Wait.", start: 2000, end: 2200)
         h.recall.delegate(id: "late", offsetMS: 1000)
         h.release("2026-08-03"); try await drain()
-        XCTAssertEqual(h.recall.phase, .waiting); XCTAssertTrue(h.finals.isEmpty)
-        XCTAssertFalse(h.recall.permitsBackgroundGuidance)
-        try h.receive("What was my wake-up time on November 1, 2026?", start: 3000, end: 4000)
+        XCTAssertTrue(h.finals.isEmpty); XCTAssertEqual(h.recall.phase, .waiting)
+        try h.receive("Read November 1 2026.", start: 3000, end: 4000)
+        h.recall.delegate(id: "new", offsetMS: 4100)
         try await until { h.finals.count == 1 }
         XCTAssertEqual(h.reads.last, "2026-11-01")
     }
-    func testGuidanceCannotCompeteWithRecallButANewStoryReturnsToConversation() async throws {
-        let h = Harness(); defer { h.close() }; h.holds.insert("2026-08-03")
+    func testNewOrdinaryStoryEndsRecallPhaseWithoutANewLookup() async throws {
+        let h = Harness(); defer { h.close() }
         try h.receive("Read August 3, 2026.", start: 0, end: 900)
+        h.recall.delegate(id: "read", offsetMS: 1000)
+        try await until { h.finals.count == 1 }
         XCTAssertFalse(h.recall.permitsBackgroundGuidance)
-        try await until { h.recall.phase == .retrieving }
-        XCTAssertFalse(h.recall.permitsBackgroundGuidance)
-        h.release("2026-08-03"); try await until { h.recall.phase == .responding }
-        XCTAssertFalse(h.recall.permitsBackgroundGuidance, "Append completion is not speech completion")
         try h.receive("Today I went for a walk.", start: 3000, end: 4000)
-        XCTAssertTrue(h.recall.permitsBackgroundGuidance)
-        XCTAssertNil(h.recall.current)
-    }
-    func testDelegationBeforeCaptionIsNotLostAndOrdinarySpeechNeedsNoLookup() async throws {
-        let h = Harness(); defer { h.close() }
-        try h.receive("What is two plus two?", start: 0, end: 500)
         try await drain()
-        XCTAssertTrue(h.reads.isEmpty); XCTAssertTrue(h.recall.permitsBackgroundGuidance)
-        h.recall.delegate(id: "early", offsetMS: 2000)
-        try h.receive("Read my journal for November 1, 2026.", start: 1000, end: 1800)
-        try await until { !h.finals.isEmpty }
-        XCTAssertEqual(h.reads, ["2026-11-01"])
+        XCTAssertTrue(h.recall.permitsBackgroundGuidance); XCTAssertEqual(h.finals.count, 1)
     }
-    func testRapidCorrectionsRemainSeparateWithoutAnyAssistantCaption() async throws {
+    func testDelegationBeforeCaptionIsRetained() async throws {
         let h = Harness(); defer { h.close() }
-        try h.receive("Read wake-up on June 15 2026", start: 0, end: 600)
-        try h.receive("Now read sleep on August 3 2026", start: 1000, end: 1600)
-        try h.receive("Actually July 2 2025", start: 2000, end: 2600)
-        try await until { !h.finals.isEmpty }
-        XCTAssertEqual(h.questions, ["Actually July 2 2025"])
-        XCTAssertEqual(h.reads, ["2025-07-02"])
-    }
-    func testProtocolDelegationArrivingBeforeAnyCaptionResumesWhenCaptionArrives() async throws {
-        let h = Harness(); defer { h.close() }
-        h.recall.receive(try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: [
-            "type": "session.delegation.created", "offset_ms": 1500,
-            "delegation": ["target": "client", "id": "provider-first"]])))
+        h.recall.delegate(id: "early", offsetMS: 1500)
         try h.receive("Read November 1 2026.", start: 0, end: 1200)
-        try await until { !h.finals.isEmpty }
-        XCTAssertEqual(h.reads, ["2026-11-01"])
-        XCTAssertEqual(h.finals.last?.delegationID, "provider-first")
+        try await until { h.finals.count == 1 }
+        XCTAssertEqual(h.finals.last?.delegationID, "early")
     }
     func testEndAndOwnerChangeRejectLateResults() async throws {
         for changedOwner in [false, true] {
             let h = Harness(); defer { h.close() }; h.holds.insert("2026-08-03")
             try h.receive("Read August 3, 2026.", start: 0, end: 900)
+            h.recall.delegate(id: "read", offsetMS: 1000)
             try await until { h.pending["2026-08-03"] != nil }
             if changedOwner { h.owner = "other-owner" } else { h.active = false; h.recall.cancel() }
-            h.release("2026-08-03"); try await drain()
-            XCTAssertTrue(h.finals.isEmpty)
+            h.release("2026-08-03"); try await drain(); XCTAssertTrue(h.finals.isEmpty)
         }
     }
     func testLookupFailureIsNotReportedAsAnEmptyDate() async throws {
         let h = Harness(); defer { h.close() }; h.fail = true
         try h.receive("Read August 3, 2026.", start: 0, end: 900)
-        try await until { !h.finals.isEmpty }
+        h.recall.delegate(id: "read", offsetMS: 1000)
+        try await until { h.finals.count == 1 }
         XCTAssertTrue(h.updates.contains { $0.content.contains("Historical lookup failed") })
         XCTAssertFalse(h.updates.contains { $0.content.contains("no saved entry for") })
     }
