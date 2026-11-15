@@ -9,7 +9,6 @@ struct JournalRecordingView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @Environment(JournalPersistence.self) private var persistence
-    @Environment(CloudSyncCoordinator.self) private var cloud
     @State private var recorder = NativeJournalRecorder()
     @State private var organization: JournalOrganization?
     @State private var isOrganizing = false
@@ -246,7 +245,6 @@ struct JournalRecordingView: View {
         defer { isApplying = false }
         do {
             try JournalRecordingCommit.apply(draft, organization: organization, to: entry, context: context)
-            Task { await cloud.syncPending(context, persistence: persistence) }
             onClose()
         } catch { self.error = error.localizedDescription }
     }

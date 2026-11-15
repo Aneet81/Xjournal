@@ -40,7 +40,7 @@ final class VoiceAuditRepairTests: XCTestCase {
     func testCloseBlocksNewStartUntilItsBoundFinalizationCompletes() async throws {
         let db = try container()
         let coordinator = VoiceJournalCoordinator(savesTalks: false)
-        coordinator.configure(context: db.mainContext, cloud: CloudSyncCoordinator(configuration: { nil }), persistence: JournalPersistence())
+        coordinator.configure(context: db.mainContext, persistence: JournalPersistence())
         coordinator.live.onClosing?()
         coordinator.live.onClosed?(true)
         XCTAssertTrue(coordinator.isFinalizing)
@@ -88,7 +88,7 @@ final class VoiceAuditRepairTests: XCTestCase {
         for item in [old, recentEmpty] { db.mainContext.insert(item) }
         try VoiceConversationStore.receive(.init(conversation: old, eventID: "old", speaker: "user", text: "Preserved old words"), conversation: old, context: db.mainContext)
         let coordinator = VoiceJournalCoordinator()
-        coordinator.configure(context: db.mainContext, cloud: CloudSyncCoordinator(configuration: { nil }), persistence: JournalPersistence())
+        coordinator.configure(context: db.mainContext, persistence: JournalPersistence())
         await coordinator.recoverPending()
         XCTAssertEqual(old.state, "readOnly")
         XCTAssertEqual(recentEmpty.state, "empty")
@@ -115,7 +115,7 @@ final class VoiceAuditRepairTests: XCTestCase {
         let previous=DailyEntry(date:Calendar.current.date(byAdding:.day,value:-1,to:now)!)
         previous.journal="I learned patience.";db.mainContext.insert(previous);try db.mainContext.save()
         let coordinator=VoiceJournalCoordinator(savesTalks:false)
-        coordinator.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        coordinator.configure(context:db.mainContext,persistence:JournalPersistence())
         XCTAssertTrue(try coordinator.recentJournalContext(today:DateKeys.dayKey(for:now),calendar:.current).contains("I learned patience."))
         let transcript="User: What did I learn yesterday? I walked today.\nAssistant: Yesterday you learned patience."
         let client=session([try response(journal:"I walked today.")]);defer{client.invalidateAndCancel()}

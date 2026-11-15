@@ -176,7 +176,7 @@ final class ServerCheckpointRecoveryTests: XCTestCase {
         talk.startedAt = remote.startedAt; talk.journalDayKey = remote.dayKey; talk.state = "readOnly"
         db.mainContext.insert(talk); try db.mainContext.save()
         let voice = VoiceJournalCoordinator(recoveryDirectory: folder(), transcribeAudio: { _,_ in XCTFail("Read-only history must not restart transcription"); return "" }, turnCapture: capture)
-        voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        voice.configure(context: db.mainContext, persistence: JournalPersistence())
         XCTAssertThrowsError(try voice.reconcileStagedCaptions(for: talk))
         XCTAssertTrue(voice.captionProjectionNeedsRetry)
         await discover(capture, [remote])

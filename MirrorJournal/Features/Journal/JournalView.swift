@@ -5,7 +5,6 @@ struct JournalView: View {
     var requestedDay: String? = nil
     @Environment(\.modelContext) private var context
     @Environment(JournalPersistence.self) private var persistence
-    @Environment(CloudSyncCoordinator.self) private var cloud
     @Environment(VoiceJournalCoordinator.self) private var voice
     @Environment(SupabaseBackup.self) private var backend
     @Query(sort: \DailyEntry.date) private var entries: [DailyEntry]
@@ -102,7 +101,6 @@ struct JournalView: View {
                     select(date)
                 }
                 ensureEntry()
-                cloud.refresh(context)
             }
             .onChange(of: requestedDay) { _, key in
                 if let key, entries.contains(where: { $0.dayKey == key }), let date = DateKeys.date(forDayKey: key) { select(date) }
@@ -114,7 +112,6 @@ struct JournalView: View {
     private var journalActions: some View {
         VStack(spacing: 12) {
             if let recordingError { Text(recordingError).font(.caption).foregroundStyle(.red) }
-            if cloud.canRetry { Text(cloud.status).font(.caption).foregroundStyle(.secondary) }
             if let selectedDate, DateEditPolicy.isEditable(selectedDate) {
                 Button(showsManualInput ? "Hide manual" : "Manual") { showsManualInput.toggle() }
                     .font(.caption).foregroundStyle(.secondary)
@@ -199,7 +196,6 @@ private struct InlineDayView: View {
     let allowsEditing: Bool
     @Environment(\.modelContext) private var context
     @Environment(JournalPersistence.self) private var persistence
-    @Environment(CloudSyncCoordinator.self) private var cloud
     @Environment(SupabaseBackup.self) private var backup
     @Environment(AppFeedback.self) private var feedback
     @Environment(AISharingConsent.self) private var consent
@@ -329,17 +325,6 @@ private struct InlineDayView: View {
                     }
                 }
             }
-        }
-        .task(id: entry.updatedAt) {
-            guard entry.needsCloudSync else { return }
-            do {
-                try await Task.sleep(for: .seconds(2))
-                try Task.checkCancellation()
-            } catch { return }
-            await cloud.syncPending(context, persistence: persistence)
-        }
-        .onDisappear {
-            if entry.needsCloudSync { Task { await cloud.syncPending(context, persistence: persistence) } }
         }
     }
 

@@ -89,7 +89,7 @@ final class VoiceConversationTests: XCTestCase {
         let coordinator = VoiceJournalCoordinator()
         XCTAssertTrue(coordinator.savesTalks)
         XCTAssertFalse(oldTest.isJournalSession)
-        coordinator.configure(context: container.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        coordinator.configure(context: container.mainContext, persistence: JournalPersistence())
         await coordinator.recoverPending()
         XCTAssertNil(oldTest.endedAt)
         XCTAssertFalse(oldTest.applied)
@@ -172,7 +172,7 @@ final class VoiceConversationTests: XCTestCase {
         let (container, previous) = try fixture()
         let context = container.mainContext
         let coordinator = VoiceJournalCoordinator(savesTalks: false)
-        coordinator.configure(context: context, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        coordinator.configure(context: context, persistence: JournalPersistence())
         XCTAssertFalse(coordinator.savesTalks)
         let event = try LiveVoiceEvent(data: Data(
             #"{"type":"session.input_transcript.delta","event_id":"test","delta":"Development only"}"#.utf8))

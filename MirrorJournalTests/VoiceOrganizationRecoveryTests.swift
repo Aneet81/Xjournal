@@ -233,7 +233,7 @@ import XCTest
             try self.report(["learned":["value":"unsupported","evidence":"wrong"]],source:text,index:index,requested:names)
         }
         let coordinator=VoiceJournalCoordinator()
-        coordinator.configure(context:context,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        coordinator.configure(context:context,persistence:JournalPersistence())
         await coordinator.recoverPending()
         XCTAssertTrue(coordinator.organizationNeedsRetry)
         XCTAssertTrue(coordinator.error?.contains("Learned: AI quote did not match") == true)

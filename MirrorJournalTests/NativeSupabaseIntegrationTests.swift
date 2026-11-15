@@ -270,7 +270,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
                 XCTAssertEqual(text, "User: Again. \nAssistant: Agent-only suggestion.\nUser: Again.")
                 return FullJournalFields(wakeUp: "", studyHours: "", workHours: "", didRight: "", learned: "", forTomorrow: "", journal: "Again. Again.", didWrong: "", bedtime: "", rating: nil)
             })
-            result.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence(), syncTurns: { drain in
+            result.configure(context: db.mainContext, persistence: JournalPersistence(), syncTurns: { drain in
                 await backup.syncTurnCheckpoints(drainClosed: drain)
             })
             backup.organizationConfirmed = { id, revision in try result.audioRecovery.confirmOrganization(id: id, revision: revision) }
@@ -401,7 +401,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         capture.begin(id: talk.id, startedAt: talk.startedAt, dayKey: day)
         let voice = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), turnCapture: capture)
         let uploaded = expectation(description: "End receives an actual PostgREST acknowledgment")
-        voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence(), syncTurns: { drain in
+        voice.configure(context: db.mainContext, persistence: JournalPersistence(), syncTurns: { drain in
             await backup.syncTurnCheckpoints(drainClosed: drain)
             uploaded.fulfill()
         })
@@ -551,7 +551,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
             let day = try VoiceConversationStore.resolveDayKey(for: talk, context: db.mainContext)
             capture.begin(id: talk.id, startedAt: date, dayKey: day)
             let voice = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), turnCapture: capture)
-            voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+            voice.configure(context: db.mainContext, persistence: JournalPersistence())
             for (index, id) in ["a", "c"].enumerated() {
                 let event = try LiveVoiceEvent(data: JSONSerialization.data(withJSONObject: ["type": "session.input_transcript.delta",
                     "event_id": id, "delta": "Again. ", "start_ms": index * 20, "end_ms": index * 20 + 5]), receivedAt: date.addingTimeInterval(Double(index) + 0.125))
@@ -805,7 +805,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let day=try VoiceConversationStore.resolveDayKey(for:talk,context:db.mainContext)
         capture.begin(id:talk.id,startedAt:date,dayKey:day)
         let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"two-session-recovery"),turnCapture:capture)
-        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence())
+        voice.configure(context:db.mainContext,persistence:JournalPersistence())
         func piece(_ id:String,_ text:String,_ speaker:String,_ start:Double)throws->LiveVoiceEvent {
             try LiveVoiceEvent(data:JSONSerialization.data(withJSONObject:["type":speaker=="user" ? "session.input_transcript.delta":"session.output_transcript.delta","event_id":id,"delta":text,"start_ms":start,"end_ms":start+50]),receivedAt:date)
         }

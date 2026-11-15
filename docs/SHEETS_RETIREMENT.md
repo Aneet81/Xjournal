@@ -1,0 +1,15 @@
+# Google Sheets retirement
+
+The app no longer offers Sheets settings, imports its credentials, sends journal snapshots, or includes Apps Script deployment/repair/replay code. Supabase backup, voice organization callbacks and the HWMT background refresh remain. The existing background-task identifier stays registered; HWMT alone determines scheduling. Foreground day-end catch-up remains.
+
+## Data compatibility
+
+DailyEntry.lastCloudSyncAt and needsCloudSync remain in the SwiftData model with unchanged types/defaults. Existing legacy assignments remain inert; Supabase uses its own snapshots/revisions. No schema migration, journal rewrite, credential deletion or pending-data cleanup is performed. Original code remains in Git history.
+
+## External action
+
+Removing this client does not disable an already deployed Apps Script web app or older app builds. Its current deployment state is unverified. Separately authorized retirement would require locating the owner's Apps Script project and disabling its web-app deployments/triggers. Preserve the spreadsheet and its recovery/receipt history. No spreadsheet, hosted deployment or credentials are modified by this change.
+
+## Verification
+
+Simulator unit/UI targets compile. Offline run: 673 XCTest cases executed, one private-metadata skip, zero failures; 11 Swift Testing cases passed. Paid Live, native Supabase and personal archive cases excluded. New tests cover retained legacy fields after persistent-store reopen, identical Supabase payload independent of those fields, and HWMT scheduling without Sheets configuration. Synthetic history/rating/Settings UI test passes; Sheets is absent and Supabase remains. Independent review is pending. No phone installation or external write tests are part of this task.

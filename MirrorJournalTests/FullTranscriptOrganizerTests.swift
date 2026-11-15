@@ -191,7 +191,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         XCTAssertTrue(capture.hasServerRecoveryHold(sessionID: older.id))
         var online = false, calls = 0
         let voice = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), transcribeAudio: { _,_ in "Recovered synthetic tail." }, turnCapture: capture, organizeTranscript: { _ in calls += 1; return self.fields("I tried. I tried. Recovered synthetic tail.") })
-        voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence(), syncTurns: { _ in
+        voice.configure(context: db.mainContext, persistence: JournalPersistence(), syncTurns: { _ in
             guard online else { return }
             await capture.sync(owner: "synthetic-owner", drainClosed: true, immutableSessionStorage: true, storageVersion: 4) { $0.session_payload.revision }
         })
@@ -218,7 +218,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         let reopened = ConversationTurnCapture(enabled: true, directory: folder.appending(path: "capture"))
         XCTAssertTrue(reopened.hasServerRecoveryHold(sessionID: older.id))
         let resumed = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), turnCapture: reopened)
-        resumed.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        resumed.configure(context: db.mainContext, persistence: JournalPersistence())
         XCTAssertThrowsError(try resumed.reconcileStagedCaptions(for: older))
         XCTAssertTrue(resumed.captionProjectionIsSourceReview)
         XCTAssertNil(resumed.conversationError)
@@ -229,7 +229,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
     private let resumeOwner = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
     private func resumeConfigure(_ voice:VoiceJournalCoordinator,_ db:ModelContainer,_ capture:ConversationTurnCapture,
                                  upload:@escaping (TurnCheckpoint) async throws -> Int, organizationSaved: (() async -> Void)? = nil) {
-        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence(),
+        voice.configure(context:db.mainContext,persistence:JournalPersistence(),
                         memoryScope:{"verified-runtime"},syncTurns:{ _ in
             await capture.sync(owner:self.resumeOwner,drainClosed:true,waitForCompletion:true,immutableSessionStorage:true,storageVersion:4,upload:upload)
         },organizationSaved:organizationSaved,reflectionScope:{"account:"+self.resumeOwner})
@@ -395,7 +395,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),
             transcribeAudio:{_,_ in "I tried. I tried."},turnCapture:capture,
             organizeTranscript:{_ in organizationCalls += 1; return self.fields("I tried. I tried.")})
-        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence(),
+        voice.configure(context:db.mainContext,persistence:JournalPersistence(),
             memoryScope:{"verified-runtime"},syncTurns:{_ in
                 syncChecks += 1
                 await capture.sync(owner:self.resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4) {_ in throw URLError(.notConnectedToInternet)}
@@ -530,9 +530,9 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         resumeConfigure(voice,db,capture) {_ in throw URLError(.notConnectedToInternet)}
         try captions(voice,talk);await voice.closed(confirmed:true,conversation:talk)
         await capture.sync(owner:resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4) {$0.session_payload.revision}
-        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence(),memoryScope:{"another-scope"},reflectionScope:{"account:BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB"})
+        voice.configure(context:db.mainContext,persistence:JournalPersistence(),memoryScope:{"another-scope"},reflectionScope:{"account:BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB"})
         await voice.resumeAcknowledgedOrganization();XCTAssertEqual(calls,0)
-        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence())
+        voice.configure(context:db.mainContext,persistence:JournalPersistence())
         await voice.resumeAcknowledgedOrganization();XCTAssertEqual(calls,0)
         XCTAssertFalse(talk.applied)
     }
@@ -566,7 +566,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         resumeConfigure(voice,db,capture) {_ in throw URLError(.notConnectedToInternet)}
         try captions(voice,talk);await voice.closed(confirmed:true,conversation:talk)
         await capture.sync(owner:resumeOwner,drainClosed:true,immutableSessionStorage:true,storageVersion:4) {$0.session_payload.revision}
-        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(),persistence:JournalPersistence(),memoryScope:{runtime},syncTurns:{ [weak voice] _ in
+        voice.configure(context:db.mainContext,persistence:JournalPersistence(),memoryScope:{runtime},syncTurns:{ [weak voice] _ in
             guard voice?.isProcessing == true,!didSuspend else {return}
             didSuspend=true
             await withCheckedContinuation {release=$0;suspended.fulfill()}
@@ -584,7 +584,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         let (db, talk, capture, folder) = try fixture()
         var inputs: [String] = [], uploaded: [SessionTranscript] = []
         let voice = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), transcribeAudio: { _,_ in XCTFail("Normal End must not recover audio"); return "" }, turnCapture: capture, organizeTranscript: { text in inputs.append(text); return self.fields("I tried. I tried.") })
-        voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence(), syncTurns: { _ in
+        voice.configure(context: db.mainContext, persistence: JournalPersistence(), syncTurns: { _ in
             await capture.sync(owner: "synthetic-owner", drainClosed: true, immutableSessionStorage: true, storageVersion: 4) { checkpoint in
                 uploaded.append(SessionTranscript(session: checkpoint.session_payload)); return checkpoint.session_payload.revision
             }
@@ -605,7 +605,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         var inputs: [String] = [], recognitions = 0
         let recovered = " A different account. I tried. I tried. "
         let voice = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), transcribeAudio: { _,_ in recognitions += 1; return recovered }, turnCapture: capture, organizeTranscript: { text in inputs.append(text); return self.fields("I tried. I tried. A different account.") })
-        voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence(), syncTurns: { _ in
+        voice.configure(context: db.mainContext, persistence: JournalPersistence(), syncTurns: { _ in
             await capture.sync(owner: "synthetic-owner", drainClosed: true, immutableSessionStorage: true, storageVersion: 4) { $0.session_payload.revision }
         })
         try captions(voice, talk)

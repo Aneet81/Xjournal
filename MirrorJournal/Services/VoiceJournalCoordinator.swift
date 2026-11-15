@@ -94,7 +94,6 @@ final class VoiceJournalCoordinator {
     private var memoryScope: () -> String? = { nil }
     private var organizationOwner: () -> String? = { nil }
     private var context: ModelContext?
-    private var cloud: CloudSyncCoordinator?
     private var persistence: JournalPersistence?
     private(set) var isReflecting = false
 
@@ -268,7 +267,7 @@ final class VoiceJournalCoordinator {
 
     var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
-    func configure(context: ModelContext, cloud: CloudSyncCoordinator, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, journalRead: ((String) throws -> DayMemory?)? = nil, monthRead: ((String) async throws -> [DayMemory])? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil, organizationSaved: (() async -> Void)? = nil, reflectionScope: @escaping () -> String? = { nil }) {
+    func configure(context: ModelContext, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, journalRead: ((String) throws -> DayMemory?)? = nil, monthRead: ((String) async throws -> [DayMemory])? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil, organizationSaved: (() async -> Void)? = nil, reflectionScope: @escaping () -> String? = { nil }) {
         hwmt.configure(container: context.container, scope: reflectionScope, permit: { [weak self] in self?.memoryScope() ?? reflectionScope() }, sources: { [weak self] in
             guard let self else { throw HWMT.Failure.held }; return try self.hwmtSources(owner: reflectionScope())
         }, activity: { [weak self] in self?.isActive ?? true })
@@ -303,7 +302,6 @@ final class VoiceJournalCoordinator {
         }
         self.memoryScope=memoryScope
         self.context = context
-        self.cloud = cloud
         self.persistence = persistence
         live.onStateChanged = { [weak self] state in
             guard let self else {return}
@@ -1095,7 +1093,7 @@ final class VoiceJournalCoordinator {
     }
 
     private func process(_ conversation: VoiceConversation) async throws {
-        guard savesTalks,!isProcessing,let context,!conversation.applied else{return}
+        guard savesTalks,!isProcessing,context != nil,!conversation.applied else{return}
         let trace=diagnosticContext(conversation.id),began=ProcessInfo.processInfo.systemUptime,scope=memoryScope()
         diagnostics.record(.organizationStarted,context:trace)
         do {
@@ -1105,9 +1103,6 @@ final class VoiceJournalCoordinator {
             // Navigation is not a save event, and a different owner must not trigger it.
             if conversation.applied, memoryScope() == scope {
                 await organizationSaved?()
-                if memoryScope() == scope, let cloud, let persistence {
-                    await cloud.syncPending(context, persistence: persistence)
-                }
             }
         } catch {diagnostics.record(.organizationFailed,context:trace,failure:.category(error),elapsed:ProcessInfo.processInfo.systemUptime-began);throw error}
     }

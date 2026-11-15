@@ -270,7 +270,7 @@ import SwiftData
         store.receive(try event("old","Retained old words."),sessionID:old.id);store.finish(id:old.id,confirmed:true)
         try store.setCanaryEnabled(false)
         let voice=VoiceJournalCoordinator(recoveryDirectory:directory(),turnCapture:store)
-        voice.configure(context:db.mainContext,cloud:CloudSyncCoordinator(configuration:{nil}),persistence:JournalPersistence())
+        voice.configure(context:db.mainContext,persistence:JournalPersistence())
         try voice.captureCaption(event("legacy-new","New legacy words."),conversation:new)
         XCTAssertEqual(try VoiceConversationStore.userWords(for:new,context:db.mainContext),"New legacy words.")
         XCTAssertFalse(store.hasSession(new.id));XCTAssertEqual(store.snapshots.count,1)

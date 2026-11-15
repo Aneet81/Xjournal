@@ -1,12 +1,11 @@
 import SwiftUI
 
-enum JournalSettingsRoute: Hashable { case settings, supabase, sheets, openAI, usage, profile, diagnostics, aiSharing }
+enum JournalSettingsRoute: Hashable { case settings, supabase, openAI, usage, profile, diagnostics, aiSharing }
 
 struct ConnectionSettingsView: View {
     var body: some View {
         Form {
             NavigationLink("Supabase", value: JournalSettingsRoute.supabase)
-            NavigationLink("Google Sheets", value: JournalSettingsRoute.sheets)
             #if DEBUG
             if AIRequestGateway.configuredURL?.isEmpty != false {
                 NavigationLink("OpenAI key", value: JournalSettingsRoute.openAI)

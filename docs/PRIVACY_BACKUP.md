@@ -39,7 +39,7 @@ Existing stores are reused: local caption/outbox files request protection until 
 | App technical diagnostics | Not included; no remote upload route | New rolling local metadata files are excluded from automatic OS backup; explicit trusted Mac/container copies can include them. [Controls and limits](DIAGNOSTICS.md). |
 | API credentials and local upload receipts/approval flags | Not journal backup rows | Authentication/configuration must be established; an acknowledgement cache alone is not an independent backup |
 
-Google Sheets is a separate journal-only mirror and remains owner-paused; it is not a transcript/audio/profile backup. iOS-managed device backups may include app files under OS policy; this app does not set a blanket exclusion or verify those backups. App-managed “audio stays local” does not promise the OS has never backed up the container. Supabase project backups/PITR, plan entitlement, separate exports and device-loss restore were not newly checked or provisioned. No fresh phone/container backup or production record reconciliation was performed in this stage.
+Google Sheets client sync is retired; prior external copies and deployments are not deleted. iOS-managed device backups may include app files under OS policy; this app does not set a blanket exclusion or verify those backups. App-managed “audio stays local” does not promise the OS has never backed up the container. Supabase project backups/PITR, plan entitlement, separate exports and device-loss restore were not newly checked or provisioned. No fresh phone/container backup or production record reconciliation was performed in this stage.
 
 ## Owner boundary and repair
 

@@ -72,7 +72,7 @@ final class LiveVoiceAudioTests: XCTestCase {
         let capture = ConversationTurnCapture(enabled: true, directory: folder.appending(path: "capture"))
         let voice = VoiceJournalCoordinator(recoveryDirectory: folder, turnCapture: capture, live: live)
         let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        voice.configure(context: db.mainContext, cloud: CloudSyncCoordinator(), persistence: JournalPersistence())
+        voice.configure(context: db.mainContext, persistence: JournalPersistence())
         live.receivedServerClose() // Actual failure -> finish -> hardware-stop callback path; no socket/provider.
         await fulfillment(of: [entered], timeout: 2)
         XCTAssertEqual(live.state, .failed)

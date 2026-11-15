@@ -6,7 +6,6 @@ struct AppRootView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(JournalPersistence.self) private var persistence
-    @Environment(CloudSyncCoordinator.self) private var cloud
     @State private var consent = AISharingConsent.shared
     @State private var feedback = AppFeedback()
     @State private var voice = VoiceJournalCoordinator()
@@ -48,7 +47,6 @@ struct AppRootView: View {
                     switch route {
                     case .settings: ConnectionSettingsView()
                     case .supabase: SupabaseSettingsView()
-                    case .sheets: CloudSettingsView()
                     case .openAI: APIKeySheet()
                     case .usage: AIUsageSettingsView()
                     case .aiSharing: AISharingConsentView()
@@ -148,12 +146,6 @@ struct AppRootView: View {
                 if !voice.organizationNeedsRetry { selectedTab = .journal }
             }
         }
-        .onChange(of: cloud.isSyncing) { _, syncing in
-            // Let a large owner-requested backup finish while the app is foregrounded.
-            // Restore normal Auto-Lock on completion or backgrounding; manual lock still works.
-            UIApplication.shared.isIdleTimerDisabled = syncing && scenePhase == .active
-        }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .task {
             #if DEBUG
                 if ProcessInfo.processInfo.environment["JOURNAL_LOCK_SCREEN_PREVIEW"] == "1" { return }
@@ -161,7 +153,7 @@ struct AppRootView: View {
             profile.configure(container: modelContext.container, scope: { supabase.profileScope })
             profile.prepareTalkHistory(today: DateKeys.dayKey(for: .now), calendar: .current)
             supabase.profile = profile
-            voice.configure(context: modelContext, cloud: cloud, persistence: persistence,
+            voice.configure(context: modelContext, persistence: persistence,
                             memoryRead: { day in try await supabase.readDayMemory(day) },
                             memoryScope: { supabase.memoryScope },
                             startupContext: { day, calendar in profile.startupContext(today: day, calendar: calendar) },
@@ -196,8 +188,6 @@ struct AppRootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 AppDiagnostics.shared.record(.appActive,context:AppDiagnostics.shared.context())
-                UIApplication.shared.isIdleTimerDisabled = cloud.isSyncing
-                Task { await cloud.syncPending(modelContext, persistence: persistence) }
                 Task {
                     await voice.recoverPending()
                     await voice.reflectCompletedDay()
@@ -220,7 +210,6 @@ struct AppRootView: View {
                 guard let next = NightlyBackup.nextDate(after: .now) else { return }
                 do { try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow))) } catch { return }
                 guard !Task.isCancelled else { return }
-                await cloud.syncPending(modelContext, persistence: persistence)
                 await voice.hwmt.pump()
                 await supabase.sync()
             }
@@ -261,22 +250,12 @@ struct AppRootView: View {
                         archiveImportError = "API key setup failed: \(error.localizedDescription)"
                     }
                 }
-                if let syncURL = environment["JOURNAL_SYNC_URL"],
-                    let syncToken = environment["JOURNAL_SYNC_TOKEN"],
-                    !syncURL.isEmpty,
-                    !syncToken.isEmpty
-                {
-                    do { try KeychainStore.saveCloudSync(url: syncURL, token: syncToken) } catch {
-                        archiveImportError = "Cloud setup failed: \(error.localizedDescription)"
-                    }
-                }
             #endif
-            await cloud.syncPending(modelContext, persistence: persistence)
             await voice.recoverPending()
             await voice.reflectCompletedDay()
             NightlyBackup.schedule()
             #if DEBUG
-                DebugHealthReport.write(context: modelContext, cloud: cloud, persistence: persistence)
+                DebugHealthReport.write(context: modelContext, persistence: persistence)
             // Do not run unrelated paid AI checks on every normal launch.
             #endif
         }

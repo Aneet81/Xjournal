@@ -23,7 +23,7 @@ import XCTest
     private func voice(_ context: ModelContext, queue: LegacyCaptionRecovery, save: @escaping (ModelContext) throws -> Void = { try $0.save() }, lookup: ((ModelContext, String) throws -> VoiceTranscriptFragment?)? = nil) throws -> VoiceJournalCoordinator {
         let value = VoiceJournalCoordinator(recoveryDirectory: try folder(), transcribeAudio: { _,_ in "Again. Again." },
             turnCapture: ConversationTurnCapture(enabled: false, directory: try folder()), saveCaption: save, captionRecovery: queue, lookupCaption: lookup)
-        value.configure(context: context, cloud: CloudSyncCoordinator(configuration: { nil }), persistence: JournalPersistence()); return value
+        value.configure(context: context, persistence: JournalPersistence()); return value
     }
     func testPersistentFailureEndAndDiskReopenPreserveBothSpeakersRepeatsAndPinnedDay() async throws {
         let root = try folder(), store = root.appending(path: "voice.store"), queueURL = root.appending(path: "retry")
@@ -171,7 +171,7 @@ import XCTest
         try Data("Unreadable synthetic staged checkpoint".utf8).write(to: stagedDirectory.appending(path: "outbox.json"))
         let staged = ConversationTurnCapture(enabled: true, directory: stagedDirectory)
         let value = VoiceJournalCoordinator(recoveryDirectory: try folder(), turnCapture: staged, captionRecovery: queue)
-        value.configure(context: c, cloud: CloudSyncCoordinator(configuration: { nil }), persistence: JournalPersistence())
+        value.configure(context: c, persistence: JournalPersistence())
         XCTAssertThrowsError(try value.reconcileStagedCaptions(for: session))
         XCTAssertEqual(try ModelContext(db).fetchCount(FetchDescriptor<VoiceTranscriptFragment>()), 0)
         XCTAssertEqual(queue.pending(session.id).count, 1)

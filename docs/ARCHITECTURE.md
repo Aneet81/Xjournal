@@ -4,7 +4,7 @@ Core source audit: November 1, 2026; Supabase integration November 2 and single-
 
 ## Current flow
 
-`MirrorJournalApp` opens the existing SwiftData schema → `AppRootView` owns persistence/cloud/voice coordination → Let’s Talk starts `LiveVoiceSession` → caption pieces persist locally and assemble the speaker-labelled schema-4 script → End finalizes the session package → End joins an already-running same-owner checkpoint pass before rechecking the exact cloud acknowledgment, which permits one `FullTranscriptOrganizer` request → `VoiceOrganizationRecovery.applyFull` saves organized fields and one session receipt → a same-owner durable-organization callback requests Supabase backup of the journal and receipt independently of tab navigation, including valid empty results. The separate optional Sheets sync follows that callback. Conditional audio fallback and retries preserve their existing durable local evidence. Google Sheets remains paused by owner decision.
+`MirrorJournalApp` opens the existing SwiftData schema → `AppRootView` owns persistence/cloud/voice coordination → Let’s Talk starts `LiveVoiceSession` → caption pieces persist locally and assemble the speaker-labelled schema-4 script → End finalizes the session package → End joins an already-running same-owner checkpoint pass before rechecking the exact cloud acknowledgment, which permits one `FullTranscriptOrganizer` request → `VoiceOrganizationRecovery.applyFull` saves organized fields and one session receipt → a same-owner durable-organization callback requests Supabase backup of the journal and receipt independently of tab navigation, including valid empty results. Conditional audio fallback and retries preserve their existing durable local evidence. Google Sheets runtime integration is retired.
 
 On activation, pending real sessions recover before eligible completed-day reflection. Initial live context includes the last 12,000 characters of today's notes. Requested historical days use the separate authenticated Supabase reader described below. Runtime conversation and post-End extraction use distinct instructions.
 
@@ -46,7 +46,6 @@ The latest candidate rejects logical receipt aliases before using evidence. Blan
 | Dates, ratings, numeric/time input | `MirrorJournal/Utilities/DateKeys.swift`, `DateEditPolicy.swift`, `RatingScale.swift`, `EntryValueFormatter.swift` |
 | Local entries/findings/save retry | `MirrorJournal/Models/DailyEntry.swift`, `AIFinding.swift`; `Services/JournalPersistence.swift` |
 | Reflection request and eligibility | `MirrorJournal/Services/OpenAIClient.swift`; `Utilities/AnalysisPolicy.swift`; `VoiceReflectionPolicy` in coordinator |
-| Google snapshot/receipt queue and background request | `MirrorJournal/Services/CloudSyncService.swift`, `CloudSyncCoordinator.swift`, `NightlyBackup.swift`; [server contract](../GoogleAppsScript/README.md) |
 | Keychain/configuration screens | `MirrorJournal/Services/KeychainStore.swift`; `Features/Journal/CloudSettingsView.swift`; `Features/AI/APIKeySheet.swift` (a pushed view despite its name) |
 | Lock Screen lifecycle/widget/End action | `MirrorJournal/Services/JournalVoiceActivity.swift`; `JournalActivityShared/JournalVoiceAttributes.swift`; `MirrorJournalLiveActivity/JournalVoiceWidget.swift`; `Config/*.plist` |
 | Archive import and content-free diagnostics | `MirrorJournal/Services/JournalArchiveImporter.swift`, `DebugHealthReport.swift`; `scripts/verify_archive.py` |
@@ -66,7 +65,7 @@ The latest candidate rejects logical receipt aliases before using evidence. Blan
 
 ## Supabase
 
-`SupabaseBackup.swift` owns owner Auth/Keychain, approval-gated cloud snapshots and revision receipts; `SupabaseSnapshots.swift` maps the five active record types and atomic missing-only local restore; `SupabaseSettingsView.swift` is a pushed settings route. Cloud records use owner-scoped tables with JSONB payloads, stable keys, composite parent constraints and invoker CAS RPC; compact sessions and their new direct receipts extend the original six-table contract. Local SwiftData schema and the independent Sheets queue are unchanged. See [schema, configuration and privacy](SUPABASE.md). New reflection requests/UI use only Health, Wealth, Mood and Time; legacy extra model properties remain for lossless local compatibility.
+`SupabaseBackup.swift` owns owner Auth/Keychain, approval-gated cloud snapshots and revision receipts; `SupabaseSnapshots.swift` maps the five active record types and atomic missing-only local restore; `SupabaseSettingsView.swift` is a pushed settings route. Cloud records use owner-scoped tables with JSONB payloads, stable keys, composite parent constraints and invoker CAS RPC; compact sessions and their new direct receipts extend the original six-table contract. Local SwiftData schema is retained; the obsolete Sheets queue is removed. See [schema, configuration and privacy](SUPABASE.md). New reflection requests/UI use only Health, Wealth, Mood and Time; legacy extra model properties remain for lossless local compatibility.
 
 ## Single-day live memory
 
