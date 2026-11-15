@@ -12,6 +12,8 @@ Two physical build-37 hang reports match 558 ms and 513 ms stalls after failure,
 
 Final local verification passes **186 focused cases**, **625 XCTest + 11 Swift Testing**, and four strict diagnostic-reader tests. Paid Live/native Supabase/private-archive cases are excluded. The source-continuity regression preserves both speakers and later dialogue through a suspended date lookup, cancellation and final source acknowledgment using synthetic data. These tests do not establish actual phone transcript completeness or resolve the observed unexpected ending. Independent review, candidate installation and natural phone acceptance remain separate gates. No production mutation, transcript rewrite, phone-data backup or new paid model call.
 
+Signed build 38 from `52d29f8` passes app/widget identity/build, effective public configuration, deep/strict signatures, paired-phone provisioning and private-archive exclusion. `/tmp/journal-natural-build38-provenance.json` records runtime hashes and installed=false. Installation/readiness and physical acceptance are pending.
+
 The Get to Appstore voice-reliability gate remains open. Continue PR #21 before the dependent stack (#21 → #20 → #19 → #18 → #17 → #1); do not replace unresolved whole-flow acceptance with previously passed scripts. [Hang evidence](HANG_INVESTIGATION.md#build-37-recovery-inspection-hangs), [verification](VERIFICATION.md#build-37-transcript-continuity-and-unexpected-end-follow-up).
 
 ## Incoming-call scripted test — saved; obsolete warning feedback follow-up
