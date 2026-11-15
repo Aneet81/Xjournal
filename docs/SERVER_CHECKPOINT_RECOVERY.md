@@ -28,7 +28,7 @@ Already organized/partially checkpointed conversations and an explicitly selecte
 
 Discovery runs through existing foreground/active-talk/manual sync opportunities; iOS background timing is not guaranteed. There is no transaction spanning cloud repair and phone processing. An offline/unobserved repair may be discovered after a journal was already organized; that source stays held for review. General journal conflicts and human choices are not automatically merged.
 
-Hosted owner/SDK/concurrent-client checks, fresh phone backup, signing and physical interruption/offline/relaunch/restore checks remain gates. Before cutover, old writers still need a verified cutoff and historical reconciliation. Keep all source rows, local copies and backups. Pausing checkpoint uploads or disabling new capture in this implementation preserves readable local evidence; clearing retries/acknowledgments to force an old upload is not a recovery path.
+Hosted owner/SDK/concurrent-client checks, signing and physical interruption/offline/relaunch/restore checks remain gates. Installation uses the [device-update policy](DEVICE_UPDATE_POLICY.md), not a fresh phone-to-Mac backup. Before cutover, old writers still need a verified cutoff and historical reconciliation. Keep all source rows, local copies and backups. Pausing checkpoint uploads or disabling new capture in this implementation preserves readable local evidence; clearing retries/acknowledgments to force an old upload is not a recovery path.
 
 ## Acceptance racing a later repair
 

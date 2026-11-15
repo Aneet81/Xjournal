@@ -12,7 +12,7 @@ The whole microphone recording may repeat live words or include speaker echo. Ap
 
 Cleanup is scheduled every two days when the app executes, not a two-day minimum age or guaranteed background timer. Only enrolled, managed new-workflow audio is eligible. Success requires the matching organized journal and session receipt to be acknowledged by Supabase and that confirmation saved locally. Alternatively, three actual transcription failures make its audio eligible independently of organization/cloud failure. Pending unresolved work remains held. Only audio is removed; transcript, journal and minimal retry/result records remain.
 
-Old unmanaged recordings and ambiguous paths are excluded. No existing phone recording was deleted in this implementation. Before installation, verify a fresh backup and idle phone and notify the owner. The local ledger, recorded audio and unfinished provider result are not all cloud-restorable.
+Old unmanaged recordings and ambiguous paths are excluded. No existing phone recording was deleted in this implementation. Before installation, follow the [device-update coverage/risk preflight](DEVICE_UPDATE_POLICY.md), verify idle/settled state and notify the owner; do not create a phone-to-Mac snapshot. The local ledger, recorded audio and unfinished provider result are not all cloud-restorable.
 
 ## Evidence and limits
 

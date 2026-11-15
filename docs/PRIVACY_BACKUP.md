@@ -1,5 +1,7 @@
 # Privacy, retention and backup
 
+Current development-install rules are in [Device-update policy](DEVICE_UPDATE_POLICY.md): no new phone-to-Mac snapshots; preserve existing backups and explicitly flag gaps in Supabase coverage. Historical backup/retirement evidence below is retained, not a recurring install requirement.
+
 Current coverage and remaining limits are recorded below. Compact session storage is installed in build 5; the latest local candidate adds safe organization holds during restoration. Neither this review nor a passing synthetic test establishes complete device-loss recovery or physical file protection. [Current stage evidence](VERIFICATION.md), [remaining goal](LATEST_BUILD_REVIEW.md).
 
 ## Actual retention
