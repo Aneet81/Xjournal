@@ -2,6 +2,15 @@
 
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
+## SELF TALK product/display name candidate
+
+Isolated `feature/self-talk-name` follow-up on PR #9 (`3586a9f`), not a merge of pending account/gateway/release work. Local product and visible app name are SELF TALK; internal module/executable/wrapper remain MirrorJournal/MirrorJournal/MirrorJournal.app. Bundle IDs, signing/team/test-host settings, URL scheme, Keychain and storage code compare unchanged. Guide diff is exactly the brand reference; GPT model/voice and behavioral instructions are unchanged.
+
+- `/tmp/self-talk-focused-final.log`: 18 voice-guide/persistence XCTest pass, zero failures. Configuration-only default-store regression confirms Application Support/default.store without opening/mutating an existing journal store. This is not physical upgrade/data-preservation acceptance.
+- `/tmp/self-talk-ui.log`: one synthetic Simulator UI case passes, including SELF TALK navigation header, existing calendar text and manual-entry controls; no Talk/microphone, real content, provider or cloud call. Three reference captures are outside Git in `/tmp/self-talk-ui-attachments`; home frame `4BF3F158-CBBF-4984-94AD-D8AE32011505.png` visually inspected with SELF TALK displayed. Final supported-size/public UI screenshots still need refresh after all release prerequisites.
+- Debug and generic Simulator Release app/extension build metadata show CFBundleDisplayName and CFBundleName SELF TALK with original identifiers/executables; `/tmp/self-talk-built-metadata.json`. Strict signatures verify for both units/configurations. `/tmp/self-talk-release.log` records successful Release build; existing signed-extension stripping warning remains, no compiler errors. No full regression suite, live model, real-device build/install or physical acceptance claimed for this name-only change.
+- Listing JSON parses and meets Apple text limits (name nine characters); source/plist/signing/guide diff checks and whitespace checks pass. App Store name availability, trademark clearance, reservation and live listing changes remain unverified; nothing submitted/published/deployed/merged or installed on the phone.
+
 ## Physical-device connection for installation
 
 Use the already paired iPhone over the local network when reachable; do not routinely ask the owner to connect a USB cable. Keep the Mac and iPhone on the same reachable local network. If discovery fails, first check phone availability/unlock and network reachability; a cable may be needed to recover pairing or connectivity. Reuse the existing device identifier, `com.aneet.mirrorjournal` identity and canonical build output for in-place updates.
@@ -1146,7 +1155,7 @@ Independent read-only review identified HTTP wait liveness, arbitrary input-arra
 
 Official Live docs establish the server-key primary WebSocket; Realtime secret compatibility is unestablished. Reviewed host limits remain as linked in [checkpoint](OPENAI_CREDENTIAL_CHECKPOINT.md). Per-process prototype limits are not distributed abuse/spending controls. Admission-only Live auth, host/cost/privacy choice, revocation/lease/liveness and graceful drain, deployment/secret destination, actual provider latency/usage and hosted/physical acceptance remain gates. A timed-out paid request can have an uncertain outcome; no exactly-once billing claim. HTTP request/reply limits reject without truncation; current organizer output is not given a newly invented cap.
 
-No production mutation, deployment, credential creation/rotation/copying, paid call, phone install, microphone activation or merge. Hosted synthetic/long-session and physical Talk/End/offline/organization/recall acceptance require approved service readiness and the fresh-backup/idle-phone/advance-notice workflow.
+No production mutation, deployment, credential creation/rotation/copying, paid call, phone install, microphone activation or merge. Hosted synthetic/long-session and physical Talk/End/offline/organization/recall acceptance require approved service readiness and the current device-update coverage/risk preflight, idle-phone and advance-notice workflow.
 
 ### Gateway security and operations follow-up
 
@@ -1216,3 +1225,17 @@ Review/initial-failure disposition: fixed microphone Boolean shadowing consent l
 Native/local tests do not establish hosted worker/cron, physical voice, provider retention, policy compliance or instantaneous external cancellation. Separate production migration/worker approval, PR #1 readiness dependency, PR #4/account-work integration, credential hosting, signed artifact/device/physical acceptance remain gates. No merge, install, deployment, live setting or secret change; existing data retained. [Exact paths and rollout contract](AI_SHARING_CONSENT.md).
 
 Optimized iOS Simulator Release app build passes (`/tmp/ai-consent-release.log`), with the existing signed-extension stripping warning and no Swift compiler error/warning. This is not a signed physical-device candidate or installed build. Read-only final artifact log inspection found the pre-existing ignored `MirrorJournal/Resources/JournalEntries2025.json` is copied into the bundle and loaded by JournalArchiveImporter. It was not opened, altered, removed or committed. This is an independent public-distribution blocker: exclude private seed archives and verify a clean release artifact before any public distribution. This task publishes no app or privacy policy.
+
+## App Store listing draft / synthetic reference capture
+
+Independent `docs/app-store-listing` from PR #1 `2dd418f`; no open runtime feature PRs combined. [Draft kit and exact artifacts](app-store/README.md).
+
+- Final AppStoreScreenshotTests case passed, zero failures/skips; actual root project built and ran on the existing isolated Simulator. New sample fields apply only to first initialization inside DEBUG+Simulator + unique UI test ID + explicit listing flag. No Talk/microphone, provider call, fabricated model output/acknowledgment or physical-phone install.
+- Three exported raw screenshots visually inspected at 1206×2622/no alpha: home, calendar/journal, typed addition editor. Final `/tmp/journal-listing-evidence/screenshots-approved.xcresult`; PNGs in approved-draft-screenshots. Earlier incorrect/blank/failed-viewport frames are rejected and retained outside Git. This is not a full supported-device/required large-display submission set.
+- Original SVG icon concept rendered and visually inspected; review PNG1024×1024/no alpha. Not integrated into any app resources/Icon Composer/catalog. No final icon/archive validation claim.
+- Draft JSON limits pass: 13 name,29 subtitle,131 promo,1350 description characters;84 keyword UTF-8 bytes. Source claim/gate map and current Apple requirements linked in kit. No listing/name availability/App Store Connect action.
+- No runtime production behavior changed; full native/backend/paid suites not rerun for metadata and guarded screenshot-only seed. Release credential/account/consent/privacy/packaging/deletion gates remain separate. Build/test artifacts and rendered screenshots stay outside Git; existing gateway dependency cache preserved.
+
+## Listing integration verification
+
+Current-main integration preserves the SELF TALK display name and original bundle/executable/storage identity. Eighteen persistence/voice-guide tests pass. Two synthetic screenshot runs could not open the addition editor via XCTest element tap; targeting the visible center of the small plus button passes the same editor/content assertions without a product UI change. The test now uses a plain UUID isolation ID, compatible with the consent store in the pending gateway stack. Final screenshot test passes; home and editor captures were visually inspected. Evidence: `/tmp/pr-resolution-pr9-native.log`, `/tmp/pr-resolution-pr9-ui-center.log` and corresponding xcresults, with synthetic attachments outside Git. No Talk, save, paid call or phone install. Generic Simulator Release build and strict 19-file resource/signature checks pass; generated app/extension display names are SELF TALK and original identifiers/executables remain intact (`/tmp/pr-resolution-pr9-release.log`). Final public UI screenshots still require the complete release candidate.

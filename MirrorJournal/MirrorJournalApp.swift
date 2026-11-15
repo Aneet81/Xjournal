@@ -55,6 +55,17 @@ struct MirrorJournalApp: App {
                     }
                     let today = DailyEntry(date: .now)
                     today.journal = String(repeating: "A synthetic day for testing journal storage and reflection. ", count: 8)
+                    // Explicit listing capture only: fictional content inside the existing isolated UI-test store.
+                    if ProcessInfo.processInfo.environment["JOURNAL_LISTING_PREVIEW"] == "1" {
+                        old.journal = "I took a long walk after work and called a friend. It was good to slow down."
+                        old.didRight = "Made time for a friend."; old.learned = "A short walk helps me reset."; old.rating = 4
+                        today.wakeUp = "7:30 AM"; today.studyHours = "1"; today.workHours = "6"; today.rating = 4
+                        today.journal = "I walked through the park this morning. The air was cool and I felt more settled afterwards. I spent the afternoon learning something new, then cooked dinner at home."
+                        today.didRight = "Took a break outside instead of staying at my desk."
+                        today.learned = "I understand things better when I try one small step at a time."
+                        today.forTomorrow = "Go for another walk and finish the chapter I started."
+                        today.didWrong = "Kept checking my phone while I was studying."
+                    }
                     context.insert(today)
                     try context.save()
                     if ProcessInfo.processInfo.environment["JOURNAL_RECOVERY_CHOICE_PREVIEW"] == "1" || ProcessInfo.processInfo.environment["JOURNAL_FULL_TRANSCRIPT_RECOVERY_PREVIEW"] == "1" {

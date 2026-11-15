@@ -1,4 +1,4 @@
-# Journal Voice
+# SELF TALK
 
 A personal native SwiftUI iOS journal. Talk with an AI companion, end the conversation, then read the organized day beneath a rating-colored calendar. Local SwiftData saves first. Approved owner-only Supabase backup covers journals, four AI pillars and both speakers’ real-journal transcripts; audio stays on the iPhone. Google Sheets continues as an independent journal-only backup. Initial Supabase upload requires sign-in and preview approval.
 
