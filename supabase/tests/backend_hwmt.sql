@@ -9,7 +9,7 @@ values('aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa
 insert into public.daily_findings(user_id,record_key,day_key,payload,revision)
  values('aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa','2026-11-09','2026-11-09',
  '{"date":815000000,"createdAt":815000000,"health":"","wealth":"","mood":"","time":"","hwmt":{"version":1,"owner":"account:AAAAAAAA-1111-4111-8111-AAAAAAAAAAAA","epoch":0,"displayEpoch":0,"enrolledSessions":[],"legacy":{"health":"","wealth":"","mood":"","time":""},"batches":[],"heldJobs":[],"reviewRequired":false}}',1);
-insert into public.hwmt_backend_settings values('aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',true,true,1320,'America/New_York',1200,'2026-11-09',now());
+insert into public.hwmt_backend_settings(user_id,enabled,managed,minute_of_day,time_zone,word_threshold,first_day,updated_at,ai_consent_version,ai_consent_at,ai_consent_id) values('aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',true,true,1320,'America/New_York',1200,'2026-11-09',now(),1,'2026-11-01 00:00:00+00',gen_random_uuid());
 do $$declare c jsonb;again jsonb;begin
  c:=public.claim_hwmt_backend('2026-11-10 02:59:00+00');
  if c is null or (c->>'due')::boolean then raise exception 'Before selected time must wait';end if;

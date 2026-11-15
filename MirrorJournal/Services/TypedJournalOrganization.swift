@@ -90,7 +90,7 @@ import SwiftData
     }
     /// The input append and the queue are saved together. Durable results precede application.
     /// Removing a job and applying fields share a single SQLite transaction, preventing replay.
-    func pump(context: ModelContext, scope: () -> String?, stamp: () -> String?, idle: () -> Bool,
+    func pump(context: ModelContext, sharingAllowed: () -> Bool, scope: () -> String?, stamp: () -> String?, idle: () -> Bool,
               now: Date = .now, organize: (String) async throws -> FullJournalFields,
               backup: () async -> Void) async {
         guard !running, idle(), let owner=scope(), let lease=stamp() else {return}
@@ -104,6 +104,7 @@ import SwiftData
                     guard let index=state.jobs.firstIndex(where:{$0.owner==owner && !$0.held && ($0.result != nil || ($0.attempts<3 && $0.nextAttemptAt<=now))}) else {break}
                     let id=state.jobs[index].id
                     if state.jobs[index].result == nil {
+                        guard sharingAllowed() else { return }
                         state.jobs[index].attempts += 1
                         state.jobs[index].nextAttemptAt=now.addingTimeInterval(Double(state.jobs[index].attempts)*60)
                         let before=entry.typedOrganizationData

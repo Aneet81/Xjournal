@@ -28,7 +28,7 @@ final class LiveSpeechRecognizer {
         guard await microphonePermission() else {
             throw LiveSpeechError.microphonePermissionDenied
         }
-        guard let speechRecognizer, speechRecognizer.isAvailable else {
+        guard let speechRecognizer, speechRecognizer.isAvailable, speechRecognizer.supportsOnDeviceRecognition else {
             throw LiveSpeechError.recognizerUnavailable
         }
 
@@ -84,7 +84,7 @@ final class LiveSpeechRecognizer {
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
-        request.requiresOnDeviceRecognition = speechRecognizer.supportsOnDeviceRecognition
+        request.requiresOnDeviceRecognition = true // No undisclosed Apple server fallback in this retained helper.
         request.taskHint = .dictation
         request.addsPunctuation = true
         recognitionRequest = request

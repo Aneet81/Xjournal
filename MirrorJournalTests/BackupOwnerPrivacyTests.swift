@@ -16,6 +16,19 @@ private final class PrivacyHTTP: URLProtocol {
     private static var pending:PrivacyHTTP?
     private static var pendingRefresh:PrivacyHTTP?
     private static var pendingCheckpoint:PrivacyHTTP?
+    private static var pendingLogout:PrivacyHTTP?
+    static var holdSchedule = false
+    private static var pendingSchedule: PrivacyHTTP?
+    private static var heldSchedule: [[String: Any]] = []
+    static var scheduleRows: [[String: Any]] = []
+    static var schedulePending: Bool { pendingLock.lock(); defer { pendingLock.unlock() }; return pendingSchedule != nil }
+    static func releaseSchedule() {
+        pendingLock.lock(); let held = pendingSchedule; let rows = heldSchedule; pendingSchedule = nil; pendingLock.unlock()
+        held?.respond(rows)
+    }
+    static var holdLogout=false
+    static var logoutPending:Bool {pendingLock.lock();defer {pendingLock.unlock()};return pendingLogout != nil}
+    static func releaseLogout(fail:Bool=false) {pendingLock.lock();let held=pendingLogout;pendingLogout=nil;pendingLock.unlock();if fail {held?.respond(["code":"validation_failed","message":"Synthetic logout rejected"],status:422)}else{held?.respond([:])}}
     static var retirementIDs:[String]=[]
     static var holdRefresh=false
     static var holdCheckpoint=false
@@ -47,10 +60,24 @@ private final class PrivacyHTTP: URLProtocol {
     override func startLoading() {
         let path=request.url!.path
         Self.calls.append(path)
+        if path.hasSuffix("/logout"), Self.holdLogout {
+            Self.pendingLock.lock(); Self.pendingLogout = self; Self.pendingLock.unlock(); return
+        }
+        if path.hasSuffix("/hwmt_backend_settings") {
+            if Self.holdSchedule {
+                Self.pendingLock.lock(); Self.pendingSchedule = self; Self.heldSchedule = Self.scheduleRows; Self.pendingLock.unlock(); return
+            }
+            respond(Self.scheduleRows); return
+        }
+        if path.hasSuffix("/set_hwmt_schedule_consent") {
+            let saved: [String: Any] = ["enabled":false,"managed":true,"minute_of_day":1320,"time_zone":"America/New_York","word_threshold":1200,"first_day":"2026-11-09"]
+            Self.scheduleRows = [saved]; respond(saved); return
+        }
         if path.hasSuffix("/journal_entries") { Self.lastJournalURL = request.url }
         if path.hasSuffix("sync_journal_records"), Self.holdUpload {
             Self.pendingLock.lock(); Self.pending=self; Self.pendingLock.unlock(); return
         }
+        if path.hasSuffix("/logout"), Self.holdLogout {Self.pendingLock.lock();Self.pendingLogout=self;Self.pendingLock.unlock();return}
         if path.hasSuffix("/token"), Self.holdRefresh {
             let user:[String:Any] = ["id":Self.owner.uuidString,"aud":"authenticated","role":"authenticated","email":"synthetic@example.invalid","app_metadata":[:],"user_metadata":[:],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"]
             let jwt=try! JSONSerialization.data(withJSONObject:["sub":Self.owner.uuidString,"exp":Date.now.timeIntervalSince1970+3600])
@@ -88,9 +115,9 @@ private final class PrivacyHTTP: URLProtocol {
         let payload = object?["session_payload"] as? [String: Any]
         respond(["revision": Self.checkpointRevision, "conversationID": payload?["conversationID"] as? String ?? "missing"])
     }
-    private func respond(_ value:Any) {
+    private func respond(_ value:Any,status:Int=200) {
         let data=try! JSONSerialization.data(withJSONObject:value,options:.fragmentsAllowed)
-        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:200,httpVersion:nil,headerFields:["Content-Type":"application/json"])!,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:status,httpVersion:nil,headerFields:["Content-Type":"application/json"])!,cacheStoragePolicy:.notAllowed)
         client?.urlProtocol(self,didLoad:data); client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() { }
@@ -104,7 +131,8 @@ private final class PrivacyHTTP: URLProtocol {
     }
 
     private func fixture(diagnostics:AppDiagnostics = .shared) async throws -> (SupabaseClient,SupabaseBackup,ModelContainer,UserDefaults,URLSession,UUID) {
-        PrivacyHTTP.retirementIDs=[]
+        PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule(); PrivacyHTTP.scheduleRows = []
+        PrivacyHTTP.retirementIDs=[]; PrivacyHTTP.holdLogout=false; PrivacyHTTP.releaseLogout()
         PrivacyHTTP.calls=[]; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]; PrivacyHTTP.holdRefresh=false;PrivacyHTTP.holdCheckpoint=false
         let config=URLSessionConfiguration.ephemeral; config.protocolClasses=[PrivacyHTTP.self]
         let transport=URLSession(configuration:config)
@@ -119,6 +147,54 @@ private final class PrivacyHTTP: URLProtocol {
         let backup=SupabaseBackup(defaults:defaults,client:client,diagnostics:diagnostics); await backup.configure(db)
         return (client,backup,db,defaults,transport,owner)
     }
+    func testConsentStopsBeforeSuspendedLogoutAndOldLeaseCannotReturnOnSameOwnerLogin() async throws {
+        let (client, backup, db, _, transport, owner) = try await fixture()
+        let dir = FileManager.default.temporaryDirectory.appending(path: "consent-auth-" + UUID().uuidString)
+        defer { PrivacyHTTP.releaseLogout(); transport.invalidateAndCancel(); try? FileManager.default.removeItem(at: dir) }
+        let consent = AISharingConsent(url: dir.appending(path: "permission.json")); backup.aiSharingConsent = consent
+        try consent.choose(true); let old = try consent.requirePermission()
+        PrivacyHTTP.holdLogout = true
+        let pending = Task { await backup.signOut() }; try await waitFor { PrivacyHTTP.logoutPending }
+        XCTAssertFalse(consent.allowed); XCTAssertNil(backup.aiSharingScope); XCTAssertThrowsError(try consent.validate(old))
+        PrivacyHTTP.releaseLogout(); await pending.value
+        try await session(client, owner: owner); await backup.configure(db)
+        XCTAssertTrue(consent.allowed); XCTAssertThrowsError(try consent.validate(old))
+    }
+    func testServerWithdrawalBypassesLocalPendingHandoverWithoutDiscardingIt() async throws {
+        let (_, backup, db, _, transport, owner) = try await fixture(); defer { transport.invalidateAndCancel() }
+        let day = DateKeys.dayKey(for: .now)
+        var state = HWMT.State(owner: "account:" + owner.uuidString, legacy: HWMT.empty)
+        state.pending = .init(id: "synthetic-pending", day: day, owner: state.owner, epoch: 0, createdAt: .now, reason: "threshold", userWords: 1200, excerpts: [], prior: [], retryAt: nil)
+        let f = AIFinding(dayKey: day, date: .now, payload: HWMT.empty); let bytes = try JSONEncoder().encode(state); f.hwmtState = bytes
+        db.mainContext.insert(f); try db.mainContext.save()
+        let enabled = await backup.saveHWMTSchedule(enabled: true, minute: 1320, threshold: 1200, consentVersion: 1); XCTAssertFalse(enabled)
+        let saved = await backup.saveHWMTSchedule(enabled: false, minute: 1320, threshold: 1200)
+        XCTAssertTrue(saved); XCTAssertTrue(PrivacyHTTP.calls.contains { $0.hasSuffix("/set_hwmt_schedule_consent") })
+        XCTAssertEqual(f.hwmtState, bytes)
+    }
+    func testWithdrawalRejectsSuspendedOldScheduleAndRunsFreshRead() async throws {
+        let (_, backup, _, _, transport, _) = try await fixture()
+        defer { PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule(); transport.invalidateAndCancel() }
+        PrivacyHTTP.scheduleRows = [["enabled":true,"managed":true,"minute_of_day":1320,
+            "time_zone":"America/New_York","word_threshold":1200,"first_day":"2026-11-09",
+            "ai_consent_version":1,"ai_consent_at":"2026-11-09T00:00:00Z","ai_consent_id":UUID().uuidString]]
+        PrivacyHTTP.holdSchedule = true
+        let oldRead = Task { await backup.refreshHWMTBackend() }
+        try await waitFor { PrivacyHTTP.schedulePending }
+        let readsBefore = PrivacyHTTP.calls.filter { $0.hasSuffix("/hwmt_backend_settings") }.count
+        let saving = Task { await backup.saveHWMTSchedule(enabled: false, minute: 1320, threshold: 1200) }
+        try await waitFor { backup.hwmtSchedule?.enabled == false }
+        XCTAssertEqual(backup.hwmtSchedule?.enabled, false)
+        XCTAssertEqual(backup.hwmtSchedule?.hasAIConsent, false)
+        PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule()
+        await oldRead.value
+        let saved = await saving.value; XCTAssertTrue(saved)
+        try await waitFor { PrivacyHTTP.calls.filter { $0.hasSuffix("/hwmt_backend_settings") }.count > readsBefore }
+        try await waitFor { PrivacyHTTP.calls.contains { $0.hasSuffix("/hwmt_backend_jobs") } }
+        XCTAssertEqual(backup.hwmtSchedule?.enabled, false)
+        XCTAssertEqual(backup.hwmtSchedule?.hasAIConsent, false)
+        XCTAssertEqual(backup.hwmtScheduleStatus, "Server analysis paused")
+    }
     private func checkpoint(_ backup:SupabaseBackup,defaults:UserDefaults,owner:UUID) throws -> (ConversationTurnCapture,URL) {
         defaults.set(owner.uuidString,forKey:"supabase.localOwner");defaults.set(true,forKey:"supabase.approved."+owner.uuidString)
         let folder=FileManager.default.temporaryDirectory.appending(path:"checkpoint-auth-"+UUID().uuidString)
@@ -132,6 +208,66 @@ private final class PrivacyHTTP: URLProtocol {
         let deadline=ContinuousClock.now.advanced(by:.seconds(3))
         while !ready() && ContinuousClock.now < deadline { try await Task.sleep(for:.milliseconds(10)) }
         XCTAssertTrue(ready())
+    }
+    func testSignOutInvalidatesImmediatelyAndPreservesPendingSourcesOnRemoteFailure() async throws {
+        let (client,backup,db,defaults,transport,owner)=try await fixture()
+        let (capture,folder)=try checkpoint(backup,defaults:defaults,owner:owner)
+        defer {PrivacyHTTP.releaseLogout();transport.invalidateAndCancel();try? FileManager.default.removeItem(at:folder)}
+        let entry=DailyEntry(date:.now);entry.journal="Unsynced synthetic journal.";db.mainContext.insert(entry);try db.mainContext.save()
+        let before=capture.snapshots
+        PrivacyHTTP.holdLogout=true;let signingOut=Task {await backup.signOut()}
+        try await waitFor {PrivacyHTTP.logoutPending}
+        XCTAssertFalse(backup.signedIn);XCTAssertFalse(backup.enabled);XCTAssertNil(backup.memoryScope)
+        XCTAssertNil(client.auth.currentSession)
+        do {_ = try await backup.aiGatewayToken();XCTFail("Signed-out authority escaped")}catch{}
+        PrivacyHTTP.releaseLogout(fail:true);await signingOut.value
+        XCTAssertTrue(backup.status.contains("not confirmed"));XCTAssertEqual(entry.journal,"Unsynced synthetic journal.")
+        XCTAssertTrue(capture.hasPending);XCTAssertEqual(capture.snapshots,before)
+        let reopened=ConversationTurnCapture(directory:folder)
+        XCTAssertEqual(reopened.snapshots.first?.turns.map(\.text),before.first?.turns.map(\.text));XCTAssertEqual(reopened.snapshots.first?.sourcePieces,before.first?.sourcePieces);XCTAssertEqual(reopened.snapshots.first?.sourceHashes,before.first?.sourceHashes);XCTAssertEqual(reopened.snapshots.first?.state,"interrupted");XCTAssertTrue(reopened.hasPending)
+        XCTAssertEqual(defaults.string(forKey:"supabase.localOwner"),owner.uuidString)
+    }
+    func testOldLogoutCompletionCannotClearNewVerifiedOwnerView() async throws {
+        let (client,backup,db,_,transport,owner)=try await fixture()
+        defer {PrivacyHTTP.releaseLogout();transport.invalidateAndCancel()}
+        PrivacyHTTP.holdLogout=true;let pending=Task {await backup.signOut()};try await waitFor {PrivacyHTTP.logoutPending}
+        try await session(client,owner:owner);await backup.configure(db);let newScope=backup.memoryScope
+        XCTAssertTrue(backup.signedIn)
+        PrivacyHTTP.releaseLogout(fail:true);await pending.value
+        XCTAssertTrue(backup.signedIn);XCTAssertEqual(backup.memoryScope,newScope)
+        XCTAssertFalse(backup.status.contains("not confirmed"))
+    }
+    func testSignOutDuringDispatchedBackupKeepsUnsyncedJournalAfterStaleAck() async throws {
+        let (_,backup,db,defaults,transport,owner)=try await fixture()
+        defer {PrivacyHTTP.releaseUpload();PrivacyHTTP.releaseLogout();transport.invalidateAndCancel()}
+        defaults.set(true,forKey:"supabase.approved."+owner.uuidString)
+        defaults.set(try JSONEncoder().encode(["unrelated":SupabaseBackup.Receipt(digest:"old",revision:1)]),forKey:"supabase.receipts."+owner.uuidString)
+        let entry=DailyEntry(date:.now);entry.journal="Pending synthetic words.";db.mainContext.insert(entry);try db.mainContext.save()
+        PrivacyHTTP.uploadAck=[["table":"journal_entries","record_key":entry.dayKey,"revision":1]];PrivacyHTTP.holdUpload=true
+        let upload=Task {await backup.sync()};try await waitFor {PrivacyHTTP.uploadPending}
+        PrivacyHTTP.holdLogout=true;let logout=Task {await backup.signOut()};try await waitFor {PrivacyHTTP.logoutPending}
+        XCTAssertFalse(backup.signedIn);PrivacyHTTP.releaseUpload();await upload.value
+        XCTAssertEqual(entry.journal,"Pending synthetic words.");XCTAssertFalse(backup.journalIsAcknowledged(entry));XCTAssertTrue(backup.status.hasPrefix("Signed out"))
+        PrivacyHTTP.releaseLogout();await logout.value
+    }
+    func testGatewayTokenUsesSDKOwnerAndRejectsScopeChangeDuringRefresh() async throws {
+        let (client,backup,db,_,transport,owner)=try await fixture()
+        defer { PrivacyHTTP.releaseRefresh();transport.invalidateAndCancel() }
+        let token=try await backup.aiGatewayToken()
+        XCTAssertFalse(token.isEmpty)
+        let current=try await client.auth.session
+        XCTAssertEqual(token,current.accessToken)
+        try await session(client,owner:owner,expiresIn:10)
+        PrivacyHTTP.holdRefresh=true
+        let pending=Task { try await backup.aiGatewayToken() }
+        try await waitFor { PrivacyHTTP.refreshPending }
+        await backup.signOut()
+        PrivacyHTTP.releaseRefresh()
+        do { _ = try await pending.value;XCTFail("Signed-out token escaped") } catch {}
+        XCTAssertFalse(backup.signedIn)
+        XCTAssertNil(client.auth.currentSession)
+        await backup.configure(db)
+        XCTAssertFalse(backup.signedIn)
     }
     func testInvalidRetirementResponseHoldsUploadsWithoutLosingPendingTextThenRetries() async throws {
         let (_,backup,_,defaults,transport,owner)=try await fixture()

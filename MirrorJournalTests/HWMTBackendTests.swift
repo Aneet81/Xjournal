@@ -42,6 +42,7 @@ import SwiftData
         let schedule = try JSONDecoder().decode(SupabaseBackup.HWMTBackendSchedule.self, from: Data("""
         {"enabled":true,"managed":true,"minute_of_day":1320,"time_zone":"America/New_York","word_threshold":1200,"first_day":"2026-11-09"}
         """.utf8))
+        XCTAssertFalse(schedule.hasAIConsent)
         XCTAssertEqual(schedule.minute_of_day, 1320)
         XCTAssertEqual(schedule.word_threshold, 1200)
         XCTAssertEqual(schedule.time_zone, "America/New_York")

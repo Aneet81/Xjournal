@@ -22,10 +22,20 @@ final class OpenAIVoiceInput {
     private var sentBytes = 0
     private var hasTap = false
     private var generation = UUID()
+    private var consent: AISharingConsent?
+    private var permission: AISharingConsent.Lease?
+    private func checkSharing() throws {
+        guard let consent, let permission else { throw AISharingConsent.Failure.permission }; try consent.validate(permission)
+    }
     private var interruptionObserver: NSObjectProtocol?
 
     func start(onText: @escaping (String) -> Void) async throws {
         guard !isBusy else { return }
+        #if DEBUG
+        guard AIRequestGateway.configuredURL?.isEmpty != false else { throw AIRequestGateway.Failure.unavailable }
+        let consent = AISharingContext.consent ?? AISharingConsent.shared
+        let permission = try consent.requirePermission()
+        self.consent = consent; self.permission = permission
         guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else {
             throw VoiceInputError.message("Add my OpenAI key in AI Findings first.")
         }
@@ -38,11 +48,12 @@ final class OpenAIVoiceInput {
         let id = UUID()
         generation = id
         do {
-            let permission = await AVAudioApplication.requestRecordPermission()
+            let microphoneAllowed = await AVAudioApplication.requestRecordPermission()
             guard generation == id else { throw CancellationError() }
-            guard permission else { throw VoiceInputError.message("Allow the microphone in iPhone Settings → Journal Voice.") }
+            guard microphoneAllowed else { throw VoiceInputError.message("Allow the microphone in iPhone Settings → SELF TALK.") }
             var request = URLRequest(url: RealtimeVoiceProtocol.url)
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            try consent.validate(permission)
             let socket = URLSession.shared.webSocketTask(with: request)
             self.socket = socket
             socket.resume()
@@ -58,6 +69,7 @@ final class OpenAIVoiceInput {
                     self.fail(error)
                 }
             }
+            try self.checkSharing()
             try await socket.send(RealtimeVoiceProtocol.message(RealtimeVoiceProtocol.configuration))
             for _ in 0..<100 {
                 if ready || lastError != nil { break }
@@ -78,11 +90,13 @@ final class OpenAIVoiceInput {
                 do {
                     for await bytes in stream {
                         try Task.checkCancellation()
+                        guard let self else { return }
+                        try self.checkSharing()
                         try await socket.send(RealtimeVoiceProtocol.message([
                             "type": "input_audio_buffer.append", "audio": bytes.base64EncodedString()
                         ]))
-                        guard self?.generation == id else { return }
-                        self?.sentBytes += bytes.count
+                        guard self.generation == id else { return }
+                        self.sentBytes += bytes.count
                     }
                 } catch {
                     guard let self, self.generation == id, !Task.isCancelled else { return }
@@ -119,6 +133,9 @@ final class OpenAIVoiceInput {
             if generation == id { fail(error) }
             throw error
         }
+        #else
+        throw AIRequestGateway.Failure.unavailable
+        #endif
     }
 
     func stop() {
@@ -143,11 +160,13 @@ final class OpenAIVoiceInput {
                 if self.sentBytes > 0, let socket = self.socket {
                     // Ensure even a very short tap meets the 100 ms commit minimum.
                     if self.sentBytes < 4800 {
+                        try self.checkSharing()
                         try await socket.send(RealtimeVoiceProtocol.message([
                             "type": "input_audio_buffer.append",
                             "audio": Data(count: 4800 - self.sentBytes).base64EncodedString()
                         ]))
                     }
+                    try self.checkSharing()
                     try await socket.send(RealtimeVoiceProtocol.message(["type": "input_audio_buffer.commit"]))
                     for _ in 0..<150 {
                         if self.transcript.completed || self.lastError != nil { break }
@@ -238,7 +257,7 @@ final class VoicePCMConverter: @unchecked Sendable {
         guard format.sampleRate > 0, format.channelCount > 0,
               let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: true),
               let converter = AVAudioConverter(from: format, to: output) else {
-            throw VoiceInputError.message("Microphone unavailable. Try reopening Journal Voice.")
+            throw VoiceInputError.message("Microphone unavailable. Try reopening SELF TALK.")
         }
         self.output = output
         self.converter = converter

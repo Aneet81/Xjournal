@@ -224,7 +224,7 @@ struct JournalRecordingView: View {
         error = nil
         defer { isOrganizing = false }
         do {
-            guard let key = try KeychainStore.readAPIKey(), !key.isEmpty else {
+            guard let key = try AIRequestGateway.credential(), !key.isEmpty else {
                 throw JournalRecordingError.message("Add your OpenAI key in AI Findings. Your draft is kept.")
             }
             let original = draft.transcript

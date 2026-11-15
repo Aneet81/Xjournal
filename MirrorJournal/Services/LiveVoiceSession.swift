@@ -131,6 +131,7 @@ final class LiveVoiceSession {
     var onClosed: ((Bool) -> Void)?
     var onPlaybackObservation: ((TurnPlayback) -> Void)?
     private var socket: URLSessionWebSocketTask?
+    private var authorizationRenewal: LiveAuthorizationRenewal?
     private var receiver: Task<Void, Never>?
     private var sender: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
@@ -171,10 +172,18 @@ final class LiveVoiceSession {
         usageRecorder.observe(seconds: reported, elapsed: usageElapsed, final: final)
     }
 
+    private var sharingPermission: AISharingConsent.Lease?
+    private var sharingConsent: AISharingConsent?
+    func sharingPermissionChanged() {
+        guard let sharingPermission, let sharingConsent else { return }
+        do { try sharingConsent.validate(sharingPermission) } catch { fail(error.localizedDescription) }
+    }
+
     func start(key: String, today: String, audioURL: URL? = nil,
                contextScope: @escaping () -> String? = { nil },
                recentContext: (() async throws -> String)? = nil, opening: String? = nil) async {
         guard !audioClosing, state == .idle || state == .ended || state == .failed else { return }
+        authorizationRenewal?.stop(); authorizationRenewal = nil
         recentDelivery.cancel()
         self.recentContext = recentContext
         self.opening = opening ?? VoiceOpening.prompt(today: today)
@@ -197,6 +206,8 @@ final class LiveVoiceSession {
         generation = token
         configureRecall(generation: token)
         do {
+            let consent = AISharingContext.consent ?? AISharingConsent.shared
+            sharingPermission = try consent.requirePermission(); sharingConsent = consent
             guard await AVAudioApplication.requestRecordPermission() else {
                 throw VoiceInputError.message("Allow microphone access in iPhone Settings.")
             }
@@ -221,6 +232,9 @@ final class LiveVoiceSession {
             var request = URLRequest(url: URL(string: "wss://api.openai.com/v1/live/sessions")!)
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.timeoutInterval = 25
+            let (routed, gateway, lease) = try await AIRequestGateway.prepare(request, operation: "voice")
+            if let gateway, let lease { try gateway.validate(lease) }
+            guard state == .connecting, !didClose, generation == token, contextScope() == startingScope else { return }
             let began = ProcessInfo.processInfo.systemUptime
             usageStart = began
             let attempt = await usageLedger.begin(.voice, model: .live)
@@ -229,8 +243,28 @@ final class LiveVoiceSession {
                 await usageLedger.finish(attempt, outcome: .cancelled, elapsed: ProcessInfo.processInfo.systemUptime - began); return
             }
             usageRecorder = VoiceUsageRecorder(ledger: usageLedger, id: attempt)
-            let socket = URLSession.shared.webSocketTask(with: request)
+            guard let sharingPermission else { throw AISharingConsent.Failure.permission }
+            try consent.validate(sharingPermission)
+            let socket = URLSession.shared.webSocketTask(with: routed)
             self.socket = socket
+            if let gateway, let lease {
+                authorizationRenewal = LiveAuthorizationRenewal(scope: contextScope,
+                    authorize: {
+                        try consent.validate(sharingPermission)
+                        let authorization = try await gateway.renewedAuthorization(for: lease)
+                        try consent.validate(sharingPermission)
+                        return authorization
+                    },
+                    send: { [weak self] data in
+                        guard let self, self.generation == token, !self.didClose,
+                              self.socket === socket, self.contextScope() == self.startingScope else { throw CancellationError() }
+                        try consent.validate(sharingPermission)
+                        try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+                    }, failure: { [weak self] in
+                        guard let self, self.generation == token, !self.didClose else { return }
+                        self.fail("Voice authorization ended. Captured text is kept for recovery.")
+                    }, permission: { try consent.validate(sharingPermission) })
+            }
             socket.resume()
             receiver = Task { [weak self] in await self?.receive(generation: token) }
             try await send(JournalVoicePrompt.configuration(today: today, opening: self.opening, history: initialHistory))
@@ -267,12 +301,16 @@ final class LiveVoiceSession {
         }
     }
 
+    func authorizationScopeChanged() { authorizationRenewal?.scopeChanged() }
+
     func cancelConnecting() {
         guard state == .connecting else { return }
         fail("Connection cancelled.")
     }
 
     private func send(_ event: [String: Any]) async throws {
+        guard let sharingPermission, let sharingConsent else { throw AISharingConsent.Failure.permission }
+        try sharingConsent.validate(sharingPermission)
         guard let socket else { throw URLError(.notConnectedToInternet) }
         let data = try JSONSerialization.data(withJSONObject: event)
         try await socket.send(.string(String(decoding: data, as: UTF8.self)))
@@ -288,6 +326,11 @@ final class LiveVoiceSession {
                 case .data(let bytes): data = bytes
                 @unknown default: continue
                 }
+                guard generation == token, !didClose else { return }
+                guard contextScope() == startingScope else {
+                    fail("The account changed. Start a new talk."); return
+                }
+                if authorizationRenewal?.consume(data) == true { continue }
                 let event = try LiveVoiceEvent(data: data)
                 guard generation == token else { return }
                 guard contextScope() == startingScope else {
@@ -562,6 +605,7 @@ final class LiveVoiceSession {
         guard !didClose else { return }
         didClose = true
         onClosing?() // Bind coordinator ownership before asynchronous hardware teardown.
+        authorizationRenewal?.stop(); authorizationRenewal = nil
         if let usageRecorder {
             let outcome: AIUsageLedger.Outcome = confirmed ? .completed : (state == .failed ? .failed : .interrupted)
             usageRecorder.finish(outcome: outcome, elapsed: usageElapsed)
