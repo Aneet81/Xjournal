@@ -2,6 +2,9 @@
 
 Baseline: main `a4b64358453385e2253403e7bbb52d821de2c110`, verified through GitHub on November 15, 2026. This is the ordered follow-up to the read-only architecture investigation, not a new product specification or authority to deploy/refactor. The documentation task changes no application, schema, dependency, service or device. Existing engineering/approval rules remain in [AGENTS](../AGENTS.md).
 
+
+The architecture proposals below record the audit-time recommendation. The owner subsequently approved the behavior-preserving workflow-ownership plan; its implementation and current gates are tracked in [WORKFLOW_IMPLEMENTATION](WORKFLOW_IMPLEMENTATION.md) and reflected in [ARCHITECTURE](ARCHITECTURE.md). “Awaiting approval” below is historical for that now-approved restructuring, not a new blocker. Hosted activation and product-policy decisions remain separate.
+
 ## 1. Documentation completed before implementation proposals
 
 [Architecture](ARCHITECTURE.md) now provides system context, responsibility/dependency boundaries, durable state transitions and trust/configuration boundaries before the detailed file map. It remains the single architecture entry point. [Status](STATUS.md#current-delivery-baseline) separates current integration/installation evidence from historical candidate records. [Development/release workflow](DEVELOPMENT_RELEASE_WORKFLOW.md) retains its explicit release process with the obsolete open-PR dependency map labelled historical. [Decisions](DECISIONS.md) distinguishes current product naming and Release credential policy from earlier personal Debug choices.

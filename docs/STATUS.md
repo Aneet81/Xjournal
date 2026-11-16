@@ -12,7 +12,7 @@ Gateway/native consent/account code and release-resource/privacy work are integr
 
 ## Workflow restructuring in progress
 
-The approved behavior-preserving plan is implemented on `refactor/workflow-ownership`, based on the baseline above. Lifecycle, cloud authority/read/checkpoint/snapshot components, closed-session completion and shared typed organization are being verified in dependency order. [Stage tracker](WORKFLOW_IMPLEMENTATION.md) records exact local checks and review findings. This work is not merged, deployed or installed; the build-42 delivery evidence remains the last installation record. Storage schemas, wire formats, voice/model and hosted configuration are unchanged. Integrated regression, UI, final review and delivery gates remain pending.
+The approved behavior-preserving plan is implemented on `refactor/workflow-ownership`, based on the baseline above. Lifecycle, cloud authority/read/checkpoint/snapshot components, closed-session completion and shared typed organization have passed focused and integrated verification. [Stage tracker](WORKFLOW_IMPLEMENTATION.md) records exact local checks and review findings. This work is not merged, deployed or installed; the build-42 delivery evidence remains the last installation record. Storage schemas, wire formats, voice/model and hosted configuration are unchanged. PR #30 contains the implementation: 684 XCTest + 11 Swift Testing and 4 synthetic UI cases pass; independent review has no remaining confirmed blocker. Signed Debug build 43 is prepared and unsigned Release compilation/resource validation passes. Merge approval, connection/idle preflight, installation and physical acceptance remain pending.
 
 ## Historical checkpoint evidence
 
