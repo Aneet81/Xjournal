@@ -12,7 +12,7 @@ import CryptoKit
     private(set) var legacyReceiptHoldCount = 0
     private(set) var isBusy = false
     private(set) var receiptVersion = 0
-    private var syncRequestedWhileBusy = false
+    private var syncRequestedWhileBusy: SyncScope?
     private(set) var preview: [SupabaseRecord] = []
     private(set) var restorePreview: [SupabaseRecord] = []
     private(set) var dayReview: SupabaseSnapshots.DayIdentityReview?
@@ -185,7 +185,9 @@ import CryptoKit
             status = "Signed out on this phone · remote sign-out not confirmed"
         }
     }
-    private func captureAvailable(_ context: ModelContext) throws -> [SupabaseRecord] {
+    enum SyncScope { case foreground, background }
+
+    private func captureAvailable(_ context: ModelContext, scope: SyncScope = .foreground) throws -> [SupabaseRecord] {
         let report = try SupabaseSnapshots.captureWithDayHolds(context,selection:.activeBackup)
         dayIdentityWarning = report.heldConversationIDs.isEmpty ? nil : "\(report.heldConversationIDs.count) conversation(s) need original journal-day review. They and their linked records stay on this phone; other records can back up."
         // A newly resolved local pin is durable before its envelope is sent; payload dates never change.
@@ -203,7 +205,7 @@ import CryptoKit
             if known[row.identity] != nil { return nil }
             var sessionReceipt = row; sessionReceipt.table = "session_contributions"
             if known[sessionReceipt.identity] != nil { return sessionReceipt } // Restored acknowledged source.
-            guard let id = row.conversation_key.flatMap(UUID.init(uuidString:)), turnCapture?.hasSession(id) == true else {
+            guard scope == .foreground, let id = row.conversation_key.flatMap(UUID.init(uuidString:)), turnCapture?.hasSession(id) == true else {
                 legacyReceiptHoldCount += 1; return nil
             }
             guard try turnCapture?.prepareContributionUpload(sessionID: id, owner: userID?.uuidString ?? "") == true else {
@@ -212,7 +214,7 @@ import CryptoKit
             return sessionReceipt
         }
         profileBackupWarning=nil
-        if let profile {
+        if scope == .foreground, let profile {
             do {
                 if let record=try profile.decisionBackupRecord() {
                     guard record.payload["owner"]?.stringValue == self.profileScope else { throw SupabaseBackupError.differentOwner }
@@ -405,14 +407,17 @@ import CryptoKit
             return true
         } catch { hwmtScheduleStatus = "Schedule not saved · reconnect and retry"; return false }
     }
-    func sync() async {
+    func sync(scope: SyncScope = .foreground) async {
         await refreshHWMTBackend()
         guard enabled, let client, let container, let userID else { return }
-        if isBusy { syncRequestedWhileBusy = true; return }
+        if isBusy {
+            if syncRequestedWhileBusy == nil || scope == .foreground { syncRequestedWhileBusy = scope }
+            return
+        }
         defer {
-            if syncRequestedWhileBusy {
-                syncRequestedWhileBusy = false
-                Task { await self.sync() }
+            if let requested = syncRequestedWhileBusy {
+                syncRequestedWhileBusy = nil
+                Task { await self.sync(scope: requested) }
             }
         }
         let token=generation,trace=diagnostics.context()
@@ -422,10 +427,10 @@ import CryptoKit
             guard self.enabled else { self.status="Supabase backup paused · local journal kept"; return }
             try container.mainContext.save()
             try await self.refreshRetiredSessions(owner: userID, token: token)
-            var snapshot=try self.captureAvailable(container.mainContext)
+            var snapshot=try self.captureAvailable(container.mainContext, scope: scope)
             var receipts=try self.receipts()
             var pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
-            guard !pending.isEmpty else {try self.confirmOrganizedBackups(snapshot, receipts: receipts);self.diagnostics.record(.journalBackupCompleted,context:trace,count:0);self.status=self.settledStatus;return}
+            guard !pending.isEmpty else {if scope == .foreground { try self.confirmOrganizedBackups(snapshot, receipts: receipts) };self.diagnostics.record(.journalBackupCompleted,context:trace,count:0);self.status=self.settledStatus;return}
             // On first upload/restore inspect cloud records before assigning baseline revisions.
             if receipts.isEmpty {
                 let remote=try await self.fetchRemote()
@@ -450,7 +455,7 @@ import CryptoKit
                 }
                 self.defaults.set(try JSONEncoder().encode(receipts),forKey:self.receiptKey)
                 self.receiptVersion += 1
-                snapshot = try self.captureAvailable(container.mainContext)
+                snapshot = try self.captureAvailable(container.mainContext, scope: scope)
                 pending=try snapshot.filter { try receipts[$0.identity]?.digest != Self.digest($0) }
             }
             // A conflicting HWMT day must not roll back an unrelated journal/receipt batch.
@@ -483,8 +488,8 @@ import CryptoKit
                 }
             }
             self.diagnostics.record(.journalBackupCompleted,context:trace,count:completed)
-            let current=try self.captureAvailable(container.mainContext)
-            try self.confirmOrganizedBackups(current, receipts: receipts)
+            let current=try self.captureAvailable(container.mainContext, scope: scope)
+            if scope == .foreground { try self.confirmOrganizedBackups(current, receipts: receipts) }
             let waiting=try current.contains { try receipts[$0.identity]?.digest != Self.digest($0) }
             self.status = !self.enabled ? "Supabase backup paused · local journal kept" : waiting ? "New changes waiting to back up" : self.settledStatus
         }
