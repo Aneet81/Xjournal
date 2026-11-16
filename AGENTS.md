@@ -35,6 +35,7 @@ At the beginning of each new task, and after context compaction, read ENGINEERIN
 | [README.md](README.md) | Opening/building the project or orienting a new session. |
 | [REQUIREMENTS.md](REQUIREMENTS.md) | Before changing user-visible behavior, data handling or constraints. |
 | [Architecture and file map](docs/ARCHITECTURE.md) | Before choosing which source files to inspect or change. |
+| [Architecture follow-up](docs/ARCHITECTURE_FOLLOW_UP.md) | Ordered test-gap, release-dependency and architecture proposals; approval boundaries. |
 | [Status and open items](docs/STATUS.md) | Before continuing work, claiming something works, or asking for a blocker to be resolved. |
 | [Decisions](docs/DECISIONS.md) | Before changing a previous owner choice; distinguishes active, superseded and proposed decisions. |
 | [Verification](docs/VERIFICATION.md) | Before tests, installation, migrations or live service checks. |

@@ -331,6 +331,24 @@ private final class PrivacyHTTP: URLProtocol {
         XCTAssertEqual(PrivacyHTTP.calls.filter { $0.hasSuffix("sync_journal_records") }.count, count)
     }
 
+    func testBackgroundSyncDoesNotEnrollAttachedProfileDecisions() async throws {
+        let (_, backup, db, settings, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        settings.set(true, forKey: "supabase.approved." + owner.uuidString)
+        settings.set(try JSONEncoder().encode(["unrelated": SupabaseBackup.Receipt(digest: "old", revision: 1)]), forKey: "supabase.receipts." + owner.uuidString)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let profile = PersonalProfileStore(directory: folder)
+        profile.configure(container: db, scope: { backup.profileScope }); backup.profile = profile
+        try profile.setAutomaticEnabled(false)
+        PrivacyHTTP.calls = []
+        await backup.sync(scope: .background)
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("sync_journal_records") })
+        PrivacyHTTP.uploadAck = [["table": "profile_decisions", "record_key": "profile", "revision": 1]]
+        await backup.sync()
+        XCTAssertTrue(PrivacyHTTP.calls.contains { $0.hasSuffix("sync_journal_records") })
+    }
+
     func testProfileChoiceMadeDuringUploadRemainsPendingAfterOlderAcknowledgement() async throws {
         let (_,backup,db,settings,transport,owner)=try await fixture()
         defer { transport.invalidateAndCancel() }

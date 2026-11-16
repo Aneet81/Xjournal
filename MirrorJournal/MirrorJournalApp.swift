@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct MirrorJournalApp: App {
     @State private var persistence = JournalPersistence()
+    @State private var runtime = JournalAppRuntime()
     @State private var container: ModelContainer?
     @State private var storageError: String?
     @State private var documentImportError: String?
@@ -118,7 +119,7 @@ struct MirrorJournalApp: App {
     var body: some Scene {
         WindowGroup {
             if let container {
-                AppRootView(importError: documentImportError)
+                AppRootView(runtime: runtime, importError: documentImportError)
                     .environment(persistence)
                     .modelContainer(container)
             } else {
@@ -143,15 +144,6 @@ struct MirrorJournalApp: App {
     @MainActor
     private func performNightlyBackup() async {
         guard let container else { return }
-        NightlyBackup.schedule()
-        // Best effort only: owner authentication, protected files or connectivity may be unavailable.
-        // The same durable queue is retried on foreground activation; no midnight guarantee.
-        let backup = SupabaseBackup()
-        await backup.configure(container)
-        let voice = VoiceJournalCoordinator()
-        voice.configure(context: ModelContext(container), persistence: persistence,
-                        memoryScope: { backup.memoryScope }, reflectionScope: { backup.profileScope })
-        await voice.hwmt.pump()
-        await backup.sync()
+        await runtime.runBackground(container: container, persistence: persistence)
     }
 }

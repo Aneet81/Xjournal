@@ -1,14 +1,124 @@
 # Architecture and file map
 
-Core source audit: November 1, 2026; Supabase integration November 2 and single-day voice-memory additions and repeated-date/year-context repair November 3. [Requirements](../REQUIREMENTS.md) own intent; [Status](STATUS.md) owns verification and missing pieces. Paths below are relative to repository root. Historical implementations still compile but are not automatically reachable from the current tabs.
+Current source: workflow-ownership implementation branch, based on main `a4b6435` and documentation `2edce69` (November 15, 2026). Main includes PR #28 integration and PR #29 Sheets retirement; this restructuring is not yet merged or installed. This describes source behavior, not deployment or device acceptance. [Requirements](../REQUIREMENTS.md) own intent; [Status](STATUS.md) owns verification and missing pieces. Paths below are relative to repository root. Historical implementations still compile but are not automatically reachable from the current tabs.
+
+
+## System context and dependency direction
+
+This is a local-first native application with supporting services. The Swift files below are responsibility boundaries within one app module, not separately enforced packages. `JournalAppRuntime`, owned by `MirrorJournalApp`, is the composition/lifecycle root; SwiftData models and durable recovery files are shared by coordinators. UI, orchestration and storage are therefore not fully independent layers. No framework migration is implied by this map.
+
+```mermaid
+flowchart LR
+  User[Owner] --> App[SELF TALK iOS app]
+  App --> Local[SwiftData and protected local files]
+  App --> Auth[Supabase Auth]
+  App --> DB[Supabase Postgres: RLS and RPCs]
+  App -->|Debug personal key when gateway unset| AI[OpenAI Live and Responses]
+  App -.->|configured authenticated route| Gateway[Node Live and Responses gateway]
+  Gateway -.-> AI
+  Gateway -.-> Auth
+  Gateway -.-> Control[Local SQLite admission controls]
+  Cron[Scheduled HWMT worker] --> DB
+  Cron --> AI
+  Admin[Owner-only static dashboard] --> Auth
+  Admin --> DB
+```
+
+Dashed gateway edges are implemented but require hosted activation/configuration. The HWMT worker is a separate service, not the client gateway. The web dashboard reads cloud data and cannot substitute for phone-local recovery. Deployment evidence and unknowns live in [Status](STATUS.md#current-delivery-baseline) and [the ordered follow-up](ARCHITECTURE_FOLLOW_UP.md).
+
+| Responsibility | Entry points and dependencies | Boundary to preserve |
+| --- | --- | --- |
+| Startup/UI/lifecycle | `MirrorJournalApp`, `JournalAppRuntime`, `WorkflowExecution`, `AppRootView`, journal/settings views | Opens the existing store, wires owner/consent/services, resumes pending work; tab navigation is not the durability trigger. |
+| Live interaction | `LiveVoiceSession`, `LiveVoiceAudio`, `VoiceRecallCoordinator`, `VoiceLookupDelivery` | MainActor session/UI state; serial audio hardware executor; recall delivery cannot replace source capture. |
+| Session orchestration | `SessionCompletionWorkflow.run`, `VoiceJournalCoordinator`, `ConversationTurnCapture.sync`, `SessionTranscript` | Frozen session identity/day/revision and exact acknowledgment precede organization. |
+| Organized data | `FullTranscriptOrganizer`, `VoiceOrganizationRecovery.applyFull`, `JournalPersistence` | User narrative differs from both-speaker source; receipt prevents duplicate application. |
+| Manual/typed data | `TypedJournalOrganization`, `JournalOrganizationService`, `DailyEntry`, `DateEditPolicy` | Original addition and pending job save first; protect intervening manual edits. |
+| Cloud ownership/recovery | `SupabaseAccountSession`, `CloudJournalReader`, `CloudCheckpointSync`, `CloudSnapshotStore`, `SupabaseBackup` façade, existing snapshot codecs | Owner/generation guards around asynchronous work; restore does not prove recovery-file/audio coverage. |
+| AI access | `AISharingConsent`, `AIUsageTransport`, `AIRequestGateway`, `LiveAuthorizationRenewal` | Permission and account validity at dispatch/delivery; Release has no personal-key fallback. |
+| Context and findings | `PersonalProfileStore`, `SingleDayMemory`, `HWMTAnalysis`, `hwmt-runner` | Context is attributed evidence, not new journal facts; local/server analysis ownership remains explicit. |
+
+## Workflow ownership after restructuring
+
+```mermaid
+flowchart TD
+  App[MirrorJournalApp] --> Runtime[JournalAppRuntime]
+  UI[AppRootView and Journal views] --> Runtime
+  Runtime --> Voice[VoiceJournalCoordinator: active Talk and recovery admission]
+  Runtime --> Typed[TypedJournalOrganization: durable typed jobs]
+  Runtime --> Organizer[JournalOrganizationService: shared dispatch and typed admission]
+  Voice --> Completion[SessionCompletionWorkflow]
+  Completion --> Capture[ConversationTurnCapture: durable source outbox]
+  Completion --> Ledger[AudioRecoveryLedger]
+  Completion --> Apply[VoiceOrganizationRecovery: atomic journal application]
+  Runtime --> Cloud[SupabaseBackup: presentation and operation serialization]
+  Cloud --> Authority[SupabaseAccountSession]
+  Cloud --> Reader[CloudJournalReader]
+  Cloud --> Checkpoints[CloudCheckpointSync]
+  Cloud --> Snapshots[CloudSnapshotStore]
+  Reader --> Authority
+  Checkpoints --> Authority
+  Snapshots --> Authority
+```
+
+Runtime bootstrap is shared, retryable and cancellation-aware. Foreground owns imports and recovery; background runs the existing HWMT/backup scope without enrolling new profile decisions or newly attached contribution receipts. Foreground/background passes admitted by WorkflowExecution.perform coalesce; startup recovery and consent-triggered typed pumping remain protected by their service-level guards. Preview and synthetic startup retain their isolation.
+
+The cloud façade remains the observable Settings/API surface and serializes user-visible operations. Account identity/generation mutations belong to the account component. The reader has no SwiftData context or restore/upload entry point. Checkpoint transport owns retirement identities and validates source revisions; the existing capture outbox still owns durable retry state. Snapshot storage owns selection, receipt encoding/keying, remote snapshot fetching and replayable journal/profile application. HWMT schedule orchestration remains in the façade because its approval/receipt handover is an existing cohesive boundary.
+
+Session completion owns the freeze/acknowledgment/result/application sequence; it reports phases to the voice presenter without owning audio hardware or navigation. Typed work no longer calls a voice organizer method. Runtime supplies one shared organizer, and voice admission observes typed activity. Journal views request the runtime's queue pump instead of duplicating its dependency wiring. Existing consent, owner and manual-edit checks remain in their original admission/application paths.
+
+Compiler-enforced boundaries are private state, immutable dependencies, `private(set)` authority and MainActor isolation. This is still one native module: the Supabase SDK remains accessible internally, so read-only transport behavior is source-reviewed rather than a separate sandbox. No package, event bus, generic repository layer or wholesale actor migration was added. Existing Live/recall/audio, profile, HWMT, manual-edit policies, widget, gateway, worker and dashboard boundaries remain intact. [Stage evidence](WORKFLOW_IMPLEMENTATION.md).
+
+## Durable data and state transitions
+
+These are conceptual workflow states derived from the implementation, not a new enum or proposed protocol. Detailed recovery contracts remain in their owning documents.
+
+```mermaid
+flowchart TD
+  Talk[Talk captures both speakers] --> Source[Local source and checkpoint evidence]
+  Source --> Close[End or interruption freezes session revision]
+  Close --> Ack{Exact source revision acknowledged?}
+  Ack -->|No| Wait[Retain source; wait or retry]
+  Wait --> Ack
+  Ack -->|Yes, owner and recovery gates valid| Organize[Organize full transcript]
+  Organize --> Persist[Save journal fields and session receipt]
+  Persist --> Backup[Request journal and receipt cloud backup]
+  Source -->|conflicting or incomplete evidence| Hold[Explicit review hold]
+  Typed[Typed addition] --> Job[Save original and embedded pending job]
+  Job -->|idle, permitted, eligible| OrganizeTyped[Organize typed addition]
+  OrganizeTyped --> Protected[Apply with manual-edit generation checks]
+```
+
+| Durable boundary | Authority and failure semantics | Source/contract |
+| --- | --- | --- |
+| Source captured | Received user and assistant text is source evidence; failed persistence has separate retry evidence. Historical lookup does not end capture. | `VoiceConversationStore`, `LegacyCaptionRecovery`; [capture](TURN_CAPTURE_STAGE.md) |
+| Closed source pending acknowledgment | Local save is not cloud acknowledgment. Lost/stale acknowledgments must not permit a newer revision to organize or an older retry to replace it. | `ConversationTurnCapture.sync`; [organization](ORGANIZATION_RECOVERY.md) |
+| Organization result/apply | Recovery ledger and SwiftData are separate stores. Journal/receipt/application marker commit together in SwiftData; the entire network/ledger/database sequence is not one transaction. | `AudioRecoveryLedger`, `VoiceOrganizationRecovery.applyFull`; [source choice](INTERRUPTION_RECOVERY.md) |
+| Applied locally, backup pending | A journal shown on the phone may still lack its cloud receipt. Backup resumes independently of navigation; original evidence remains protected. | `VoiceJournalCoordinator` completion callback, `SupabaseBackup.sync` |
+| Restored/review held | Compact cloud copies do not contain every local recovery decision or audio file. Missing/ambiguous proof is held rather than guessed or reapplied. | [server recovery](SERVER_CHECKPOINT_RECOVERY.md), [profile backup](PROFILE_BACKUP.md) |
+
+Cloud relationships are specified in [Supabase](SUPABASE.md): owner-scoped journal days and session sources are separate entities; `session_contributions` connects applied session evidence to a day. Scheduled jobs and sources have their own relationships. JSON references and local files are not automatically foreign keys. A table does not need artificial children to justify its existence.
+
+Local audio, retry/proof files, profile caches and database rows have different backup and retention coverage. Uninstall is not cloud deletion; local-only data may be lost. See [privacy/backup](PRIVACY_BACKUP.md), [entry deletion](ENTRY_DELETION.md) and [device policy](DEVICE_UPDATE_POLICY.md). Never infer complete recovery from one successful journal upload.
+
+## Concurrency, trust and configuration
+
+Most native coordination is MainActor-isolated, including `VoiceJournalCoordinator`, `SupabaseBackup` and `ConversationTurnCapture`. Suspension points still admit owner changes, new revisions and cancellation. Generation/identity checks are correctness boundaries, not redundant checks. Audio hardware is serialized off the UI thread; bulk recovery hashing and usage writes have separate workers. This reduces particular stalls, not every possible main-thread cost.
+
+Phone Auth and RLS govern owner data; local account binding protects retained journals while signed out. AI consent is separate from account access and backup permission. `AIRequestGateway.credential()` uses the server route when configured, permits the existing Keychain path in unconfigured Debug, and fails closed in Release. The gateway's shared SQLite controls coordinate one host/filesystem; they are neither multi-host global quotas nor an actual billing ledger. Secrets belong outside source and logs. [Credential contract](OPENAI_CREDENTIAL_CHECKPOINT.md), [consent](AI_SHARING_CONSENT.md), [gateway](../server/live-gateway/README.md).
+
+## How to use this map
+
+[AGENTS.md](../AGENTS.md) owns work/approval rules; [engineering principles](../ENGINEERING_PRINCIPLES.md) own judgment; [Requirements](../REQUIREMENTS.md) own intended behavior; [Decisions](DECISIONS.md) own rationale. This file owns implemented structure and links to detailed contracts. [Verification](VERIFICATION.md) owns proof and procedures, [Status](STATUS.md) owns current delivery/gaps, and [Architecture follow-up](ARCHITECTURE_FOLLOW_UP.md) owns the bounded ordered proposals from this audit. The external Get to Appstore checklist is manually reconciled, not synchronized by these files.
+
+Before a change, follow the affected producer → durable representation → consumer → acknowledgment/retry path, including owner/consent/lifecycle transitions and external readers. Use existing evidence first; select tests for changed contracts rather than rerunning every prior phone script. A filename or a passing test alone does not establish an active route or production readiness.
 
 ## Current flow
 
 `MirrorJournalApp` opens the existing SwiftData schema → `AppRootView` owns persistence/cloud/voice coordination → Let’s Talk starts `LiveVoiceSession` → caption pieces persist locally and assemble the speaker-labelled schema-4 script → End finalizes the session package → End joins an already-running same-owner checkpoint pass before rechecking the exact cloud acknowledgment, which permits one `FullTranscriptOrganizer` request → `VoiceOrganizationRecovery.applyFull` saves organized fields and one session receipt → a same-owner durable-organization callback requests Supabase backup of the journal and receipt independently of tab navigation, including valid empty results. Conditional audio fallback and retries preserve their existing durable local evidence. Google Sheets runtime integration is retired.
 
-On activation, pending real sessions recover before eligible completed-day reflection. Initial live context includes the last 12,000 characters of today's notes. Requested historical days use the separate authenticated Supabase reader described below. Runtime conversation and post-End extraction use distinct instructions.
+On activation, pending real sessions recover before eligible completed-day reflection. Initial live context includes the up to 8,000 UTF-8 bytes of today's notes. Requested historical days use the separate authenticated Supabase reader described below. Runtime conversation and post-End extraction use distinct instructions.
 
-Journal “+” separately saves exact text and an embedded `TypedJournalOrganization` job in `DailyEntry`, then uses the same organizer while voice is idle. `AppRootView` resumes eligible jobs on startup/foreground maintenance. Local field-generation markers protect intervening manual edits; no new cloud table or voice session is created. [Typed recovery contract](ORGANIZATION_RECOVERY.md#typed-additions).
+Journal “+” separately saves exact text and an embedded `TypedJournalOrganization` job in `DailyEntry`, then uses the same organizer while voice is idle. `JournalAppRuntime` resumes eligible jobs on startup/foreground maintenance. Local field-generation markers protect intervening manual edits; no new cloud table or voice session is created. [Typed recovery contract](ORGANIZATION_RECOVERY.md#typed-additions).
 
 PersonalProfileStore owns a same-container committed-save observer that only invalidates RAM history caches. Preparation retains a normalized sentence corpus across per-Talk random samples, guards owner/date/calendar/decision changes and checks archive revision before fetching. AppRootView no longer rebuilds history inside every save notification. [Evidence and cold-device limit](HANG_INVESTIGATION.md#build-29-voice-history-preparation-hang).
 
@@ -19,15 +129,15 @@ Conversational interruption only coalesces output queue clearing through `VoiceI
 
 ## Backend HWMT schedule
 
-`supabase/functions/hwmt-runner` is a secret-authenticated worker; the deployed scheduled-backend migration owns settings, leases and source FKs. `AIUsageSettingsView` saves owner clock/zone/threshold via `SupabaseBackup`, which receives canonical findings and excludes managed-day findings uploads. `HWMTAnalysis` gates local inference after managed handover. Cron/private secrets are deployed and idle; build 18 is installed and owner schedule activation remains a separate gate. [Actual status and design](HWMT_BACKEND.md).
+`supabase/functions/hwmt-runner` is a secret-authenticated worker; the deployed scheduled-backend migration owns settings, leases and source FKs. `AIUsageSettingsView` saves owner clock/zone/threshold via `SupabaseBackup`, which receives canonical findings and excludes managed-day findings uploads. `HWMTAnalysis` gates local inference after managed handover. The baseline deployment was recorded earlier; current operator activation and the newer server-consent rollout require separate evidence. Do not use historical build-18 installation as current device status. [Actual status and design](HWMT_BACKEND.md).
 
 ## Session storage integration
 
 `ConversationTurnCapture.swift` keeps local pieces/proofs and the serial acknowledged outbox. `SessionTranscript` is the active schema-4 cloud package: plain speaker-labelled text, with session metadata outside it. `SupabaseBackup` dispatches `checkpoint_session_conversation`; active snapshots skip historical raw construction (the hang repair). Organization receipts use `session_contributions` after exact closed-source acknowledgment and link to the organized journal day. `DailyConversationBridge` adapts retained session scripts into existing local readers/models; matching phone restore preserves original local evidence.
 
-The installed build-15 client queries only current journal/findings/session/receipt cloud tables. An authenticated private tombstone RPC identifies owner-approved retired test sessions; sync does not resurrect them. Historical local decoders and full lossless snapshot capture still serve existing phone stores/private restore. Production retirement and build-15 installation are verified; [scope and gates](LEGACY_SESSION_RETIREMENT.md).
+The active post-retirement client uses current journal/findings/session/receipt cloud paths; retained legacy snapshot readers are not new cloud writers. An authenticated private tombstone RPC identifies owner-approved retired test sessions; sync does not resurrect them. Historical local decoders and full lossless snapshot capture still serve existing phone stores/private restore. Production retirement and build-15 installation are verified; [scope and gates](LEGACY_SESSION_RETIREMENT.md).
 
-The latest candidate rejects logical receipt aliases before using evidence. Blank compact restores without a final receipt carry `restoredNeedsReview`; organization, direct apply and coordinator recovery preserve that hold. A missing receipt cannot distinguish never-applied speech from partial work already present in the journal. Same-phone restore retains original metadata and checkpoints; completed receipts remain authoritative. This is an explicit review boundary, not cloud backup of the local recovery ledgers. The profile decision subset now has separate owner/revision-checked backup; scan and timing caches remain local. [Current scope and production constraint gate](LATEST_BUILD_REVIEW.md).
+The integrated source rejects logical receipt aliases before using evidence. Blank compact restores without a final receipt carry `restoredNeedsReview`; organization, direct apply and coordinator recovery preserve that hold. A missing receipt cannot distinguish never-applied speech from partial work already present in the journal. Same-phone restore retains original metadata and checkpoints; completed receipts remain authoritative. This is an explicit review boundary, not cloud backup of the local recovery ledgers. The profile decision subset now has separate owner/revision-checked backup; scan and timing caches remain local. [Current scope and production constraint gate](LATEST_BUILD_REVIEW.md).
 
 ## Active ownership
 
@@ -46,7 +156,7 @@ The latest candidate rejects logical receipt aliases before using evidence. Blan
 | Dates, ratings, numeric/time input | `MirrorJournal/Utilities/DateKeys.swift`, `DateEditPolicy.swift`, `RatingScale.swift`, `EntryValueFormatter.swift` |
 | Local entries/findings/save retry | `MirrorJournal/Models/DailyEntry.swift`, `AIFinding.swift`; `Services/JournalPersistence.swift` |
 | Reflection request and eligibility | `MirrorJournal/Services/OpenAIClient.swift`; `Utilities/AnalysisPolicy.swift`; `VoiceReflectionPolicy` in coordinator |
-| Keychain/configuration screens | `MirrorJournal/Services/KeychainStore.swift`; `Features/Journal/CloudSettingsView.swift`; `Features/AI/APIKeySheet.swift` (a pushed view despite its name) |
+| Keychain/configuration screens | `MirrorJournal/Services/KeychainStore.swift`; `Features/AI/APIKeySheet.swift` (a pushed view despite its name) |
 | Lock Screen lifecycle/widget/End action | `MirrorJournal/Services/JournalVoiceActivity.swift`; `JournalActivityShared/JournalVoiceAttributes.swift`; `MirrorJournalLiveActivity/JournalVoiceWidget.swift`; `Config/*.plist` |
 | Archive import and content-free diagnostics | `MirrorJournal/Services/JournalArchiveImporter.swift`, `DebugHealthReport.swift`; `scripts/verify_archive.py` |
 | Reviewed historical DOCX import | `scripts/extract_journal_documents.py` preserves dated cells plus a private pending/source manifest; `MirrorJournal/Services/HistoricalJournalImporter.swift` validates full expected/desired snapshots in an isolated context. Debug-only startup reads `Library/Caches/JournalDocumentImport.json`, saves atomically, writes a content-free import report, then deletes the transfer. No new model or package. |
@@ -57,7 +167,7 @@ The latest candidate rejects logical receipt aliases before using evidence. Blan
 - `VoiceConversation`: pinned day, local UUID/remote ID, close/applied state, duration, audio filename, optional recovered words. `isJournalSession` defaults false for migration; new normal talks explicitly set true. Recovery/reflection exclude old unmarked development talks.
 - `VoiceTranscriptFragment`: unique session/event key, speaker, exact received text, sequence and optional audio timestamps. `VoiceJournalContribution`: one immutable receipt per session, extracted sections/evidence and user words. `DailyJournalProjection` in the existing receipt JSON recomposes reflective additions by session start/UUID, keeps the latest chronological scalar, and checkpoints manual edits/clears without changing the SwiftData schema. The receipt, daily update and applied marker save together. This is session-level receipt with optional per-section quote/fragment-ID provenance in its JSON. Recovered audio is explicitly labelled; no fabricated fragment references or complete heard/unheard playback history. Older receipt JSON decodes without a schema change.
 - Raw microphone CAFs live under private Application Support/LiveVoiceAudio. SwiftData stores transcripts; Keychain stores API/sync secrets. Approved real-journal text backup is now implemented through Supabase, gated by owner sign-in and first-upload approval; no cloud audio. Eligible new recordings follow the interrupted-call two-day fallback below; transcripts have no automatic expiry.
-- Live: direct URLSession WebSocket `/v1/live/sessions`, `gpt-live-1`, masculine `meridian`, `store:false`, 24 kHz mono PCM16. Standard input path by default: a physical probe found VoiceProcessingIO produced zero frames. Muted capture mixer keeps input active; ordered playback has 200 ms warmup/250 ms short-output release. Do not blindly re-enable voice processing.
+- Live: URLSession WebSocket (direct in unconfigured Debug, gateway-routed when configured) `/v1/live/sessions`, `gpt-live-1`, masculine `meridian`, `store:false`, 24 kHz mono PCM16. Standard input path by default: a physical probe found VoiceProcessingIO produced zero frames. Muted capture mixer keeps input active; ordered playback has 200 ms warmup/250 ms short-output release. Do not blindly re-enable voice processing.
 - A microphone watchdog, bounded queues, session-generation guards and close deadline expose failures. Audio interruptions fail the talk; no silent auto-restart. Active listening survives lock/background; connecting is canceled on background. Silence policy sends one nudge after five quiet seconds, rearmed by user transcript; a periodic guide controller tracks speaker activity, ignores duplicate/stale fragments and may send `session.instructions.append` after 210 seconds during a quiet gap. It is not semantic topic classification; model compliance still needs conversation acceptance. End binds finalization to its captured session and blocks a new Start until complete.
 - Organization: `SessionTranscript` freezes schema-4 text; `FullTranscriptOrganizer` sends one gpt-6-luna request, structure-only direct fields, store:false and 300-second timeout. `AudioRecoveryLedger` persists result before `VoiceOrganizationRecovery.applyFull` atomically applies one receipt. No chunk transport, sentence-ID validation or shortened dialogue context. [Contract](ORGANIZATION_RECOVERY.md).
 - Reflection: Responses `gpt-5-mini`, current entry + up to seven earlier nonempty entries, `store:false`. One eligible completed day per activation pass, not a guaranteed midnight or weekly job. Stale completed-day findings have an explicit refresh inside the existing disclosure; compare source revision again after the request before updating the one finding. Failure preserves the prior result.
@@ -79,17 +189,17 @@ These legacy behaviors and acceptance records are preserved in [History](history
 
 Conversation steering uses the documented [Live instructions append event](https://developers.openai.com/api/docs/guides/live-delegation#send-the-right-kind-of-update); append acceptance is not proof of spoken behavior.
 
-Explicit full-section reading: `Services/DayMemoryReadout.swift` resolves reading intent/section focus and hands complete original cached field text to the existing Live session. `SingleDayMemory` skips quote selection for that request; `LiveVoiceSession` uses instructions rather than paraphrasing commentary. All speech remains GPT. Normal memory answers retain the existing quote-selection path. No storage/schema or audio-capture changes.
+Explicit full-section reading: `Services/DayMemoryReadout.swift` resolves reading intent/section focus and hands complete original cached field text to the existing Live session. `SingleDayMemory` skips quote selection for that request; current delegated delivery uses verified commentary as described above; older instruction-based delivery records are historical, not an additional steering channel. All speech remains GPT. Normal memory answers retain the existing quote-selection path. No storage/schema or audio-capture changes.
 
-Daily cloud dialogue: `daily_conversations` derives one owner/date record with sessions and complete user/GPT turns from the existing capture ledger. The upload RPC refreshes touched days within the same bounded transaction. [Backend contract](SUPABASE.md#daily-conversation-records) owns ordering, completeness and retry details. Historical voice retrieval still reads original sources, now assembling turns in the same audio-time order; there is no additional lookup or UI.
+Historical daily-cloud dialogue (superseded by session source storage): `daily_conversations` derived one owner/date record with sessions and complete user/GPT turns from the existing capture ledger. That earlier upload RPC refreshed touched days within its transaction; this is not the active schema-4 checkpoint writer. [Backend contract](SUPABASE.md#historical-daily-conversation-records) owns ordering, completeness and retry details. Retained readers decode this old representation where available; current retrieval uses the active session/journal contract.
 
-Current turn capture path (enabled in installed build 5): `Services/ConversationTurnCapture.swift` owns provisional speaker-run assembly, atomic local checkpoints/outbox, receipt/status and crash reopening. Coordinator forwards new-session captions/playback and attempts 30-second/End checkpoints; Supabase owns authenticated RPC transport. Existing settings render staged per-turn status/retry. Current uploads use the deployed compact session RPC and separate final session receipts. V2 daily checkpoint support remains only for retained historical evidence and explicit reconciliation; it is not the current upload destination. [Contract and activation limits](TURN_CAPTURE_STAGE.md).
+Current turn capture path: `Services/ConversationTurnCapture.swift` owns provisional speaker-run assembly, atomic local checkpoints/outbox, receipt/status and crash reopening. Coordinator forwards new-session captions/playback and attempts 30-second/End checkpoints; Supabase owns authenticated RPC transport. Existing settings render staged per-turn status/retry. Current uploads use the deployed compact session RPC and separate final session receipts. V2 daily checkpoint support remains only for retained historical evidence and explicit reconciliation; it is not the current upload destination. [Contract and activation limits](TURN_CAPTURE_STAGE.md).
 
 ## Interrupted-call audio recovery
 
 The existing on-device transcriber is conditional fallback. `AudioRecoveryLedger` persists operation IDs, exact append text, frozen full package, provider result and organized-result confirmation. The coordinator reuses saved candidates and appends once without matching or review gates for new sessions. Cancellation and disk errors do not consume the initial attempt plus two transcription retries. Cleanup has a two-day execution cadence and removes only managed eligible audio after joint journal/receipt confirmation or exhausted transcription failures; text remains. Historical source-choice data is retained for compatibility. [Contract](INTERRUPTION_RECOVERY.md).
 
-Daily caption read/restore bridge: `DailyConversationSource.swift` validates exact v2 proofs and `DailyConversationBridge.swift` rejects contradictory legacy inputs. Reader tables include daily dialogue separately from legacy upload tables. Missing-only restore checks every existing local identity, including non-uploadable development records. Conversation/receipt metadata remains separate and mutable; historical cloud fragment rows are retained for lossless history retrieval. New captures use compact session storage; physical Talk/restore acceptance remains separate. [Stage scope](CHECKPOINT_SAFETY_STAGE.md).
+Retained local/legacy caption read/restore bridge: `DailyConversationSource.swift` validates exact v2 proofs and `DailyConversationBridge.swift` rejects contradictory legacy inputs. Legacy snapshot decoders can read daily dialogue representations; these are not the current production cloud table inventory. Missing-only restore checks every existing local identity, including non-uploadable development records. Conversation/receipt metadata remains separate and mutable; legacy fragment decoders/local evidence remain for compatibility; the retired production cloud fragment tables are not an active retained source. New captures use compact session storage; physical Talk/restore acceptance remains separate. [Stage scope](CHECKPOINT_SAFETY_STAGE.md).
 
 Staged caption projection recovery: `VoiceConversationStore.materialize` atomically inserts missing immutable `TurnPiece` sources with original IDs/sequences/timestamps and the matching counter. Coordinator invokes it before later captions, End, recovery and organization. Existing differences/organized-source gaps are held with a persistent per-session retry/review warning. A rolled-back empty context is not retried as if it still contained the missing insert. Non-staged capture retains its existing direct insert path.
 
@@ -117,7 +227,7 @@ Local AI usage: `AIUsageLedger.swift` owns an atomic content-free per-attempt ar
 
 Privacy/backup hardening: `ProtectedAudioFile.swift` requests explicit new-file protection and refuses occupied/symlink audio paths before capture; both live and retained native recorders reuse it. `AudioRecoveryLedger.swift` commits copied state before memory changes and rejects unexpected cleanup file types. SupabaseBackup binds restore previews to owner/generation and revalidates SDK ownership around sensitive operations/receipts. Existing Keychain, RLS, data schema and voice provider remain. [Actual coverage, retention and limits](PRIVACY_BACKUP.md).
 
-Recovery source choice: VoiceJournalCoordinator writes a ledger intent before SQL projection, uses the existing conversation failure field as a durable hold, confirms/clears the two stores in ordered phases, and checks resolved history against current selection. Organization/expiry stay held on incomplete or mismatched decisions; raw SQL projection and ledger are not atomically backed up. [Protocol](INTERRUPTION_RECOVERY.md#recoverable-source-choice-journal).
+Retained historical recovery source-choice compatibility: VoiceJournalCoordinator writes a ledger intent before SQL projection, uses the existing conversation failure field as a durable hold, confirms/clears the two stores in ordered phases, and checks resolved history against current selection. Organization/expiry stay held on incomplete or mismatched decisions; raw SQL projection and ledger are not atomically backed up. [Protocol](INTERRUPTION_RECOVERY.md).
 
 Historical evidence selection omits the raw recovered projection and validates completed contribution receipts against session/day identity and source quotes. Held candidate receipts are excluded; original captions and distinguishable prior saved contributions remain separate sources. Topic excerpts accept only supported dated journal fields. See [Day memory](DAY_MEMORY.md#recovery-evidence-boundary).
 
@@ -185,18 +295,18 @@ LiveVoiceView observes VoiceJournalCoordinator.sourceReviewNoticeKey instead of 
 
 `admin/` is a standalone static owner-authenticated read-only dashboard. It reuses current cloud tables without app/schema changes; metadata-only polling and tab-scoped Auth are independent of native capture. [Access, projections, tests and deployment](PERSONAL_DASHBOARD.md).
 
-## Server credential foundation (isolated candidate)
+## Server credential foundation (integrated source; hosted activation pending)
 
-`server/live-gateway` is a separate Node Live/Responses gateway with pinned dependencies and isolated tests. It verifies the existing owner through user Auth/RPC before fixed provider requests using a server-held key. `AIRequestGateway` obtains a verified SDK JWT through `SupabaseBackup.aiGatewayToken`; shared `AIUsageTransport` routes all Responses operations and preserves accounting, and Live routes before opening its existing socket. Scope checks gate dispatch/result delivery. Release has no device-key fallback; unconfigured Debug preserves personal development access. The gateway setting remains empty, service undeployed and installed phone unchanged. Journal/receipt storage, prompts/models, audio/voice, HWMT worker and separate account work remain intact. [Limits and gates](OPENAI_CREDENTIAL_CHECKPOINT.md), [server contract](../server/live-gateway/README.md).
+`server/live-gateway` is a separate Node Live/Responses gateway with pinned dependencies and isolated tests. It verifies the existing owner through user Auth/RPC before fixed provider requests using a server-held key. `AIRequestGateway` obtains a verified SDK JWT through `SupabaseBackup.aiGatewayToken`; shared `AIUsageTransport` routes all Responses operations and preserves accounting, and Live routes before opening its existing socket. Scope checks gate dispatch/result delivery. Release has no device-key fallback; unconfigured Debug preserves personal development access. Tracked gateway configuration is empty; hosted activation remains unverified/pending in the recorded evidence. Native integration is in main and must not be described as absent from the combined app. Journal/receipt storage, prompts/models, audio/voice, HWMT worker and separate account work remain intact. [Limits and gates](OPENAI_CREDENTIAL_CHECKPOINT.md), [server contract](../server/live-gateway/README.md).
 
 ### Optional gateway authorization/control stage
 
-`renewal.mjs` consumes nonce-bound fresh app JWT control frames outside the provider stream. `control-store.mjs` sends bounded RPCs to `control-worker.mjs`, which serializes a separate protected local SQLite control database across workers/processes. Same-owner leases, operator block/epoch and fixed-window attempt/reserved-time checks precede provider admission and renewal. This is not a journal/phone database or an actual billing ledger. `LiveAuthorizationRenewal` now intercepts gateway controls before provider events and binds asynchronous fresh-token replies to account/call/socket identity; it stays active through End drain and stops on final cleanup. `startup.mjs` validates the protected store and explicit policy before a loopback listen. The gateway remains disabled/unconfigured/uninstalled; hosted and physical acceptance are open. [Exact boundaries and dependencies](../server/live-gateway/README.md#renewable-authorization-and-shared-controls--isolated-stage).
+`renewal.mjs` consumes nonce-bound fresh app JWT control frames outside the provider stream. `control-store.mjs` sends bounded RPCs to `control-worker.mjs`, which serializes a separate protected local SQLite control database across workers/processes. Same-owner leases, operator block/epoch and fixed-window attempt/reserved-time checks precede provider admission and renewal. This is not a journal/phone database or an actual billing ledger. `LiveAuthorizationRenewal` now intercepts gateway controls before provider events and binds asynchronous fresh-token replies to account/call/socket identity; it stays active through End drain and stops on final cleanup. `startup.mjs` validates the protected store and explicit policy before a loopback listen. The server gateway remains unconfigured in tracked settings; hosted and physical acceptance are open. [Exact boundaries and dependencies](../server/live-gateway/README.md#renewable-authorization-and-shared-controls--isolated-stage).
 
 ### Session-lifecycle authority candidate
 
 The gateway Auth adapter now requires a structured own-login RPC grant and caps Live/HTTP authority at its expiry; renewals cannot transfer a call to a different login. Revalidation before dispatch/delivery and revision-bound polling handle revocation/stale-check races. The new SQL functions passed real isolated PostgreSQL/Auth/PostgREST verification and remain undeployed, without changing general journal RLS. Native sign-out invalidates local owner scope before remote SDK logout and retains pending data; stale callbacks/status cannot replace newer authority. [Exact schema/approval dependency](SUPABASE.md#gateway-auth-session-check--locally-verified-undeployed-candidate), [verification limits](VERIFICATION.md#account-revocation-and-session-lifecycle--isolated-candidate).
-## Explicit AI sharing candidate
+## Explicit AI sharing (native integrated; server rollout separate)
 
 `AISharingConsent` owns versioned local permission and withdrawal markers. `AppRootView` supplies its UI environment; Supabase account/login lifecycle binds it directly. `AISharingConsentView` precedes first Talk and is accessible through Settings. `AIUsageTransport`, primary Live send/socket paths and dormant transcription WebSocket enforce leases; denied/stale requests preserve source work and known numeric usage. Server HWMT permission uses separate schedule metadata/grant-stamped jobs and exact-grant checks in worker/SQL. Native pipeline, journal storage and credential work remain separate. [Full flow/relationships/rollout](AI_SHARING_CONSENT.md).
 

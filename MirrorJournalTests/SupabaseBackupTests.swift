@@ -3,6 +3,31 @@ import SwiftData
 @testable import MirrorJournal
 
 @MainActor final class SupabaseBackupTests: XCTestCase {
+    func testSnapshotInvalidationClearsTransientHoldsWithoutClearingReceipts() throws {
+        let name = "snapshot-reset-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let account = SupabaseAccountSession(client: nil, defaults: defaults, diagnostics: .shared)
+        let checkpoints = CloudCheckpointSync(account: account, diagnostics: .shared)
+        let store = CloudSnapshotStore(account: account, defaults: defaults, checkpoints: checkpoints)
+        let db = try database()
+        let talk = VoiceConversation(date: .now)
+        talk.isJournalSession = true; talk.endedAt = .now; talk.applied = true
+        db.mainContext.insert(talk)
+        _ = try VoiceConversationStore.resolveDayKey(for: talk, context: db.mainContext)
+        db.mainContext.insert(VoiceJournalContribution(conversation: talk, sections: Data("{}".utf8), userWords: "Synthetic words"))
+        try db.mainContext.save()
+        _ = try store.captureAvailable(db.mainContext)
+        XCTAssertEqual(store.legacyReceiptHoldCount, 1)
+        let malformed = Data("invalid receipt".utf8)
+        defaults.set(malformed, forKey: "supabase.receipts.none")
+        store.invalidate()
+        XCTAssertThrowsError(try store.captureAvailable(db.mainContext))
+        XCTAssertEqual(store.legacyReceiptHoldCount, 0)
+        XCTAssertEqual(store.deferredReceiptCount, 0)
+        XCTAssertEqual(defaults.data(forKey: "supabase.receipts.none"), malformed)
+    }
+
     func testUnratedPayloadIncludesNullWithoutInvalidatingLegacyReceipt() throws {
         let entry = DailyEntry(date: .now)
         entry.journal = "Keep these exact words."
