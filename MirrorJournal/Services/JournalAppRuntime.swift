@@ -6,13 +6,15 @@ import UIKit
 /// The single process-owned service graph; views forward events, never construct recovery owners.
 @MainActor @Observable
 final class JournalAppRuntime {
-    let consent = AISharingConsent.shared
+    let consent: AISharingConsent
     let feedback = AppFeedback()
     let voice: VoiceJournalCoordinator
     private let organizer: JournalOrganizationService
-    let profile = PersonalProfileStore()
+    let profile: PersonalProfileStore
     let typedOrganization = TypedJournalOrganization()
-    let supabase = SupabaseBackup()
+    let supabase: SupabaseBackup
+    private let syntheticOverride: Bool?
+    private let startupSideEffects: Bool
     private(set) var startupError: String?
     private var context: ModelContext?
     private var persistence: JournalPersistence?
@@ -27,17 +29,27 @@ final class JournalAppRuntime {
     }
     private var isSynthetic: Bool {
         #if DEBUG && targetEnvironment(simulator)
-        return ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil
+        return syntheticOverride ?? (ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil)
         #else
         return false
         #endif
     }
 
     init() {
+        consent = .shared; supabase = SupabaseBackup(); profile = PersonalProfileStore(); syntheticOverride = nil; startupSideEffects = true
         let organizer = JournalOrganizationService()
         self.organizer = organizer
         voice = VoiceJournalCoordinator(organizationService: organizer)
     }
+
+    #if DEBUG
+    /// Isolated integration tests retain real orchestration while replacing external dependencies.
+    init(voice: VoiceJournalCoordinator, supabase: SupabaseBackup, consent: AISharingConsent,
+         organizer: JournalOrganizationService, profile: PersonalProfileStore) {
+        self.voice = voice; self.supabase = supabase; self.consent = consent
+        self.organizer = organizer; self.profile = profile; syntheticOverride = false; startupSideEffects = false
+    }
+    #endif
 
     func prepare(context: ModelContext, persistence: JournalPersistence) {
         guard self.context == nil, !isPreview else { return }
@@ -88,6 +100,7 @@ final class JournalAppRuntime {
         guard !imported, let context, let persistence else { return }
         imported = true
         guard !isSynthetic else { return }
+            if startupSideEffects {
             #if DEBUG
             do {
                 if try ManualTimeEditRepair.importIfPresent(ownerScope: supabase.profileScope, context: context) { await supabase.sync() }
@@ -97,12 +110,14 @@ final class JournalAppRuntime {
             do {try TypedJournalOrganization.enrollRequestedExistingJournal(environment:ProcessInfo.processInfo.environment,owner:supabase.profileScope,context:context)}
             catch {startupError="Requested typed organization could not be queued; saved journal is kept."}
             #endif
+            }
             // The foreground loop may have run before authentication finished. Retry retained
             // checkpoints as soon as configuration is ready instead of waiting for its next tick.
             await supabase.syncTurnCheckpoints()
             await voice.resumeAcknowledgedOrganization()
             voice.refreshCaptionSaveStatus()
             await pumpTypedOrganization()
+            guard startupSideEffects else { return }
             #if DEBUG
             if let day=ProcessInfo.processInfo.environment["JOURNAL_DAY_MEMORY_PROBE"] {
                 await DayMemoryProbe.run(day:day,backup:supabase)
@@ -122,7 +137,7 @@ final class JournalAppRuntime {
         }
         DebugHealthReport.write(context: context, persistence: persistence)
         #endif
-        NightlyBackup.schedule()
+        if startupSideEffects { NightlyBackup.schedule() }
     }
 
     func pumpTypedOrganization() async {
@@ -185,7 +200,7 @@ final class JournalAppRuntime {
 
     func runBackground(container: ModelContainer, persistence: JournalPersistence) async {
         prepare(context: container.mainContext, persistence: persistence)
-        NightlyBackup.schedule()
+        if startupSideEffects { NightlyBackup.schedule() }
         // Authenticate without import, microphone, profile scans or foreground recovery.
         await bootstrap()
         guard !Task.isCancelled else { return }
@@ -197,6 +212,6 @@ final class JournalAppRuntime {
         UIApplication.shared.isIdleTimerDisabled = false
         if voice.live.state == .connecting { voice.live.cancelConnecting() }
         if let context, let persistence { persistence.save(context) }
-        NightlyBackup.schedule()
+        if startupSideEffects { NightlyBackup.schedule() }
     }
 }
