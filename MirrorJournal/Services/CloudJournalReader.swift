@@ -8,7 +8,7 @@ final class CloudJournalReader {
     private var client: SupabaseClient? { account.client }
     private var userID: UUID? { account.userID }
     private var generation: UUID { account.generation }
-    private typealias RemoteRow = SupabaseBackup.RemoteRow
+    private typealias RemoteRow = CloudRecordContracts.RemoteRow
     init(account: SupabaseAccountSession) { self.account = account }
     private func requireOwner(_ owner: UUID, token: UUID) async throws {
         try await account.requireOwner(owner, token: token)

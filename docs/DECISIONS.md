@@ -129,3 +129,9 @@ The owner confirms full session capture works and requests that lookup questions
 ## Google Sheets retirement
 
 Owner requested removal of the obsolete Sheets integration. Supabase remains the cloud backend; retain local schema fields, existing credentials and external records. This supersedes the earlier pause/continued-mirror decisions. See [retirement](SHEETS_RETIREMENT.md).
+
+## Workflow ownership restructuring — approved, implementation under verification
+
+The owner approved a behavior-preserving, dependency-ordered restructuring after whole-codebase assessment. Keep proven Live/audio/recall, storage codecs, profile, HWMT, gateway and dashboard boundaries. Centralize process lifecycle in JournalAppRuntime; separate account authority, cloud reads, checkpoint transport and snapshot storage behind the existing observable façade. Move closed-session completion into a workflow and share organizer dispatch/admission with typed jobs. Preserve source/receipt/schema/voice contracts.
+
+Use private state, immutable dependency injection and MainActor isolation where they prevent accidental ownership changes. Do not create packages, generic interfaces or new stores merely for separation. Cloud SDK access remains internal rather than an exclusive capability boundary. Separately durable ledger/network/SwiftData stages are not one atomic transaction. [Resulting architecture](ARCHITECTURE.md#workflow-ownership-after-restructuring), [implementation and verification](WORKFLOW_IMPLEMENTATION.md). This decision does not activate hosted services or change production data policy.

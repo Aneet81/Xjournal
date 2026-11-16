@@ -1,11 +1,11 @@
 # Architecture and file map
 
-Current source baseline: main `a4b6435` (November 15, 2026), including PR #28 integration and PR #29 Sheets retirement. This describes source behavior, not deployment or device acceptance. [Requirements](../REQUIREMENTS.md) own intent; [Status](STATUS.md) owns verification and missing pieces. Paths below are relative to repository root. Historical implementations still compile but are not automatically reachable from the current tabs.
+Current source: workflow-ownership implementation branch, based on main `a4b6435` and documentation `2edce69` (November 15, 2026). Main includes PR #28 integration and PR #29 Sheets retirement; this restructuring is not yet merged or installed. This describes source behavior, not deployment or device acceptance. [Requirements](../REQUIREMENTS.md) own intent; [Status](STATUS.md) owns verification and missing pieces. Paths below are relative to repository root. Historical implementations still compile but are not automatically reachable from the current tabs.
 
 
 ## System context and dependency direction
 
-This is a local-first native application with supporting services. The Swift files below are responsibility boundaries within one app module, not separately enforced packages. `AppRootView` is the composition/lifecycle root; SwiftData models and durable recovery files are shared by coordinators. UI, orchestration and storage are therefore not fully independent layers. No framework migration is implied by this map.
+This is a local-first native application with supporting services. The Swift files below are responsibility boundaries within one app module, not separately enforced packages. `JournalAppRuntime`, owned by `MirrorJournalApp`, is the composition/lifecycle root; SwiftData models and durable recovery files are shared by coordinators. UI, orchestration and storage are therefore not fully independent layers. No framework migration is implied by this map.
 
 ```mermaid
 flowchart LR
@@ -28,14 +28,45 @@ Dashed gateway edges are implemented but require hosted activation/configuration
 
 | Responsibility | Entry points and dependencies | Boundary to preserve |
 | --- | --- | --- |
-| Startup/UI/lifecycle | `MirrorJournalApp`, `AppRootView`, journal/settings views | Opens the existing store, wires owner/consent/services, resumes pending work; tab navigation is not the durability trigger. |
+| Startup/UI/lifecycle | `MirrorJournalApp`, `JournalAppRuntime`, `WorkflowExecution`, `AppRootView`, journal/settings views | Opens the existing store, wires owner/consent/services, resumes pending work; tab navigation is not the durability trigger. |
 | Live interaction | `LiveVoiceSession`, `LiveVoiceAudio`, `VoiceRecallCoordinator`, `VoiceLookupDelivery` | MainActor session/UI state; serial audio hardware executor; recall delivery cannot replace source capture. |
-| Session orchestration | `VoiceJournalCoordinator.processFullTranscript`, `ConversationTurnCapture.sync`, `SessionTranscript` | Frozen session identity/day/revision and exact acknowledgment precede organization. |
+| Session orchestration | `SessionCompletionWorkflow.run`, `VoiceJournalCoordinator`, `ConversationTurnCapture.sync`, `SessionTranscript` | Frozen session identity/day/revision and exact acknowledgment precede organization. |
 | Organized data | `FullTranscriptOrganizer`, `VoiceOrganizationRecovery.applyFull`, `JournalPersistence` | User narrative differs from both-speaker source; receipt prevents duplicate application. |
-| Manual/typed data | `TypedJournalOrganization`, `DailyEntry`, `DateEditPolicy` | Original addition and pending job save first; protect intervening manual edits. |
-| Cloud ownership/recovery | `SupabaseBackup`, `SupabaseSnapshots`, `DailyConversationBridge` | Owner/generation guards around asynchronous work; restore does not prove recovery-file/audio coverage. |
+| Manual/typed data | `TypedJournalOrganization`, `JournalOrganizationService`, `DailyEntry`, `DateEditPolicy` | Original addition and pending job save first; protect intervening manual edits. |
+| Cloud ownership/recovery | `SupabaseAccountSession`, `CloudJournalReader`, `CloudCheckpointSync`, `CloudSnapshotStore`, `SupabaseBackup` façade, existing snapshot codecs | Owner/generation guards around asynchronous work; restore does not prove recovery-file/audio coverage. |
 | AI access | `AISharingConsent`, `AIUsageTransport`, `AIRequestGateway`, `LiveAuthorizationRenewal` | Permission and account validity at dispatch/delivery; Release has no personal-key fallback. |
 | Context and findings | `PersonalProfileStore`, `SingleDayMemory`, `HWMTAnalysis`, `hwmt-runner` | Context is attributed evidence, not new journal facts; local/server analysis ownership remains explicit. |
+
+## Workflow ownership after restructuring
+
+```mermaid
+flowchart TD
+  App[MirrorJournalApp] --> Runtime[JournalAppRuntime]
+  UI[AppRootView and Journal views] --> Runtime
+  Runtime --> Voice[VoiceJournalCoordinator: active Talk and recovery admission]
+  Runtime --> Typed[TypedJournalOrganization: durable typed jobs]
+  Runtime --> Organizer[JournalOrganizationService: shared dispatch and typed admission]
+  Voice --> Completion[SessionCompletionWorkflow]
+  Completion --> Capture[ConversationTurnCapture: durable source outbox]
+  Completion --> Ledger[AudioRecoveryLedger]
+  Completion --> Apply[VoiceOrganizationRecovery: atomic journal application]
+  Runtime --> Cloud[SupabaseBackup: presentation and operation serialization]
+  Cloud --> Authority[SupabaseAccountSession]
+  Cloud --> Reader[CloudJournalReader]
+  Cloud --> Checkpoints[CloudCheckpointSync]
+  Cloud --> Snapshots[CloudSnapshotStore]
+  Reader --> Authority
+  Checkpoints --> Authority
+  Snapshots --> Authority
+```
+
+Runtime bootstrap is shared, retryable and cancellation-aware. Foreground owns imports and recovery; background runs the existing HWMT/backup scope without enrolling new profile decisions or newly attached contribution receipts. Foreground/background passes admitted by WorkflowExecution.perform coalesce; startup recovery and consent-triggered typed pumping remain protected by their service-level guards. Preview and synthetic startup retain their isolation.
+
+The cloud façade remains the observable Settings/API surface and serializes user-visible operations. Account identity/generation mutations belong to the account component. The reader has no SwiftData context or restore/upload entry point. Checkpoint transport owns retirement identities and validates source revisions; the existing capture outbox still owns durable retry state. Snapshot storage owns selection, receipt encoding/keying, remote snapshot fetching and replayable journal/profile application. HWMT schedule orchestration remains in the façade because its approval/receipt handover is an existing cohesive boundary.
+
+Session completion owns the freeze/acknowledgment/result/application sequence; it reports phases to the voice presenter without owning audio hardware or navigation. Typed work no longer calls a voice organizer method. Runtime supplies one shared organizer, and voice admission observes typed activity. Journal views request the runtime's queue pump instead of duplicating its dependency wiring. Existing consent, owner and manual-edit checks remain in their original admission/application paths.
+
+Compiler-enforced boundaries are private state, immutable dependencies, `private(set)` authority and MainActor isolation. This is still one native module: the Supabase SDK remains accessible internally, so read-only transport behavior is source-reviewed rather than a separate sandbox. No package, event bus, generic repository layer or wholesale actor migration was added. Existing Live/recall/audio, profile, HWMT, manual-edit policies, widget, gateway, worker and dashboard boundaries remain intact. [Stage evidence](WORKFLOW_IMPLEMENTATION.md).
 
 ## Durable data and state transitions
 
@@ -87,7 +118,7 @@ Before a change, follow the affected producer → durable representation → con
 
 On activation, pending real sessions recover before eligible completed-day reflection. Initial live context includes the up to 8,000 UTF-8 bytes of today's notes. Requested historical days use the separate authenticated Supabase reader described below. Runtime conversation and post-End extraction use distinct instructions.
 
-Journal “+” separately saves exact text and an embedded `TypedJournalOrganization` job in `DailyEntry`, then uses the same organizer while voice is idle. `AppRootView` resumes eligible jobs on startup/foreground maintenance. Local field-generation markers protect intervening manual edits; no new cloud table or voice session is created. [Typed recovery contract](ORGANIZATION_RECOVERY.md#typed-additions).
+Journal “+” separately saves exact text and an embedded `TypedJournalOrganization` job in `DailyEntry`, then uses the same organizer while voice is idle. `JournalAppRuntime` resumes eligible jobs on startup/foreground maintenance. Local field-generation markers protect intervening manual edits; no new cloud table or voice session is created. [Typed recovery contract](ORGANIZATION_RECOVERY.md#typed-additions).
 
 PersonalProfileStore owns a same-container committed-save observer that only invalidates RAM history caches. Preparation retains a normalized sentence corpus across per-Talk random samples, guards owner/date/calendar/decision changes and checks archive revision before fetching. AppRootView no longer rebuilds history inside every save notification. [Evidence and cold-device limit](HANG_INVESTIGATION.md#build-29-voice-history-preparation-hang).
 

@@ -199,7 +199,7 @@ private struct InlineDayView: View {
     @Environment(SupabaseBackup.self) private var backup
     @Environment(AppFeedback.self) private var feedback
     @Environment(AISharingConsent.self) private var consent
-    @Environment(TypedJournalOrganization.self) private var typedOrganization
+    @Environment(JournalAppRuntime.self) private var runtime
     @Environment(VoiceJournalCoordinator.self) private var voice
     @State private var timeDraft = Date()
     @State private var showsAddition = false
@@ -336,7 +336,7 @@ private struct InlineDayView: View {
     }
 
     private func pumpTypedOrganization() async {
-        await typedOrganization.pump(context:context,sharingAllowed:{consent.allowed},scope:{backup.profileScope},stamp:{backup.memoryScope ?? backup.profileScope},idle:{!voice.isActive && !voice.isProcessing && !voice.isFinalizing},organize:{try await voice.organizeTypedTranscript($0)},backup:{await backup.sync()})
+        await runtime.pumpTypedOrganization()
     }
 
     private func time(_ title: String, field: String, path: ReferenceWritableKeyPath<DailyEntry, String>) -> some View {

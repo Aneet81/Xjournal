@@ -76,9 +76,18 @@ final class VoiceJournalCoordinator {
     static let turnCheckpointIntervalSeconds: Double = 30
     // Explicit preview instances can opt out; normal app conversations capture a real journal.
     let savesTalks: Bool
-    private(set) var status = ""
+    private var voiceStatus = ""
+    private(set) var status: String {
+        get { organizer.organizingTyped ? "Organizing typed entry…" : voiceStatus }
+        set { voiceStatus = newValue }
+    }
     private(set) var error: String?
-    private(set) var isProcessing = false
+    private var processingVoice = false
+    private(set) var isProcessing: Bool {
+        get { processingVoice || organizer.organizingTyped }
+        set { processingVoice = newValue }
+    }
+    var canOrganizeTyped: Bool { !isActive && !isProcessing && !recoveringAudio }
     private(set) var isFinalizing = false
     private(set) var savedDay: String?
     private(set) var organizationNeedsRetry = false
@@ -97,11 +106,13 @@ final class VoiceJournalCoordinator {
     private var persistence: JournalPersistence?
     private(set) var isReflecting = false
 
+    @ObservationIgnored private lazy var completion = SessionCompletionWorkflow(turnCapture: turnCapture, audioRecovery: audioRecovery)
     let audioRecovery: AudioRecoveryLedger
     private let transcribeAudio: (String, URL) async throws -> String
     private var recoveringAudio = false
     private let saveRecoveryChoice: (ModelContext) throws -> Void
-    private let organizeTranscript: (String) async throws -> FullJournalFields
+    private let organizer: JournalOrganizationService
+    private var organizeTranscript: (String) async throws -> FullJournalFields { organizer.organize }
     private let organizeOverride: ((VoiceConversation) async throws -> Void)?
     private(set) var recoveryRevision = 0
     private(set) var audioRetentionWarning: String?
@@ -113,6 +124,7 @@ final class VoiceJournalCoordinator {
          saveRecoveryChoice: @escaping (ModelContext) throws -> Void = { try $0.save() },
          organizeOverride: ((VoiceConversation) async throws -> Void)? = nil,
          organizeTranscript: ((String) async throws -> FullJournalFields)? = nil,
+         organizationService: JournalOrganizationService? = nil,
          saveCaption: @escaping (ModelContext) throws -> Void = { try $0.save() },
          captionRecovery: LegacyCaptionRecovery? = nil,
          lookupCaption: ((ModelContext, String) throws -> VoiceTranscriptFragment?)? = nil,
@@ -122,10 +134,7 @@ final class VoiceJournalCoordinator {
         self.savesTalks = savesTalks
         self.saveRecoveryChoice = saveRecoveryChoice
         self.organizeOverride = organizeOverride
-        self.organizeTranscript = organizeTranscript ?? { transcript in
-            guard let key = try AIRequestGateway.credential(), !key.isEmpty else { throw KeychainError.emptyValue }
-            return try await FullTranscriptOrganizer.organize(transcript, key: key)
-        }
+        organizer = organizationService ?? JournalOrganizationService(organize: organizeTranscript)
         self.turnCapture = turnCapture ?? ConversationTurnCapture()
         self.saveCaption = saveCaption
         self.lookupCaption = lookupCaption ?? { context, key in
@@ -440,20 +449,6 @@ final class VoiceJournalCoordinator {
                 ("Bedtime", entry.bedtime), ("Rating", entry.ratingText)])
         }
         return RecentJournalContext.select(entries, today: dayKey, calendar: calendar)
-    }
-
-    func organizeTypedTranscript(_ text:String) async throws -> FullJournalFields {
-        guard !isActive,!isProcessing,!recoveringAudio else {throw TypedJournalOrganization.Failure.unavailable}
-        let prior=status
-        isProcessing=true;status="Organizing typed entry…"
-        defer {isProcessing=false;status=prior}
-        #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil {
-            let preview=ProcessInfo.processInfo.environment["JOURNAL_TYPED_ORGANIZATION_PREVIEW"] == "1"
-            return FullJournalFields(wakeUp:"",studyHours:"",workHours:"",didRight:preview ? "Sorted synthetic progress.":"",learned:preview ? "Sorted synthetic lesson.":"",forTomorrow:"",journal:"",didWrong:"",bedtime:"",rating:nil)
-        }
-        #endif
-        return try await organizeTranscript(text)
     }
 
     func end() async {
@@ -1144,71 +1139,26 @@ final class VoiceJournalCoordinator {
         try turnCapture.adoptClosedSession(source, pieces: pieces)
     }
 
-    /// One frozen source and one durable response; provider retries never replace a saved result.
     private func processFullTranscript(_ conversation: VoiceConversation, context: ModelContext) async throws {
-        try reconcileStagedCaptions(for: conversation)
-        let scope = memoryScope()
-        let day = try VoiceConversationStore.resolveDayKey(for: conversation, context: context)
-        guard DateEditPolicy.isEditable(dayKey: day) else {
-            conversation.state = "readOnly"
-            try context.save()
-            throw JournalRecordingError.message("This older journal date is read-only. The complete conversation is kept.")
-        }
-        guard conversation.endedAt != nil else { throw JournalRecordingError.message("Finish the conversation before organization.") }
-        if needsTranscriptFallback(conversation) {
-            guard let record = audioRecovery.record(conversation.id),
-                  record.recoveryAppend != nil || (record.transcriptionFailures ?? 0) >= 3 else {
-                throw JournalRecordingError.message("Interrupted audio recovery is pending. The live transcript is saved; retry recovery.")
-            }
-            try turnCapture.completeTranscriptRecovery(sessionID: conversation.id, append: record.recoveryAppend)
-        }
-        try turnCapture.prepareFullTranscriptUpload(sessionID: conversation.id)
-        let package = try turnCapture.transcriptPackage(sessionID: conversation.id)
-        guard !package.transcript.isEmpty else { throw JournalRecordingError.message("No transcript text was received. The session is kept.") }
-        try audioRecovery.register(id: conversation.id, audioName: conversation.audioName)
-        try audioRecovery.freezeTranscript(id: conversation.id, package: package)
-        conversation.hwmtRestoredSession = try JSONEncoder().encode(package)
-        try context.save()
-        isProcessing = true; savedDay = nil; completedWithoutJournalAddition = false; status = "Saving complete conversation…"
-        defer { isProcessing = false; recoveryRevision += 1 }
-        await syncTurns?(true)
-        try Task.checkCancellation()
-        guard memoryScope() == scope else { throw SupabaseBackupError.differentOwner }
-        guard turnCapture.transcriptAcknowledged(sessionID: conversation.id, revision: package.revision) else {
-            // Legacy partial-save states carry provenance holds; never replace them
-            // with the new full-transcript wait marker.
-            if ["pending","interrupted","awaitingTranscriptAck"].contains(conversation.state) {
-                conversation.state = "awaitingTranscriptAck"
-                try context.save()
-            }
-            throw JournalRecordingError.message("Conversation is saved on this phone and waiting for Supabase confirmation. Organization will retry after backup.")
-        }
-        // Stop the backup-only automatic retry before any provider request. Provider/save
-        // failures keep their existing explicit/activation recovery behavior, not a paid timer loop.
-        if conversation.state == "awaitingTranscriptAck" {
-            conversation.state = "pending"
-            try context.save()
-        }
-        // The recovered source is now finalized and durably acknowledged. A prior
-        // Live disconnection error no longer describes this organization attempt.
-        // New provider/application failures are still surfaced by the caller.
-        status = "Organizing complete conversation…"; error = nil
-        let fields: FullJournalFields
-        if let saved = audioRecovery.record(conversation.id)?.organizedFields { fields = saved }
-        else {
-            fields = try await organizeTranscript(package.transcript)
-            try Task.checkCancellation()
-            guard memoryScope() == scope else { throw SupabaseBackupError.differentOwner }
-            guard try turnCapture.transcriptPackage(sessionID: conversation.id) == package else { throw SupabaseBackupError.conflict }
-            try audioRecovery.saveOrganizedFields(id: conversation.id, revision: package.revision, fields: fields)
-        }
-        let outcome = try VoiceOrganizationRecovery.applyFull(fields, package: package, talk: conversation, context: context)
-        // A valid empty response finishes this session without adding journal text.
-        // Keep its receipt/source and avoid a fabricated journal-save confirmation or tab jump.
-        completedWithoutJournalAddition = fields.sections.items.isEmpty
+        let result = try await completion.run(conversation, context: context,
+            reconcile: { try self.reconcileStagedCaptions(for: conversation) },
+            needsFallback: { self.needsTranscriptFallback(conversation) },
+            ownerScope: { self.memoryScope() }, sync: { await self.syncTurns?(true) },
+            organize: organizeTranscript, phase: { phase in
+                switch phase {
+                case .saving:
+                    self.isProcessing = true; self.savedDay = nil; self.completedWithoutJournalAddition = false
+                    self.status = "Saving complete conversation…"
+                case .organizing:
+                    self.status = "Organizing complete conversation…"; self.error = nil
+                case .finished:
+                    self.isProcessing = false; self.recoveryRevision += 1
+                }
+            })
+        completedWithoutJournalAddition = result.empty
         organizationNeedsRetry = false; error = nil
-        savedDay = completedWithoutJournalAddition ? nil : outcome.entry?.dayKey
-        status = completedWithoutJournalAddition ? "Conversation saved. No new journal content was added." : "Saved"
+        savedDay = result.empty ? nil : result.day
+        status = result.empty ? "Conversation saved. No new journal content was added." : "Saved"
     }
 
     static var audioDirectory: URL {

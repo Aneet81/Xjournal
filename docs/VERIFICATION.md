@@ -2,6 +2,13 @@
 
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
+## Workflow ownership restructuring — local verification
+
+Candidate branch `refactor/workflow-ownership`, based on main `a4b6435` plus docs `2edce69`. [Stage tracker](WORKFLOW_IMPLEMENTATION.md) records baseline and focused evidence. Integrated offline test result `/tmp/workflow-integrated.xcresult`: **684 XCTest + 11 Swift Testing pass**, zero failures, no compiler warnings. Paid Live/native Supabase/private-archive opt-in tests excluded. Synthetic stores only; no phone-data copy, paid call, production data/schema/configuration change or deployment.
+
+Independent source reviews covered lifecycle, account/read/checkpoint/snapshot ownership and completion/typed admission. Findings corrected: preview isolation, retryable initial authority failure, background scope preservation, cancellation races, stale transient snapshot warnings and documentation wording. Final review found no further confirmed code regression. Helpers do not prove a complete cold-background → foreground runtime transition; synthetic UI and physical acceptance remain distinct gates. No install or merge claimed by these results.
+
+
 ## Architecture documentation reconciliation
 
 Documentation-only branch based on main `a4b6435`, November 15. Source contracts and GitHub PR #1–#29 metadata were inspected read-only; GitHub main SHA matched the local base. Relative document targets and heading anchors were checked, referenced regression-suite paths exist, and `git diff --check` passes. Independent read-only review identified stale context-size, retired cloud-table, old build-number and overly broad deletion statements; all four were corrected against source/migration evidence. No application test suite was rerun: the change has no runtime/configuration/schema files. Historical test results remain labelled by source and scope. No deployment, installation, production query/write, credential change or private-content read.

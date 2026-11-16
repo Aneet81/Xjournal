@@ -13,7 +13,7 @@ final class CloudCheckpointSync {
     private var userID: UUID? { account.userID }
     private var generation: UUID { account.generation }
     private var enabled: Bool { account.enabled }
-    private typealias RemoteRow = SupabaseBackup.RemoteRow
+    private typealias RemoteRow = CloudRecordContracts.RemoteRow
     init(account: SupabaseAccountSession, diagnostics: AppDiagnostics) {
         self.account = account; self.diagnostics = diagnostics
     }
@@ -54,7 +54,7 @@ final class CloudCheckpointSync {
                 guard self.userID == owner, self.generation == token, sdkOwner == owner else { throw SupabaseBackupError.differentOwner }
                 guard self.enabled, !turnCapture.uploadsPaused else { throw ConversationTurnCapture.CaptureError.paused }
                 self.diagnostics.record(.checkpointDispatch,context:requestTrace,revision:checkpoint.session_payload.revision)
-                receipt = try await client.rpc("checkpoint_session_conversation", params: SupabaseBackup.TurnUpload(checkpoint)).execute().value
+                receipt = try await client.rpc("checkpoint_session_conversation", params: CloudRecordContracts.TurnUpload(checkpoint)).execute().value
             }
             catch let error as PostgrestError where error.code == "40001" {self.diagnostics.record(.checkpointFailed,context:requestTrace,failure:.conflict,elapsed:ProcessInfo.processInfo.systemUptime-began);throw ConversationTurnCapture.CaptureError.conflict}
             catch {self.diagnostics.record(.checkpointFailed,context:requestTrace,failure:.category(error),elapsed:ProcessInfo.processInfo.systemUptime-began);throw error}

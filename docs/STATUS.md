@@ -10,6 +10,10 @@ Owner feedback records build 39 organizing after date recall, a subsequent rough
 
 Gateway/native consent/account code and release-resource/privacy work are integrated in main. Hosted gateway activation, own-session authority RPC and scheduled-consent handover remain separate release gates; no fresh production settings inspection is claimed. Release credential routing fails closed when its gateway is not configured. [Ordered assessment and concrete proposals](ARCHITECTURE_FOLLOW_UP.md) distinguishes existing tests from unverified integration/deployment coverage.
 
+## Workflow restructuring in progress
+
+The approved behavior-preserving plan is implemented on `refactor/workflow-ownership`, based on the baseline above. Lifecycle, cloud authority/read/checkpoint/snapshot components, closed-session completion and shared typed organization are being verified in dependency order. [Stage tracker](WORKFLOW_IMPLEMENTATION.md) records exact local checks and review findings. This work is not merged, deployed or installed; the build-42 delivery evidence remains the last installation record. Storage schemas, wire formats, voice/model and hosted configuration are unchanged. Integrated regression, UI, final review and delivery gates remain pending.
+
 ## Historical checkpoint evidence
 
 The sections below retain original branch/build observations, including their then-current “candidate,” “pending,” “not installed” and “unmerged” wording. They are historical evidence, not current PR or device inventory. Use the baseline above for current delivery and the linked feature contracts for unresolved hosted/product gates. Merging source does not prove deployment, signed distribution or physical acceptance.

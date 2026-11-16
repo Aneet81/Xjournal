@@ -8,7 +8,8 @@ import UIKit
 final class JournalAppRuntime {
     let consent = AISharingConsent.shared
     let feedback = AppFeedback()
-    let voice = VoiceJournalCoordinator()
+    let voice: VoiceJournalCoordinator
+    private let organizer: JournalOrganizationService
     let profile = PersonalProfileStore()
     let typedOrganization = TypedJournalOrganization()
     let supabase = SupabaseBackup()
@@ -30,6 +31,12 @@ final class JournalAppRuntime {
         #else
         return false
         #endif
+    }
+
+    init() {
+        let organizer = JournalOrganizationService()
+        self.organizer = organizer
+        voice = VoiceJournalCoordinator(organizationService: organizer)
     }
 
     func prepare(context: ModelContext, persistence: JournalPersistence) {
@@ -120,7 +127,7 @@ final class JournalAppRuntime {
 
     func pumpTypedOrganization() async {
         guard let context else { return }
-        await typedOrganization.pump(context:context,sharingAllowed:{self.consent.allowed},scope:{self.supabase.profileScope},stamp:{self.supabase.memoryScope ?? self.supabase.profileScope},idle:{!self.voice.isActive && !self.voice.isProcessing && !self.voice.isFinalizing},organize:{try await self.voice.organizeTypedTranscript($0)},backup:{await self.supabase.sync()})
+        await typedOrganization.pump(context:context,sharingAllowed:{self.consent.allowed},scope:{self.supabase.profileScope},stamp:{self.supabase.memoryScope ?? self.supabase.profileScope},idle:{!self.voice.isActive && !self.voice.isProcessing && !self.voice.isFinalizing},organize:{try await self.organizer.organizeTyped($0, canStart: { self.voice.canOrganizeTyped })},backup:{await self.supabase.sync()})
     }
 
     func runForeground() async {

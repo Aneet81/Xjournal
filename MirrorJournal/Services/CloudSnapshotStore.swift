@@ -11,7 +11,7 @@ final class CloudSnapshotStore {
     private let defaults: UserDefaults
     private let checkpoints: CloudCheckpointSync
     var profile: PersonalProfileStore?
-    var hwmtSchedule: SupabaseBackup.HWMTBackendSchedule?
+    var hwmtSchedule: CloudRecordContracts.HWMTBackendSchedule?
     private(set) var dayIdentityWarning: String?
     private(set) var deferredReceiptCount = 0
     private(set) var legacyReceiptHoldCount = 0
@@ -23,7 +23,7 @@ final class CloudSnapshotStore {
     private var turnCapture: ConversationTurnCapture? { checkpoints.turnCapture }
     private var retiredSessionIDs: Set<String> { checkpoints.retiredSessionIDs }
     private var receiptKey: String { "supabase.receipts." + (userID?.uuidString ?? "none") }
-    private typealias RemoteRow = SupabaseBackup.RemoteRow
+    private typealias RemoteRow = CloudRecordContracts.RemoteRow
     init(account: SupabaseAccountSession, defaults: UserDefaults, checkpoints: CloudCheckpointSync) {
         self.account = account; self.defaults = defaults; self.checkpoints = checkpoints
     }
@@ -48,7 +48,7 @@ final class CloudSnapshotStore {
         // Separate atomic stores: a failed profile write leaves the caller's preview/receipts pending.
         if let decisions { try profile?.restoreDecisions(decisions) }
     }
-    func captureAvailable(_ context: ModelContext, scope: SupabaseBackup.SyncScope = .foreground) throws -> [SupabaseRecord] {
+    func captureAvailable(_ context: ModelContext, scope: CloudRecordContracts.SyncScope = .foreground) throws -> [SupabaseRecord] {
         let report = try SupabaseSnapshots.captureWithDayHolds(context,selection:.activeBackup)
         dayIdentityWarning = report.heldConversationIDs.isEmpty ? nil : "\(report.heldConversationIDs.count) conversation(s) need original journal-day review. They and their linked records stay on this phone; other records can back up."
         // A newly resolved local pin is durable before its envelope is sent; payload dates never change.
