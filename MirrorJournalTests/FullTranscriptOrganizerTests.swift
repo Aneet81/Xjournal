@@ -459,6 +459,48 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         XCTAssertEqual(requests.count,1)
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
     }
+    func testSavedOrganizerResultReopensAppliesOnceWithoutAnotherProviderRequest() async throws {
+        let (db, talk, capture, folder) = try fixture(persistent: true)
+        let first = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), turnCapture: capture, organizeTranscript: { _ in
+            XCTFail("Unacknowledged source cannot dispatch")
+            throw URLError(.badServerResponse)
+        })
+        resumeConfigure(first, db, capture) { _ in throw URLError(.notConnectedToInternet) }
+        try captions(first, talk)
+        await first.closed(confirmed: true, conversation: talk)
+        await capture.sync(owner: resumeOwner, drainClosed: true, immutableSessionStorage: true, storageVersion: 4) { $0.session_payload.revision }
+        let package = try capture.transcriptPackage(sessionID: talk.id)
+        talk.state = "pending"; try db.mainContext.save()
+        // Simulate termination after the durable provider result, before journal application.
+        try first.audioRecovery.saveOrganizedFields(id: talk.id, revision: package.revision, fields: fields("I tried. I tried."))
+        let reopenedDB = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(url: folder.appending(path: "journal.store")))
+        let reopenedTalk = try XCTUnwrap(reopenedDB.mainContext.fetch(FetchDescriptor<VoiceConversation>()).first)
+        let reopenedCapture = ConversationTurnCapture(enabled: true, directory: folder.appending(path: "capture"))
+        let reopened = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), turnCapture: reopenedCapture, organizeTranscript: { _ in
+            XCTFail("Durable result must be reused after reopening")
+            throw URLError(.badServerResponse)
+        })
+        resumeConfigure(reopened, reopenedDB, reopenedCapture) { $0.session_payload.revision }
+        XCTAssertEqual(reopenedTalk.state, "pending")
+        await reopened.recoverPending()
+        XCTAssertTrue(reopenedTalk.applied, reopened.error ?? "")
+        XCTAssertEqual(try reopenedDB.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
+        // Reopen after application but before any new cloud backup confirmation.
+        let finalDB = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(url: folder.appending(path: "journal.store")))
+        let finalTalk = try XCTUnwrap(finalDB.mainContext.fetch(FetchDescriptor<VoiceConversation>()).first)
+        let finalCapture = ConversationTurnCapture(enabled: true, directory: folder.appending(path: "capture"))
+        let final = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), turnCapture: finalCapture, organizeTranscript: { _ in
+            XCTFail("Applied session must not request another result")
+            throw URLError(.badServerResponse)
+        })
+        resumeConfigure(final, finalDB, finalCapture) { $0.session_payload.revision }
+        await final.resumeAcknowledgedOrganization()
+        await final.recoverPending(explicitRetry: true)
+        XCTAssertTrue(finalTalk.applied)
+        XCTAssertEqual(try finalDB.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
+        XCTAssertEqual(try finalDB.mainContext.fetch(FetchDescriptor<DailyEntry>()).first?.journal, "I tried. I tried.")
+    }
+
     func testWaitingStateSurvivesPersistentReopenAndNoProviderTimerRetryAfterFailure() async throws {
         let (db,talk,capture,folder)=try fixture(persistent:true)
         let first=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,organizeTranscript:{_ in XCTFail("Offline");return self.fields("")})
