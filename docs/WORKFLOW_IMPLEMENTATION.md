@@ -6,7 +6,7 @@ Approved scope: behavior-preserving responsibility/dependency restructuring from
 | --- | --- | --- |
 | 1 Baseline | Passed: 106 tests, zero failures (`/tmp/workflow-baseline.xcresult`) | Source inventory and synthetic completion, outbox, typed and owner tests |
 | 2 Lifecycle | Passed focused checks; integrated UI/device gates pending | Shared foreground/background construction, idempotent wiring, cancelled/overlapping maintenance |
-| 3 Cloud ownership | Not started | Authority, read-only, checkpoint, snapshot/restore substeps with existing owner/revision tests |
+| 3 Cloud ownership | Account, read-only and checkpoint substeps pass; snapshot/restore pending | Authority, read-only, checkpoint, snapshot/restore substeps with existing owner/revision tests |
 | 4 Completion | Not started | Exact-source acknowledgment, durable result/reopen and atomic application |
 | 5 Workflow connections | Not started | Typed/voice exclusion, consent, profile/HWMT/manual feedback unchanged |
 | 6 Boundaries/docs | Not started | Compiler access checks, integrated build and independent review |
@@ -29,3 +29,5 @@ FullTranscriptCoordinatorTests covers offline End/ack resume, persistent wait-st
 New tests must cover real missing boundaries, not duplicate these tests merely under new names. No paid Live/native production tests are included in baseline execution.
 
 Stage 2 evidence: initial 37 tests passed; independent review found preview isolation, failed cold-background Auth retry and background capability gaps. Corrected all three. Follow-up 63 tests passed, then 30 privacy/lifecycle tests including background profile exclusion, and 8 lifecycle tests including shared-waiter cancellation and stale completion. Sources/results: `/tmp/workflow-lifecycle-v2.xcresult`, `-v3.xcresult`, `-v4.xcresult`. Background sync retains its narrower profile/new-receipt/confirmation scope; queued foreground requests retain priority. No phone/service action.
+
+Stage 3 partial evidence: account authority extraction passes 32 owner/privacy and Live renewal tests (`/tmp/workflow-account.xcresult`); reader extraction passes 58 owner/date/topic tests (`/tmp/workflow-reader.xcresult`); checkpoint transport extraction passes 92 owner/outbox/completion tests (`/tmp/workflow-checkpoints.xcresult`). Independent source review of account/reader found no blocking regression. SDK access remains internal, not an exclusive Auth capability boundary; authenticated reads can invalidate expired authority. No schema, SDK or hosted changes.
