@@ -54,6 +54,7 @@ At the beginning of each new task, and after context compaction, read ENGINEERIN
 
 ## Light upkeep
 
+- Keep documentation with its code change and recheck affected docs after updating a PR branch against its latest base. Before a merge, follow the mandatory [branch and documentation gate](docs/DEVELOPMENT_RELEASE_WORKFLOW.md#branch-and-documentation-gate); after an authorized merge, verify the merge result and record delivery status separately from deployment/installation. Automated document checks do not establish semantic accuracy.
 - Update the relevant living document when behavior, a decision, proof or a blocker meaningfully changes. Do not prepend dated overrides or duplicate the same rule in multiple files.
 - Requirements own intended behavior; architecture owns implementation; status owns evidence/gaps; decisions own rationale. Keep links between them.
 - Code establishes implemented behavior, not automatic completion of every requirement. Record a mismatch in Status rather than silently changing an owner constraint.

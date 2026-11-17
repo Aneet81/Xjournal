@@ -4,7 +4,7 @@
 
 ## Baseline and scope
 
-GitHub main `41cf38221b9fd23845ef67814414b4f03e31a717` was verified on November 17, 2026; PR #30 merged November 16. All **67 Markdown files tracked in that baseline** are accounted for below, including root guides, feature contracts, release drafts, gateway documentation, and historical snapshots. This audit adds this file as a 68th Markdown document. Untracked/ignored private documents, dependency caches, and other worktrees are not repository documentation and were not edited.
+GitHub main `41cf38221b9fd23845ef67814414b4f03e31a717` was verified on November 17, 2026; PR #30 merged November 16. All **67 Markdown files tracked in that baseline** are accounted for below, including root guides, feature contracts, release drafts, gateway documentation, and historical snapshots. This audit adds this file and the PR checklist template, bringing the branch inventory to 69 Markdown documents. Untracked/ignored private documents, dependency caches, and other worktrees are not repository documentation and were not edited.
 
 Open PR #31 at `70807c3` contains recovery follow-up not yet in main. Draft PR #32 contains `docs/USER_PROMPT_GUIDE.md`, which was read and prepared separately in that PR; it is absent from this baseline and intentionally not copied here. Update its purpose header and resolve AGENTS overlap when integrating the two documentation PRs. Neither open PR is treated as merged coverage.
 
@@ -108,6 +108,12 @@ Independent review is still required before declaring this broad documentation r
 | [server/live-gateway/tests/README.md](../server/live-gateway/tests/README.md) | Explains how to reproduce the disposable local SQL/Auth gateway regression gate and its safety limits. | Purpose header added; existing body retained |
 | [docs/DOCUMENTATION_AUDIT.md](DOCUMENTATION_AUDIT.md) | Records this audit and its complete inventory. | New audit record; not another current-state authority. |
 
+| [.github/pull_request_template.md](../.github/pull_request_template.md) | Records scope, documentation impact, base freshness, verification, and delivery gates for each PR. | New PR checklist template. |
+
 ## Documentation checks
 
-All 68 files have exactly one purpose statement. Current local document targets and heading anchors resolve; archived snapshot bodies are byte-identical after removing only their added purpose header. Whitespace and Markdown-only scope checks pass. No app rebuild or runtime tests were run for this documentation-only change. Independent review is pending.
+The original audit verified 68 purpose statements; the maintenance follow-up adds the PR template for a total of 69. Current local document targets and heading anchors resolve; archived snapshot bodies are byte-identical after removing only their added purpose header. Whitespace and Markdown-only scope checks pass. No app rebuild or runtime tests were run for this documentation-only change. Independent review is pending.
+
+## Keeping documents current through merges
+
+The follow-up adds the mandatory AGENTS gate, detailed branch/documentation procedure in DEVELOPMENT_RELEASE_WORKFLOW, a PR evidence checklist, and offline documentation checks in scripts/check_documentation.py. GitHub Actions runs the checks on PRs and main pushes after integration; hosted execution and required-check enforcement are not claimed here. Source review still owns factual accuracy. The checker is tooling only and introduces no app behavior or service deployment.

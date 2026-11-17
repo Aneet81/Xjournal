@@ -543,7 +543,7 @@ The original old nightly task only synced Sheets. Source inspection verifies the
 
 ## Focused checks
 
-- Documentation-only: check local Markdown links, archive preservation, changed-file scope and `git diff --check`; no app rebuild needed.
+- Documentation: run `python3 scripts/check_documentation.py`, its focused `test_check_documentation.py` suite, archive preservation, changed-file scope and `git diff --check`; no app rebuild is needed for prose/tooling-only work. The checker validates explicit purposes and inline local links/heading anchors, not factual freshness.
 - `MirrorJournalUnitTests` is the unit-only scheme. Run relevant tests first (for voice: `VoiceConversationTests`; cloud/date/import/migration have dedicated files in `MirrorJournalTests/`). Do not repeatedly rebuild working features without a new concern.
 - `MirrorJournal` also includes Simulator UI tests in `MirrorJournalUITests/`: synthetic isolated store via `JOURNAL_UI_TEST_ID`, no normal journal mutation or real cloud configuration. The Live Activity preview test checks the actual system panel and app End handler, not merely stale-card dismissal.
 - `MirrorJournal-LiveAI` is opt-in paid testing; inspect its current test source/scheme and provision a simulator Keychain key first. Use synthetic content, never send private archives as test fixtures. A key being stored is not proof it is valid.
