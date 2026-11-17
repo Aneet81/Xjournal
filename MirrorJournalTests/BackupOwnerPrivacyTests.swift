@@ -7,8 +7,13 @@ import XCTest
 private final class PrivacyAuthStorage: AuthLocalStorage, @unchecked Sendable {
     private let lock=NSLock()
     private var values:[String:Data]=[:]
+    private var storageUnavailable = false
+    var unavailable: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return storageUnavailable }
+        set { lock.lock(); defer { lock.unlock() }; storageUnavailable = newValue }
+    }
     func store(key:String,value:Data) throws { lock.lock(); defer { lock.unlock() }; values[key]=value }
-    func retrieve(key:String) throws -> Data? { lock.lock(); defer { lock.unlock() }; return values[key] }
+    func retrieve(key:String) throws -> Data? { lock.lock(); defer { lock.unlock() }; if storageUnavailable { throw NSError(domain: NSOSStatusErrorDomain, code: -25308) }; return values[key] }
     func remove(key:String) throws { lock.lock(); defer { lock.unlock() }; values[key]=nil }
 }
 private final class PrivacyHTTP: URLProtocol {
@@ -147,6 +152,37 @@ private final class PrivacyHTTP: URLProtocol {
         let backup=SupabaseBackup(defaults:defaults,client:client,diagnostics:diagnostics); await backup.configure(db)
         return (client,backup,db,defaults,transport,owner)
     }
+    func testUnavailableCredentialStoragePreservesPendingJournalAndRestoresSameOwnerAccess() async throws {
+        let (_, _, db, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        let storage = PrivacyAuthStorage()
+        func makeClient() -> SupabaseClient {
+            SupabaseClient(supabaseURL: URL(string: "https://privacy-fixture.invalid")!, supabaseKey: "synthetic",
+                options: .init(auth: .init(storage: storage, autoRefreshToken: false, emitLocalSessionAsInitialSession: true), global: .init(session: transport)))
+        }
+        let seeded = makeClient(); try await session(seeded, owner: owner)
+        defaults.set(owner.uuidString, forKey: "supabase.localOwner")
+        defaults.set(true, forKey: "supabase.approved." + owner.uuidString)
+        let entry = DailyEntry(date: .now); entry.journal = "Synthetic unsynced credential-failure note."
+        db.mainContext.insert(entry); try db.mainContext.save()
+        storage.unavailable = true
+        let blocked = SupabaseBackup(defaults: defaults, client: makeClient())
+        await blocked.configure(db)
+        PrivacyHTTP.calls = []
+        await blocked.sync(); await blocked.syncTurnCheckpoints()
+        XCTAssertFalse(blocked.signedIn)
+        XCTAssertNil(blocked.memoryScope)
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("sync_journal_records") || $0.hasSuffix("checkpoint_session_conversation") })
+        XCTAssertEqual(entry.journal, "Synthetic unsynced credential-failure note.")
+        XCTAssertTrue(defaults.bool(forKey: "supabase.approved." + owner.uuidString))
+        storage.unavailable = false
+        let restored = SupabaseBackup(defaults: defaults, client: makeClient())
+        await restored.configure(db)
+        XCTAssertTrue(restored.signedIn)
+        XCTAssertEqual(restored.profileScope, "account:" + owner.uuidString)
+        XCTAssertEqual(entry.journal, "Synthetic unsynced credential-failure note.")
+    }
+
     func testColdBackgroundThenForegroundRecoversPendingResultExactlyOnce() async throws {
         let (client, _, _, defaults, transport, owner) = try await fixture()
         defer { transport.invalidateAndCancel() }
