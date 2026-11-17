@@ -1,5 +1,7 @@
 # User prompt guide
 
+**Document purpose:** Guides interpretation, investigation and communication for owner requests; existing project contracts and approval rules remain authoritative.
+
 Instructions for the coding agent: translate the owner's natural-language messages into justified work that fits the existing application. Read and apply this guide for every owner message. A quick interpretation is always required; deeper investigation is required before edits and should match the task's impact. A simple question or progress update does not require a codebase audit.
 
 The owner may speak informally, describe symptoms, suggest a cause, or change an earlier report. They do not need to know whether the work is a bug fix, feature, test, configuration change, or explanation. You are responsible for understanding the desired outcome and determining what work, if any, is justified.

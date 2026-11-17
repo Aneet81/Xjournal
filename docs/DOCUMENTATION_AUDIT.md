@@ -6,7 +6,7 @@
 
 GitHub main `41cf38221b9fd23845ef67814414b4f03e31a717` was verified on November 17, 2026; PR #30 merged November 16. All **67 Markdown files tracked in that baseline** are accounted for below, including root guides, feature contracts, release drafts, gateway documentation, and historical snapshots. This audit adds this file and the PR checklist template, bringing the branch inventory to 69 Markdown documents. Untracked/ignored private documents, dependency caches, and other worktrees are not repository documentation and were not edited.
 
-At the original audit PR #31 at `70807c3` was open; base refresh now includes its merge `05246a5` and recovery follow-up. Draft PR #32 contains `docs/USER_PROMPT_GUIDE.md`, which was read and prepared separately in that PR; it is absent from this baseline and intentionally not copied here. Update its purpose header and resolve AGENTS overlap when integrating the two documentation PRs. PR #32 is not treated as merged coverage. The original 67-file inventory below remains the audit baseline; base-refresh validation now covers 71 files.
+At the original audit PR #31 at `70807c3` was open; base refresh now includes its merge `05246a5` and recovery follow-up. PR #32 now integrates `docs/USER_PROMPT_GUIDE.md` with its purpose header and existing AGENTS guidance. Its merge remains pending until authorized delivery completes. The original 67-file inventory below remains the audit baseline; base-refresh validation now covers 71 files.
 
 ## Confirmed stale claims and disposition
 
