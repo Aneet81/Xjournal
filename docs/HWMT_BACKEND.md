@@ -1,5 +1,7 @@
 # Scheduled backend HWMT
 
+**Document purpose:** Explains the scheduled backend HWMT worker, tables, ownership handover, and deployment/pause procedure. It separates the recorded baseline deployment from newer undeployed readiness and consent changes.
+
 ## Current stage
 
 Production migrations `20261109040948_scheduled_backend_hwmt` and `20261109041142_enable_hwmt_cron` are deployed. Edge worker version 1 is active with private secret authentication. One named minute cron job is active and returned HTTP 200 / idle; unauthenticated HTTP returns 401. The owner explicitly approved using the existing project OpenAI key privately in Supabase and completed CLI sign-in. Private secret provisioning passed; no values are in Git or logs. Existing five data-table fingerprints remained identical after schema deployment, and hosted rollback tests leave no synthetic users/settings/jobs. No user schedule is enabled yet. Signed build 18 is installed with protected data verified; the owner's chosen schedule acknowledgment and closed-phone acceptance remain pending.

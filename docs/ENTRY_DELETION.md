@@ -1,5 +1,7 @@
 # Entry deletion, retention and uninstall checkpoint
 
+**Document purpose:** Records observed deletion, restoration, sign-out, and uninstall boundaries, plus an unimplemented deletion proposal. Use it to identify product decisions and safety requirements before designing an actual deletion feature.
+
 ## Engineering brief
 
 Goal: establish real per-entry deletion/retention/uninstall behavior using disposable fixtures, without deleting user data or guessing deletion scope. Current code has no per-entry delete UI/RPC/tombstone protocol. Outcome: reproducible local/SQL boundary tests and an explicit design/gate, not an unsafe Delete button. Approach: inspect actual stores, keys, readers/writers and FKs; simulate local removal/restore, cloud deletion/retry and existing retired-session protection. Only confirmed safe defects would change runtime. Acceptance: distinguish absence from deletion, surface resurrection/dependency limits, preserve existing behavior. Verification: synthetic SwiftData and new unlinked PostgreSQL database with full current migrations, no hosted connection/credentials. Rollback: test/docs-only change; no schema/store release. Open decisions: whether entry means a whole dated journal or a source session, which related evidence to erase, undo/retention period and external-copy handling.
@@ -20,7 +22,7 @@ Independent branch `feature/entry-deletion-audit` from PR #1 (`2dd418f`). Do not
 | Cloud profile_decisions / local profile/timing/recent caches | owner; source references are JSON/app logic, not day FKs | No automatic cascade from journal day. Decide removal/rebuild/redaction of derived context; otherwise facts may remain after source deletion. |
 | Audio | app-owned CAF + recovery/cleanup ledger | Conditional two-day execution cadence, not fixed maximum age. Existing holds/unmanaged recordings remain. No proven secure erase or backup erasure. |
 | Diagnostics / usage / credentials | separate owner partitions/files/Keychain | Diagnostics bounded to 2,000 events/1 MiB per partition, at most four partitions, seven-day pruning when code runs. Usage/credentials have different retention. Not a per-entry cloud deletion mechanism. |
-| Google Sheet / private exports / OS and server backups | independent copies | Sheet sync is paused and its protocol has no delete. Deleting a row elsewhere does not clear these copies. No propagation or configured backup-expiry proof. |
+| Google Sheet / private exports / OS and server backups | independent copies | Sheet sync is retired; its historical protocol had no delete. Deleting a row elsewhere does not clear these copies. No propagation or configured backup-expiry proof. |
 
 These are source/migration facts, not a new hosted schema audit or physical phone observation. No hosted calls were needed in this task. The retirement tombstones protect only explicitly retired raw test-session identities; no general journal-day/account deletion tombstone exists. They preserve phone copies deliberately and are not an erasure feature.
 

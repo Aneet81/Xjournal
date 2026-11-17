@@ -1,3 +1,5 @@
+**Document purpose:** Historical reference: preserves pre-consolidation the earlier on-device whole-day recording workflow. The original body below is retained as evidence, not current instructions; begin new work with the repository-root AGENTS.md.
+
 # Whole-day recording: implementation and acceptance
 
 ## October 7, 2026

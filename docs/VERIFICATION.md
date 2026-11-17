@@ -1,8 +1,16 @@
 # Verification and operating notes
 
+**Document purpose:** Defines operating and acceptance procedures and preserves source-specific test, installation, and service evidence. Dated results and old backup steps are historical observations, not fresh passes or current installation requirements.
+
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
-## Workflow ownership restructuring — local verification
+## Current evidence boundary
+
+Main `41cf382` includes PR #30, merged November 16. The source-specific verification records below preserve earlier candidate conditions and do not imply a new run, current profile validity, or installation. PR #31 (`70807c3` at this audit) is open with further recovery checks; inspect that branch's evidence before claiming those tests apply to main. Build 42 remains the latest recorded installation; build 43 installation is not established. Follow the current device-update policy, not historical phone-backup prerequisites.
+
+The operating sections (Focused checks, Acceptance for behavior changes, Installation and recovery, and Device installation and test handoff) guide new authorized work. Dated incident/build sections are evidence records; never replay their deployment or deletion actions as instructions.
+
+## Workflow ownership restructuring — recorded pre-merge verification
 
 Candidate branch `refactor/workflow-ownership`, based on main `a4b6435` plus docs `2edce69`. [Stage tracker](WORKFLOW_IMPLEMENTATION.md) records baseline and focused evidence. Integrated offline test result `/tmp/workflow-integrated.xcresult`: **684 XCTest + 11 Swift Testing pass**, zero failures, no compiler warnings. Paid Live/native Supabase/private-archive opt-in tests excluded. Synthetic stores only; no phone-data copy, paid call, production data/schema/configuration change or deployment.
 
@@ -544,7 +552,6 @@ The original old nightly task only synced Sheets. Source inspection verifies the
 xcodebuild test -project MirrorJournal.xcodeproj -scheme MirrorJournalUnitTests \
   -destination 'platform=iOS Simulator,id=<available-simulator-id>' \
   -only-testing:MirrorJournalTests/VoiceConversationTests
-node --test GoogleAppsScript/JournalSync.test.cjs
 python3 scripts/verify_archive.py <original.docx> <private-archive.json>
 ```
 
@@ -556,15 +563,15 @@ Archive verification compares dates/cells without printing journal text. Keep so
 - Repeat/retry: second talk appends; same event/job retry does not duplicate; failed extraction retains pending conversation/audio; relaunch recovers. Check pinned date around midnight and unresolved old-recovery edit boundary.
 - Storage: original on-disk schema upgrade, reopen, retain text/ratings/import versions. Database opening/save failure must be retryable without resetting data or claiming success.
 - Calendar/manual: rate/change/clear, relaunch, inspect colors, read old dates inline, today/yesterday editable only, future disabled, manual hidden by default. Historical blank date must not create a record.
-- Cloud: compare the exact current dated local snapshot with the actual Sheet; repeat update with a new revision and retry the old submission. Exactly one row/date, matching fields/receipt, edits during upload still pending. Historical Sheets procedure is retired; see [retirement](SHEETS_RETIREMENT.md).
+- Cloud: verify current Supabase session/revision acknowledgment, organized journal and receipt separately; retry without duplicate application and keep newer local edits pending until their matching acknowledgment. Use isolated synthetic services for automated checks. Historical Sheets procedures are retired; see [retirement](SHEETS_RETIREMENT.md).
 - Lock Screen: start while unlocked, connect, lock, hear continuing talk, see public panel/timer, tap End and confirm actual session stops. Audio route quality requires physical checks.
 - Reflection: minimum words, imported-only exclusions, pending-session gating, once/completed-day, source revision, failures retain journals. Extraction has no once/day lockout.
 
 ## Installation and recovery
 
-Use only root Xcode project. Before schema changes, privately back up the app's store/WAL and recoverable audio, verify backup completeness, then install in place. Never uninstall/reset as a repair. Development profiles for app and widget can expire; inspect current signing/account state before requesting trust or sign-in. Unlock is needed for launch/test actions when iOS blocks them.
+Use only root Xcode project. For schema-bearing updates, follow the [device-update coverage/risk preflight](DEVICE_UPDATE_POLICY.md), preserve existing data and backups, flag unsynced/local-only coverage gaps, and install in place. Do not create or require a phone-to-Mac snapshot. Never uninstall/reset as a repair. Development profiles for app and widget can expire; inspect current signing/account state before requesting trust or sign-in. Unlock is needed for launch/test actions when iOS blocks them.
 
-Inspect diagnostics without exposing personal text: Debug health reports show store counts/save/configuration state; live diagnostics show audio frames/routes/queued playback. No keys/transcripts in logs. Health counts/zero pending do not prove a newly completed conversation or current Sheet contents.
+Inspect diagnostics without exposing personal text: Debug health reports show store counts/save/configuration state; live diagnostics show audio frames/routes/queued playback. No keys/transcripts in logs. Health counts/zero pending do not prove a newly completed conversation or matching Supabase session and organized-journal receipts.
 
 If a failure concerns `MirrorJournalUITests-Runner` and missing XCTest, distinguish test-runner launch from app launch. Run tests through Xcode Product → Test or xcodebuild, and open Journal Voice for ordinary use. Earlier runner crash did not establish an app crash.
 

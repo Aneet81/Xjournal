@@ -1,8 +1,10 @@
 # Current status and open items
 
+**Document purpose:** Records current integration, delivery evidence, unresolved gaps, and blockers. Historical sections retain what was known at each stage; they do not supersede the current delivery baseline.
+
 ## Current delivery baseline
 
-As of November 15, 2026, GitHub main is `a4b64358453385e2253403e7bbb52d821de2c110`. PR #29 is merged; its source `c513626` has the same tree. PR #28 integrated the voice/typed stack; #17–#21 and #26–#27 are closed/superseded rather than independently merged. #4/#5 are closed and their combined work is integrated through #11. No PR was open in the read-only inventory of #1–#29. This documentation branch is new work, not another unresolved implementation stack.
+Audit baseline November 17, 2026: GitHub main is `41cf38221b9fd23845ef67814414b4f03e31a717`, the November 16 merge of PR #30. PR #29 previously merged as `a4b6435`; its source `c513626` has the same tree as that earlier baseline. PR #28 integrated the voice/typed stack; #17–#21 and #26–#27 are closed/superseded rather than independently merged. #4/#5 are closed and their combined work is integrated through #11. The earlier inventory of #1–#29 is resolved. Current open PRs at this audit are #31 (safety follow-up, head `70807c3`) and draft #32 (user prompt guide); neither is part of merged main. This documentation audit is independent work.
 
 PR #29's [Codex receipt](https://github.com/Aneet81/Xjournal/pull/29#issuecomment-6900660846) reviews `c5136265b9` with no major issues. Its [installation record](https://github.com/Aneet81/Xjournal/pull/29#issuecomment-6900701630) confirms SELF TALK 1.0/build 42, existing `com.aneet.mirrorjournal` identity, in-place update and no phone-data copy. Post-install physical Settings/save acceptance is not recorded. No hosted Apps Script or backend deployment accompanied the removal. [Verification](VERIFICATION.md#google-journal-sync-retirement).
 
@@ -10,9 +12,15 @@ Owner feedback records build 39 organizing after date recall, a subsequent rough
 
 Gateway/native consent/account code and release-resource/privacy work are integrated in main. Hosted gateway activation, own-session authority RPC and scheduled-consent handover remain separate release gates; no fresh production settings inspection is claimed. Release credential routing fails closed when its gateway is not configured. [Ordered assessment and concrete proposals](ARCHITECTURE_FOLLOW_UP.md) distinguishes existing tests from unverified integration/deployment coverage.
 
-## Workflow restructuring in progress
+## Workflow restructuring — merged; delivery and safety follow-up separate
 
-The approved behavior-preserving plan is implemented on `refactor/workflow-ownership`, based on the baseline above. Lifecycle, cloud authority/read/checkpoint/snapshot components, closed-session completion and shared typed organization have passed focused and integrated verification. [Stage tracker](WORKFLOW_IMPLEMENTATION.md) records exact local checks and review findings. This work is not merged, deployed or installed; the build-42 delivery evidence remains the last installation record. Storage schemas, wire formats, voice/model and hosted configuration are unchanged. PR #30 contains the implementation: 684 XCTest + 11 Swift Testing and 4 synthetic UI cases pass; independent review has no remaining confirmed blocker. Signed Debug build 43 is prepared and unsigned Release compilation/resource validation passes. Merge approval, connection/idle preflight, installation and physical acceptance remain pending.
+PR #30 is merged. Lifecycle, cloud authority/read/checkpoint/snapshot components, closed-session completion, and shared typed organization retain the recorded 684 XCTest + 11 Swift Testing and four synthetic UI passes. [Stage tracker](WORKFLOW_IMPLEMENTATION.md) preserves the evidence and review corrections; these are recorded results, not a fresh rerun during this audit. Storage schemas, wire formats, voice/model and hosted configuration are unchanged by that restructuring.
+
+The latest recorded installation remains build 42. Build 43 has signing and resource-check preparation evidence, but no installation or physical acceptance is established here. Open PR #31 adds selected persistent reopen, real-runtime background-to-foreground, unavailable-credential, and termination/relaunch checks. Read its exact reviewed head and evidence before delivery; do not claim those additions are in main or that they prove iOS scheduling, every interrupted disk write, storage-full behavior, or real locked-device Keychain recovery. No service was deployed by either source restructuring or this audit.
+
+## Documented intent and source mismatch
+
+Requirements still asks to preserve an explicit new-capture disable choice. Current `VoiceJournalCoordinator.start` enables capture for every saved Talk, and SupabaseSettingsView exposes upload pause without that disable switch. The current capture contract accurately describes source behavior. This audit preserves the owner requirement rather than treating implementation as automatic authorization to remove it; resolve intended disable behavior before changing either code or that constraint.
 
 ## Historical checkpoint evidence
 

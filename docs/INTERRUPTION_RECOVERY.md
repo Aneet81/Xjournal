@@ -1,5 +1,7 @@
 # Interrupted-call recovery
 
+**Document purpose:** Explains current interrupted-capture transcription, append-once recovery, retry persistence, and conditional audio cleanup. Historical source-choice behavior is retained in History for compatibility, not applied to every new session.
+
 ## Current local workflow
 
 Normal End uses live captions. An interrupted or failed capture uses the existing on-device microphone transcriber after capture stops. Its result is appended unchanged once to the live script, without a recovery heading, mismatch gate, fuzzy merge or semantic deduplication. Existing saved candidates are reused instead of discarded. Repeated words remain. The approved optional `recoveryStartUTF8` position sits outside transcript text so restoration attributes the appended tail to the user; the organizer receives only the script.

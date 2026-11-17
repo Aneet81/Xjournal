@@ -1,3 +1,5 @@
+**Document purpose:** Historical reference: preserves pre-consolidation Google Sheets sync and deployment instructions. The original body below is retained as evidence, not current instructions; begin new work with the repository-root AGENTS.md.
+
 # Journal Voice Google sync
 
 `JournalSync.gs` is the credential-free, tested server body. In the Apps Script editor, retain the owner's existing `SYNC_TOKEN` and `SPREADSHEET_ID` declarations above it. Never commit their values. Save, then edit the existing deployment and select **New version**; saving alone does not update its `/exec` URL. Preserve existing execute-as/access settings.

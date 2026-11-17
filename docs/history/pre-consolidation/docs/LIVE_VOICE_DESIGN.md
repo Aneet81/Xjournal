@@ -1,3 +1,5 @@
+**Document purpose:** Historical reference: preserves pre-consolidation the early live-voice design and rollout. The original body below is retained as evidence, not current instructions; begin new work with the repository-root AGENTS.md.
+
 # Journal Voice: live conversation design
 
 ## October 28 real journal activation

@@ -1,6 +1,10 @@
 # Latest-build review and remaining goal
 
+**Document purpose:** Preserves the November 7 build review, fixes, and priority assessment at that source baseline. Despite its filename, it is not the latest installed-build inventory; consult Status and current feature contracts.
+
 This is an incremental implementation of the owner's November 7 full brief, not a claim that all priorities A–E are complete. The local Swift project remains canonical. Build 9 is the latest verified installed version, source `8ae7768`. Approved additive profile backup and shared day/session reading are now implemented and verified. Installation, normal launch and saved-content preservation passed; physical Talk/offline/lock and profile-choice acceptance remain unverified. No paid model call or private-content benchmark was used. Hosted synthetic checks rolled back completely; existing data fingerprints remain unchanged.
+
+Historical scope: the original body records its named source stage. Later schema-4 capture, approved legacy cloud retirement, profile-decision backup, and PR #30 ownership changes supersede relevant defaults and pending-work claims. Consult [current architecture](ARCHITECTURE.md) and [delivery status](STATUS.md#current-delivery-baseline) before acting; this record does not authorize old migrations, backup copies, or repeated work.
 
 ## Findings by perspective
 

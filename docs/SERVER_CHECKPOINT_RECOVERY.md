@@ -1,6 +1,10 @@
 # Reconciled server checkpoint recovery
 
+**Document purpose:** Preserves the earlier daily-v2 server-copy discovery and reviewed acceptance protocol used by retained compatibility paths. Its old cloud tables and activation assumptions are not the current schema-4 upload or production repair procedure.
+
 Local staged implementation only; new capture remains off by default under the durable local canary control; retained outboxes load even when it is off. No production deployment, installation, schema migration or deletion was performed. [Status](STATUS.md) records the current gate; [verification](VERIFICATION.md#server-checkpoint-recovery-november-6) separates local proof from hosted/physical acceptance.
+
+Historical scope: the original body records its named source stage. Later schema-4 capture, approved legacy cloud retirement, profile-decision backup, and PR #30 ownership changes supersede relevant defaults and pending-work claims. Consult [current architecture](ARCHITECTURE.md) and [delivery status](STATUS.md#current-delivery-baseline) before acting; this record does not authorize old migrations, backup copies, or repeated work.
 
 ## Discovery and quarantine
 

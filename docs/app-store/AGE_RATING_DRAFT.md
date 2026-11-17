@@ -1,5 +1,7 @@
 # Age rating and content disclosures — draft, not submitted
 
+**Document purpose:** Records draft age/content questionnaire answers, supporting evidence, and unresolved audience and AI-safety decisions. It is not a submitted questionnaire, assigned rating, or verified content-safety policy.
+
 Reviewed November 11, 2026 against PR #1 source `ab96a18`. This independent documentation branch depends on PR #1 (`feature/full-transcript-organization`); it does not merge other release work or set an App Store rating. No App Store Connect questionnaire was opened or changed. Public Apple documentation is the reference, not a captured authenticated questionnaire; confirm the actual labels/options on the release candidate before submission.
 
 ## What the app actually does

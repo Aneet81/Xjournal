@@ -1,5 +1,7 @@
 # Durable local main checkout
 
+**Document purpose:** Explains the guarded source-only release checkout, sync helper, launcher, and recorded installation evidence. It neither selects an approved app release nor proves the local checkout is currently synchronized.
+
 ## Purpose and location
 
 The Mac's source-only release area is `/Users/aneetkc/Developer/Xjournal-Release`. Its `checkout/MirrorJournal.xcodeproj` is the repository's existing root project, in an **independent clone** of `git@github.com:Aneet81/Xjournal.git`. It has separate Git metadata; periodic fetches do not update development refs, branches, index or files. Development remains at `/Users/aneetkc/Documents/Codex/2026-09-26/build-ios-apps-plugin-build-ios`, including its untracked `server/` work.

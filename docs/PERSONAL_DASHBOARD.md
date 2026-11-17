@@ -1,5 +1,7 @@
 # Personal dashboard
 
+**Document purpose:** Explains the separate read-only owner web dashboard, authentication, metadata projections, and test/deployment procedure. It cannot establish phone activity, unsent local state, or native-app acceptance.
+
 `admin/` is a static, read-only personal overview for the existing owner account. It is separate from the iPhone build and uses Vercel Hobby for personal, noncommercial use. No AI request, paid plan, new table, new permission or phone telemetry is introduced.
 
 ## Access and data

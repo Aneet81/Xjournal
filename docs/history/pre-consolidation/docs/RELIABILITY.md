@@ -1,3 +1,5 @@
+**Document purpose:** Historical reference: preserves pre-consolidation migration, voice, and Sheets reliability incidents. The original body below is retained as evidence, not current instructions; begin new work with the repository-root AGENTS.md.
+
 # Journal Voice reliability repair — updated October 3, 2026
 
 ## Device startup failure and migration fix

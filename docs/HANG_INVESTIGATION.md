@@ -1,5 +1,7 @@
 # Recurring app hang investigations
 
+**Document purpose:** Records evidence, diagnoses, fixes, and limits for specific responsiveness incidents. Measurements and device results apply to their named builds and workloads, not a guarantee that all hangs are resolved.
+
 The original backup hang in builds 1/3/4 was fixed by avoiding discarded legacy raw snapshots in active backup. That repair remains present in build 29. It was not a guarantee against unrelated later main-thread work. The build-29 history and build-30 audio findings and local follow-ups are below; earlier installation evidence remains historical.
 
 ## Build 40 live-caption checkpoint pause
