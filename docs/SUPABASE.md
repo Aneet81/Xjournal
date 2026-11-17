@@ -1,21 +1,23 @@
 # Supabase backend
 
+**Document purpose:** Defines the cloud data contract, table relationships, authentication, synchronization, restoration, and migration boundaries. Historical schema stages and undeployed candidates are explicitly separate from the active cloud contract.
+
 For development installs/updates, follow [Device-update policy](DEVICE_UPDATE_POLICY.md): use existing acknowledged Supabase coverage and disclose gaps; do not create phone-to-Mac app-data snapshots. In-memory cloud payload snapshots and optional verification of an already-existing private export are separate from the retired pre-install copy requirement.
 
 Owner-approved November 2, 2026. [Requirements](../REQUIREMENTS.md) owns behavior; [Status](STATUS.md) separates deployed schema, builds and actual user acceptance.
 
 ## What syncs
 
-SwiftData remains the immediate offline store. Supabase backs up journal snapshots, **Health / Wealth / Mood / Time only**, one compact raw session per real Talk, both speakers’ complete speaker-labelled transcript, and per-session organization receipts. Unmarked old development sessions, legacy drafts and all audio stay local. Existing Sheets journal-only sync remains independent.
+SwiftData remains the immediate offline store. Supabase backs up journal snapshots, **Health / Wealth / Mood / Time only**, one compact raw session per real Talk, both speakers’ complete speaker-labelled transcript, and per-session organization receipts. Unmarked old development sessions, legacy drafts and all audio stay local. Google journal sync is retired; existing external copies and credentials are untouched.
 
-`SupabaseBackup` owns email sign-in, preview/approval, immutable snapshots, revision receipts, pause/retry and restore. `SupabaseSnapshots` maps all fields without normalizing old time/hour strings. `SupabaseSettingsView` is pushed from Settings; no extra tab or normal-screen transcript display. Automatic backup runs every 30 seconds while active and after a saved talk; iOS background delivery is not guaranteed. In-flight changes remain different from the acknowledged hash for the next pass. Sheets success never acknowledges Supabase, or vice versa.
+`SupabaseBackup` is the observable operation façade. `SupabaseAccountSession` owns Auth/generation, `CloudJournalReader` reads, `CloudCheckpointSync` dispatches checkpoints, and `CloudSnapshotStore` owns snapshot/restore work. `SupabaseSnapshots` maps all fields without normalizing old time/hour strings. `SupabaseSettingsView` is pushed from Settings; no extra tab or normal-screen transcript display. Automatic backup runs every 30 seconds while active and after a saved talk; iOS background delivery is not guaranteed. In-flight changes remain different from the acknowledged hash for the next pass. Legacy Sheets flags do not acknowledge Supabase.
 
 ## Save and upload timing
 
 - Start and every received user/assistant caption fragment save immediately to SwiftData; microphone audio stays local. Local persistence protects against network loss/restart and is not proof of cloud receipt.
 - End freezes the final script locally. A matching raw session/revision acknowledgment precedes the full organizer request. The provider result persists before one atomic journal/receipt application; the joint cloud digest acknowledgment is recorded for audio cleanup. Older partial checkpoints remain compatibility data. [Recovery contract](ORGANIZATION_RECOVERY.md).
-- Raw session checkpoints run independently of extraction, including pending/read-only organization; new legacy conversation/fragment snapshot uploads are disabled. Approved, signed-in backup retries every 30 seconds while the app is active and is requested when a processed talk changes `savedDay`. Background/locked UI does not guarantee this foreground timer will run; the current nightly BG handler only drains Sheets. Do not claim guaranteed cloud delivery on End/background.
-- Sheets receives committed daily journal snapshots only (including supported partial progress), immediately after processing commits and through the existing foreground/manual/nightly retry queue. It never receives raw conversation dialogue. Its pending counter is about those daily snapshots, not failed/pending talks.
+- Raw session checkpoints run independently of extraction, including pending/read-only organization; new legacy conversation/fragment snapshot uploads are disabled. Approved, signed-in backup retries every 30 seconds while the app is active and is requested by durable organization completion independently of the `savedDay` navigation signal. Background/locked UI does not guarantee this foreground timer will run; `JournalAppRuntime.runBackground` performs the existing HWMT/backup scope. Do not claim guaranteed cloud delivery on End/background.
+- No active Google journal-sync sender, settings, or Apps Script tools remain. Retained SwiftData legacy sync fields are compatibility data, not a second active queue. [Retirement](SHEETS_RETIREMENT.md).
 
 ## Scheduled HWMT backend — deployed, user activation pending
 
@@ -23,7 +25,7 @@ The deployed migration adds three owner-scoped tables: one schedule per Auth own
 
 ## Manual journal input
 
-Journal plus/time saves commit locally before requesting the existing owner-approved `sync()` path. No organizer or other model call is made by saving. Offline/paused/unapproved backup retains the local entry and uses existing retry/approval behavior; local success is not cloud acknowledgment. Optional `wakeEditedAt` and `sleepEditedAt` payload fields preserve the per-field manual edit limit on cloud restore; missing historical values decode as nil. These are properties of the existing owner/day journal, not new tables or relationships. An old app that rewrites the payload can omit these markers; this is an app-level limit, not a database-enforced cross-version lock.
+Journal plus/time saves commit locally before requesting the existing owner-approved `sync()` path. A typed addition also persists a local organization job and later uses the shared organizer when idle and consent permits; a scalar time save makes no model call. Offline/paused/unapproved backup retains the local entry and uses existing retry/approval behavior; local success is not cloud acknowledgment. Optional `wakeEditedAt` and `sleepEditedAt` payload fields preserve the per-field manual edit limit on cloud restore; missing historical values decode as nil. These are properties of the existing owner/day journal, not new tables or relationships. An old app that rewrites the payload can omit these markers; this is an app-level limit, not a database-enforced cross-version lock.
 
 ## Schema-4 rollout
 
@@ -58,7 +60,7 @@ This is **not end-to-end encryption**: project administrators retain database ac
 
 In **Settings → Supabase**, sign in with the owner email → Review records to back up → inspect counts and three sample days → Approve upload and enable backup. No journal upload happens merely from signing in. Original DOCX/JSON/store backups stay intact and ignored by Git.
 
-Each bounded batch (50 records) is a transaction through `sync_journal_records`. Stable keys prevent duplicate days/events. Identical payload retries return the same revision. Changed payloads must supply the last acknowledged server revision; stale or unknown conflicting copies stop with an error. Parent tables precede children. Partial network progress is safe to resume; there is no claim of one global transaction for the entire archive. Successful server receipts are persisted separately from Sheets flags.
+Each bounded batch (50 records) is a transaction through `sync_journal_records`. Stable keys prevent duplicate days/events. Identical payload retries return the same revision. Changed payloads must supply the last acknowledged server revision; stale or unknown conflicting copies stop with an error. Parent tables precede children. Partial network progress is safe to resume; there is no claim of one global transaction for the entire archive. Successful server receipts are independent of retained legacy Sheets fields.
 
 Cloud restore is explicit: review counts/sample → Restore missing records. A differing existing local record stops the entire local transaction, preserving both copies. Missing-only restore is conservative, not automatic multi-device conflict resolution. There is no general conflict editor; the separate original-date review changes verified local day pins only. Audio is unavailable after cloud-only restore; received words/receipts remain. Download pagination is 500 rows; pause remote editing during a full restore (no cross-request snapshot guarantee).
 
@@ -68,7 +70,7 @@ Cloud restore is explicit: review counts/sample → Restore missing records. A d
 - Run `supabase/tests/owner_isolation.sql` against a test project, or via MCP on this empty project: all synthetic users/records are enclosed in a rollback. It checks anonymous/nonowner denial, spoofing, idempotence, stale/missing revisions, four-pillar restriction, foreign keys and batch rollback. Never add private fixtures.
 - Real acceptance: sign in, preview/approve, read back counts and exact source fields in Table Editor; submit a second talk and retry to confirm a second session row and the same organized journal day; pause network and reconnect; restore into an isolated test store. Initial owner sign-in/preview approval/upload/readback passed November 2: 998 cloud records, 10,302 fields, zero mismatches against a fresh phone store. A newly recorded talk and separate physical-device restore remain acceptance checks.
 - For content readback, `scripts/supabase_backup_manifest.py <private-store> <private-output.json> --timezone America/New_York` creates typed field fingerprints and numeric timestamps without exporting diary words. Compare all records/parent/date keys through owner-scoped SQL reads; metadata timestamps allow one microsecond of numeric tolerance. Output identifiers/hashes still belong under ignored private work paths.
-- To stop cloud writes, Pause Supabase backup or Sign out. Local saving and Sheets remain. Do not drop tables/reset the local store as rollback.
+- To stop cloud writes, Pause Supabase backup or Sign out. Local saving and pending work remain; Sheets sync is retired. Do not drop tables/reset the local store as rollback.
 
 ## Current hosted Auth notes
 

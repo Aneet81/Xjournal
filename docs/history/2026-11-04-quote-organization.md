@@ -1,5 +1,7 @@
 # Superseded quote-based organization and recovery
 
+**Document purpose:** Historical reference: preserves the superseded quote-validation organization workflow. It is not current operating guidance; follow root AGENTS.md and the current feature contracts.
+
 Snapshot before the owner removed AI-generated supporting quotes. Reference only; current contract is [Organization recovery](../ORGANIZATION_RECOVERY.md).
 
 # Journal organization recovery

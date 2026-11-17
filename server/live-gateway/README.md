@@ -1,5 +1,7 @@
 # Journal GPT-Live relay — isolated candidate
 
+**Document purpose:** Defines the isolated AI gateway runtime, configuration, authorization, controls, and remaining deployment gates. Native integration is in main, but a configured, hosted, accepted service is a separate requirement.
+
 This is a localhost-tested server candidate, **not deployed, enabled in the iPhone, or ready for public traffic**. Native routing is implemented but disabled by the empty `JOURNAL_AI_GATEWAY_URL` build setting; nothing is installed or activated. See [credential checkpoint](../../docs/OPENAI_CREDENTIAL_CHECKPOINT.md) for all remaining routes and gates.
 
 `npm ci --ignore-scripts` then `npm test` runs real local WebSocket pairs with synthetic Auth/provider fixtures. Tests never load a real OpenAI key or contact OpenAI/Supabase. Node >=22, pinned `ws` 8.22.2 and lockfile; no install scripts.

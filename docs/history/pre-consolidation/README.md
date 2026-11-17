@@ -1,3 +1,5 @@
+**Document purpose:** Historical reference: preserves pre-consolidation project overview and former application flows. The original body below is retained as evidence, not current instructions; begin new work with the repository-root AGENTS.md.
+
 # Journal Voice
 
 Journal Voice is a private SwiftUI journal for recording a day one card at a time, seeing calendar ratings, and reviewing AI findings. Journal entries are stored locally with SwiftData. A token-protected Google Apps Script can back up completed entries to the owner's private Google Sheet.

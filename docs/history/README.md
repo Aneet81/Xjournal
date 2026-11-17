@@ -1,8 +1,10 @@
 # History: reference only
 
+**Document purpose:** Indexes superseded documentation and explains how to use historical evidence safely. Archived instructions and dated acceptance gates do not override current root instructions or contracts.
+
 These are superseded snapshots, not current instructions. Start at [AGENTS.md](../../AGENTS.md), [Requirements](../../REQUIREMENTS.md) and [Status](../STATUS.md). Archived claims may contradict each other; they intentionally preserve the sequence before consolidation.
 
-The November 1, 2026 consolidation preserved the following files byte-for-byte from commit `d5dfd04`, including all dated overrides, owner constraints/non-goals, original links, evidence and unresolved-at-the-time blockers:
+The November 1, 2026 consolidation preserved the original bodies of the following files from commit `d5dfd04`. The documentation-purpose audit adds a clearly separate purpose header to each snapshot; its original body remains unchanged, including all dated overrides, owner constraints/non-goals, original links, evidence and unresolved-at-the-time blockers:
 
 - [AGENTS](pre-consolidation/AGENTS.md)
 - [README](pre-consolidation/README.md)

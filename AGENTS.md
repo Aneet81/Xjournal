@@ -1,5 +1,7 @@
 # Journal Voice: start here
 
+**Document purpose:** Defines mandatory repository instructions, privacy constraints, approval gates, and which documents the coding agent must consult. It governs work in this repository; historical instructions are reference only.
+
 At the beginning of each new task, and after context compaction, read ENGINEERING_PRINCIPLES.md and apply its engineering philosophy throughout your work.
 
 ## Repository and privacy rules
@@ -40,6 +42,7 @@ For every owner message, read and apply the [User prompt guide](docs/USER_PROMPT
 | [README.md](README.md) | Opening/building the project or orienting a new session. |
 | [REQUIREMENTS.md](REQUIREMENTS.md) | Before changing user-visible behavior, data handling or constraints. |
 | [Architecture and file map](docs/ARCHITECTURE.md) | Before choosing which source files to inspect or change. |
+| [Documentation audit](docs/DOCUMENTATION_AUDIT.md) | Purpose inventory and November 17 reconciliation baseline; historical versus current document boundaries. |
 | [Architecture follow-up](docs/ARCHITECTURE_FOLLOW_UP.md) | Ordered test-gap, release-dependency and architecture proposals; approval boundaries. |
 | [Status and open items](docs/STATUS.md) | Before continuing work, claiming something works, or asking for a blocker to be resolved. |
 | [Decisions](docs/DECISIONS.md) | Before changing a previous owner choice; distinguishes active, superseded and proposed decisions. |
@@ -56,6 +59,7 @@ For every owner message, read and apply the [User prompt guide](docs/USER_PROMPT
 
 ## Light upkeep
 
+- Keep documentation with its code change and recheck affected docs after updating a PR branch against its latest base. Before a merge, follow the mandatory [branch and documentation gate](docs/DEVELOPMENT_RELEASE_WORKFLOW.md#branch-and-documentation-gate); after an authorized merge, verify the merge result and record delivery status separately from deployment/installation. Automated document checks do not establish semantic accuracy.
 - Update the relevant living document when behavior, a decision, proof or a blocker meaningfully changes. Do not prepend dated overrides or duplicate the same rule in multiple files.
 - Requirements own intended behavior; architecture owns implementation; status owns evidence/gaps; decisions own rationale. Keep links between them.
 - Code establishes implemented behavior, not automatic completion of every requirement. Record a mismatch in Status rather than silently changing an owner constraint.

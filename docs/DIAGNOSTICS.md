@@ -1,5 +1,7 @@
 # Private technical diagnostics
 
+**Document purpose:** Defines the private technical-log contract, retention, controls, and procedure for a requested log inspection. These metadata logs are separate from journal, transcript, audio, and recovery evidence.
+
 The new `AppDiagnostics` trail is app-only, local and offline. It does not observe other iPhone apps, screen contents, general taps, browsing, OS activity or arbitrary network traffic. It is not remote monitoring. Installation/physical proof is recorded in [Status](STATUS.md); a prepared build is not an active phone logger.
 
 ## Collected metadata

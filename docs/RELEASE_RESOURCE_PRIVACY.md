@@ -1,5 +1,7 @@
 # Release resource privacy gate
 
+**Document purpose:** Defines the final-artifact resource privacy gate, its reproduction commands, and evidence limits. It prevents unapproved bundled resources but does not establish overall privacy compliance or release readiness.
+
 ## Engineering brief
 
 Goal: stop the private owner archive and accidental personal fixtures from entering distributable app bundles, preserving originals and existing user stores. Independent branch based on the current PR #1 journal workflow; no dependency on consent PR #5 or credential PR #4.
@@ -39,6 +41,6 @@ Ten synthetic checker tests pass (`/tmp/release-resource-python-final.log`), inc
 
 Initial experiments exposed the pre-sign sandbox/dependency issue described above; the final wrapper scans the finished product instead. A stale xctest plugin in the reused Release product was rejected and the inactive generated product retained before rebuilding fresh at the canonical path. Independent review reproduced missing-executable and silently unreadable-directory gaps; both now reject and regressions pass. The build/standalone checks do not semantically detect personal data intentionally placed in approved source/executables/metadata. They do not scan runtime user stores or alter backups. Final signed device/archive/export and physical startup remain unverified; no phone install, live change, paid request, deployment or merge occurred. Separate PR #4 credential hosting, PR #5 consent rollout and account-release gates remain open. No claim of overall App Store readiness.
 
-## Privacy-manifest follow-up candidate
+## Integrated privacy-manifest follow-up
 
-The separate `feature/app-privacy-manifest` audit adds the reviewed main app PrivacyInfo.xcprivacy to this strict allowlist and requires it to match source bytes. Its current artifact contains 19 approved files; the original 18-file proof above predates that addition. This does not permit arbitrary xcprivacy files in other locations or modify private-resource exclusions. [Draft labels, SDK gaps and current proof](APP_STORE_PRIVACY.md).
+The integrated `feature/app-privacy-manifest` audit added the reviewed main app PrivacyInfo.xcprivacy to this strict allowlist and requires it to match source bytes. Its current artifact contains 19 approved files; the original 18-file proof above predates that addition. This does not permit arbitrary xcprivacy files in other locations or modify private-resource exclusions. [Draft labels, SDK gaps and current proof](APP_STORE_PRIVACY.md).

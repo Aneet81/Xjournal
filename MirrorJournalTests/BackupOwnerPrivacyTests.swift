@@ -7,8 +7,13 @@ import XCTest
 private final class PrivacyAuthStorage: AuthLocalStorage, @unchecked Sendable {
     private let lock=NSLock()
     private var values:[String:Data]=[:]
+    private var storageUnavailable = false
+    var unavailable: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return storageUnavailable }
+        set { lock.lock(); defer { lock.unlock() }; storageUnavailable = newValue }
+    }
     func store(key:String,value:Data) throws { lock.lock(); defer { lock.unlock() }; values[key]=value }
-    func retrieve(key:String) throws -> Data? { lock.lock(); defer { lock.unlock() }; return values[key] }
+    func retrieve(key:String) throws -> Data? { lock.lock(); defer { lock.unlock() }; if storageUnavailable { throw NSError(domain: NSOSStatusErrorDomain, code: -25308) }; return values[key] }
     func remove(key:String) throws { lock.lock(); defer { lock.unlock() }; values[key]=nil }
 }
 private final class PrivacyHTTP: URLProtocol {
@@ -147,6 +152,103 @@ private final class PrivacyHTTP: URLProtocol {
         let backup=SupabaseBackup(defaults:defaults,client:client,diagnostics:diagnostics); await backup.configure(db)
         return (client,backup,db,defaults,transport,owner)
     }
+    func testUnavailableCredentialStoragePreservesPendingJournalAndRestoresSameOwnerAccess() async throws {
+        let (_, _, db, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        let storage = PrivacyAuthStorage()
+        func makeClient() -> SupabaseClient {
+            SupabaseClient(supabaseURL: URL(string: "https://privacy-fixture.invalid")!, supabaseKey: "synthetic",
+                options: .init(auth: .init(storage: storage, autoRefreshToken: false, emitLocalSessionAsInitialSession: true), global: .init(session: transport)))
+        }
+        let seeded = makeClient(); try await session(seeded, owner: owner)
+        defaults.set(owner.uuidString, forKey: "supabase.localOwner")
+        defaults.set(true, forKey: "supabase.approved." + owner.uuidString)
+        let entry = DailyEntry(date: .now); entry.journal = "Synthetic unsynced credential-failure note."
+        db.mainContext.insert(entry); try db.mainContext.save()
+        storage.unavailable = true
+        let blocked = SupabaseBackup(defaults: defaults, client: makeClient())
+        await blocked.configure(db)
+        PrivacyHTTP.calls = []
+        await blocked.sync(); await blocked.syncTurnCheckpoints()
+        XCTAssertFalse(blocked.signedIn)
+        XCTAssertNil(blocked.memoryScope)
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("sync_journal_records") || $0.hasSuffix("checkpoint_session_conversation") })
+        XCTAssertEqual(entry.journal, "Synthetic unsynced credential-failure note.")
+        XCTAssertTrue(defaults.bool(forKey: "supabase.approved." + owner.uuidString))
+        storage.unavailable = false
+        let restored = SupabaseBackup(defaults: defaults, client: makeClient())
+        await restored.configure(db)
+        XCTAssertTrue(restored.signedIn)
+        XCTAssertEqual(restored.profileScope, "account:" + owner.uuidString)
+        XCTAssertEqual(entry.journal, "Synthetic unsynced credential-failure note.")
+    }
+
+    func testColdBackgroundThenForegroundRecoversPendingResultExactlyOnce() async throws {
+        let (client, _, _, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "runtime-handoff-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        defaults.set(owner.uuidString, forKey: "supabase.localOwner")
+        defaults.set(true, forKey: "supabase.approved." + owner.uuidString)
+        // Prevent journal snapshot upload from claiming coverage; checkpoint transport remains real SDK + isolated HTTP.
+        PrivacyHTTP.journalRows = []
+        let storeURL = folder.appending(path: "journal.store")
+        let initial = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(url: storeURL))
+        let talk = VoiceConversation(date: .now); talk.isJournalSession = true; talk.endedAt = .now; talk.closeConfirmed = true
+        initial.mainContext.insert(talk)
+        let day = try VoiceConversationStore.resolveDayKey(for: talk, context: initial.mainContext)
+        let captureURL = folder.appending(path: "capture")
+        let capture = ConversationTurnCapture(enabled: true, directory: captureURL)
+        capture.begin(id: talk.id, startedAt: talk.startedAt, dayKey: day)
+        let event = try LiveVoiceEvent(data: Data(#"{"type":"session.input_transcript.delta","event_id":"handoff","delta":"Synthetic handoff note.","start_ms":0,"end_ms":100}"#.utf8))
+        capture.receive(event, sessionID: talk.id); capture.finish(id: talk.id, confirmed: true)
+        try capture.prepareFullTranscriptUpload(sessionID: talk.id)
+        let package = try capture.transcriptPackage(sessionID: talk.id)
+        PrivacyHTTP.checkpointRevision = package.revision
+        talk.state = "pending"; talk.hwmtRestoredSession = try JSONEncoder().encode(package)
+        try initial.mainContext.save()
+        let recoveryURL = folder.appending(path: "recovery")
+        let ledger = AudioRecoveryLedger(directory: recoveryURL)
+        try ledger.register(id: talk.id, audioName: talk.audioName)
+        try ledger.freezeTranscript(id: talk.id, package: package)
+        let fields = FullJournalFields(wakeUp:"",studyHours:"",workHours:"",didRight:"",learned:"",forTomorrow:"",journal:"Synthetic handoff note.",didWrong:"",bedtime:"",rating:nil)
+        try ledger.saveOrganizedFields(id: talk.id, revision: package.revision, fields: fields)
+        // Cold graph and reopened stores, with normal runtime startup enabled despite the unit-host flag.
+        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(url: storeURL))
+        let reopenedCapture = ConversationTurnCapture(enabled: true, directory: captureURL)
+        var providerCalls = 0
+        let organizer = JournalOrganizationService { _ in providerCalls += 1; throw URLError(.badServerResponse) }
+        let voice = VoiceJournalCoordinator(recoveryDirectory: recoveryURL, turnCapture: reopenedCapture, organizationService: organizer)
+        let consent = AISharingConsent(url: folder.appending(path: "consent.json"))
+        let coldBackup = SupabaseBackup(defaults: defaults, client: client)
+        XCTAssertFalse(coldBackup.signedIn)
+        let runtime = JournalAppRuntime(voice: voice, supabase: coldBackup, consent: consent, organizer: organizer,
+                                       profile: PersonalProfileStore(directory: folder.appending(path: "profile")))
+        await runtime.runBackground(container: db, persistence: JournalPersistence())
+        let retained = try XCTUnwrap(db.mainContext.fetch(FetchDescriptor<VoiceConversation>()).first)
+        XCTAssertFalse(retained.applied)
+        XCTAssertNotNil(voice.audioRecovery.record(talk.id)?.organizedFields)
+        XCTAssertEqual(providerCalls, 0)
+        XCTAssertTrue(coldBackup.signedIn)
+        XCTAssertFalse(reopenedCapture.transcriptAcknowledged(sessionID: talk.id, revision: package.revision))
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 0)
+        let foreground = Task { await runtime.runForeground() }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !retained.applied && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        foreground.cancel(); await foreground.value
+        XCTAssertTrue(retained.applied, voice.error ?? "")
+        XCTAssertTrue(reopenedCapture.transcriptAcknowledged(sessionID: talk.id, revision: package.revision))
+        XCTAssertEqual(providerCalls, 0)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
+        let again = Task { await runtime.runForeground() }
+        try await Task.sleep(for: .milliseconds(100))
+        again.cancel(); await again.value
+        XCTAssertEqual(providerCalls, 0)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
+        XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<DailyEntry>()).first(where: { $0.dayKey == day })?.journal, "Synthetic handoff note.")
+    }
+
     func testConsentStopsBeforeSuspendedLogoutAndOldLeaseCannotReturnOnSameOwnerLogin() async throws {
         let (client, backup, db, _, transport, owner) = try await fixture()
         let dir = FileManager.default.temporaryDirectory.appending(path: "consent-auth-" + UUID().uuidString)

@@ -1,3 +1,5 @@
+**Document purpose:** Historical reference: preserves pre-consolidation the inline journal design. The original body below is retained as evidence, not current instructions; begin new work with the repository-root AGENTS.md.
+
 # Inline Journal — October 8, 2026
 
 User-confirmed replacement for the carousel and popup reader. This is a personal app: no routine explanation or success banners on opening.

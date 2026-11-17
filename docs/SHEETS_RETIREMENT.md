@@ -1,5 +1,7 @@
 # Google Sheets retirement
 
+**Document purpose:** Explains removal of Google journal sync, retained local schema compatibility, and separate hosted Apps Script retirement. It records client verification without claiming external deployments or spreadsheets were removed.
+
 The app no longer offers Sheets settings, imports its credentials, sends journal snapshots, or includes Apps Script deployment/repair/replay code. Supabase backup, voice organization callbacks and the HWMT background refresh remain. The existing background-task identifier stays registered; HWMT alone determines scheduling. Foreground day-end catch-up remains.
 
 ## Data compatibility

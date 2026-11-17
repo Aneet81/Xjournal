@@ -1,5 +1,7 @@
 # Encryption and export compliance — unpublished draft
 
+**Document purpose:** Records a source-specific encryption inventory and draft export-questionnaire guidance. It does not provide a legal classification, filed declaration, or clearance for the final distribution artifact.
+
 ## Scope and decision
 
 November 11, 2026. Audited integrated PR #11 source `b3aea449082f30bedc3fd88467394c020bbb3c51`, which includes PR #4 gateway and PR #5 consent. The original inventory targeted PR #11. November 15 integration now includes the reviewed gateway/consent parent and main packaging/privacy/name work; the original build evidence below remains tied to its stated source, not a new distribution archive. This is an engineering inventory and draft questionnaire aid, not an ECCN, exemption, license, legal opinion or App Store Connect submission.

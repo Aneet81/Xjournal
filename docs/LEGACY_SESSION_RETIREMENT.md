@@ -1,5 +1,7 @@
 # Compact sessions and reversible legacy retirement
 
+**Document purpose:** Records the approved legacy cloud-session retirement, retained relationships, and exact rollout evidence. Superseded preservation proposals remain historical; they must not be replayed as current migration instructions.
+
 Current development-install rules are in [Device-update policy](DEVICE_UPDATE_POLICY.md): no new phone-to-Mac snapshots; preserve existing backups and explicitly flag gaps in Supabase coverage. Historical backup/retirement evidence below is retained, not a recurring install requirement.
 
 ## Approved scope; production retirement completed

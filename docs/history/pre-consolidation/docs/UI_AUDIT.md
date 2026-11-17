@@ -1,3 +1,5 @@
+**Document purpose:** Historical reference: preserves pre-consolidation the October 7 interface audit. The original body below is retained as evidence, not current instructions; begin new work with the repository-root AGENTS.md.
+
 # UI review — October 7, 2026
 
 Request: inspect the running app and minimize words, without changing journal behavior.

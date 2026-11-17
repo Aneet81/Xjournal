@@ -157,7 +157,10 @@ final class JournalFlowTests: XCTestCase {
         let source=app.staticTexts["turn-pending-summary"]
         reveal(source,in:app,upwards:true);XCTAssertTrue(source.label.contains("1 session checkpoint(s) waiting"));XCTAssertTrue(source.label.contains("1 local recovery caption(s), not cloud rows"))
         let image=XCTAttachment(screenshot:app.screenshot());image.name="Retained paused session (synthetic)";image.lifetime = .keepAlways;add(image)
-        app.terminate();app.launch()
+        app.terminate()
+        // Do not recreate the pending-source fixture after killing the app process.
+        app.launchEnvironment.removeValue(forKey: "JOURNAL_CANARY_PAUSED_PREVIEW")
+        app.launch()
         app.buttons["Settings"].tap();app.buttons["Supabase"].tap()
         reveal(capture,in:app,upwards:true);XCTAssertTrue(capture.exists)
         reveal(paused,in:app,upwards:true);XCTAssertEqual(paused.value as? String,"1")

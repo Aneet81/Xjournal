@@ -1,3 +1,5 @@
+**Document purpose:** Historical reference: preserves the pre-full-transcript recovery and source-choice protocol. It is not current operating guidance; follow root AGENTS.md and the current feature contracts.
+
 Historical contract before the full-transcript replacement; not current instructions.
 
 # Interrupted-call recovery

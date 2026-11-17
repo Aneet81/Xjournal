@@ -1,5 +1,7 @@
 # Conversation capture and session storage
 
+**Document purpose:** Defines current schema-4 session capture, exact revision acknowledgments, cloud representation, and compatibility/rollback boundaries. Despite the stage filename, it is the current session-saving contract, not an instruction to enable an old daily-v2 canary.
+
 ## Current local implementation
 
 One stable owner/session row represents each Talk-to-End conversation. `SessionTranscript` schema 4 contains one ordered speaker-labelled `transcript`, plus session ID, revision, pinned journal date, start/end time and state outside it. Optional `recoveryStartUTF8` marks the recovered user tail outside the text. There are no per-turn IDs, timestamps, source proofs or interruption flags inside the transcript. Local caption events remain durable for retry/recovery. The same finalized script is sent to the organizer.

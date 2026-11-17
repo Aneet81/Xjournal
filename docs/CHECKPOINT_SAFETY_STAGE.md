@@ -1,5 +1,7 @@
 # Daily checkpoint safety stage
 
+**Document purpose:** Preserves the daily-v2 checkpoint safety-stage investigation and its tests before compact schema-4 sessions replaced that cloud route. Use Turn Capture for current saving behavior; the defaults, rollout steps, and remaining work here describe that earlier stage.
+
 Goal: reuse the staged local-first outbox/RPC and make validated daily captions readable/restorable before cutover. Existing immediate SwiftData captions remain active; staged capture stays off by default.
 
 Approach: keep exact immutable in-flight requests, acknowledge only matching revisions, retain newer local speech and isolate failed sessions. Avoid per-audio-buffer archive rewrites. Validate daily source proofs, expand them once per covered session, retain original conversation/receipt metadata and reject differing legacy evidence. Reader tables remain separate from writer tables. Missing metadata is an explicit hold.
@@ -9,6 +11,8 @@ Scope: native capture/reader/restore code and tests, existing SQL repair/tests. 
 Acceptance: durable local captions; 30-second/End best-effort sync; frozen lost-ack replay; independent sessions; exact ordering, speaker and timestamp preservation; no duplicate mixed-source speech; missing/conflicting evidence blocks restore; non-uploadable local records cannot be overwritten; SQL identity locks and replay/rollback hold.
 
 Verification: focused native and isolated SQL tests, migration rerun/rollback. Real hosted Auth/concurrent connections, reader/device acceptance and legacy-only catch-up remain deployment gates. Old fragments and conversation metadata remain intact.
+
+Historical scope: the original body records its named source stage. Later schema-4 capture, approved legacy cloud retirement, profile-decision backup, and PR #30 ownership changes supersede relevant defaults and pending-work claims. Consult [current architecture](ARCHITECTURE.md) and [delivery status](STATUS.md#current-delivery-baseline) before acting; this record does not authorize old migrations, backup copies, or repeated work.
 
 ## Seven-improvement checkpoint
 

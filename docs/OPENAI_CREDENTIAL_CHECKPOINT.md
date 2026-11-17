@@ -1,5 +1,9 @@
 # Production OpenAI credential checkpoint
 
+**Document purpose:** Explains authenticated server routing for AI, Debug/Release credential policy, authorization controls, and remaining hosting dependencies. Integrated source and isolated tests do not establish a deployed gateway or public-release readiness.
+
+Native gateway routing and account-generation/session fencing are integrated in main. Branch names and “not implemented here” statements below describe earlier stages, not current source absence. The hosted gateway and session-access RPC remain separately gated; no current hosted acceptance is claimed.
+
 ## Status
 
 **Open; not App Store ready.** The isolated candidate includes authenticated Live/Responses server routes and native transport integration. The empty gateway build setting leaves it disabled; the installed personal Debug app is unchanged. Release cannot read a device project key for these operations or fall back to direct provider access. Unconfigured Debug deliberately retains the existing personal setup. No installed build, production service, account policy or journal data changed; no key was printed, rotated, created, copied to a new destination or used for a live API call.
@@ -46,7 +50,7 @@ The isolated implementation in [server/live-gateway](../server/live-gateway/READ
 2. Locally implemented candidate, still requiring hosted acceptance: operation-specific HTTP routes and native access providers: verified account token, owner/generation checks before dispatch and after response, no release fallback to local OpenAI keys. Preserve existing exact script, prompts/models, cancellation, retry and receipts; test >=100,000-character organization and failures end-to-end.
 3. Obtain separate concrete deployment/secret-destination/configuration approval. Reuse only an approved server secret; never return it to the phone. Do not rotate existing credentials implicitly. Keep signup disabled until separately approved.
 4. Verify hosted authentication/owner isolation, models and actual Live protocol, final captions/usage/close, rate/lease limits and secret/content-free logs with synthetic data. Any paid provider test needs authorization. Include long-talk, latency/backpressure, upstream outage, server drain and HTTP timeout acceptance.
-5. Prepare signed candidate only after service readiness. Fresh verified phone backup, idle/settled device and advance notice precede installation. Physical testing: normal Talk/End, interruption/offline/reconnect, same-account relaunch, organization/save acknowledgment and historical recall. Separately verify release artifact contains no project key or direct-key route; Keychain/source inspection alone does not prove this.
+5. Prepare signed candidate only after service readiness. The [device-update coverage/risk preflight](DEVICE_UPDATE_POLICY.md), idle/settled device and advance notice precede installation; do not create a phone-to-Mac snapshot. Physical testing: normal Talk/End, interruption/offline/reconnect, same-account relaunch, organization/save acknowledgment and historical recall. Separately verify release artifact contains no project key or direct-key route; Keychain/source inspection alone does not prove this.
 6. Release key entry/direct fallback is disabled; Debug retains explicit personal development access. Review complete removal after replacement hosted/device tests pass and data is protected. Merge and production activation remain explicit decisions. Roll back by pausing the candidate and using the verified prior personal-device build deliberately, never automatic direct-key fallback in the public app. No data/key deletion in this stage.
 
 ## Operational review follow-up
