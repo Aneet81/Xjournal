@@ -27,10 +27,15 @@ At the beginning of each new task, and after context compaction, read ENGINEERIN
 
 - Use the existing GPT voice for every spoken response, including exact journal readback. The owner explicitly rejected and reverted the iPhone/system reader. Never add `AVSpeechSynthesizer`, Apple/iPhone speech voices or an automatic system-voice fallback. Only a new explicit owner decision may reverse this constraint. Preserve the current conversational style and selected GPT voice.
 
+## Mandatory: interpreting the owner's messages
+
+For every owner message, read and apply the [User prompt guide](docs/USER_PROMPT_GUIDE.md) before deciding how to respond or act. Give every message a quick interpretation; complete the relevant investigation before any edits. Explain the intended approach in simple, nontechnical English. Reread the guide after context compaction before continuing work.
+
 ## Read only what the task needs
 
 | Document | When to read |
 | --- | --- |
+| [User prompt guide](docs/USER_PROMPT_GUIDE.md) | Mandatory for every owner message; investigate before edits and reread after context compaction. |
 | [Engineering principles](ENGINEERING_PRINCIPLES.md) | Engineering philosophy for every task and after context compaction. |
 | [README.md](README.md) | Opening/building the project or orienting a new session. |
 | [REQUIREMENTS.md](REQUIREMENTS.md) | Before changing user-visible behavior, data handling or constraints. |
