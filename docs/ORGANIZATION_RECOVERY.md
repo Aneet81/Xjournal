@@ -1,5 +1,7 @@
 # Journal organization and recovery
 
+**Document purpose:** Defines current spoken and typed journal organization, saved-result reuse, application, and retry boundaries. It distinguishes current full-transcript processing from retained historical partial-organization compatibility.
+
 [Requirements](../REQUIREMENTS.md) · [Implementation](FULL_TRANSCRIPT_IMPLEMENTATION.md) · [Verification](VERIFICATION.md)
 
 ## Current local implementation
@@ -40,4 +42,4 @@ Jobs belong to their recorded owner and stop applying after an authentication-ge
 
 The local queue and manual field-generation markers are not included in the cloud journal payload. Original and organized journal fields use the existing Supabase writer. Loss of the device can lose unfinished organization state despite the already backed-up journal text. No new table, fake conversation, session receipt or metadata inside the organizer input is introduced. Corrupt queues are retained and shown as needing review; they do not starve other days.
 
-An operator-only DEBUG launch request can enroll one explicitly authorized existing day for the matching signed-in owner. It does not scan history or append the journal again. A local marker commits with enrollment and survives completion to prevent re-enrollment. The owner approved November 11 once; execution on the phone remains pending installation and acceptance. This explicit operator enrollment may complete the approved historical day after its edit window; ordinary typed additions retain the today/yesterday boundary.
+An operator-only DEBUG launch request can enroll one explicitly authorized existing day for the matching signed-in owner. It does not scan history or append the journal again. A local marker commits with enrollment and survives completion to prevent re-enrollment. The owner approved November 11 once; execution completed on build 30 with cloud revision 3 and unchanged original Journal hash, as recorded in [Status](STATUS.md#typed-additions-and-yesterday-rating--targeted-build-30-acceptance-passed). Do not repeat that one-time enrollment. This explicit operator enrollment may complete the approved historical day after its edit window; ordinary typed additions retain the today/yesterday boundary.

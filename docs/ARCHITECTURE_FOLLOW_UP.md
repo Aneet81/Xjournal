@@ -1,6 +1,8 @@
 # Architecture follow-up: evidence and dependency order
 
-Baseline: main `a4b64358453385e2253403e7bbb52d821de2c110`, verified through GitHub on November 15, 2026. This is the ordered follow-up to the read-only architecture investigation, not a new product specification or authority to deploy/refactor. The documentation task changes no application, schema, dependency, service or device. Existing engineering/approval rules remain in [AGENTS](../AGENTS.md).
+**Document purpose:** Tracks what remains to investigate, improve, or decide after the architectural audit. Completed proposals point to their implementation records; this document does not authorize deployments or redesign.
+
+Original audit baseline: main `a4b6435`, November 15. Current integration baseline: main `41cf382` after PR #30, verified through GitHub November 17. This is the ordered follow-up to the read-only architecture investigation, not a new product specification or authority to deploy/refactor. The documentation task changes no application, schema, dependency, service or device. Existing engineering/approval rules remain in [AGENTS](../AGENTS.md).
 
 
 The architecture proposals below record the audit-time recommendation. The owner subsequently approved the behavior-preserving workflow-ownership plan; its implementation and current gates are tracked in [WORKFLOW_IMPLEMENTATION](WORKFLOW_IMPLEMENTATION.md) and reflected in [ARCHITECTURE](ARCHITECTURE.md). “Awaiting approval” below is historical for that now-approved restructuring, not a new blocker. Hosted activation and product-policy decisions remain separate.
@@ -25,7 +27,7 @@ This is source/evidence review, not a new test run. Test presence is not executi
 | Actual SDK/network boundaries | `NativeSupabaseIntegrationTests.testCoordinatorEndThroughRealSDKPersistsReceiptAndRelaunchDoesNotResend`, `testFullTranscriptWaitsForRawAckThenBacksUpJournalReceiptAndRestores` | Existing opt-in tests were excluded from the latest offline suite. Plan an isolated Auth/Postgres/SDK environment, not production or personal data; unavailable environment is a blocker, not a pass. |
 | Packaging, privacy and release provenance | `scripts/test_release_artifact.py`, `test_privacy_manifest.py`, `test_prepare_release_candidate.py`, `test_sync_release_checkout.py`; recorded Simulator Release inspection | Fresh signed device archive/export and dependency privacy inventory are still required for the approved release SHA. A Simulator artifact is not TestFlight proof. |
 
-**First proposed implementation:** a narrow synthetic crash/reopen matrix around organization commit boundaries, after checking the existing ledger and recovery suites for equivalent cases. Acceptance: no missing source, duplicate application, stale-owner commit or falsely acknowledged revision at each selected failure point. Do not add a test merely to restate implementation. Approval requested before any new harness/runtime changes; none are included here.
+**Original first proposal, partially addressed by open PR #31:** a narrow synthetic crash/reopen matrix around organization commit boundaries, after checking the existing ledger and recovery suites for equivalent cases. Acceptance: no missing source, duplicate application, stale-owner commit or falsely acknowledged revision at each selected failure point. Do not add a test merely to restate implementation. Approval requested before any new harness/runtime changes; none are included here.
 
 ## 3. Release dependencies before architectural refactoring
 
@@ -40,7 +42,11 @@ This is source/evidence review, not a new test run. Test presence is not executi
 
 No deployment, secret operation, paid API call, enrollment change, installation or production migration is authorized by this assessment. Software rollback and data rollback differ; do not assume an old client can safely run against new authority/consent contracts.
 
-## 4. Architectural proposals, after the above evidence
+## 4. Original architectural proposals and current disposition
+
+PR #30 implements explicit session completion, lifecycle coordination, and cloud authority/read/checkpoint/snapshot responsibilities; do not repeat the extraction proposals below as unfinished tasks. Their original rationale is retained. Further policy seams or transport interfaces require a demonstrated remaining gap, not the size of the old façade. Performance work remains conditional on measurement; package/framework expansion remains deferred.
+
+Open PR #31 adds selected saved-result/application reopen, real runtime handoff, credential-failure, and process termination/relaunch checks. It is not merged-main evidence. Every-disk-write interruption, storage-full, actual iOS scheduling, and real locked-device recovery are still not established by this audit.
 
 | Priority | Proposal and rationale | Scope, risks, success condition |
 | --- | --- | --- |

@@ -1,5 +1,7 @@
 # SELF TALK
 
+**Document purpose:** Introduces SELF TALK and explains how to open and orient yourself in the project. It links to the authoritative behavior, architecture, status, and operating documents rather than serving as a release record.
+
 A personal native SwiftUI iOS journal. Talk with an AI companion, end the conversation, then read the organized day beneath a rating-colored calendar. Local SwiftData saves first. Approved owner-only Supabase backup covers journals, four AI pillars and both speakers’ real-journal transcripts; audio stays on the iPhone. Initial Supabase upload requires sign-in and preview approval.
 
 Start with [AGENTS.md](AGENTS.md) for workflow and the document map. [Requirements](REQUIREMENTS.md) describe the product; [Status](docs/STATUS.md) distinguishes implementation, deployment and verification; [Architecture](docs/ARCHITECTURE.md) maps the source.
@@ -18,4 +20,4 @@ See [Verification](docs/VERIFICATION.md) for test commands, device checks and ba
 
 Supabase setup, privacy, migration and first-upload instructions: [docs/SUPABASE.md](docs/SUPABASE.md).
 
-Session saving uses one plain speaker-labelled transcript per Talk, separate from the organized daily journal. Local caption evidence supports recovery; cloud fragment uploads are obsolete. Build 18 is installed; the backend HWMT runner is deployed, with owner schedule activation pending. The approved legacy cloud table/record retirement is deployed, with organized journals and HWMT findings retained. See [contract](docs/TURN_CAPTURE_STAGE.md), [retirement plan](docs/LEGACY_SESSION_RETIREMENT.md) and [actual status](docs/STATUS.md).
+Session saving uses one plain speaker-labelled transcript per Talk, separate from the organized daily journal. Local caption evidence supports recovery; cloud fragment uploads are obsolete. The last recorded installation is build 42; PR #30 is merged and build 43 has preparation evidence, not installation acceptance. The baseline backend HWMT runner has deployment evidence; newer readiness/consent rollout and owner schedule acceptance remain separate gates. The approved legacy cloud table/record retirement is deployed, with organized journals and HWMT findings retained. See [contract](docs/TURN_CAPTURE_STAGE.md), [retirement plan](docs/LEGACY_SESSION_RETIREMENT.md) and [actual status](docs/STATUS.md).

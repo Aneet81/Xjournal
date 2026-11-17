@@ -1,5 +1,7 @@
 # Device updates: Supabase coverage, no Mac snapshots
 
+**Document purpose:** Defines the current safeguards for installation, updates, and rollback, including the prohibition on routine phone-to-Mac snapshots. It explains Supabase coverage limits without authorizing an installation or destructive operation.
+
 ## Current owner instruction
 
 Do not create or require copies of iPhone app data on the Mac before development installs, updates, schema-bearing app upgrades or binary rollbacks. This includes full containers, SQLite/WAL/SHM copies, audio, transcript/outbox/recovery directories and replacement “partial” snapshots. Do not repeat a failed protected-file export or ask for unlock solely to complete such an export. Existing backups remain untouched; this policy does not authorize deleting, moving, overwriting or expiring them.
@@ -45,6 +47,6 @@ No tracked automatic pre-install container-copy runner was found in the script a
 ## Documentation and integration boundaries
 
 - Root AGENTS and active Requirements/rollout pointers now use this policy. Verification/Status and completed-retirement records retain historical backup evidence with an explicit current-policy pointer; do not rewrite their past outcomes.
-- Pending branches still contain old wording in PR #4/#11/#12 `docs/OPENAI_CREDENTIAL_CHECKPOINT.md`, PR #11/#12 `docs/GATEWAY_CONSENT_INTEGRATION.md`, PR #8 `docs/ENTRY_DELETION.md`, and inherited AGENTS/Decisions sections in several branches. The owner instruction and this policy govern; replace those old installation gates with a link to this policy when integrating, rather than resurrecting them. No existing PR head is changed by this focused documentation branch.
+- Historical integration audit: then-pending branches contained old wording in PR #4/#11/#12 `docs/OPENAI_CREDENTIAL_CHECKPOINT.md`, PR #11/#12 `docs/GATEWAY_CONSENT_INTEGRATION.md`, PR #8 `docs/ENTRY_DELETION.md`, and inherited AGENTS/Decisions sections in several branches. The owner instruction and this policy govern; replace those old installation gates with a link to this policy when integrating, rather than resurrecting them. No existing PR head is changed by this focused documentation branch.
 - Retain verified cloud-side export/rollback requirements for separately approved production retirement/deletion. They are not permission or a requirement to export iPhone app data to the Mac. No production retention, schemas, receipts, audio cleanup or local-store behavior changed here.
 - Verification for this change is a documentation/source audit and link/diff consistency checks, not a new build, cloud restore proof, phone acceptance test or full backup. No new phone backup was made and no existing backup was opened, removed or altered.

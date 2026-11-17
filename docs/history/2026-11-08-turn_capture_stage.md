@@ -1,3 +1,5 @@
+**Document purpose:** Historical reference: preserves the older compact schema-3 capture contract and activation controls. It is not current operating guidance; follow root AGENTS.md and the current feature contracts.
+
 Historical contract before the full-transcript replacement; not current instructions.
 
 # Conversation capture and session storage

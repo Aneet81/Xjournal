@@ -1,5 +1,7 @@
 # Local AI usage visibility
 
+**Document purpose:** Explains the local AI-usage ledger, recorded counters, Settings presentation, and accounting limits. It describes app observations, not provider invoices or a spending-control service.
+
 This stage adds a content-free local ledger and Settings → AI usage. It does not change models, GPT voice, API keys, request limits/timeouts, retry policy, caches or spending limits. Provider billing/dashboard remains authoritative. [Requirements](../REQUIREMENTS.md), [status](STATUS.md), [verification](VERIFICATION.md#local-ai-usage-ledger-november-6).
 
 ## Recorded boundaries and fields

@@ -1,3 +1,5 @@
+**Document purpose:** Historical reference: preserves pre-consolidation repository instructions. The original body below is retained as evidence, not current instructions; begin new work with the repository-root AGENTS.md.
+
 # Journal Voice repository workflow
 
 - Canonical repository: `git@github.com:Aneet81/Xjournal.git` (private).

@@ -1,3 +1,5 @@
+**Document purpose:** Historical reference: preserves pre-consolidation product requirements and dated overrides. The original body below is retained as evidence, not current instructions; begin new work with the repository-root AGENTS.md.
+
 # Journal Voice iOS MVP
 
 ## October 28 real journaling — current behavior

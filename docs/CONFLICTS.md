@@ -1,5 +1,7 @@
 # Documentation conflicts resolved
 
+**Document purpose:** Records how conflicting documentation was reconciled during the November 1 consolidation and subsequent repairs. Its numbered findings are historical explanations, not a current feature inventory or instruction to repeat old work.
+
 November 1, 2026 documentation-only reconciliation. All original Markdown was preserved [byte-for-byte in History](history/README.md). Source establishes implementation; latest owner decisions establish intent. No app fixes, new device tests, migration or cloud uploads occurred in this audit.
 
 | # | Conflicting claims | Resolution and authority |

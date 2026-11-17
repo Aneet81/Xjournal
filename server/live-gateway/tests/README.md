@@ -1,5 +1,7 @@
 # Disposable real SQL/Auth regression gate
 
+**Document purpose:** Explains how to reproduce the disposable local SQL/Auth gateway regression gate and its safety limits. Local synthetic results do not prove hosted deployment, provider behavior, or physical-phone acceptance.
+
 `run_local_session_sql.py` starts only local PostgreSQL, GoTrue Auth and PostgREST, using existing native binaries. It creates synthetic accounts in a separate empty database, loads the app's exact owner lookup/hardening function DDL with synthetic allowlist entries, then applies the unchanged session-check SQL candidate. `local_session_checks.mjs` exercises the real Auth adapter/gateway with a loopback synthetic provider: no OpenAI call, audio or phone.
 
 Current repeatable command on this Mac:

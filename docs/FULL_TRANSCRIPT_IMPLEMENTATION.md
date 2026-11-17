@@ -1,6 +1,8 @@
 # Full-transcript implementation
 
-Status: implemented, production functions deployed and build 10 installed; physical acceptance pending. Branch: `feature/full-transcript-organization`.
+**Document purpose:** Records the implementation and original rollout of the full-transcript replacement. Current organization and capture contracts live in Organization Recovery and Turn Capture; old build numbers and checklists here are historical evidence.
+
+Historical implementation status: production functions were deployed and build 10 installed; scoped normal-End/interruption acceptance was subsequently recorded in Verification. Current source and installed-build status belong to Status. Branch: `feature/full-transcript-organization`.
 
 ## Approved contract
 
@@ -20,8 +22,8 @@ Organizer: one `gpt-6-luna` Responses request, full transcript (at least 100,000
 - [x] Atomic session organization result/application and cloud confirmation. Verify earlier/manual journal preservation, retries and restart without duplicates.
 - [x] Audio lifecycle/cleanup schedule. Verify successful result acknowledgments and exhausted transcription retry eligibility; no text deletion.
 - [x] Integrated offline/native SQL/SDK regression; remove only proven-unused code after replacement tests pass.
-- [ ] Review staged diff, focused commits/push, draft PR and independent review.
-- [ ] Backup/recovery preflight, necessary production deployment, advance installation notice, physical acceptance.
+- [x] Commit/push and review completed; source integrated through the resolved PR stack. Current follow-up review gates remain separate.
+- [x] Original production rollout and build-10 installation completed with scoped physical acceptance; broader acceptance is not implied. Historical backup steps do not override the current device-update policy.
 
 ## Verification boundaries
 
@@ -34,6 +36,6 @@ The initial local stage made no production mutations, phone actions or paid call
 - Initial microphone transcription plus two failed retries; no mismatch-review gate for new/adopted sessions. Existing recovered candidates append unchanged once. Durable provider fields survive application retry. Only the correct joint journal/receipt cloud acknowledgment or exhausted transcription failures makes managed audio eligible on the two-day cleanup cadence. Transcripts/results remain.
 - Legacy local closed sessions can be adopted. Unknown organization, missing old partial progress and manually edited partial results remain explicit holds; historical source and choice models are deliberately retained. The unused old chunk request/extract transport is removed. Nothing in production or on the phone was deleted.
 - Final offline run: **500 XCTest + 11 Swift Testing pass**. Three actual isolated Auth/PostgREST/Swift SDK cases pass, covering End/relaunch receipts, paused raw → organization → journal/receipt confirmation/restore, and many captions/two sessions/offline/retrieval without legacy raw rows. Four selected simulator UI cases pass (the pause case rerun after stale label assertions were corrected). Ten isolated SQL suites pass. Native PostgreSQL races exercise both source-first and receipt-first lock order. Detailed artifacts and earlier failures are in [Verification](VERIFICATION.md).
-- Numeric/null rating is retained, including fractional values, in local/cloud data and journal display. Manual controls/calendar colors retain the existing integer scale. Google Sheets is explicitly paused; its integer-only server contract would need a separately reviewed update before fractional ratings can sync there. No Sheets deployment or resume occurred.
+- Numeric/null rating is retained, including fractional values, in local/cloud data and journal display. Manual controls/calendar colors retain the existing integer scale. At this original stage Sheets was paused with an integer-only contract. PR #29 subsequently retired the client integration; do not update or resume that retired sender.
 - A text-only script cannot recover original event timing. Literal speaker-label lines inside spoken text are ambiguous for compatibility parsing; exact canonical text stays intact. Recovery microphone text may repeat captions or contain echo. Local result/retry ledgers are not fully cloud-backed. Legacy-only sources colliding with existing cloud revisions stay held rather than overwriting them.
 - The owner approved `20261108173839_full_transcript_session_packages.sql`; hosted deployment/tests, fresh backup/idle checks and advance-notice build 10 installation passed. Physical acceptance remains. Preserve schema-4 support after any schema-4 row exists; do not use an older binary as an assumed lossless rollback. One authorized synthetic real-model test, hosted rollback verification and protected build 10 installation have now passed; new-build physical voice acceptance remains pending.

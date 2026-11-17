@@ -1,5 +1,7 @@
 # SELF TALK — App Store draft kit
 
+**Document purpose:** Contains unpublished App Store listing copy, branding/icon proposals, and synthetic screenshot provenance. It guides final submission preparation without representing draft assets or claims as approved distribution materials.
+
 ## Brief and provenance
 
 Prepare listing text, icon concept and accurate synthetic UI reference captures without publishing or implying public release. Local candidate visible app name is SELF TALK (`Config/Info.plist`, voice home/header); MirrorJournal is the internal project/target and Xjournal the repository. Keep identity `com.aneet.mirrorjournal`. No tracked AppIcon/xcassets or configured ASSETCATALOG_COMPILER_APPICON_NAME was found. This is not name availability or trademark clearance.

@@ -1,5 +1,7 @@
 # Durable profile decisions
 
+**Document purpose:** Defines the cloud-backed subset of profile decisions, owner/revision checks, and conflict-strict restoration. Derived caches and unfinished recovery remain outside this backup contract.
+
 The owner explicitly approved backing up accepted profile statements, corrections, dismissals, source references and sharing choices to the existing XJournal Supabase project. Initial automatic approval review rejected the transport wiring for lack of this specific data/destination authorization; it was applied only after the explicit approval. No new provider, credential, model call, paid service or remote diagnostic transport is introduced.
 
 ## Stored data and controls

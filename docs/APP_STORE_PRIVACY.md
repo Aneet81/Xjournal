@@ -1,10 +1,14 @@
 # App Store privacy audit — draft, not submitted
 
+**Document purpose:** Records the privacy-manifest audit and draft App Store data disclosures, with unresolved provider and SDK evidence. It is preparation material, not a published privacy policy, submitted declaration, or compliance clearance.
+
 ## Engineering brief and scope
 
 Goal: reconcile privacy labels/manifests with observed native/SDK flows and implement only confirmed local declaration/validation gaps. Current state: PR #1 app lacks an app manifest; Crypto supplies its own; private seed packaging is isolated in PR #6. Outcome: truthful draft answers, declared required reasons, reproducible final-bundle checks. Approach: source/package/API audit, official Apple reference, source manifest and strict final-artifact comparison. Affects declarations/tests/docs only; no runtime, data, model, credentials or backend change. Acceptance: manifest survives Release, current reasons match code, unexpected/missing/changed manifest rejects. Verification: synthetic checker/contract tests, actual Release build/inventory/signature, independent source review. Rollback: revert this branch's declarations/check additions only; never alter stores. No labels submitted or policy published. Open gates: final distribution artifact/report, provider/host retention, SDK/API concern, actual App Store Connect answers.
 
 Branch `feature/app-privacy-manifest` depends on packaging PR #6 (`29c0863`) so its strict release gate can require the newly reviewed manifest. This is a separate diff/PR against that branch, not a merge of PR #4/#5. Base app runtime is PR #1 (`2dd418f`); no claim that this is the installed phone's effective release configuration. Audit November 11, 2026; private journal/audio/archive contents were not needed or inspected.
+
+Current source integration: gateway, native consent, packaging, and app-manifest code are in main. Original branch comparisons and the “Pending PR effects” section record audit-time provenance; they are not instructions to reintegrate closed PRs. Provider retention, SDK manifest resolution, final artifact/report, and submission decisions remain unverified release gates.
 
 ## Verified app flows
 

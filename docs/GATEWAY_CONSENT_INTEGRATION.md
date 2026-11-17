@@ -1,5 +1,9 @@
 # Gateway and consent integration — review candidate
 
+**Document purpose:** Records how gateway and AI-consent changes were combined and tested, including resolved races and integration provenance. That source integration is complete; hosted gateway and scheduled-consent activation remain separate gates.
+
+Source integration is complete in main through PR #11/#28; original PR #4/#5 are closed/superseded. The branch topology, dependency steps, and no-merge statements below are historical records. Remaining work is hosted authorization/configuration and acceptance, not repeating those merges.
+
 ## Scope and branch structure
 
 `integration/gateway-consent` now targets `main` for combined delivery of PRs #4 and #5. It contains exact PR #5 consent source plus reviewed conflict resolutions and two consent-withdrawal race fixes. It does not change, merge, close or rewrite either existing PR on GitHub; only this new branch combines their code locally. The November 15 integration includes current main through PR #9, including release resource/privacy gates and SELF TALK naming. It is not a public-release or deployed candidate.

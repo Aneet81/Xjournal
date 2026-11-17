@@ -1,5 +1,7 @@
 # Decisions and owner constraints
 
+**Document purpose:** Explains why important owner and engineering choices were made and which choices replaced earlier ones. Requirements own current intent, Architecture owns implemented structure, and Status owns delivery evidence.
+
 This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active behavior, [Status](STATUS.md) tracks delivery. [Preserved originals](history/README.md) retain every earlier requirement, non-goal, brief and acceptance record; superseded does not mean deleted.
 
 ## Active
@@ -33,7 +35,7 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 | Existing Keychain key retained for unconfigured personal Debug; Release requires authenticated server routing | The later credential checkpoint narrows the earlier direct-client acceptance to Debug. No bundled secrets or automatic provider/key changes. `store:false` is not zero retention. API usage is paid; local-only journaling survives missing keys. |
 | In-place upgrades without new phone-to-Mac snapshots; preserve data and flag cloud-coverage gaps | Owner supersedes routine pre-install Mac copies. Use existing Supabase acknowledgments with explicit unsynced/audio/local-only risk disclosure; no resets/uninstall or deletion of existing backups. [Device-update policy](DEVICE_UPDATE_POLICY.md). |
 
-## Daily append contract (November 4)
+## Historical daily append contract (November 4; raw daily projection superseded)
 
 Owner requires chronological, atomic, idempotent daily append. Keep one daily journal and one derived daily conversation record, with complete sessions and ordered user/GPT turns. Preserve raw capture pieces as recovery evidence rather than treating tiny pieces as the readable chat. New sessions add reflective text; retries do not duplicate it. Scalars remain one explicit value per date; later chronological reports/corrections win, with manual edits/clears protected. The earlier once-per-completed-day cadence is superseded by the owner-approved contextual HWMT decision below; no additional AI sections are added.
 
@@ -56,7 +58,7 @@ The owner superseded the earlier one-owner/day raw-dialogue target with one row 
 | October 27 development default: never save talks | October 28 explicit real-journal activation. Old no-save brief is historical, not a runtime instruction. |
 | No automatic/background AI or historical analysis at all | Completed-day foreground reflection now implemented. No weekly scheduler or imported-history bulk analysis. |
 | No account system/new backend | Owner explicitly approved the Supabase plan on November 2, including email sign-in, owner RLS and one official client dependency. MCP registration alone was not implementation authorization. Multi-user product expansion remains out of scope. |
-| Original journal transcript appended wholesale | Live extractor produces user-only diary retaining reports/repetitions, omitting greetings/assistant text; raw both-speaker fragments stored separately. |
+| Earlier organization omitted greetings and lookup questions | November 15 clarification retains every user utterance, including greetings and historical discussion; assistant text remains context, not user facts. |
 
 ## Requested / deferred / proposed
 
@@ -65,15 +67,15 @@ The owner superseded the earlier one-owner/day raw-dialogue target with one row 
 - Memory: single-day, user-requested Supabase recall is now approved/implemented. Historical journal/transcript backup already exists. Context/people semantic search, comparisons and broader memory remain deferred. Earlier examples never establish today's facts.
 - Agent feedback: owner wants comments, ratings and preferred replies; sample Elo dashboard is a reference. Proposed separate test conversations, per-reply corrections, use-when examples, assembled guide, versions/drafts/activation/retest/rollback. Not automatic model training; no dashboard yet. Owner explicitly paused it for real journaling.
 - Spoken close must invoke an actual app action, not just a goodbye. Custom “Hey Journal” launch requested; Siri/Vocal Shortcuts discussed, not an always-listening app implementation.
-- Supabase approved November 2: single owner with email sign-in, journals/four AI pillars/full both-speaker real transcripts, local audio, continued Sheets backup. See [backend](SUPABASE.md); no claim of end-to-end encryption or automatic memory. Dashboard remains deferred.
+- Supabase approved November 2: single owner with email sign-in, journals/four AI pillars/full both-speaker real transcripts, local audio, Sheets backup at that time. Later decisions retire Google sync and approve a separate read-only personal dashboard; the feedback/training dashboard remains deferred. See [backend](SUPABASE.md).
 - Original broad ambition included voice-led pattern tracking, yesterday/week/fortnight/month comparisons and weekly summaries. These are preserved future direction, not a shipped weekly scheduler or goal-planning system. Current reflection is only evidence-bound Health/Wealth/Mood/Time, no extra sections or pillar scores/diagnosis.
 - “Finish day” and private conversation backup remain design options. Explicit stale-reflection refresh is now implemented only inside the existing disclosure, with a paid-service label; it does not add a required journaling step. App Store release, general accounts/productivity platform and automatic retention cleanup are outside current delivered scope.
 
-## Interrupted microphone recovery and two-day fallback (November 5)
+## Historical interrupted recovery decision (November 5; replaced by November 8 full-transcript contract)
 
 Owner authorized prompt on-device recovery once interrupted capture stops, durable resumption after suspension, conservative comparison with Live captions, explicit retry and two-day audio fallback. Reuse the existing transcriber; never promise complete acoustic recovery. Preserve caption speaker identity and repetitions; differing whole-file recovery requires review instead of an inferred exact merge. Existing recordings remain protected pending exact deletion approval. Newly enrolled recordings expire after 48 hours only when recovery and journaling are resolved; report holds rather than destroying unresolved evidence. This supersedes indefinite retention for eligible new recordings only.
 
-## Daily-caption authority during the bridge stage
+## Historical daily-caption authority during the bridge stage
 
 Use validated v2 daily rows for caption evidence while retaining original conversations/receipts for mutable organization and recovered-text metadata. Embedding those mutable fields in an immutable closed turn snapshot would freeze later recovery/organization changes. Reader and upload allowlists remain separate; source disagreement blocks rather than overwrites. Missing/open metadata remains an explicit hold. Old fragments stay until hosted catch-up/reader/restore and device acceptance prove the transition safe.
 
@@ -81,13 +83,13 @@ Use validated v2 daily rows for caption evidence while retaining original conver
 
 Restore must preserve both the explicit original journal day and the exact original Date; receiving timezones must not normalize either. A nullable local-only conversation pin carries that identity without changing existing backup JSON. Legacy pins require explicit strong evidence; no current-calendar guess or automatic historical redating. UI anchors are derived for display only. Unknowns are held with a warning, never discarded or reported fully backed up. The additive local schema is verified on synthetic migration/reopen; phone installation follows the [device-update policy](DEVICE_UPDATE_POLICY.md), without new phone-to-Mac snapshots.
 
-## Explicit reconciliation of late legacy sources
+## Historical explicit reconciliation of late legacy sources
 
 Ordinary closed checkpoints remain immutable. The owner-authorized saving integration adds a separate reviewed source-reconciliation API: it may add only complete, exact legacy fragments already stored for that session, preserving prior raw proofs, speaker wording and all non-derived metadata, guarded by both observed revisions. This repairs the v2-first/legacy-later gap without weakening normal capture or inventing a merge. Turn regrouping is derived and may change when previously missing opposite-speaker evidence arrives. The app does not automatically rewrite a closed phone outbox. The staged reviewed-copy workflow discovers the repair, keeps original outbox facts plus verified server copies, and explicitly selects an effective lineage; source projection can remain held when a journal/recovered source is already chosen. Engineering cutoff/catch-up and physical acceptance remain required before activation.
 
 A separate confirmed original-date review may pin identical local/cloud conversation evidence despite unrelated journal conflicts. It does not restore those journal fields, override strong date conflicts, guess a date or provide a general conflict editor. [Verification](VERIFICATION.md#sdk-source-reconciliation-and-narrow-day-recovery-november-5).
 
-## Reviewed profile baseline (November 6)
+## Historical reviewed profile baseline (November 6; later sampling and decision backup extend it)
 
 The owner requested evolving journal-derived context for Talk and authorized the seven improvements. This local stage chooses explicit-statement rules and human acceptance rather than a model-written ABOUTME that silently becomes truth. Corrections, dismissal tombstones, original evidence and review changes are retained; same-category differences are broad flags, not inferred contradictions. Sharing accepted items with the existing GPT voice agent is optional and defaults off. Profile storage remains local-only and disclosed; cloud profile backup, deeper extraction and older-history catch-up remain later decisions. This supersedes only the earlier recent-context-stage deferral of profile work. [Implementation contract](PERSONAL_PROFILE.md).
 
@@ -107,7 +109,7 @@ The local voice-opening refinement preserves the owner-approved conversational s
 
 The owner explicitly requested useful context without approving every statement, starting after about a week of journal history. The new local stage therefore shares bounded exact past-report samples automatically after seven eligible days within 28, with its own default-on disable control and source-linked corrections/dismissals. This changes automatic startup selection, not the older accepted-item switch or GPT model. Seven nonconsecutive eligible dates within a bounded window avoids requiring daily-perfect attendance; it is an implementation readiness rule, not proof of understanding. Fresh source sampling avoids another paid extraction/model dependency and unsupported personality synthesis. It also limits relevance and long-term understanding; those remain explicit gaps. A single app startup provider replaces raw recent-note selection so controls cannot be bypassed by that path. Original journal recall remains separate. [Contract and limitations](PERSONAL_PROFILE.md).
 
-## Durable canary and retained-source rollback (November 6)
+## Historical durable canary and retained-source rollback (November 6)
 
 A launch-only flag cannot support ordinary canary relaunch or safe rollback of pending source visibility. Capture admission and checkpoint uploads therefore have separate persisted controls in the existing atomic archive. Loading/recovery never depends on enabling new capture. Disabling capture also pauses uploads conservatively, and a later re-enable does not silently override that explicit pause. No cancellation claim is made for a request already sent. Legacy backup remains independent until its own verified cutover. Default capture stays off, and this decision authorizes no hosted deployment or installation. [Contract](TURN_CAPTURE_STAGE.md#current-local-implementation).
 
@@ -130,7 +132,7 @@ The owner confirms full session capture works and requests that lookup questions
 
 Owner requested removal of the obsolete Sheets integration. Supabase remains the cloud backend; retain local schema fields, existing credentials and external records. This supersedes the earlier pause/continued-mirror decisions. See [retirement](SHEETS_RETIREMENT.md).
 
-## Workflow ownership restructuring — approved, implementation under verification
+## Workflow ownership restructuring — approved and merged in PR #30
 
 The owner approved a behavior-preserving, dependency-ordered restructuring after whole-codebase assessment. Keep proven Live/audio/recall, storage codecs, profile, HWMT, gateway and dashboard boundaries. Centralize process lifecycle in JournalAppRuntime; separate account authority, cloud reads, checkpoint transport and snapshot storage behind the existing observable façade. Move closed-session completion into a workflow and share organizer dispatch/admission with typed jobs. Preserve source/receipt/schema/voice contracts.
 

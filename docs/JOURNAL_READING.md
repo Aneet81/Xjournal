@@ -1,5 +1,7 @@
 # Shared journal reading contract
 
+**Document purpose:** Defines the authenticated native day/session reading response, source attribution, bounds, and consistency limits. It is a client contract, not a public remote-agent endpoint or a cloud-completeness guarantee.
+
 `SupabaseBackup.readJournal(.day("2026-11-05"))` or `.session(UUID)` returns a Codable `JournalReadResult`, version 1, using the already authenticated app owner. It shares `readJournalMemory` and `DayMemoryReader` with active Talk recall (`readDayMemory`). This is a native application/client interface, not a new public HTTP endpoint, agent credential or unrestricted SQL tool. Authorized native integration callers exercise it through the actual Swift SDK.
 
 The response contains:

@@ -1,5 +1,7 @@
 # Superseded daily-v2 rollout notes
 
+**Document purpose:** Historical reference: preserves the daily-v2 canary rollout, proofs, and original acceptance gates. It is not current operating guidance; follow root AGENTS.md and the current feature contracts.
+
 Historical engineering record only. These snapshots predate the installed compact session flow; off-by-default, fragment-writer and deployment statements below are not current. See [current contract](../TURN_CAPTURE_STAGE.md), [Status](../STATUS.md) and dated [Verification](../VERIFICATION.md).
 
 
