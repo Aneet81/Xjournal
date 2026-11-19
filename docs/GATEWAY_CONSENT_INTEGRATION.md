@@ -2,7 +2,7 @@
 
 **Document purpose:** Records how gateway and AI-consent changes were combined and tested, including resolved races and integration provenance. That source integration is complete; hosted gateway and scheduled-consent activation remain separate gates.
 
-Source integration is complete in main through PR #11/#28; original PR #4/#5 are closed/superseded. The branch topology, dependency steps, and no-merge statements below are historical records. Remaining work is hosted authorization/configuration and acceptance, not repeating those merges.
+See [Status](STATUS.md#current-delivery-baseline) for the current source integration and hosted rollout. The branch topology, dependency steps, and no-merge statements below describe the original integration work.
 
 ## Scope and branch structure
 

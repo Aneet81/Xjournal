@@ -2,7 +2,7 @@
 
 **Document purpose:** Explains how the application currently works: responsibilities, dependencies, data flow, storage, and service boundaries. Use Architecture follow-up for remaining proposals and Status for delivery evidence.
 
-Current source baseline: main `41cf382` (PR #30 merged November 16, 2026), including PR #28 integration, PR #29 Sheets retirement, and workflow-ownership restructuring. PR #31 recovery follow-up is open and not part of this baseline; installation of build 43 is not established by the recorded evidence. This describes source behavior, not deployment or device acceptance. [Requirements](../REQUIREMENTS.md) own intent; [Status](STATUS.md) owns verification and missing pieces. Paths below are relative to repository root. Historical implementations still compile but are not automatically reachable from the current tabs.
+The structure below includes the workflow ownership changes from November 16. See [Status](STATUS.md#current-delivery-baseline) for current integration, installation and physical acceptance. [Requirements](../REQUIREMENTS.md) own intent. Paths below are relative to repository root. Historical implementations still compile but are not automatically reachable from the current tabs.
 
 
 ## System context and dependency direction

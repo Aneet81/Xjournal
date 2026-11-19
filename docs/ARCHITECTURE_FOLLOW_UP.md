@@ -2,7 +2,7 @@
 
 **Document purpose:** Tracks what remains to investigate, improve, or decide after the architectural audit. Completed proposals point to their implementation records; this document does not authorize deployments or redesign.
 
-Original audit baseline: main `a4b6435`, November 15. Current integration baseline: main `41cf382` after PR #30, verified through GitHub November 17. This is the ordered follow-up to the read-only architecture investigation, not a new product specification or authority to deploy/refactor. The documentation task changes no application, schema, dependency, service or device. Existing engineering/approval rules remain in [AGENTS](../AGENTS.md).
+The original November 15 audit used main `a4b6435`. See [Status](STATUS.md#current-delivery-baseline) for current delivery and [Workflow implementation](WORKFLOW_IMPLEMENTATION.md) for source-specific evidence. This document owns follow-up proposals and their dependency order.
 
 
 The architecture proposals below record the audit-time recommendation. The owner subsequently approved the behavior-preserving workflow-ownership plan; its implementation and current gates are tracked in [WORKFLOW_IMPLEMENTATION](WORKFLOW_IMPLEMENTATION.md) and reflected in [ARCHITECTURE](ARCHITECTURE.md). “Awaiting approval” below is historical for that now-approved restructuring, not a new blocker. Hosted activation and product-policy decisions remain separate.
@@ -27,7 +27,7 @@ This is source/evidence review, not a new test run. Test presence is not executi
 | Actual SDK/network boundaries | `NativeSupabaseIntegrationTests.testCoordinatorEndThroughRealSDKPersistsReceiptAndRelaunchDoesNotResend`, `testFullTranscriptWaitsForRawAckThenBacksUpJournalReceiptAndRestores` | Existing opt-in tests were excluded from the latest offline suite. Plan an isolated Auth/Postgres/SDK environment, not production or personal data; unavailable environment is a blocker, not a pass. |
 | Packaging, privacy and release provenance | `scripts/test_release_artifact.py`, `test_privacy_manifest.py`, `test_prepare_release_candidate.py`, `test_sync_release_checkout.py`; recorded Simulator Release inspection | Fresh signed device archive/export and dependency privacy inventory are still required for the approved release SHA. A Simulator artifact is not TestFlight proof. |
 
-**Original first proposal, partially addressed by open PR #31:** a narrow synthetic crash/reopen matrix around organization commit boundaries, after checking the existing ledger and recovery suites for equivalent cases. Acceptance: no missing source, duplicate application, stale-owner commit or falsely acknowledged revision at each selected failure point. Do not add a test merely to restate implementation. Approval requested before any new harness/runtime changes; none are included here.
+**Original first proposal:** a narrow synthetic crash/reopen matrix around organization commit boundaries. The [implementation record](WORKFLOW_IMPLEMENTATION.md#post-merge-safety-audit) explains which cases were exercised. For any remaining gap, check for missing source, duplicate application, stale-owner commits or acknowledgment of the wrong revision.
 
 ## 3. Release dependencies before architectural refactoring
 
@@ -46,7 +46,7 @@ No deployment, secret operation, paid API call, enrollment change, installation 
 
 PR #30 implements explicit session completion, lifecycle coordination, and cloud authority/read/checkpoint/snapshot responsibilities; do not repeat the extraction proposals below as unfinished tasks. Their original rationale is retained. Further policy seams or transport interfaces require a demonstrated remaining gap, not the size of the old façade. Performance work remains conditional on measurement; package/framework expansion remains deferred.
 
-Open PR #31 adds selected saved-result/application reopen, real runtime handoff, credential-failure, and process termination/relaunch checks. It is not merged-main evidence. Every-disk-write interruption, storage-full, actual iOS scheduling, and real locked-device recovery are still not established by this audit.
+The [safety follow-up evidence](WORKFLOW_IMPLEMENTATION.md#post-merge-safety-audit) covers selected durable reopen and runtime cases. Remaining gaps include interruption at other durable write boundaries, storage-full behavior, actual iOS scheduling, and real locked-device recovery.
 
 | Priority | Proposal and rationale | Scope, risks, success condition |
 | --- | --- | --- |

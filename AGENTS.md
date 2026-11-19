@@ -63,7 +63,7 @@ When replying to the owner, follow the [Codex response guide](docs/CODEX_RESPONS
 
 - Keep documentation with its code change and recheck affected docs after updating a PR branch against its latest base. Before a merge, follow the mandatory [branch and documentation gate](docs/DEVELOPMENT_RELEASE_WORKFLOW.md#branch-and-documentation-gate); after an authorized merge, verify the merge result and record delivery status separately from deployment/installation. Automated document checks do not establish semantic accuracy.
 - Update the relevant living document when behavior, a decision, proof or a blocker meaningfully changes. Do not prepend dated overrides or duplicate the same rule in multiple files.
-- Requirements own intended behavior; architecture owns implementation; status owns evidence/gaps; decisions own rationale. Keep links between them.
+- Requirements own intended behavior; architecture owns implementation; [Status](docs/STATUS.md#current-delivery-baseline) owns current PR, deployment, installation and acceptance status; decisions own rationale. Link to Status from other documents and label dated evidence as historical.
 - Code establishes implemented behavior, not automatic completion of every requirement. Record a mismatch in Status rather than silently changing an owner constraint.
 - Use the latest explicit owner decision for intent. Keep superseded decisions in History; mark unverified claims and proposals clearly. Never turn a proposed integration into an implemented feature in prose.
 - After compaction, read this file and Status first, then the relevant document/file-map row. Work with one agent unless the owner authorizes delegation or the scoped independent-review rule above applies.

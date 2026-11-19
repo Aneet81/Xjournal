@@ -14,7 +14,7 @@ Approved scope: behavior-preserving responsibility/dependency restructuring from
 | 6 Boundaries/docs | Integrated unit/UI checks, independent review and Release artifact check passed | Compiler access checks, integrated build and independent review |
 | 7 Delivery | PR #30 merged as `41cf382`; build 43 preparation recorded; install/phone acceptance not established | Full isolated regression, reviewed merge, same-identity install and physical acceptance |
 
-Current integration: PR #30 merged into main as `41cf382` on November 16. The stage evidence below describes its original preparation. PR #31 (`70807c3`) subsequently merged as `05246a5`, adding recovery/runtime/credential/termination checks to main. Recorded test results remain evidence of their tested source, not new execution on this documentation branch. See [Status](STATUS.md#current-delivery-baseline).
+The tests below record the source and conditions used during restructuring and subsequent recovery work. See [Status](STATUS.md#current-delivery-baseline) for current merge, installation and acceptance status.
 
 The following inventory describes responsibilities before extraction and the invariants to preserve; it is not the resulting ownership map. Use [Architecture](ARCHITECTURE.md#workflow-ownership-after-restructuring) for current ownership.
 
