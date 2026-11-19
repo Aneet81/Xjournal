@@ -44,7 +44,7 @@ When replying to the owner, follow the [Codex response guide](docs/CODEX_RESPONS
 | [README.md](README.md) | Opening/building the project or orienting a new session. |
 | [REQUIREMENTS.md](REQUIREMENTS.md) | Before changing user-visible behavior, data handling or constraints. |
 | [Architecture and file map](docs/ARCHITECTURE.md) | Before choosing which source files to inspect or change. |
-| [Documentation audit](docs/DOCUMENTATION_AUDIT.md) | Purpose inventory and November 17 reconciliation baseline; historical versus current document boundaries. |
+| [Documentation review guide](docs/DOCUMENTATION_AUDIT.md) | Before opening or updating a PR, trace the change and review connected documentation. |
 | [Architecture follow-up](docs/ARCHITECTURE_FOLLOW_UP.md) | Ordered test-gap, release-dependency and architecture proposals; approval boundaries. |
 | [Status and open items](docs/STATUS.md) | Before continuing work, claiming something works, or asking for a blocker to be resolved. |
 | [Decisions](docs/DECISIONS.md) | Before changing a previous owner choice; distinguishes active, superseded and proposed decisions. |
@@ -61,7 +61,7 @@ When replying to the owner, follow the [Codex response guide](docs/CODEX_RESPONS
 
 ## Light upkeep
 
-- Keep documentation with its code change and recheck affected docs after updating a PR branch against its latest base. Before a merge, follow the mandatory [branch and documentation gate](docs/DEVELOPMENT_RELEASE_WORKFLOW.md#branch-and-documentation-gate); after an authorized merge, verify the merge result and record delivery status separately from deployment/installation. Automated document checks do not establish semantic accuracy.
+- Before opening or updating a PR, use the [documentation review guide](docs/DOCUMENTATION_AUDIT.md) to trace the change and check related docs beyond the PR diff. Record what you reviewed, update affected docs in the same PR, and recheck affected claims after refreshing the base. Before a merge, follow the mandatory [branch and documentation gate](docs/DEVELOPMENT_RELEASE_WORKFLOW.md#branch-and-documentation-gate); after an authorized merge, verify the merge result and record delivery status separately from deployment/installation. Automated document checks do not establish semantic accuracy.
 - Update the relevant living document when behavior, a decision, proof or a blocker meaningfully changes. Do not prepend dated overrides or duplicate the same rule in multiple files.
 - Requirements own intended behavior; architecture owns implementation; [Status](docs/STATUS.md#current-delivery-baseline) owns current PR, deployment, installation and acceptance status; decisions own rationale. Link to Status from other documents and label dated evidence as historical.
 - Code establishes implemented behavior, not automatic completion of every requirement. Record a mismatch in Status rather than silently changing an owner constraint.
