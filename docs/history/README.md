@@ -4,6 +4,8 @@
 
 These are superseded snapshots, not current instructions. Start at [AGENTS.md](../../AGENTS.md), [Requirements](../../REQUIREMENTS.md) and [Status](../STATUS.md). Archived claims may contradict each other; they intentionally preserve the sequence before consolidation.
 
+The [November 17 documentation audit](2026-11-17-documentation-audit.md) preserves the original inventory and findings. Use the [documentation review guide](../DOCUMENTATION_AUDIT.md) for current instructions.
+
 The November 1, 2026 consolidation preserved the original bodies of the following files from commit `d5dfd04`. The documentation-purpose audit adds a clearly separate purpose header to each snapshot; its original body remains unchanged, including all dated overrides, owner constraints/non-goals, original links, evidence and unresolved-at-the-time blockers:
 
 - [AGENTS](pre-consolidation/AGENTS.md)

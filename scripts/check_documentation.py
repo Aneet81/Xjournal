@@ -1,11 +1,41 @@
 #!/usr/bin/env python3
-"""Check tracked Markdown purpose statements and current local links; no network."""
+"""Check tracked Markdown purpose statements, local links and duplicated PR status; no network."""
 
 from pathlib import Path
 import re
 import subprocess
 import sys
 from urllib.parse import unquote, urlsplit
+
+
+# Keep current PR status in STATUS.md. Past-tense records and explicit historical
+# sections retain their evidence. This is a wording check, not a GitHub lookup.
+PR_STATUS = re.compile(
+    r"\b(?:open|draft|merged|closed|unmerged|pending)\s+(?:PR|pull request)\s+#\d+\b"
+    r"|\b(?:PR|pull request)\s+#\d+\b[^.!?;\n]{0,120}?"
+    r"\b(?:is|remains|still|are)\s+(?:still\s+)?(?:open|draft|merged|closed|unmerged|pending)\b",
+    re.IGNORECASE,
+)
+
+
+def current_pr_status(text):
+    historical_level = None
+    for number, line in enumerate(prose(text).splitlines(), start=1):
+        heading = re.match(r"^(#{1,6})\s+(.*)", line)
+        if heading:
+            level = len(heading[1])
+            if historical_level is not None and level <= historical_level:
+                historical_level = None
+            if re.match(r"Historical\b", heading[2], re.IGNORECASE):
+                historical_level = level
+
+        if historical_level is not None:
+            continue
+        # Remove destinations and formatting but keep visible PR link text.
+        visible = re.sub(r"\[([^]]+)\]\([^)]+\)", r"\1", line)
+        visible = visible.replace("*", "").replace("\x60", "")
+        if PR_STATUS.search(visible):
+            yield number
 
 
 def prose(text):
@@ -23,7 +53,7 @@ def prose(text):
             lines.append("")
         else:
             lines.append(line if fence is None else "")
-    return re.sub(r"<!--[\s\S]*?-->", "", "\n".join(lines))
+    return re.sub(r"<!--[\s\S]*?-->", lambda match: "\n" * match[0].count("\n"), "\n".join(lines))
 
 
 def headings(text):
@@ -51,6 +81,9 @@ def check(root, files):
             errors.append(f"{relative}: missing Document purpose near the top")
         if relative.as_posix().startswith("docs/history/"):
             continue
+        if relative.as_posix() != "docs/STATUS.md":
+            for line in current_pr_status(text):
+                errors.append(f"{relative}:{line}: keep current PR status in docs/STATUS.md; link to it here")
         for match in re.finditer(r"\]\((<[^>]+>|[^\s)]+)(?:\s+\"[^\"]*\")?\)", prose(text)):
             target = match.group(1).strip("<>")
             url = urlsplit(target)
