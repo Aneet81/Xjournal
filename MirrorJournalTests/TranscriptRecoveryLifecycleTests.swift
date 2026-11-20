@@ -29,6 +29,20 @@ import XCTest
         XCTAssertEqual(ledger.record(id)?.phase, "expired")
     }
 
+    func testIndividualDeletionPreservesOtherLedgerRecordAndAudio() throws {
+        let (folder, ledger, id) = try fixture()
+        try ledger.update(id) { $0.phase = "queued" }
+        let other = UUID()
+        try ledger.stopped(id: other, audioName: "live-other.caf", at: .now, interrupted: true)
+        for name in ["live-synthetic.caf", "live-other.caf"] { try Data("synthetic".utf8).write(to: folder.appending(path: name)) }
+        let selected = try XCTUnwrap(ledger.recordingInventory().first(where: { $0.id == id }))
+        try ledger.deleteReviewedAudio([selected], directory: folder)
+        XCTAssertEqual(ledger.record(id)?.phase, "expired")
+        XCTAssertEqual(ledger.record(other)?.phase, "queued")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appending(path: "live-other.caf").path))
+        XCTAssertEqual(try ledger.recordingInventory().map(\.id), [other])
+    }
+
     func testInventoryIncludesIdentityAndStatusButNoRecoveryText() throws {
         let (_, ledger, id) = try fixture()
         try ledger.update(id) { $0.phase = "review"; $0.attempts.append(.init(at: .now, text: "PRIVATE SYNTHETIC WORDS", outcome: "review")) }

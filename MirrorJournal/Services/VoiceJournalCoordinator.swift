@@ -1074,7 +1074,8 @@ final class VoiceJournalCoordinator {
 
     #if DEBUG
     func refreshDemoAudioStatus() {
-        audioRetentionWarning = nil
+        let count = audioRecovery.records.filter { $0.phase != "expired" && $0.overdue(.now) }.count
+        audioRetentionWarning = count == 0 ? nil : "\(count) older recording(s) remain on this phone for recovery or review."
         recoveryRevision += 1
     }
     #endif
