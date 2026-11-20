@@ -12,11 +12,19 @@ Owner feedback records build 39 organizing after date recall, a subsequent rough
 
 Gateway/native consent/account code and release-resource/privacy work are integrated in main. Hosted gateway activation, own-session authority RPC and scheduled-consent handover remain separate release gates; no fresh production settings inspection is claimed. Release credential routing fails closed when its gateway is not configured. [Ordered assessment and concrete proposals](ARCHITECTURE_FOLLOW_UP.md) distinguishes existing tests from unverified integration/deployment coverage.
 
+The owner subsequently confirmed that a Talk and typed text both remained visible after closing and reopening the iPhone app. Build identity and cloud acknowledgment for that observation were not checked.
+
+## Offline recording candidate
+
+Build 48 was installed in place. The owner reported that tapping the talk control in airplane mode repeatedly opened AI sharing after “Not now”. The branch follow-up routes the primary microphone to local recording while offline or without sharing permission. Build 49 from PR #38 commit `878b36b` was installed over build 48 and independently confirmed on the paired iPhone. The owner confirmed on build 49 that recording in airplane mode opened without an AI prompt. After closing and reopening the app and reconnecting, the note appeared once on the original day and the earlier text was preserved.
+
+Let’s Talk offers an explicit local microphone recording independently of Live and AI sharing. Saved audio waits for foreground connectivity and matching account authority. The transcription appends to the pinned date in the same SwiftData save as its completion marker. Retained audio and unfinished jobs are phone-only. Cloud acknowledgment and restoration of the resulting journal text were outside this phone test.
+
 ## Workflow restructuring — merged; delivery and safety follow-up separate
 
 PR #30 is merged. Lifecycle, cloud authority/read/checkpoint/snapshot components, closed-session completion, and shared typed organization retain the recorded 684 XCTest + 11 Swift Testing and four synthetic UI passes. [Stage tracker](WORKFLOW_IMPLEMENTATION.md) preserves the evidence and review corrections; these are recorded results, not a fresh rerun during this audit. Storage schemas, wire formats, voice/model and hosted configuration are unchanged by that restructuring.
 
-The latest recorded installation remains build 42. Build 43 has signing and resource-check preparation evidence, but no installation or physical acceptance is established here. Merged PR #31 adds selected persistent reopen, real-runtime background-to-foreground, unavailable-credential, and termination/relaunch checks. Read its exact reviewed head and evidence before delivery; those additions are now in main, but do not claim they prove iOS scheduling, every interrupted disk write, storage-full behavior, or real locked-device Keychain recovery. No service was deployed by either source restructuring or this audit.
+At the restructuring milestone the recorded installation was build 42. Build 43 has signing and resource-check preparation evidence, but no installation or physical acceptance is established here. Merged PR #31 adds selected persistent reopen, real-runtime background-to-foreground, unavailable-credential, and termination/relaunch checks. Read its exact reviewed head and evidence before delivery; those additions are now in main, but do not claim they prove iOS scheduling, every interrupted disk write, storage-full behavior, or real locked-device Keychain recovery. No service was deployed by either source restructuring or this audit.
 
 ## Documented intent and source mismatch
 

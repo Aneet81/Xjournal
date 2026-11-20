@@ -27,6 +27,17 @@ final class SupabaseAccountSession {
         if let userID { return "account:" + userID.uuidString }
         return defaults.string(forKey: "supabase.localOwner") == nil ? "device" : nil
     }
+    var offlineRecordingScope: String? {
+        guard !defaults.bool(forKey: "offlineRecording.signedOut") else { return nil }
+        if let current = client?.auth.currentSession?.user.id {
+            guard userID == nil || userID == current,
+                  defaults.string(forKey: "supabase.localOwner").map({ $0 == current.uuidString }) ?? (current == userID)
+            else { return nil }
+            return "account:" + current.uuidString
+        }
+        guard userID == nil else { return nil }
+        return profileScope
+    }
     var diagnosticsScope: String? {
         if let userID {return "account:"+userID.uuidString}
         if let raw=defaults.string(forKey:"supabase.localOwner"),let id=UUID(uuidString:raw) {return "account:"+id.uuidString}
@@ -67,7 +78,7 @@ final class SupabaseAccountSession {
         guard userID == owner, generation == token, session.user.id == owner else { throw SupabaseBackupError.differentOwner }
         return session.accessToken
     }
-    private func accept(_ id:UUID,email:String?) async throws {
+    private func accept(_ id:UUID,email:String?, explicitSignIn: Bool = false) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
         if userID != id { invalidateOwnerView() }
         let token=generation
@@ -81,6 +92,7 @@ final class SupabaseAccountSession {
               defaults.string(forKey:"supabase.localOwner").map({ $0 == id.uuidString }) ?? true else {
             invalidateOwnerView(); throw SupabaseBackupError.differentOwner
         }
+        if explicitSignIn { defaults.removeObject(forKey: "offlineRecording.signedOut") }
         aiConsentSuspended=false
         self.userID=id; self.email=email; onStatus(enabled ? "Ready" : "Review existing records before backup")
         diagnostics.bindOwner(diagnosticsScope)
@@ -93,16 +105,21 @@ final class SupabaseAccountSession {
     }
     func verifyCode(_ code: String, email: String) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
+        let logout = signOutRevision
         _ = try await client.auth.verifyOTP(email: email, token: code, type: .email)
         let session = try await client.auth.session
-        try await accept(session.user.id, email: session.user.email)
+        guard logout == signOutRevision else { throw SupabaseBackupError.differentOwner }
+        try await accept(session.user.id, email: session.user.email, explicitSignIn: true)
     }
     func handle(_ url: URL) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
+        let logout = signOutRevision
         let session = try await client.auth.session(from: url)
-        try await accept(session.user.id, email: session.user.email)
+        guard logout == signOutRevision else { throw SupabaseBackupError.differentOwner }
+        try await accept(session.user.id, email: session.user.email, explicitSignIn: true)
     }
     func signOut() async {
+        defaults.set(true, forKey: "offlineRecording.signedOut")
         aiConsentSuspended = true; bindAIConsent()
         // Stop local authority before the SDK's remote logout awaits; never delete pending data.
         let signingOutClient = client

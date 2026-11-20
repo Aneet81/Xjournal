@@ -145,6 +145,27 @@ final class JournalAppRuntime {
         await typedOrganization.pump(context:context,sharingAllowed:{self.consent.allowed},scope:{self.supabase.profileScope},stamp:{self.supabase.memoryScope ?? self.supabase.profileScope},idle:{!self.voice.isActive && !self.voice.isProcessing && !self.voice.isFinalizing},organize:{try await self.organizer.organizeTyped($0, canStart: { self.voice.canOrganizeTyped })},backup:{await self.supabase.sync()})
     }
 
+    func processOfflineRecordings(retry: Bool = false) async {
+        guard let context, !voice.isActive, !voice.isProcessing else { return }
+        let session = supabase.memoryScope
+        await voice.offline.process(container: context.container, owner: { self.supabase.offlineRecordingScope },
+                                    retry: retry, authorized: {
+            self.supabase.memoryScope == session && self.supabase.offlineRecordingScope == self.supabase.profileScope
+        })
+    }
+
+    func runOfflineRecovery() async {
+        guard !isPreview, !isSynthetic else { return }
+        voice.offline.monitorNetwork()
+        while !Task.isCancelled {
+            if voice.offline.online && supabase.profileScope == nil && supabase.offlineRecordingScope != nil {
+                await bootstrap()
+            }
+            await processOfflineRecordings()
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+        }
+    }
+
     func runForeground() async {
         guard !isPreview else { return }
         await bootstrap()

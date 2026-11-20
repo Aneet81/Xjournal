@@ -3,7 +3,7 @@ import XCTest
 final class JournalFlowTests: XCTestCase {
     @MainActor func testTalkRequiresExplicitAIChoiceAndNotNowKeepsJournalUsable() {
         let app = launch()
-        app.buttons["live-voice-toggle"].tap()
+        app.buttons["Enable AI conversations"].tap()
         XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["OpenAI on this phone"].exists)
         let proof = XCTAttachment(screenshot: app.screenshot()); proof.lifetime = .keepAlways; add(proof)
@@ -12,9 +12,28 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Connecting…"].exists)
         app.buttons["Today’s Journal"].tap()
         XCTAssertTrue(app.navigationBars["Today’s Journal"].exists)
-        app.terminate(); app.launch()
+        app.terminate()
+        #if targetEnvironment(simulator)
+        app.resetAuthorizationStatus(for: .microphone)
+        #endif
+        app.launch()
+        XCTAssertTrue(app.buttons["live-voice-toggle"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["live-voice-toggle"].label, "Record on this phone")
+        XCTAssertFalse(app.buttons["allow-ai-sharing"].exists)
+        #if targetEnvironment(simulator)
+        defer { app.terminate() }
         app.buttons["live-voice-toggle"].tap()
-        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let microphone = system.alerts.containing(NSPredicate(format: "label CONTAINS[c] %@", "microphone")).firstMatch
+        guard microphone.waitForExistence(timeout: 8) else {
+            XCTFail("Expected the system microphone permission request after selecting local recording.")
+            return
+        }
+        let deny = microphone.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Don")).firstMatch
+        deny.tap()
+        XCTAssertTrue(app.staticTexts["Allow microphone access in Settings to record."].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["allow-ai-sharing"].exists)
+        #endif
     }
     @MainActor func testSettingsConsentPersistsAndWithdrawalSurvivesRelaunch() {
         let app = launch()
@@ -46,7 +65,7 @@ final class JournalFlowTests: XCTestCase {
         reveal(stop, in: app, upwards: true)
         stop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
         XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
-        app.terminate(); app.launch(); app.buttons["live-voice-toggle"].tap()
+        app.terminate(); app.launch(); app.buttons["Enable AI conversations"].tap()
         XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
     }
     @MainActor func testServerScheduleNeedsSeparateExplicitPermission() {

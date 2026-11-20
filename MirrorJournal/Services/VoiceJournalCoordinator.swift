@@ -274,7 +274,8 @@ final class VoiceJournalCoordinator {
     }
 
 
-    var isActive: Bool { isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
+    let offline = OfflineRecordingQueue()
+    var isActive: Bool { offline.active || isFinalizing || live.state == .connecting || live.state == .listening || live.state == .closing }
 
     func configure(context: ModelContext, persistence: JournalPersistence, memoryRead: ((String) async throws -> DayMemory)? = nil, memoryScope: @escaping () -> String? = { nil }, profileContext: @escaping () -> String = { "" }, startupContext: ((String, Calendar) -> String)? = nil, journalRead: ((String) throws -> DayMemory?)? = nil, monthRead: ((String) async throws -> [DayMemory])? = nil, topicSearch: ((TopicMemoryQuery) async throws -> [String])? = nil, topicRead: ((String) async throws -> DayMemory)? = nil, syncTurns: ((Bool) async -> Void)? = nil, organizationSaved: (() async -> Void)? = nil, reflectionScope: @escaping () -> String? = { nil }) {
         hwmt.configure(container: context.container, scope: reflectionScope, permit: { [weak self] in self?.memoryScope() ?? reflectionScope() }, sources: { [weak self] in
@@ -452,6 +453,7 @@ final class VoiceJournalCoordinator {
     }
 
     func end() async {
+        if offline.active { await offline.stop(); return }
         diagnostics.record(.endRequested,context:diagnosticContext(current?.id))
         if live.state == .connecting { live.cancelConnecting() } else { await live.end() }
     }
