@@ -16,7 +16,7 @@ The owner subsequently confirmed that a Talk and typed text both remained visibl
 
 ## Offline recording candidate
 
-Build 48 was installed in place. The owner reported that tapping the talk control in airplane mode repeatedly opened AI sharing after “Not now”. The branch follow-up routes the primary microphone to local recording while offline or without sharing permission. Phone acceptance of this correction is pending.
+Build 48 was installed in place. The owner reported that tapping the talk control in airplane mode repeatedly opened AI sharing after “Not now”. The branch follow-up routes the primary microphone to local recording while offline or without sharing permission. Build 49 from PR #38 commit `878b36b` was installed over build 48 and independently confirmed on the paired iPhone. Physical airplane-mode capture, relaunch and reconnect acceptance of this correction are pending.
 
 Let’s Talk offers an explicit local microphone recording independently of Live and AI sharing. Saved audio waits for foreground connectivity and matching account authority. The transcription appends to the pinned date in the same SwiftData save as its completion marker. Retained audio and unfinished jobs are phone-only. Physical microphone, airplane-mode relaunch, actual English speech recognition and the resulting cloud acknowledgment remain acceptance gates on an in-place candidate.
 
