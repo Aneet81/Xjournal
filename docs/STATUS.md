@@ -12,6 +12,12 @@ Owner feedback records build 39 organizing after date recall, a subsequent rough
 
 Gateway/native consent/account code and release-resource/privacy work are integrated in main. Hosted gateway activation, own-session authority RPC and scheduled-consent handover remain separate release gates; no fresh production settings inspection is claimed. Release credential routing fails closed when its gateway is not configured. [Ordered assessment and concrete proposals](ARCHITECTURE_FOLLOW_UP.md) distinguishes existing tests from unverified integration/deployment coverage.
 
+The owner subsequently confirmed that a Talk and typed text both remained visible after closing and reopening the iPhone app. Build identity and cloud acknowledgment for that observation were not checked.
+
+## Offline recording candidate
+
+Let’s Talk offers an explicit local microphone recording independently of Live and AI sharing. Saved audio waits for foreground connectivity and matching account authority. The transcription appends to the pinned date in the same SwiftData save as its completion marker. Retained audio and unfinished jobs are phone-only. Physical microphone, airplane-mode relaunch, actual English speech recognition and the resulting cloud acknowledgment remain acceptance gates on an in-place candidate.
+
 ## Workflow restructuring — merged; delivery and safety follow-up separate
 
 PR #30 is merged. Lifecycle, cloud authority/read/checkpoint/snapshot components, closed-session completion, and shared typed organization retain the recorded 684 XCTest + 11 Swift Testing and four synthetic UI passes. [Stage tracker](WORKFLOW_IMPLEMENTATION.md) preserves the evidence and review corrections; these are recorded results, not a fresh rerun during this audit. Storage schemas, wire formats, voice/model and hosted configuration are unchanged by that restructuring.

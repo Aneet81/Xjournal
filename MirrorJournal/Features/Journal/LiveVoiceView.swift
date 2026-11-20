@@ -1,8 +1,11 @@
+import SwiftData
 import SwiftUI
 
 struct LiveVoiceView: View {
     @Environment(VoiceJournalCoordinator.self) private var voice
     @Environment(AISharingConsent.self) private var consent
+    @Environment(JournalAppRuntime.self) private var runtime
+    @Environment(\.modelContext) private var context
     @State private var showAISharing = false
     @Environment(AppFeedback.self) private var feedback
 
@@ -17,8 +20,26 @@ struct LiveVoiceView: View {
             }
             .accessibilityLabel(voice.isActive ? "End conversation" : "Start conversation")
             .accessibilityIdentifier("live-voice-toggle")
-            Text(voice.isProcessing ? voice.status : voice.isActive ? voice.live.message : voice.idleMessage)
+            if !voice.offline.active {
+                Text(voice.isProcessing ? voice.status : voice.isActive ? voice.live.message : voice.idleMessage)
                 .font(.subheadline).foregroundStyle(.secondary)
+            }
+            if !voice.isActive && !voice.isProcessing && voice.savesTalks && runtime.supabase.offlineRecordingScope != nil {
+                Button("Record on this phone") {
+                    Task {
+                        guard !voice.isActive, !voice.isProcessing else { return }
+                        await voice.offline.start(context: context, scope: { runtime.supabase.offlineRecordingScope })
+                    }
+                }
+            }
+            if let message = voice.offline.message {
+                Text(message).font(.caption)
+            }
+            if voice.offline.held && !voice.isActive {
+                Button("Retry offline transcription") {
+                    Task { await runtime.processOfflineRecordings(retry: true) }
+                }
+            }
             if voice.turnCapture.enabled || voice.turnCapture.hasRetainedData, let error = voice.turnCapture.localError {
                 Text(error).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
                 if voice.turnCapture.canRetryLocalSave {

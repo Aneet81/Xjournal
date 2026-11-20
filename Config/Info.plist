@@ -30,8 +30,10 @@
   <string>$(CURRENT_PROJECT_VERSION)</string>
   <key>LSRequiresIPhoneOS</key>
   <true/>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Transcribe saved voice notes on this phone for your journal.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Record my journal. Audio is sent to OpenAI to turn it into text.</string>
+  <string>Record your journal on this phone. Live Talk shares audio with OpenAI when you allow it.</string>
   <key>UILaunchScreen</key>
   <dict/>
   <key>UISupportedInterfaceOrientations</key>

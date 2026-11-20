@@ -4,6 +4,10 @@
 
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
+## Offline recording verification
+
+On November 20 the offline-recording candidate based on `e942456` passed 66 isolated Simulator tests across OfflineRecordingTests, LiveVoiceAudioTests, TypedJournalOrganizationTests, BackupOwnerPrivacyTests and DayIdentityMigrationTests. Synthetic microphone frames produced a readable CAF after End. Separate persistent-store tests injected transcription and connectivity, verified replay onto an older day and preserved existing text and rating. Account and permission tests covered signed-out cold startup and End during microphone permission. The focused run is recorded in `/tmp/xjournal-offline-verified-new.log`. Real speech recognition, OS airplane mode, cloud receipts and installation were outside this run.
+
 ## Current evidence boundary
 
 See [Status](STATUS.md#current-delivery-baseline) for current integration and device delivery. The records below describe the exact sources and conditions tested. Follow the current device-update policy linked below when preparing an installation.

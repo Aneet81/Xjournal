@@ -83,6 +83,9 @@ struct AppRootView: View {
             AppDiagnostics.shared.bindOwner(scope)
         }
         .onChange(of: supabase.memoryScope) { _, _ in voice.live.authorizationScopeChanged() }
+        .onChange(of: supabase.offlineRecordingScope) { _, scope in
+            Task { await voice.offline.scopeChanged(scope) }
+        }
         .onOpenURL { url in Task { await supabase.handle(url) } }
         .task {
             runtime.prepare(context: modelContext, persistence: persistence)
@@ -91,7 +94,9 @@ struct AppRootView: View {
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             runtime.prepare(context: modelContext, persistence: persistence)
+            async let offlineRecovery: Void = runtime.runOfflineRecovery()
             await runtime.runForeground()
+            await offlineRecovery
         }
         .onChange(of: voice.savedDay) { _, day in
             if day != nil {

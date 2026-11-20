@@ -77,7 +77,7 @@ final class VoiceJournalContribution {
 enum VoiceDatabase {
     static var schema: Schema {
         Schema([
-            DailyEntry.self, AIFinding.self, JournalRecordingDraft.self,
+            DailyEntry.self, AIFinding.self, JournalRecordingDraft.self, OfflineRecording.self,
             VoiceConversation.self, VoiceTranscriptFragment.self, VoiceJournalContribution.self,
         ])
     }

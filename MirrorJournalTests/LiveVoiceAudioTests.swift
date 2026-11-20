@@ -60,6 +60,30 @@ final class LiveVoiceAudioTests: XCTestCase {
         LiveVoiceAudio(audioURL: nil, executor: executor, hardware: { graph }, observeNotifications: false)
     }
     @MainActor
+    func testOfflineEndClosesReadableAudioAndLeavesPendingJob() async throws {
+        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let graph = FakeVoiceHardware()
+        let queue = OfflineRecordingQueue()
+        let listening = Task {
+            await queue.start(context: db.mainContext, scope: { "device" }, permission: { true }) { url in
+                LiveVoiceAudio(audioURL: directory.appending(path: url.lastPathComponent),
+                               hardware: { graph }, observeNotifications: false)
+            }
+        }
+        for _ in 0..<200 where !graph.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(graph.isRunning)
+        graph.emit()
+        await queue.stop()
+        await listening.value
+        let job = try XCTUnwrap(db.mainContext.fetch(FetchDescriptor<OfflineRecording>()).first)
+        let file = try AVAudioFile(forReading: directory.appending(path: job.filename))
+        XCTAssertGreaterThan(file.length, 0)
+        XCTAssertFalse(job.applied)
+    }
+
+    @MainActor
     func testFailedLiveTeardownGatesCoordinatorUntilHardwareStops() async throws {
         let executor = VoiceAudioExecutor(), graph = FakeVoiceHardware()
         let gate = DispatchSemaphore(value: 0), entered = expectation(description: "deactivation blocked")
