@@ -14,7 +14,9 @@ Gateway/native consent/account code and release-resource/privacy work are integr
 
 The owner subsequently confirmed that a Talk and typed text both remained visible after closing and reopening the iPhone app. Build identity and cloud acknowledgment for that observation were not checked.
 
-## Offline recording candidate
+## Offline recording
+
+[PR #38](https://github.com/Aneet81/Xjournal/pull/38) merged into main as `5318f56`. The owner accepted the recording flow on build 49. A separate [fresh-install restore test](VERIFICATION.md#offline-recording-verification) passed against a disposable local Supabase test account. Hosted backup and restore were outside this check.
 
 Build 48 was installed in place. The owner reported that tapping the talk control in airplane mode repeatedly opened AI sharing after “Not now”. The branch follow-up routes the primary microphone to local recording while offline or without sharing permission. Build 49 from PR #38 commit `878b36b` was installed over build 48 and independently confirmed on the paired iPhone. The owner confirmed on build 49 that recording in airplane mode opened without an AI prompt. After closing and reopening the app and reconnecting, the note appeared once on the original day and the earlier text was preserved.
 

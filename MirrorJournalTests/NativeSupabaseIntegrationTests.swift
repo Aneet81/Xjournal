@@ -97,6 +97,64 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let value = try XCTUnwrap(document.sessions.first { $0["conversationID"] == .string(id) })
         return try JSONDecoder().decode(TurnSession.self, from: JSONEncoder().encode(value))
     }
+    /// Run again on a fresh installation with JOURNAL_NATIVE_RESTORE_ONLY=1 to check the
+    /// already-backed-up day. That run must never seed or upload data before reading it.
+    func testOfflineNoteBackupAndFreshRestore() async throws {
+        let fixture = try fixture()
+        let folder = try directory()
+        let day = "2001-02-03"
+        let earlier = "Earlier synthetic Saturday entry."
+        let note = "Synthetic offline note for Saturday."
+        let combined = earlier + "\n" + note
+
+        if ProcessInfo.processInfo.environment["JOURNAL_NATIVE_RESTORE_ONLY"] != "1" {
+            let source = try database(folder.appending(path: "source.store"))
+            let sdk = client(fixture, storageURL: folder.appending(path: "source-auth.json"))
+            try await authorize(sdk, fixture: fixture)
+            let backup = SupabaseBackup(defaults: try defaults(fixture.ownerID), client: sdk)
+            await backup.configure(source)
+            let owner = try XCTUnwrap(backup.offlineRecordingScope)
+            XCTAssertEqual(owner, "account:" + fixture.ownerID.uuidString)
+            let date = try XCTUnwrap(DateKeys.date(forDayKey: day))
+            let entry = DailyEntry(date: date)
+            entry.journal = earlier
+            source.mainContext.insert(entry)
+            try source.mainContext.save()
+            await backup.sync()
+            XCTAssertEqual(backup.status, "Backed up to Supabase")
+            source.mainContext.insert(OfflineRecording(owner: owner, date: date))
+            try source.mainContext.save()
+            let queue = OfflineRecordingQueue()
+            await queue.process(container: source, owner: { backup.offlineRecordingScope }, connected: { true }) { _ in note }
+            XCTAssertEqual(entry.journal, combined)
+            await backup.sync()
+            XCTAssertEqual(backup.status, "Backed up to Supabase")
+        }
+
+        let storeURL = folder.appending(path: "restore.store")
+        let restored = try database(storeURL)
+        XCTAssertEqual(try restored.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 0)
+        let sdk = client(fixture, storageURL: folder.appending(path: "restore-auth.json"))
+        try await authorize(sdk, fixture: fixture)
+        let backup = SupabaseBackup(defaults: try defaults(fixture.ownerID), client: sdk)
+        await backup.configure(restored)
+        for _ in 0..<2 {
+            await backup.prepareRestore()
+            let days = backup.restorePreview.filter { $0.table == "journal_entries" && $0.record_key == day }
+            XCTAssertEqual(days.count, 1, backup.status)
+            XCTAssertEqual(days.first?.payload["journal"], .string(combined))
+            await backup.restore()
+            XCTAssertTrue(backup.status.hasPrefix("Restored"), backup.status)
+        }
+        let reopened = try database(storeURL)
+        let entries = try reopened.mainContext.fetch(FetchDescriptor<DailyEntry>())
+        let matches = entries.filter { $0.dayKey == day || $0.journal.contains(earlier) || $0.journal.contains(note) }
+        XCTAssertEqual(matches.count, 1)
+        XCTAssertEqual(matches.first?.dayKey, day)
+        XCTAssertEqual(matches.first?.journal, combined)
+        XCTAssertEqual(try reopened.mainContext.fetchCount(FetchDescriptor<OfflineRecording>()), 0)
+    }
+
     func testProfileDecisionsBackupRestoreLostReceiptAndCompetingChoice() async throws {
         let fixture=try fixture(),folder=try directory(),db=try database()
         let sdk=client(fixture,storageURL:folder.appending(path:"profile-auth.json"));try await authorize(sdk,fixture:fixture)
