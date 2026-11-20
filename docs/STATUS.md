@@ -16,13 +16,15 @@ The owner subsequently confirmed that a Talk and typed text both remained visibl
 
 ## Offline recording candidate
 
+Build 48 was installed in place. The owner reported that tapping the talk control in airplane mode repeatedly opened AI sharing after “Not now”. The branch follow-up routes the primary microphone to local recording while offline or without sharing permission. Phone acceptance of this correction is pending.
+
 Let’s Talk offers an explicit local microphone recording independently of Live and AI sharing. Saved audio waits for foreground connectivity and matching account authority. The transcription appends to the pinned date in the same SwiftData save as its completion marker. Retained audio and unfinished jobs are phone-only. Physical microphone, airplane-mode relaunch, actual English speech recognition and the resulting cloud acknowledgment remain acceptance gates on an in-place candidate.
 
 ## Workflow restructuring — merged; delivery and safety follow-up separate
 
 PR #30 is merged. Lifecycle, cloud authority/read/checkpoint/snapshot components, closed-session completion, and shared typed organization retain the recorded 684 XCTest + 11 Swift Testing and four synthetic UI passes. [Stage tracker](WORKFLOW_IMPLEMENTATION.md) preserves the evidence and review corrections; these are recorded results, not a fresh rerun during this audit. Storage schemas, wire formats, voice/model and hosted configuration are unchanged by that restructuring.
 
-The latest recorded installation remains build 42. Build 43 has signing and resource-check preparation evidence, but no installation or physical acceptance is established here. Merged PR #31 adds selected persistent reopen, real-runtime background-to-foreground, unavailable-credential, and termination/relaunch checks. Read its exact reviewed head and evidence before delivery; those additions are now in main, but do not claim they prove iOS scheduling, every interrupted disk write, storage-full behavior, or real locked-device Keychain recovery. No service was deployed by either source restructuring or this audit.
+At the restructuring milestone the recorded installation was build 42. Build 43 has signing and resource-check preparation evidence, but no installation or physical acceptance is established here. Merged PR #31 adds selected persistent reopen, real-runtime background-to-foreground, unavailable-credential, and termination/relaunch checks. Read its exact reviewed head and evidence before delivery; those additions are now in main, but do not claim they prove iOS scheduling, every interrupted disk write, storage-full behavior, or real locked-device Keychain recovery. No service was deployed by either source restructuring or this audit.
 
 ## Documented intent and source mismatch
 

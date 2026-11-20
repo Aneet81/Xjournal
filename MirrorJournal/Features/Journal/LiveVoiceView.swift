@@ -9,27 +9,57 @@ struct LiveVoiceView: View {
     @State private var showAISharing = false
     @Environment(AppFeedback.self) private var feedback
 
+    static func usesLocalMicrophone(sharingAllowed: Bool, connected: Bool?) -> Bool {
+        !sharingAllowed || connected != true
+    }
+
+    private var localMode: Bool {
+        Self.usesLocalMicrophone(sharingAllowed: consent.allowed, connected: voice.offline.connectionAvailable)
+    }
+    private var canRecordLocally: Bool { voice.savesTalks && runtime.supabase.offlineRecordingScope != nil }
+    private var buttonLabel: String {
+        if voice.offline.active { return "Stop recording" }
+        if voice.isActive { return "End conversation" }
+        return localMode ? "Record on this phone" : "Start conversation"
+    }
+
+    private var microphoneStatus: String {
+        if voice.isProcessing { return voice.status }
+        if voice.isActive { return voice.live.message }
+        if !localMode { return voice.idleMessage }
+        return canRecordLocally ? "Record on this phone" : "Sign in to record for your journal."
+    }
+
+    private func recordLocally() {
+        Task {
+            guard canRecordLocally, !voice.isActive, !voice.isProcessing else { return }
+            await voice.offline.start(context: context, scope: { runtime.supabase.offlineRecordingScope })
+        }
+    }
+
     var body: some View {
         VStack(spacing: 18) {
             Spacer()
             DayRatingControl()
             JournalRecordButton(isRecording: voice.isActive, isBusy: voice.live.state == .closing || voice.isProcessing || voice.isFinalizing)
             {
-                if !voice.isActive && !consent.allowed { showAISharing = true }
-                else { Task { if voice.isActive { await voice.end() } else { await voice.start() } } }
+                if voice.isActive { Task { await voice.end() } }
+                else if localMode { recordLocally() }
+                else { Task { await voice.start() } }
             }
-            .accessibilityLabel(voice.isActive ? "End conversation" : "Start conversation")
+            .disabled(!voice.isActive && localMode && !canRecordLocally)
+            .accessibilityLabel(buttonLabel)
             .accessibilityIdentifier("live-voice-toggle")
             if !voice.offline.active {
-                Text(voice.isProcessing ? voice.status : voice.isActive ? voice.live.message : voice.idleMessage)
-                .font(.subheadline).foregroundStyle(.secondary)
+                Text(microphoneStatus)
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
-            if !voice.isActive && !voice.isProcessing && voice.savesTalks && runtime.supabase.offlineRecordingScope != nil {
-                Button("Record on this phone") {
-                    Task {
-                        guard !voice.isActive, !voice.isProcessing else { return }
-                        await voice.offline.start(context: context, scope: { runtime.supabase.offlineRecordingScope })
-                    }
+            if !voice.isActive && !voice.isProcessing {
+                if !localMode && canRecordLocally {
+                    Button("Record on this phone", action: recordLocally)
+                }
+                if !consent.allowed && consent.owner != nil && voice.offline.connectionAvailable != false {
+                    Button("Enable AI conversations") { showAISharing = true }
                 }
             }
             if let message = voice.offline.message {
@@ -100,7 +130,7 @@ struct LiveVoiceView: View {
             feedback.showSourceReviewIfNeeded(key: key)
         }
         .sheet(isPresented: $showAISharing) {
-            NavigationStack { AISharingConsentView(onAllowed: { Task { await voice.start() } }) }
+            NavigationStack { AISharingConsentView() }
         }
         .navigationTitle("SELF TALK").navigationBarTitleDisplayMode(.inline)
         .toolbar {

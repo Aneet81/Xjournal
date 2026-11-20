@@ -3,6 +3,15 @@ import SwiftData
 @testable import MirrorJournal
 
 @MainActor final class OfflineRecordingTests: XCTestCase {
+    func testPrimaryMicrophoneUsesLiveOnlyWithPermissionAndKnownConnectivity() {
+        for connected: Bool? in [nil, false, true] {
+            XCTAssertTrue(LiveVoiceView.usesLocalMicrophone(sharingAllowed: false, connected: connected))
+        }
+        XCTAssertTrue(LiveVoiceView.usesLocalMicrophone(sharingAllowed: true, connected: nil))
+        XCTAssertTrue(LiveVoiceView.usesLocalMicrophone(sharingAllowed: true, connected: false))
+        XCTAssertFalse(LiveVoiceView.usesLocalMicrophone(sharingAllowed: true, connected: true))
+    }
+
     func testEndWhilePermissionPendingCannotStartRecording() async throws {
         let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let queue = OfflineRecordingQueue()

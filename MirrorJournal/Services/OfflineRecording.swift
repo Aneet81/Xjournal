@@ -26,7 +26,8 @@ final class OfflineRecording {
 @MainActor @Observable
 final class OfflineRecordingQueue {
     private(set) var active = false
-    private(set) var online = false
+    private(set) var connectionAvailable: Bool?
+    var online: Bool { connectionAvailable == true }
     private(set) var message: String?
     private(set) var held = false
     private var startToken: UUID?
@@ -43,7 +44,7 @@ final class OfflineRecordingQueue {
         self.monitor = monitor
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
-            Task { @MainActor in self?.online = online }
+            Task { @MainActor in self?.connectionAvailable = online }
         }
         monitor.start(queue: DispatchQueue(label: "journal.offline.connectivity"))
     }
