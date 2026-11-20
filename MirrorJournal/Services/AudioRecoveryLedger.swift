@@ -221,6 +221,27 @@ final class AudioRecoveryLedger {
         try write(JSONEncoder().encode(now), schedule)
     }
 
+    #if DEBUG
+    struct RecordingInventory: Codable {
+        let id: UUID
+        let audioName: String
+        let stoppedAt: Date?
+        let phase: String
+        let managed: Bool
+        let transcriptWorkflow: Bool
+        let organizationRevision: Int?
+        let confirmedOrganizationRevision: Int?
+    }
+    func recordingInventory() throws -> [RecordingInventory] {
+        guard !loadFailed else { throw JournalRecordingError.message("Recovery metadata unreadable.") }
+        return records.filter { $0.phase != "expired" }.map {
+            RecordingInventory(id: $0.id, audioName: $0.audioName, stoppedAt: $0.stoppedAt,
+                phase: $0.phase, managed: $0.managed, transcriptWorkflow: $0.transcriptWorkflow == true,
+                organizationRevision: $0.organizationRevision, confirmedOrganizationRevision: $0.confirmedOrganizationRevision)
+        }
+    }
+    #endif
+
     func eligibleForExpiry(_ record: Record, applied: Bool, now: Date) -> Bool {
         record.transcriptWorkflow != true && record.managed && record.resolved && record.overdue(now) && applied
     }

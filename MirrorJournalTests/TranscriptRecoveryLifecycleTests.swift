@@ -11,6 +11,17 @@ import XCTest
         try ledger.register(id: id, audioName: "live-synthetic.caf")
         return (folder, ledger, id)
     }
+    func testInventoryIncludesIdentityAndStatusButNoRecoveryText() throws {
+        let (_, ledger, id) = try fixture()
+        try ledger.update(id) { $0.phase = "review"; $0.attempts.append(.init(at: .now, text: "PRIVATE SYNTHETIC WORDS", outcome: "review")) }
+        let inventory = try ledger.recordingInventory()
+        XCTAssertEqual(inventory.count, 1)
+        XCTAssertEqual(inventory.first?.id, id)
+        let encoded = try JSONEncoder().encode(inventory)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("PRIVATE SYNTHETIC WORDS"))
+        XCTAssertEqual(ledger.record(id)?.phase, "review")
+    }
+
     func testOverlappingRecoverySavedOnceAcrossReopenWithoutChangingWords() throws {
         let (folder, ledger, id) = try fixture()
         let operation = try XCTUnwrap(ledger.beginTranscriptRecovery(id: id))
