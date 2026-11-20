@@ -54,17 +54,6 @@ final class JournalAppRuntime {
     func prepare(context: ModelContext, persistence: JournalPersistence) {
         guard self.context == nil, !isPreview else { return }
         self.context = context; self.persistence = persistence
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["JOURNAL_RECORDING_INVENTORY"] == "1" {
-            do {
-                let report = URL.cachesDirectory.appending(path: "recording-inventory.json")
-                if FileManager.default.fileExists(atPath: report.path) { try FileManager.default.removeItem(at: report) }
-                let data = try JSONEncoder().encode(voice.audioRecovery.recordingInventory())
-                try data.write(to: URL.cachesDirectory.appending(path: "recording-inventory.json"), options: [.atomic, .completeFileProtectionUnlessOpen])
-                startupError = "Recording metadata inventory ready. No files deleted."
-            } catch { startupError = "Recording metadata inventory unavailable." }
-        }
-        #endif
         let supabase = self.supabase, profile = self.profile
             profile.configure(container: context.container, scope: { supabase.profileScope })
             supabase.profile = profile
@@ -83,9 +72,6 @@ final class JournalAppRuntime {
     }
 
     func bootstrap() async {
-        #if DEBUG
-        guard ProcessInfo.processInfo.environment["JOURNAL_RECORDING_INVENTORY"] != "1" else { return }
-        #endif
         guard let context else { return }
         let supabase = self.supabase, voice = self.voice
         await execution.initialize { [self] in
@@ -155,17 +141,11 @@ final class JournalAppRuntime {
     }
 
     func pumpTypedOrganization() async {
-        #if DEBUG
-        guard ProcessInfo.processInfo.environment["JOURNAL_RECORDING_INVENTORY"] != "1" else { return }
-        #endif
         guard let context else { return }
         await typedOrganization.pump(context:context,sharingAllowed:{self.consent.allowed},scope:{self.supabase.profileScope},stamp:{self.supabase.memoryScope ?? self.supabase.profileScope},idle:{!self.voice.isActive && !self.voice.isProcessing && !self.voice.isFinalizing},organize:{try await self.organizer.organizeTyped($0, canStart: { self.voice.canOrganizeTyped })},backup:{await self.supabase.sync()})
     }
 
     func runForeground() async {
-        #if DEBUG
-        guard ProcessInfo.processInfo.environment["JOURNAL_RECORDING_INVENTORY"] != "1" else { return }
-        #endif
         guard !isPreview else { return }
         await bootstrap()
         guard !Task.isCancelled else { return }
@@ -200,9 +180,6 @@ final class JournalAppRuntime {
     }
 
     func runDayEnd() async {
-        #if DEBUG
-        guard ProcessInfo.processInfo.environment["JOURNAL_RECORDING_INVENTORY"] != "1" else { return }
-        #endif
         guard !isSynthetic, !isPreview else { return }
         await bootstrap()
         while !Task.isCancelled {
@@ -213,9 +190,6 @@ final class JournalAppRuntime {
     }
 
     func performDayEnd(background: Bool = false) async {
-        #if DEBUG
-        guard ProcessInfo.processInfo.environment["JOURNAL_RECORDING_INVENTORY"] != "1" else { return }
-        #endif
         guard !Task.isCancelled else { return }
         await execution.perform { [self] in
             await voice.hwmt.pump()
@@ -225,9 +199,6 @@ final class JournalAppRuntime {
     }
 
     func runBackground(container: ModelContainer, persistence: JournalPersistence) async {
-        #if DEBUG
-        guard ProcessInfo.processInfo.environment["JOURNAL_RECORDING_INVENTORY"] != "1" else { return }
-        #endif
         prepare(context: container.mainContext, persistence: persistence)
         if startupSideEffects { NightlyBackup.schedule() }
         // Authenticate without import, microphone, profile scans or foreground recovery.
@@ -237,9 +208,6 @@ final class JournalAppRuntime {
     }
 
     func enterBackground() {
-        #if DEBUG
-        guard ProcessInfo.processInfo.environment["JOURNAL_RECORDING_INVENTORY"] != "1" else { return }
-        #endif
         AppDiagnostics.shared.record(.appBackground,context:AppDiagnostics.shared.context())
         UIApplication.shared.isIdleTimerDisabled = false
         if voice.live.state == .connecting { voice.live.cancelConnecting() }

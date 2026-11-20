@@ -11,6 +11,24 @@ import XCTest
         try ledger.register(id: id, audioName: "live-synthetic.caf")
         return (folder, ledger, id)
     }
+    func testReviewedDeletionRemovesOnlySelectedFileAndRejectsChangedIdentity() throws {
+        let (folder, ledger, id) = try fixture()
+        let file = folder.appending(path: "live-synthetic.caf")
+        try Data("demo".utf8).write(to: file)
+        let keep = folder.appending(path: "live-keep.caf")
+        try Data("keep".utf8).write(to: keep)
+        try ledger.update(id) { $0.phase = "queued" }
+        let selected = try ledger.recordingInventory()
+        try ledger.update(id) { $0.audioName = "live-changed.caf" }
+        XCTAssertThrowsError(try ledger.deleteReviewedAudio(selected, directory: folder))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        try ledger.update(id) { $0.audioName = "live-synthetic.caf" }
+        try ledger.deleteReviewedAudio(selected, directory: folder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keep.path))
+        XCTAssertEqual(ledger.record(id)?.phase, "expired")
+    }
+
     func testInventoryIncludesIdentityAndStatusButNoRecoveryText() throws {
         let (_, ledger, id) = try fixture()
         try ledger.update(id) { $0.phase = "review"; $0.attempts.append(.init(at: .now, text: "PRIVATE SYNTHETIC WORDS", outcome: "review")) }

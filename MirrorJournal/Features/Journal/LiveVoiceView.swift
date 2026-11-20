@@ -4,6 +4,9 @@ struct LiveVoiceView: View {
     @Environment(VoiceJournalCoordinator.self) private var voice
     @Environment(AISharingConsent.self) private var consent
     @State private var showAISharing = false
+    #if DEBUG
+    @State private var showDemoCleanup = false
+    #endif
     @Environment(AppFeedback.self) private var feedback
 
     var body: some View {
@@ -68,6 +71,11 @@ struct LiveVoiceView: View {
                 }
                 .font(.caption).disabled(voice.isActive || voice.isProcessing)
             }
+            #if DEBUG
+            Button("Review demo recordings for deletion") { showDemoCleanup = true }
+                .font(.caption).disabled(voice.isActive || voice.isProcessing)
+                .sheet(isPresented: $showDemoCleanup) { DemoAudioCleanupView(voice: voice) }
+            #endif
             if let warning = voice.audioRetentionWarning { Text(warning).font(.caption).foregroundStyle(.secondary) }
             if let warning = voice.live.lockScreenWarning {
                 Text(warning).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)

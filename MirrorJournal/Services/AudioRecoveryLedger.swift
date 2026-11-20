@@ -232,6 +232,29 @@ final class AudioRecoveryLedger {
         let organizationRevision: Int?
         let confirmedOrganizationRevision: Int?
     }
+    func deleteReviewedAudio(_ selection: [RecordingInventory], directory: URL) throws {
+        guard !loadFailed, !selection.isEmpty, Set(selection.map(\.id)).count == selection.count,
+              Set(selection.map(\.audioName)).count == selection.count else { throw SupabaseBackupError.invalidRecord }
+        for item in selection {
+            guard let record = records.first(where: { $0.id == item.id }), record.audioName == item.audioName,
+                  record.stoppedAt == item.stoppedAt, record.phase != "recording", record.phase != "running", record.transcriptionRunning != true,
+                  record.audioName == URL(fileURLWithPath: record.audioName).lastPathComponent,
+                  record.audioName.hasPrefix("live-"), record.audioName.hasSuffix(".caf"),
+                  !records.contains(where: { $0.id != item.id && $0.audioName == item.audioName }) else { throw SupabaseBackupError.invalidRecord }
+            if FileManager.default.fileExists(atPath: directory.path) {
+                guard try FileManager.default.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else { throw SupabaseBackupError.invalidRecord }
+            }
+            let file = directory.appending(path: item.audioName)
+            if FileManager.default.fileExists(atPath: file.path) {
+                guard try FileManager.default.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType == .typeRegular else { throw SupabaseBackupError.invalidRecord }
+            }
+        }
+        for item in selection {
+            let file = directory.appending(path: item.audioName)
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+            try update(item.id) { $0.phase = "expired" }
+        }
+    }
     func recordingInventory() throws -> [RecordingInventory] {
         guard !loadFailed else { throw JournalRecordingError.message("Recovery metadata unreadable.") }
         return records.filter { $0.phase != "expired" }.map {

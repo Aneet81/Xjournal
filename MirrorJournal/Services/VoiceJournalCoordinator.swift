@@ -1072,6 +1072,13 @@ final class VoiceJournalCoordinator {
         }
     }
 
+    #if DEBUG
+    func refreshDemoAudioStatus() {
+        audioRetentionWarning = nil
+        recoveryRevision += 1
+    }
+    #endif
+
     func maintainRecoveryAudio(now: Date = .now) {
         guard !isActive, let context else { return }
         do {
