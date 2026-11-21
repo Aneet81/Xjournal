@@ -14,6 +14,12 @@ Gateway/native consent/account code and release-resource/privacy work are integr
 
 The owner subsequently confirmed that a Talk and typed text both remained visible after closing and reopening the iPhone app. Build identity and cloud acknowledgment for that observation were not checked.
 
+## Lock Screen wake-up candidate
+
+`codex/lock-screen-wake-up`, isolated from main at `5318f56`, implements the “I’m up” control and direct offline journal save. Nine focused simulator tests pass, including synthetic prior-schema upgrade, reopen, real competing tasks, failures and midnight. Independent read-only review found no blocking source defect; concurrency and migration evidence gaps were then covered. Signed app/widget build 50 passes identity, provisioning and strict signature checks; not installed yet.
+
+Physical locked execution, cold app-process routing, no unlock/app screen, notification delivery under Sleep Focus, system hold duration and alarm/Snooze interaction remain unverified. Exact timestamp is local-only; existing cloud backup covers displayed wake text. Current phone unsynced state is unknown; recordings remain phone-only. No store relocation/protection change, phone-data copy or backend change. [Verification and setup](VERIFICATION.md#lock-screen-wake-up-logging).
+
 ## Offline recording candidate
 
 Build 48 was installed in place. The owner reported that tapping the talk control in airplane mode repeatedly opened AI sharing after “Not now”. The branch follow-up routes the primary microphone to local recording while offline or without sharing permission. Build 49 from PR #38 commit `878b36b` was installed over build 48 and independently confirmed on the paired iPhone. The owner confirmed on build 49 that recording in airplane mode opened without an AI prompt. After closing and reopening the app and reconnecting, the note appeared once on the original day and the earlier text was preserved.

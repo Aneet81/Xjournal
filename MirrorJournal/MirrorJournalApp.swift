@@ -15,6 +15,7 @@ struct MirrorJournalApp: App {
             if let testID = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] {
                 let url = URL.documentsDirectory.appending(path: "ui-test-\(testID).store")
                 let loaded = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(url: url))
+                WakeUpLogging.install(container: loaded)
                 _container = State(initialValue: loaded)
                 let context = loaded.mainContext
                 if try context.fetchCount(FetchDescriptor<DailyEntry>()) == 0 {
@@ -110,6 +111,7 @@ struct MirrorJournalApp: App {
                 do { try HistoricalJournalImporter.importTransferIfPresent(container: loaded) }
                 catch { _documentImportError = State(initialValue: error.localizedDescription) }
             #endif
+            WakeUpLogging.install(container: loaded)
             _container = State(initialValue: loaded)
         } catch {
             _storageError = State(initialValue: error.localizedDescription)
@@ -127,7 +129,9 @@ struct MirrorJournalApp: App {
                     ContentUnavailableView("Journal storage could not open", systemImage: "externaldrive.badge.exclamationmark", description: Text("Your existing journal has not been deleted. \(storageError ?? "")"))
                     Button("Retry opening journal") {
                         do {
-                            container = try ModelContainer(for: VoiceDatabase.schema)
+                            let loaded = try ModelContainer(for: VoiceDatabase.schema)
+                            WakeUpLogging.install(container: loaded)
+                            container = loaded
                             storageError = nil
                         } catch { storageError = error.localizedDescription }
                     }
