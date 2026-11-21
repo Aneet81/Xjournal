@@ -16,7 +16,7 @@ The owner subsequently confirmed that a Talk and typed text both remained visibl
 
 ## Lock Screen wake-up candidate
 
-`codex/lock-screen-wake-up`, isolated from main at `5318f56`, implements the “I’m up” control and direct offline journal save. Nine focused simulator tests pass, including synthetic prior-schema upgrade, reopen, real competing tasks, failures and midnight. Independent read-only review found no blocking source defect; concurrency and migration evidence gaps were then covered. Signed app/widget build 50 passes identity, provisioning and strict signature checks; not installed yet.
+`codex/lock-screen-wake-up`, isolated from main at `5318f56`, implements the “I’m up” control and direct offline journal save. Nine focused simulator tests pass, including synthetic prior-schema upgrade, reopen, real competing tasks, failures and midnight. Independent read-only review found no blocking source defect; concurrency and migration evidence gaps were then covered. Signed app/widget build 50 from `80b734e` passes identity, provisioning and strict signature checks and is installed in place on the paired iPhone. Physical acceptance remains pending.
 
 Physical locked execution, cold app-process routing, no unlock/app screen, notification delivery under Sleep Focus, system hold duration and alarm/Snooze interaction remain unverified. Exact timestamp is local-only; existing cloud backup covers displayed wake text. Current phone unsynced state is unknown; recordings remain phone-only. No store relocation/protection change, phone-data copy or backend change. [Verification and setup](VERIFICATION.md#lock-screen-wake-up-logging).
 
