@@ -14,7 +14,7 @@ Both functions use a fixed empty search path and schema-qualified references. Th
 
 The approved SQL from `0932334` was applied to hosted project `jkftnlojybmfasszikbx` as migration `20261121212210_journal_gateway_session_access`. Read-only catalog checks confirmed the intended owners, empty search paths and effective execute permissions. In rollback-only verification transactions, the authenticated role received a grant for an approved active Auth session with matching claims. Expired, mismatched, missing-session and empty claims returned no grant. A separate signed-out Data API request returned HTTP 401 with insufficient privilege.
 
-The same owner-scoped journal existence check passed before and after the migration, with other-owner rows hidden. No journal contents, tokens or account identifiers were emitted. The approved-session test set claims inside the database transaction. Positive authenticated HTTPS and gateway acceptance still need a separately authorized test session. No OpenAI request or device action occurred.
+The same owner-scoped journal existence check passed before and after the migration, with other-owner rows hidden. No journal contents, tokens or account identifiers were emitted. The approved-session test set claims inside the database transaction. That database check made no OpenAI request and took no device action. The later native Debug probe reused the existing iPhone session and passed authenticated HTTPS gateway verification with OpenAI disabled. See [Status](STATUS.md#private-gpt-live-webrtc).
 
 ## Local verification
 
