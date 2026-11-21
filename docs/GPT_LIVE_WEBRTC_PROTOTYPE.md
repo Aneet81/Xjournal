@@ -6,6 +6,8 @@ The Edge Function in `supabase/functions/gpt-live-webrtc` verifies the Supabase 
 
 The Safari page is a separate transport test. Mac Safari passed an approved live call, including audible Meridian speech and confirmed closure. The simulator microphone failed before capture.
 
+The [gateway authorization review](GATEWAY_SESSION_ACCESS_REVIEW.md) records the hosted catalog check and the mock HTTPS preflight.
+
 ## Native Debug opt-in
 
 The current Talk transport is the default. To opt in on a Debug build, use a local Xcode Run scheme and set `JOURNAL_WEBRTC_SETUP_URL` to the full HTTPS URL of the owner-controlled test server at `/functions/v1/gpt-live-webrtc`. The iPhone must trust the server certificate. Configure the existing `JOURNAL_AI_GATEWAY_URL` build setting for recall and journal organization, and use the existing approved Supabase account. The setup request includes the Supabase access token and bounded journal startup context. The test server must preserve the existing owner check and keep the OpenAI key in its own environment. Release builds skip the runtime opt-in. A distributable build still needs verification of the pinned WebRTC framework and release artifact.
