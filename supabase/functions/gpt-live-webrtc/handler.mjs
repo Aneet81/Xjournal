@@ -41,7 +41,21 @@ function validSDP(sdp) {
     /^m=audio [1-9]\d* /m.test(sdp) && !sdp.includes("\0")
 }
 
-export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher = fetch }) {
+// Only log known request paths, never arbitrary provider text or field values.
+const safeParameterNames = new Set([
+  "session", "session.type", "session.model", "session.store", "session.instructions",
+  "session.audio", "session.audio.output", "session.audio.output.voice",
+  "session.client", "session.client.data_channel",
+  "session.client.data_channel.allowed_client_events",
+  "session.client.data_channel.allowed_server_events",
+  "session.client.data_channel.allowed_server_events[0]",
+  "session.client.data_channel.allowed_server_events[1]",
+  "session.client.data_channel.allowed_server_events[0].type",
+  "session.client.data_channel.allowed_server_events[1].type",
+  "transport", "transport.type", "transport.sdp",
+])
+
+export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher = fetch, logParameter = console.warn }) {
   const base = new URL(supabaseURL)
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)
   // The managed Edge runtime can address its own gateway by this internal Docker name.
@@ -101,14 +115,26 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher 
         body: JSON.stringify({
           transport: { type: "webrtc", sdp: offer },
           session: {
-            type: "live", model: "gpt-live-1", store: false,
+            model: "gpt-live-1", store: false,
             audio: { output: { voice: "meridian" } },
             instructions: "Have a short, natural voice conversation. This is a private connectivity test.",
-            client: { data_channel: { allowed_client_events: ["session.close"], allowed_server_events: ["session.started", "session.closed"] } },
+            client: {
+              data_channel: {
+                allowed_client_events: ["session.close"],
+                allowed_server_events: [{ type: "session.started" }, { type: "session.closed" }],
+              },
+            },
           },
         }),
       })
-      if (result.status !== 201) return json(502, { error: "Voice session setup failed" })
+      if (result.status !== 201) {
+        if (result.status === 400) {
+          const payload = JSON.parse(await readBounded(result.body, signal))
+          const parameter = payload?.error?.param
+          if (safeParameterNames.has(parameter)) logParameter(parameter)
+        }
+        return json(502, { error: "Voice session setup failed" })
+      }
       const answer = JSON.parse(await readBounded(result.body, signal))
       if (typeof answer?.session?.id !== "string" || !answer.session.id ||
           answer?.transport?.type !== "webrtc" || !validSDP(answer.transport.sdp)) {

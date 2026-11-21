@@ -16,7 +16,7 @@ The owner subsequently confirmed that a Talk and typed text both remained visibl
 
 ## Private GPT-Live WebRTC
 
-The prototype branch adds an owner-gated setup function and a separate simulator Safari test page. Seven simulated request tests passed. A real simulator media call and native Talk integration remain open. See the [prototype and test instructions](GPT_LIVE_WEBRTC_PROTOTYPE.md).
+The prototype branch adds an owner-gated setup function and a separate simulator Safari test page. The approved simulator attempt passed local account approval and received OpenAI HTTP 400 `unknown_parameter` before media connected. The exact rejected field was not captured. The corrected request passed eight mock tests. A successful simulator media call and native Talk integration remain open. See the [prototype and test instructions](GPT_LIVE_WEBRTC_PROTOTYPE.md).
 
 ## Offline recording candidate
 

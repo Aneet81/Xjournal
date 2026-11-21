@@ -8,10 +8,12 @@ const key = "test-server-only-key"
 
 function setup({ userStatus = 200, approved = true, providerStatus = 201, providerAnswer } = {}) {
   const calls = []
+  const logged = []
   const handler = createHandler({
     supabaseURL: "https://example.supabase.co",
     publishableKey: "test-anon",
     openAIKey: key,
+    logParameter: name => logged.push(name),
     async fetcher(url, options) {
       url = String(url)
       calls.push({ url, options })
@@ -31,7 +33,7 @@ function setup({ userStatus = 200, approved = true, providerStatus = 201, provid
     headers: { ...(authorization ? { Authorization: authorization } : {}), "Content-Type": "application/sdp" },
     body: offer,
   }))
-  return { request, calls }
+  return { request, calls, logged }
 }
 
 test("signed-out and malformed requests never reach upstream", async () => {
@@ -66,12 +68,23 @@ test("approved account negotiates GPT-Live using the server key and fixed voice"
   assert.equal(calls[0].options.headers.Authorization, bearer)
   assert.equal(calls[1].options.headers.Authorization, bearer)
   assert.equal(calls[2].options.headers.Authorization, `Bearer ${key}`)
-  const body = JSON.parse(calls[2].options.body)
-  assert.deepEqual(body.transport, { type: "webrtc", sdp })
-  assert.equal(body.session.model, "gpt-live-1")
-  assert.equal(body.session.audio.output.voice, "meridian")
-  assert.equal(body.session.store, false)
-  assert.deepEqual(body.session.client.data_channel.allowed_client_events, ["session.close"])
+  assert.equal(calls[2].options.method, "POST")
+  assert.equal(calls[2].options.headers["Content-Type"], "application/json")
+  assert.deepEqual(JSON.parse(calls[2].options.body), {
+    session: {
+      model: "gpt-live-1",
+      store: false,
+      audio: { output: { voice: "meridian" } },
+      instructions: "Have a short, natural voice conversation. This is a private connectivity test.",
+      client: {
+        data_channel: {
+          allowed_client_events: ["session.close"],
+          allowed_server_events: [{ type: "session.started" }, { type: "session.closed" }],
+        },
+      },
+    },
+    transport: { type: "webrtc", sdp },
+  })
 })
 
 test("rejects malformed and oversized offers before OpenAI", async () => {
@@ -87,6 +100,20 @@ test("hides upstream errors and rejects malformed answers", async () => {
     const response = await request()
     assert.equal(response.status, 502)
     assert.doesNotMatch(await response.text(), new RegExp(key))
+  }
+})
+
+test("provider 400 logs only an allowlisted parameter and returns a generic error", async () => {
+  const safe = "session.client.data_channel.allowed_server_events[0]"
+  for (const param of [safe, undefined, key, sdp, safe + "\nprivate text"]) {
+    const { request, logged } = setup({
+      providerStatus: 400,
+      providerAnswer: { error: { code: "unknown_parameter", param, message: key } },
+    })
+    const response = await request()
+    assert.equal(response.status, 502)
+    assert.deepEqual(await response.json(), { error: "Voice session setup failed" })
+    assert.deepEqual(logged, param === safe ? [safe] : [])
   }
 })
 

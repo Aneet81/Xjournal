@@ -6,6 +6,8 @@ The Edge Function in `supabase/functions/gpt-live-webrtc` verifies the Supabase 
 
 The separate simulator Safari page uses synthetic conversation context. It exercises connection and teardown. Xjournal's native Talk workflow continues to use its existing transport, prompts, captions, recall and journal saving. Native WebRTC integration would need to preserve consent and sign-out teardown, local audio recovery, caption capture, recall delegation and usage confirmation. The prototype checks approval at setup. Public operation would also require a server-side usage limit and active-call revocation strategy.
 
+The upstream request uses `POST /v1/live/sessions` with a JSON body containing `session` and `transport`. It sends the SDP as a JSON string under `transport.sdp`, uses `transport.type: "webrtc"` and omits `session.type`. Server event selectors are objects with a `type` field. Meridian and `store: false` are explicit. On HTTP 400 the handler can log the exact parameter path if it matches a fixed list of request field names. The browser receives a generic setup error. [OpenAI Live session creation reference](https://developers.openai.com/api/reference/resources/live/methods/create)
+
 ## Simulated check
 
 Run `node --test supabase/functions/gpt-live-webrtc/handler.test.mjs` with Node 22 or later. The tests call the Edge Function handler with simulated Supabase and OpenAI HTTP responses. No credentials or network access are needed.
