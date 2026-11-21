@@ -10,6 +10,12 @@ Hosted public-schema default privileges grant execute to `service_role` alongsid
 
 Both functions use a fixed empty search path and schema-qualified references. The public wrapper runs with definer rights so the authenticated role can invoke the wrapper while direct private-helper and Auth-table access stay denied. Production review must explicitly approve the function owners and verify that their privileges support the Auth reads. Keep the private schema outside the exposed API schemas. The gateway must deny access if the RPC is absent or returns an invalid grant.
 
+## Hosted application and verification
+
+The approved SQL from `0932334` was applied to hosted project `jkftnlojybmfasszikbx` as migration `20261121212210_journal_gateway_session_access`. Read-only catalog checks confirmed the intended owners, empty search paths and effective execute permissions. In rollback-only verification transactions, the authenticated role received a grant for an approved active Auth session with matching claims. Expired, mismatched, missing-session and empty claims returned no grant. A separate signed-out Data API request returned HTTP 401 with insufficient privilege.
+
+The same owner-scoped journal existence check passed before and after the migration, with other-owner rows hidden. No journal contents, tokens or account identifiers were emitted. The approved-session test set claims inside the database transaction. Positive authenticated HTTPS and gateway acceptance still need a separately authorized test session. No OpenAI request or device action occurred.
+
 ## Local verification
 
 On November 21, 2026 the candidate passed the disposable gateway suite with a fresh PostgreSQL target, real GoTrue and PostgREST, and synthetic identities. An approved active login received its own grant. Signed-out, unapproved, expired-token, expired-session, cross-owner and missing or malformed session claims were denied. Tests also covered refresh, logout, different-login fencing, ban and soft delete. The public and private function grants and limited client access passed. The hardened candidate also passed a fresh run with hosted-style default function grants. Its SHA-256 is `f62e5eb42506023af8cad3515e3fd1ff4281d9bce91fb0e0af0be30d1669a2f1`. The provider was mocked and the owned services stopped at the end of both runs.
