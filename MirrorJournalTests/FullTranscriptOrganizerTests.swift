@@ -622,6 +622,68 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         XCTAssertEqual(talk.state,"awaitingTranscriptAck")
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),0)
     }
+    func testWebRTCTalkEndSavesJournalExactlyOnce() async throws {
+        try await checkWebRTCJournalSave(interrupted: false)
+    }
+
+    func testInterruptedWebRTCTalkSavesCapturedCaptionsWithoutAudioRecovery() async throws {
+        try await checkWebRTCJournalSave(interrupted: true)
+    }
+
+    private func checkWebRTCJournalSave(interrupted: Bool) async throws {
+        try await withSyntheticAIConsent {
+            let folder = FileManager.default.temporaryDirectory.appending(path: "mock-webrtc-" + UUID().uuidString)
+            folders.append(folder)
+            let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            let capture = ConversationTurnCapture(enabled: true, directory: folder.appending(path: "capture"))
+            let connection = MockLiveWebRTC()
+            var calls: [String] = []
+            let voice = VoiceJournalCoordinator(
+                recoveryDirectory: folder.appending(path: "recovery"),
+                transcribeAudio: { _, _ in XCTFail("WebRTC has no local audio file"); return "" }, turnCapture: capture,
+                organizeTranscript: { text in calls.append(text); return self.fields("I tested the journal.") }
+            )
+            voice.webRTCSetup = LiveWebRTCSetup(makeTransport: { connection }) { offer, settings, validate in
+                try validate()
+                XCTAssertEqual(offer, "mock-offer")
+                XCTAssertNotNil(settings["instructions"])
+                return "mock-answer"
+            }
+            voice.configure(context: db.mainContext, persistence: JournalPersistence(), syncTurns: { _ in
+                await capture.sync(owner: "synthetic-owner", drainClosed: true,
+                                   immutableSessionStorage: true, storageVersion: 4) { $0.session_payload.revision }
+            })
+            await voice.start(microphonePermission: { true })
+            for _ in 0..<100 where voice.live.state != .listening { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(voice.live.state, .listening)
+            connection.emit(["type": "session.input_transcript.delta", "event_id": "user",
+                             "delta": "I tested the journal.", "start_ms": 0, "end_ms": 100])
+            connection.emit(["type": "session.output_transcript.delta", "event_id": "assistant",
+                             "delta": "It worked.", "start_ms": 200, "end_ms": 300])
+            if interrupted {
+                connection.disconnect()
+            } else {
+                await voice.end()
+                await voice.end()
+            }
+            let terminal: LiveVoiceSession.State = interrupted ? .failed : .ended
+            for _ in 0..<100 where voice.isFinalizing || voice.live.state != terminal {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            await voice.recoverPending(explicitRetry: true)
+            XCTAssertEqual(voice.live.state, terminal)
+            XCTAssertEqual(connection.commands, interrupted ? ["session.commentary.append"] : ["session.commentary.append", "session.close"])
+            if !interrupted { XCTAssertTrue(connection.microphoneMuted) }
+            XCTAssertEqual(connection.closeCount, 1)
+            XCTAssertEqual(calls, ["User: I tested the journal.\nAssistant: It worked."])
+            let entries = try db.mainContext.fetch(FetchDescriptor<DailyEntry>())
+            XCTAssertEqual(entries.count, 1)
+            XCTAssertEqual(entries.first?.journal, "I tested the journal.")
+            XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
+            XCTAssertEqual(try XCTUnwrap(db.mainContext.fetch(FetchDescriptor<VoiceConversation>()).first).closeConfirmed, !interrupted)
+        }
+    }
+
     func testNormalEndUsesOneExactAcknowledgedDialogueAndNeverTranscribesAudio() async throws {
         let (db, talk, capture, folder) = try fixture()
         var inputs: [String] = [], uploaded: [SessionTranscript] = []
@@ -680,5 +742,38 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         XCTAssertEqual(reopened.record(talk.id)?.finalTranscript, package)
         XCTAssertEqual(reopened.record(talk.id)?.recoveryAppend?.text, recovered)
         XCTAssertFalse(reopened.eligibleForTranscriptCleanup(try XCTUnwrap(reopened.record(talk.id))))
+    }
+}
+
+
+@MainActor
+private final class MockLiveWebRTC: LiveWebRTCTransport {
+    let events: AsyncThrowingStream<Data, Error>
+    private let continuation: AsyncThrowingStream<Data, Error>.Continuation
+    private(set) var commands: [String] = []
+    private(set) var microphoneMuted = false
+    private(set) var closeCount = 0
+
+    init() { (events, continuation) = AsyncThrowingStream.makeStream() }
+    func start(exchange: (String) async throws -> String) async throws {
+        let answer = try await exchange("mock-offer")
+        XCTAssertEqual(answer, "mock-answer")
+        emit(["type": "session.started", "session": ["id": "mock-session"]])
+    }
+    func send(_ data: Data) throws {
+        let event = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let type = try XCTUnwrap(event["type"] as? String)
+        commands.append(type)
+        if type == "session.close" {
+            emit(["type": "session.closed"])
+            emit(["type": "session.closed"])
+        }
+    }
+    func disconnect() { continuation.finish(throwing: URLError(.networkConnectionLost)) }
+    func muteMicrophone() { microphoneMuted = true }
+    func close() { closeCount += 1; continuation.finish() }
+    func emit(_ event: [String: Any]) {
+        do { continuation.yield(try JSONSerialization.data(withJSONObject: event)) }
+        catch { continuation.finish(throwing: error) }
     }
 }

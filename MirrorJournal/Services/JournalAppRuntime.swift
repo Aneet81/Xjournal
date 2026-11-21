@@ -55,6 +55,12 @@ final class JournalAppRuntime {
         guard self.context == nil, !isPreview else { return }
         self.context = context; self.persistence = persistence
         let supabase = self.supabase, profile = self.profile
+        #if DEBUG
+        if let value = ProcessInfo.processInfo.environment["JOURNAL_WEBRTC_SETUP_URL"],
+           let url = URL(string: value), AIRequestGateway.configuredURL?.isEmpty == false {
+            voice.webRTCSetup = LiveWebRTCSetup.local(url: url) { try await supabase.aiGatewayToken() }
+        }
+        #endif
             profile.configure(container: context.container, scope: { supabase.profileScope })
             supabase.profile = profile
             voice.configure(context: context, persistence: persistence,

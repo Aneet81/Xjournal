@@ -15,10 +15,10 @@ begin
  if until_time is null or until_time<=now() then return null; end if;
  return jsonb_build_object('owner',uid::text,'sessionID',sid::text,'expiresAt',floor(extract(epoch from until_time)*1000)::bigint);
 end $$;
-revoke all on function journal_private.gateway_session_access() from public,anon,authenticated;
+revoke all on function journal_private.gateway_session_access() from public,anon,authenticated,service_role;
 create or replace function public.journal_gateway_access() returns jsonb
 language sql stable security definer set search_path='' as $$ select journal_private.gateway_session_access() $$;
-revoke all on function public.journal_gateway_access() from public,anon;
+revoke all on function public.journal_gateway_access() from public,anon,service_role;
 grant execute on function public.journal_gateway_access() to authenticated;
 -- Supabase Auth schema/column compatibility, grants and security-definer owner must be verified
 -- against a disposable actual PostgreSQL/Auth harness before this can be a deployment migration.
