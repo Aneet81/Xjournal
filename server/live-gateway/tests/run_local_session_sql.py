@@ -102,6 +102,8 @@ def main():
   # Mirror hosted postgres: BYPASSRLS without superuser, against RLS-enabled Auth tables.
   definer_role='gateway_definer_'+tag
   sql(f"CREATE ROLE {definer_role} NOLOGIN NOSUPERUSER BYPASSRLS;GRANT {definer_role} TO {pg['PGUSER']} WITH SET TRUE;GRANT USAGE ON SCHEMA auth,public,journal_private TO {definer_role};GRANT CREATE ON SCHEMA public,journal_private TO {definer_role};GRANT SELECT ON auth.users,auth.sessions,journal_private.owner_emails TO {definer_role};ALTER TABLE auth.users ENABLE ROW LEVEL SECURITY;ALTER TABLE auth.sessions ENABLE ROW LEVEL SECURITY;ALTER FUNCTION public.is_journal_owner() OWNER TO {definer_role};ALTER FUNCTION journal_private.is_journal_owner() OWNER TO {definer_role};")
+  # Hosted public-schema function defaults also grant execute to service_role.
+  sql(f"ALTER DEFAULT PRIVILEGES FOR ROLE {definer_role} IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon,authenticated,service_role;")
   sql(f"SET ROLE {definer_role};"+(ROOT/'server/live-gateway/sql/session_access_candidate.sql').read_text()+"RESET ROLE;")
   require(sql(f"select not rolsuper and rolbypassrls from pg_roles where rolname='{definer_role}'")=='t','Hosted-style definer role required')
   print('PASS non-superuser BYPASSRLS definer with RLS-enabled Auth tables')
@@ -109,7 +111,7 @@ def main():
   start('rest',[str(bins['rest'])],restenv);wait_http(rest+'/')
   fixture={'auth':auth,'rest':rest,'adminToken':jwt('service_role'),'jwtSecret':jwt_secret,'password':password,'users':users,'dbPort':ports['db'],'root':str(root)}
   file=root/'fixture.json';file.write_text(json.dumps(fixture));file.chmod(0o600)
-  require(sql("select has_function_privilege('authenticated','public.journal_gateway_access()','EXECUTE') and not has_function_privilege('anon','public.journal_gateway_access()','EXECUTE') and not has_function_privilege('authenticated','journal_private.gateway_session_access()','EXECUTE') and not has_table_privilege('authenticated','auth.sessions','SELECT')")=='t','RPC least-privilege gate failed')
+  require(sql("select has_function_privilege('authenticated','public.journal_gateway_access()','EXECUTE') and not has_function_privilege('anon','public.journal_gateway_access()','EXECUTE') and not has_function_privilege('service_role','public.journal_gateway_access()','EXECUTE') and not has_function_privilege('service_role','journal_private.gateway_session_access()','EXECUTE') and not has_function_privilege('authenticated','journal_private.gateway_session_access()','EXECUTE') and not has_table_privilege('authenticated','auth.sessions','SELECT')")=='t','RPC least-privilege gate failed')
   require(sql(f"select count(*)=2 from pg_proc p join pg_namespace n on n.oid=p.pronamespace where (n.nspname,p.proname) in (('journal_private','gateway_session_access'),('public','journal_gateway_access')) and p.prosecdef and p.provolatile='s' and p.proowner='{definer_role}'::regrole and p.proconfig @> array['search_path=\"\"']")=='t','Definer owner/search-path gate failed')
   print('PASS actual RPC grants and no direct authenticated Auth-session reads')
   token=users[0]['session']['access_token'];claims=json.loads(base64.urlsafe_b64decode(token.split('.')[1]+'==='));sid=claims['session_id']
