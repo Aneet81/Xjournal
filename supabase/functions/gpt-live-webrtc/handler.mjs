@@ -52,6 +52,10 @@ const safeParameterNames = new Set([
   "session.client.data_channel.allowed_server_events[1]",
   "session.client.data_channel.allowed_server_events[0].type",
   "session.client.data_channel.allowed_server_events[1].type",
+  "session.client.data_channel.allowed_server_events[2]",
+  "session.client.data_channel.allowed_server_events[3]",
+  "session.client.data_channel.allowed_server_events[2].type",
+  "session.client.data_channel.allowed_server_events[3].type",
   "transport", "transport.type", "transport.sdp",
 ])
 
@@ -121,7 +125,12 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher 
             client: {
               data_channel: {
                 allowed_client_events: ["session.close"],
-                allowed_server_events: [{ type: "session.started" }, { type: "session.closed" }],
+                allowed_server_events: [
+                  { type: "session.started" },
+                  { type: "session.input_transcript.delta" },
+                  { type: "session.output_transcript.delta" },
+                  { type: "session.closed" },
+                ],
               },
             },
           },

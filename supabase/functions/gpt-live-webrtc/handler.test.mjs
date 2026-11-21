@@ -79,7 +79,12 @@ test("approved account negotiates GPT-Live using the server key and fixed voice"
       client: {
         data_channel: {
           allowed_client_events: ["session.close"],
-          allowed_server_events: [{ type: "session.started" }, { type: "session.closed" }],
+          allowed_server_events: [
+            { type: "session.started" },
+            { type: "session.input_transcript.delta" },
+            { type: "session.output_transcript.delta" },
+            { type: "session.closed" },
+          ],
         },
       },
     },
