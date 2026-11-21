@@ -76,7 +76,9 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher 
         !/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(authorization)) {
       return json(401, { error: "Sign in to start a call" })
     }
-    if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/sdp") {
+    const contentType = request.headers.get("Content-Type")?.split(";")[0].trim()
+    const native = contentType === "application/json"
+    if (!native && contentType !== "application/sdp") {
       return json(415, { error: "Send an SDP offer" })
     }
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(maximumRequestTime)])
@@ -105,9 +107,25 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher 
         return json(403, { error: "This account cannot start calls" })
       }
 
-      let offer
+      let offer, journalContext
       try {
-        offer = await readBounded(request.body, signal)
+        const body = await readBounded(request.body, signal)
+        if (native) {
+          const value = JSON.parse(body)
+          const text = value?.input?.[0]?.content?.[0]?.text
+          if (typeof value?.instructions !== "string" || new TextEncoder().encode(value.instructions).length > 16_000 ||
+              typeof text !== "string" || new TextEncoder().encode(text).length > 8_192) {
+            return json(400, { error: "Invalid journal voice context" })
+          }
+          offer = value.sdp
+          journalContext = {
+            instructions: value.instructions,
+            input: [{ role: "developer", content: [{ type: "input_text", text }] }],
+            delegation: { type: "client", acknowledgement_delay_ms: 800 },
+          }
+        } else {
+          offer = body
+        }
       } catch (error) {
         return json(error instanceof RangeError ? 413 : 400, { error: "Invalid SDP offer" })
       }
@@ -122,14 +140,19 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher 
             model: "gpt-live-1", store: false,
             audio: { output: { voice: "meridian" } },
             instructions: "Have a short, natural voice conversation. This is a private connectivity test.",
+            ...journalContext,
             client: {
               data_channel: {
-                allowed_client_events: ["session.close"],
+                allowed_client_events: native
+                  ? ["session.close", "session.commentary.append", "session.thinking.append", "session.instructions.append"]
+                  : ["session.close"],
                 allowed_server_events: [
                   { type: "session.started" },
                   { type: "session.input_transcript.delta" },
                   { type: "session.output_transcript.delta" },
                   { type: "session.closed" },
+                  ...(native ? ["session.delegation.created", "session.commentary.appended", "session.thinking.appended",
+                    "session.instructions.appended", "session.usage.updated", "error"].map(type => ({ type })) : []),
                 ],
               },
             },

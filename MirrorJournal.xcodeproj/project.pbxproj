@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		E41000000000000000000001 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = E41000000000000000000002 /* WebRTC */; };
 		A10000000000000000000001 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* XCTest.framework */; };
 		C10000000000000000000001 /* MirrorJournalLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C10000000000000000000002 /* MirrorJournalLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D10000000000000000000001 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = D10000000000000000000002 /* Supabase */; };
@@ -66,6 +67,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				D10000000000000000000001 /* Supabase in Frameworks */,
+				E41000000000000000000001 /* WebRTC in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -152,6 +154,7 @@
 			name = MirrorJournal;
 			packageProductDependencies = (
 				D10000000000000000000002 /* Supabase */,
+				E41000000000000000000002 /* WebRTC */,
 			);
 			productName = "SELF TALK";
 			productReference = A10000000000000000000004 /* MirrorJournal.app */;
@@ -250,6 +253,7 @@
 			mainGroup = A1000000000000000000000A;
 			packageReferences = (
 				D10000000000000000000003 /* XCRemoteSwiftPackageReference "supabase-swift" */,
+				E41000000000000000000003 /* XCRemoteSwiftPackageReference "WebRTC" */,
 			);
 			productRefGroup = A1000000000000000000000C /* Products */;
 			projectDirPath = "";
@@ -670,6 +674,11 @@
 				version = 2.55.6;
 			};
 		};
+		E41000000000000000000003 /* XCRemoteSwiftPackageReference "WebRTC" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/stasel/WebRTC.git";
+			requirement = {kind = exactVersion; version = 158.0.0; };
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -677,6 +686,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = D10000000000000000000003 /* XCRemoteSwiftPackageReference "supabase-swift" */;
 			productName = Supabase;
+		};
+		E41000000000000000000002 /* WebRTC */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E41000000000000000000003 /* XCRemoteSwiftPackageReference "WebRTC" */;
+			productName = WebRTC;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

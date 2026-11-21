@@ -124,7 +124,7 @@ Journal “+” separately saves exact text and an embedded `TypedJournalOrganiz
 
 PersonalProfileStore owns a same-container committed-save observer that only invalidates RAM history caches. Preparation retains a normalized sentence corpus across per-Talk random samples, guards owner/date/calendar/decision changes and checks archive revision before fetching. AppRootView no longer rebuilds history inside every save notification. [Evidence and cold-device limit](HANG_INVESTIGATION.md#build-29-voice-history-preparation-hang).
 
-A [private GPT-Live WebRTC prototype](GPT_LIVE_WEBRTC_PROTOTYPE.md) tests an authenticated setup endpoint and direct media in Simulator Safari. The native Talk path above remains the app’s runtime path.
+The [private GPT-Live WebRTC prototype](GPT_LIVE_WEBRTC_PROTOTYPE.md) offers an opt-in Debug transport for native Talk. The peer uses a server-created session and sends transcript events through the same coordinator, checkpoint and journal finalization path. The default transport remains WebSocket.
 
 Live audio hardware is owned by `LiveVoiceAudio` on one process-wide serial executor, including activation/recovery and teardown; `LiveVoiceSession` stays on MainActor and reads only lightweight snapshots. End immediately disables new capture, then drains accepted input while final server audio remains eligible. Full shutdown closes the capture file before acknowledging coordinator finalization, and stale callbacks cannot affect a replacement session. [Physical hang evidence and verification limits](HANG_INVESTIGATION.md#build-30-bluetooth-transition-and-end-hardware-waits).
 

@@ -130,6 +130,7 @@ final class LiveVoiceSession {
     var onClosing: (() -> Void)?
     var onClosed: ((Bool) -> Void)?
     var onPlaybackObservation: ((TurnPlayback) -> Void)?
+    private var webRTC: (any LiveWebRTCTransport)?
     private var socket: URLSessionWebSocketTask?
     private var authorizationRenewal: LiveAuthorizationRenewal?
     private var receiver: Task<Void, Never>?
@@ -181,7 +182,9 @@ final class LiveVoiceSession {
 
     func start(key: String, today: String, audioURL: URL? = nil,
                contextScope: @escaping () -> String? = { nil },
-               recentContext: (() async throws -> String)? = nil, opening: String? = nil) async {
+               recentContext: (() async throws -> String)? = nil, opening: String? = nil,
+               webRTCSetup: LiveWebRTCSetup? = nil,
+               microphonePermission: () async -> Bool = { await AVAudioApplication.requestRecordPermission() }) async {
         guard !audioClosing, state == .idle || state == .ended || state == .failed else { return }
         authorizationRenewal?.stop(); authorizationRenewal = nil
         recentDelivery.cancel()
@@ -208,7 +211,7 @@ final class LiveVoiceSession {
         do {
             let consent = AISharingContext.consent ?? AISharingConsent.shared
             sharingPermission = try consent.requirePermission(); sharingConsent = consent
-            guard await AVAudioApplication.requestRecordPermission() else {
+            guard await microphonePermission() else {
                 throw VoiceInputError.message("Allow microphone access in iPhone Settings.")
             }
             guard state == .connecting, !didClose, generation == token else { return }
@@ -229,11 +232,15 @@ final class LiveVoiceSession {
             }
             lockScreenWarning = lockScreen.start(sessionID: token.uuidString)
             captureURL = audioURL
-            var request = URLRequest(url: URL(string: "wss://api.openai.com/v1/live/sessions")!)
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-            request.timeoutInterval = 25
-            let (routed, gateway, lease) = try await AIRequestGateway.prepare(request, operation: "voice")
-            if let gateway, let lease { try gateway.validate(lease) }
+            var websocketRoute: (URLRequest, AIRequestGateway?, AIRequestGateway.Lease?)?
+            if webRTCSetup == nil {
+                var request = URLRequest(url: URL(string: "wss://api.openai.com/v1/live/sessions")!)
+                request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+                request.timeoutInterval = 25
+                let route = try await AIRequestGateway.prepare(request, operation: "voice")
+                if let gateway = route.1, let lease = route.2 { try gateway.validate(lease) }
+                websocketRoute = route
+            }
             guard state == .connecting, !didClose, generation == token, contextScope() == startingScope else { return }
             let began = ProcessInfo.processInfo.systemUptime
             usageStart = began
@@ -245,6 +252,29 @@ final class LiveVoiceSession {
             usageRecorder = VoiceUsageRecorder(ledger: usageLedger, id: attempt)
             guard let sharingPermission else { throw AISharingConsent.Failure.permission }
             try consent.validate(sharingPermission)
+            if let webRTCSetup {
+                let prompt = try JournalVoicePrompt.configuration(today: today, opening: self.opening, history: initialHistory)
+                guard let settings = prompt["session"] as? [String: Any] else { throw AIRequestGateway.Failure.invalidRequest }
+                let connection = webRTCSetup.makeTransport()
+                webRTC = connection
+                let events = connection.events
+                var iterator = events.makeAsyncIterator()
+                receiver = Task { [weak self] in
+                    await self?.receive(generation: token) { try await iterator.next() }
+                }
+                startConnectionDeadline(token)
+                try await connection.start { offer in
+                    try await webRTCSetup.exchange(offer, settings) {
+                        guard self.generation == token, self.state == .connecting, !self.didClose,
+                              self.contextScope() == self.startingScope else { throw CancellationError() }
+                        try consent.validate(sharingPermission)
+                        try Task.checkCancellation()
+                    }
+                }
+                return
+            }
+            guard let (routed, gateway, lease) = websocketRoute else { throw AIRequestGateway.Failure.unavailable }
+            if let gateway, let lease { try gateway.validate(lease) }
             let socket = URLSession.shared.webSocketTask(with: routed)
             self.socket = socket
             if let gateway, let lease {
@@ -266,15 +296,29 @@ final class LiveVoiceSession {
                     }, permission: { try consent.validate(sharingPermission) })
             }
             socket.resume()
-            receiver = Task { [weak self] in await self?.receive(generation: token) }
+            receiver = Task { [weak self] in
+                await self?.receive(generation: token) {
+                    switch try await socket.receive() {
+                    case .string(let text): Data(text.utf8)
+                    case .data(let data): data
+                    @unknown default: throw URLError(.cannotDecodeContentData)
+                    }
+                }
+            }
             try await send(JournalVoicePrompt.configuration(today: today, opening: self.opening, history: initialHistory))
             AppDiagnostics.shared.record(.startupContextSent, context: AppDiagnostics.shared.context(sessionID: diagnosticSessionID), count: JournalVoicePrompt.historyInput(initialHistory, bytes: 6400).utf8.count)
-            deadline = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(25))
-                guard !Task.isCancelled, self?.state == .connecting, self?.generation == token else { return }
-                self?.fail("Voice couldn't connect. Check your key, credit, and connection.")
-            }
-        } catch { fail(error.localizedDescription) }
+            startConnectionDeadline(token)
+        } catch {
+            if generation == token, !didClose { fail(error.localizedDescription) }
+        }
+    }
+
+    private func startConnectionDeadline(_ token: UUID) {
+        deadline = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(25))
+            guard !Task.isCancelled, self?.state == .connecting, self?.generation == token else { return }
+            self?.fail("Voice couldn't connect. Check your key, credit, and connection.")
+        }
     }
 
     func end() async {
@@ -285,6 +329,7 @@ final class LiveVoiceSession {
         silenceTask?.cancel()
         message = "Ending…"
         lockScreen.update("Ending…")
+        webRTC?.muteMicrophone()
         audio?.stopCapture()
         // Drain already captured chunks before closing the server session.
         await sender?.value
@@ -301,7 +346,12 @@ final class LiveVoiceSession {
         }
     }
 
-    func authorizationScopeChanged() { authorizationRenewal?.scopeChanged() }
+    func authorizationScopeChanged() {
+        if webRTC != nil, contextScope() != startingScope {
+            fail("The account changed. Start a new talk.")
+        }
+        authorizationRenewal?.scopeChanged()
+    }
 
     func cancelConnecting() {
         guard state == .connecting else { return }
@@ -311,21 +361,20 @@ final class LiveVoiceSession {
     private func send(_ event: [String: Any]) async throws {
         guard let sharingPermission, let sharingConsent else { throw AISharingConsent.Failure.permission }
         try sharingConsent.validate(sharingPermission)
-        guard let socket else { throw URLError(.notConnectedToInternet) }
         let data = try JSONSerialization.data(withJSONObject: event)
+        if let webRTC {
+            guard contextScope() == startingScope else { throw AIRequestGateway.Failure.accountChanged }
+            try webRTC.send(data)
+            return
+        }
+        guard let socket else { throw URLError(.notConnectedToInternet) }
         try await socket.send(.string(String(decoding: data, as: UTF8.self)))
     }
 
-    private func receive(generation token: UUID) async {
+    private func receive(generation token: UUID, next: () async throws -> Data?) async {
         do {
-            while let socket, !Task.isCancelled, generation == token {
-                let incoming = try await socket.receive()
-                let data: Data
-                switch incoming {
-                case .string(let text): data = Data(text.utf8)
-                case .data(let bytes): data = bytes
-                @unknown default: continue
-                }
+            while !Task.isCancelled, generation == token {
+                guard let data = try await next() else { throw URLError(.networkConnectionLost) }
                 guard generation == token, !didClose else { return }
                 guard contextScope() == startingScope else {
                     fail("The account changed. Start a new talk."); return
@@ -355,6 +404,14 @@ final class LiveVoiceSession {
                     AppDiagnostics.shared.record(.startupContextAccepted, context: AppDiagnostics.shared.context(sessionID: diagnosticSessionID), count: startupBytes)
                     deadline?.cancel()
                     guard state == .connecting else { continue }
+                    if webRTC != nil {
+                        state = .listening
+                        message = "Listening · WebRTC"
+                        lockScreen.update("Listening")
+                        beginRecentContext(generation: token)
+                        try await sendOpeningIfAllowed()
+                        continue
+                    }
                     let audio = LiveVoiceAudio(audioURL: captureURL, diagnosticContext: AppDiagnostics.shared.context(sessionID: diagnosticSessionID), onPlaybackChanged: { [weak self] speaking, observation in
                         guard let self, self.generation == token, !self.didClose, self.state == .listening else { return }
                         self.onPlaybackObservation?(observation)
@@ -390,13 +447,7 @@ final class LiveVoiceSession {
                                     self.lockScreen.update("Listening")
                                     self.startSilenceMonitor(generation: token)
                                     self.beginRecentContext(generation: token)
-                                    if self.recall.permitsBackgroundGuidance {
-                                        let id = UUID().uuidString
-                                        self.greetingEventID = id
-                                        self.pendingContext.insert(id)
-                                        try await self.send(["type": "session.commentary.append", "event_id": id,
-                                                             "delegation_id": NSNull(), "content": self.opening])
-                                    }
+                                    try await self.sendOpeningIfAllowed()
                                     self.writeDiagnostics()
                                 }
                             }
@@ -441,6 +492,15 @@ final class LiveVoiceSession {
         }
     }
 
+    private func sendOpeningIfAllowed() async throws {
+        guard recall.permitsBackgroundGuidance else { return }
+        let id = UUID().uuidString
+        greetingEventID = id
+        pendingContext.insert(id)
+        try await send(["type": "session.commentary.append", "event_id": id,
+                        "delegation_id": NSNull(), "content": opening])
+    }
+
     // Explicit action boundary also permits synthetic transport tests without a microphone.
     func handleInterruption(_ event: LiveVoiceEvent, now: TimeInterval, outputPending: Bool,
                             interruptOutput: () -> Void) {
@@ -483,7 +543,10 @@ final class LiveVoiceSession {
     func receivedServerClose() {
         AppDiagnostics.shared.record(.voiceRemoteClosed, context: AppDiagnostics.shared.context(sessionID: diagnosticSessionID), confirmed: state == .closing)
         if state == .closing { finish(confirmed: true) }
-        else { fail("Voice ended unexpectedly. Saved microphone audio is queued for recovery.") }
+        else {
+            fail(webRTC == nil ? "Voice ended unexpectedly. Saved microphone audio is queued for recovery."
+                 : "WebRTC ended unexpectedly. Captured captions are kept.")
+        }
     }
 
     private func beginRecentContext(generation token: UUID) {
@@ -625,6 +688,10 @@ final class LiveVoiceSession {
         sender?.cancel()
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
+        receiver?.cancel()
+        receiver = nil
+        webRTC?.close()
+        webRTC = nil
         let token = generation
         let complete: @MainActor @Sendable (TurnPlayback) -> Void = { [weak self] final in
             guard let self, self.generation == token else { return }

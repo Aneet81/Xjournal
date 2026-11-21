@@ -28,9 +28,9 @@ function setup({ userStatus = 200, approved = true, providerStatus = 201, provid
       }, { status: providerStatus })
     },
   })
-  const request = (authorization = bearer, offer = sdp) => handler(new Request("http://localhost/call", {
+  const request = (authorization = bearer, offer = sdp, contentType = "application/sdp") => handler(new Request("http://localhost/call", {
     method: "POST",
-    headers: { ...(authorization ? { Authorization: authorization } : {}), "Content-Type": "application/sdp" },
+    headers: { ...(authorization ? { Authorization: authorization } : {}), "Content-Type": contentType },
     body: offer,
   }))
   return { request, calls, logged }
@@ -149,4 +149,29 @@ test("cancelling a stalled offer never dispatches to OpenAI", async () => {
   assert.equal((await pending).status, 400)
   assert.equal(checks, 2)
   assert.equal(cancelled, true)
+})
+
+
+test("native setup permits journal recall and captions with fixed Meridian settings", async () => {
+  const { request, calls } = setup()
+  const input = [{ role: "developer", content: [{ type: "input_text", text: "Synthetic opening context." }] }]
+  const response = await request(bearer, JSON.stringify({
+    sdp, instructions: "Use synthetic journal context.", input, model: "ignored", voice: "ignored",
+  }), "application/json")
+  assert.equal(response.status, 201)
+  const body = JSON.parse(calls[2].options.body)
+  assert.deepEqual(body.session.input, input)
+  assert.equal(body.session.instructions, "Use synthetic journal context.")
+  assert.equal(body.session.model, "gpt-live-1")
+  assert.equal(body.session.audio.output.voice, "meridian")
+  assert.equal(body.session.store, false)
+  assert.equal(body.session.delegation.type, "client")
+  assert.ok(body.session.client.data_channel.allowed_client_events.includes("session.commentary.append"))
+  assert.ok(body.session.client.data_channel.allowed_server_events.some(event => event.type === "session.delegation.created"))
+})
+
+test("invalid native context never reaches OpenAI", async () => {
+  const { request, calls } = setup()
+  assert.equal((await request(bearer, JSON.stringify({ sdp, instructions: [] }), "application/json")).status, 400)
+  assert.equal(calls.length, 2)
 })
