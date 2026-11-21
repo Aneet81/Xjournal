@@ -3,6 +3,7 @@ import plistlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('release_check', Path(__file__).with_name('verify_release_artifact.py'))
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -22,9 +23,49 @@ class ReleaseArtifactTests(unittest.TestCase):
         sdk = self.app / 'swift-crypto_Crypto.bundle'; sdk.mkdir(exist_ok=True)
         (sdk / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleName':'SyntheticCrypto'}))
         (sdk / 'PrivacyInfo.xcprivacy').write_bytes(plistlib.dumps({'NSPrivacyTracking':False}))
-    def unit(self, folder, executable, identifier):
+        self.framework = self.app / 'Frameworks/WebRTC.framework'
+        self.framework.mkdir(parents=True)
+        self.unit(self.framework, 'WebRTC', 'org.webrtc.WebRTC', CFBundlePackageType='FMWK')
+        self.framework_manifest = self.framework / 'PrivacyInfo.xcprivacy'
+        self.framework_manifest.write_bytes(plistlib.dumps({'NSPrivacyTracking': False}))
+        pin = patch.object(m, 'WEBRTC_MANIFEST', m.digest(self.framework_manifest))
+        pin.start()
+        self.addCleanup(pin.stop)
+    def unit(self, folder, executable, identifier, **metadata):
         (folder / executable).write_bytes(b'\xcf\xfa\xed\xfeSYNTHETIC_EXECUTABLE')
-        (folder / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':identifier,'CFBundleExecutable':executable}))
+        (folder / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':identifier,'CFBundleExecutable':executable, **metadata}))
+    def testOnlyPinnedFrameworkFilesAndSigningMetadataAllowed(self):
+        signature = self.framework / '_CodeSignature'
+        signature.mkdir()
+        (signature / 'CodeResources').write_text('Synthetic signature')
+        self.assertGreater(m.validate(self.app, self.guide), 0)
+        for base in (self.framework.parent, self.framework, signature):
+            with self.subTest(base=base.name):
+                fixture = base / 'unexpected.data'
+                fixture.write_text('SYNTHETIC_PRIVATE_SENTINEL')
+                with self.assertRaises(m.Rejected) as caught: m.validate(self.app, self.guide)
+                self.assertNotIn(fixture.name, str(caught.exception))
+                fixture.unlink()
+        (self.framework / 'PrivacyInfo.xcprivacy').unlink()
+        self.framework_manifest.symlink_to(self.app / 'PrivacyInfo.xcprivacy')
+        with self.assertRaises(m.Rejected): m.validate(self.app, self.guide)
+    def testChangedFrameworkManifestAndMissingFrameworkRejected(self):
+        self.framework_manifest.write_bytes(b'SYNTHETIC_PRIVATE_SENTINEL')
+        with self.assertRaises(m.Rejected): m.validate(self.app, self.guide)
+        self.framework.parent.rename(self.root / 'moved-frameworks')
+        with self.assertRaises(m.Rejected): m.validate(self.app, self.guide)
+    def testReleaseEndpointConfigurationRejectsLocalAndTailnetURLs(self):
+        info = self.app / 'Info.plist'
+        metadata = plistlib.loads(info.read_bytes())
+        for key in m.RELEASE_ENDPOINT_KEYS:
+            for value in ('https://developer-mac.example.ts.net', 'https://mac.local', 'https://localhost',
+                          'https://127.0.0.1', 'https://192.168.1.2', 'https://[::1]', 'http://api.example.com'):
+                with self.subTest(key=key, value=value):
+                    info.write_bytes(plistlib.dumps({**metadata, key: value}))
+                    with self.assertRaises(m.Rejected) as caught: m.validate(self.app, self.guide)
+                    self.assertNotIn(value, str(caught.exception))
+        info.write_bytes(plistlib.dumps({**metadata, 'JournalAIGatewayURL': 'https://api.example.com'}))
+        self.assertGreater(m.validate(self.app, self.guide), 0)
     def testApprovedAppGuideExtensionAndMetadata(self):
         (self.app / 'Metadata.appintents').mkdir()
         (self.app / 'Metadata.appintents/version.json').write_text('{}')

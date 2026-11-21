@@ -22,7 +22,7 @@ The upstream request uses `POST /v1/live/sessions` with a JSON body containing `
 
 Keep Tailscale and developer Mac endpoints in local Debug configuration. TestFlight WebRTC requires an explicit Release configuration for the hosted HTTPS setup service and AI gateway. The existing Debug launch override is unavailable in Release. The hosted services must restrict access to approved active sessions and keep the OpenAI key server-side. Deployment requires separate approval.
 
-Review the pinned WebRTC framework in the release resource allowlist, then verify the signed archive and final exported app. Check their packaged endpoint values against the approved hosted URLs. Before inviting testers, run one owner-approved Let’s Talk call on the installed TestFlight build over ordinary internet with Tailscale disconnected and the Mac powered off. Confirm native WebRTC, an audible Meridian reply, a confirmed close and exactly one journal entry after reopening. Record that result separately from the Debug test.
+The [release resource gate](RELEASE_RESOURCE_PRIVACY.md#pinned-webrtc-framework) covers the pinned framework. Verify the signed archive and final exported app, and check their packaged endpoint values against the approved hosted URLs. Before inviting testers, run one owner-approved Let’s Talk call on the installed TestFlight build over ordinary internet with Tailscale disconnected and the Mac powered off. Confirm native WebRTC, an audible Meridian reply, a confirmed close and exactly one journal entry after reopening. Record that result separately from the Debug test.
 
 ## Simulated check
 
