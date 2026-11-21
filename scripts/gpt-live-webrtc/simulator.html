@@ -74,7 +74,6 @@ start.onclick = async () => {
     status.textContent = "Open this page in a simulator browser with microphone and WebRTC support."
     return
   }
-  token.value = ""
   const peer = new RTCPeerConnection()
   const call = { peer, abort: new AbortController() }
   current = call
@@ -91,7 +90,16 @@ start.onclick = async () => {
       call.stream.getTracks().forEach(track => track.stop())
       return
     }
-    for (const track of call.stream.getAudioTracks()) peer.addTrack(track, call.stream)
+    const track = call.stream.getAudioTracks()[0]
+    const unavailable = "Microphone unavailable. Check Safari permission and the simulator sound input."
+    if (!track || track.readyState !== "live") {
+      stop(unavailable)
+      return
+    }
+    track.addEventListener("ended", () => {
+      if (current === call && !call.sessionRequested) stop(unavailable)
+    }, { once: true })
+    peer.addTrack(track, call.stream)
     peer.ontrack = ({ track, streams }) => {
       if (current !== call) return
       remote.srcObject = streams[0] ?? new MediaStream([track])
@@ -125,6 +133,13 @@ start.onclick = async () => {
     }
     await peer.setLocalDescription(await peer.createOffer())
     await gatherCandidates(peer, call.abort.signal)
+    if (current !== call) return
+    if (track.readyState !== "live") {
+      stop(unavailable)
+      return
+    }
+    call.sessionRequested = true
+    token.value = ""
     status.textContent = "Requesting private voice session…"
     const response = await fetch("/functions/v1/gpt-live-webrtc", {
       method: "POST", signal: call.abort.signal,
