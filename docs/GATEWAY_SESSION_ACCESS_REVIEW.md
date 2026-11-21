@@ -10,6 +10,10 @@ The [SQL candidate](../server/live-gateway/sql/session_access_candidate.sql) sta
 
 Both functions use a fixed empty search path and schema-qualified references. The public wrapper runs with definer rights so the authenticated role can invoke the wrapper while direct private-helper and Auth-table access stay denied. Production review must explicitly approve the function owners and verify that their privileges support the Auth reads. Keep the private schema outside the exposed API schemas. The gateway must deny access if the RPC is absent or returns an invalid grant.
 
+## Local verification
+
+On November 21, 2026 the unchanged candidate passed the disposable gateway suite with a fresh PostgreSQL target, real GoTrue and PostgREST, and synthetic identities. An approved active login received its own grant. Signed-out, unapproved, expired-token, expired-session, cross-owner and missing or malformed session claims were denied. Tests also covered refresh, logout, different-login fencing, ban and soft delete. The public and private function grants and limited client access passed. The provider was mocked and the owned services stopped at the end of the run.
+
 ## Verify after a separately approved apply
 
 1. Record the exact SQL hash, catalog preflight, selected owners and intended grants. Repeat the preflight immediately before any apply. If either function has appeared, stop and reconcile its definition and grants before proceeding.
@@ -23,3 +27,12 @@ Stop gateway admission and drain the local service before rollback. Confirm the 
 ## Physical iPhone network preflight
 
 The Mac validated the temporary certificate against its dedicated local CA and received HTTP 200 from mock routes for both WebRTC setup and the AI gateway. The mock server rejects provider setup requests and contains no provider code. Build 49 remained installed. iPhone trust and reachability are unverified. The local CA requires a separate device trust action before the physical iPhone can complete a trusted HTTPS request. This check does not establish gateway authentication or provider connectivity.
+
+
+## Trusted HTTPS without a temporary CA
+
+Prefer Tailscale Serve on a private two-device tailnet. A loopback reverse proxy can route both health paths under the same Mac tailnet hostname. Serve presents a publicly trusted Let's Encrypt certificate, and the requests stay within the tailnet. Restrict access to the test devices and use Serve. The eligible Personal plan adds no hosting bill. Both devices need to join the tailnet and the iPhone must run the Tailscale client. This adds a VPN configuration and a coordination-service dependency. The certificate hostname is public in certificate transparency, so choose a neutral device and tailnet name. [Serve](https://tailscale.com/docs/features/tailscale-serve) · [HTTPS certificate privacy](https://tailscale.com/docs/how-to/set-up-https-certificates) · [Personal plan](https://tailscale.com/docs/account/manage-plans/free-plans-discounts)
+
+If the owner controls a domain and local DNS, use Let's Encrypt DNS-01 for a dedicated hostname and resolve it privately to the Mac on the LAN. This keeps the listeners private and avoids a phone VPN app. It requires control of public DNS for certificate issuance, private DNS for the phone, and certificate renewal. An existing domain avoids a new purchase. [DNS-01 challenge](https://letsencrypt.org/docs/challenge-types/)
+
+Before a Debug install, confirm both mock URLs return 200 from physical iPhone Safari over the trusted hostname, then confirm that the separately authorized hosted RPC change and approved-owner gateway checks pass with provider requests disabled. Configure the Debug build to use the existing hosted Supabase account, the trusted gateway URL, and the Debug Xcode Run scheme's WebRTC setup URL. Check app identity, signing and device idle state before updating in place. For the later approved call, check that Let's Talk shows the WebRTC listening state, Meridian replies audibly, and ending the call produces one entry that remains after relaunch. Neither network option was enabled as part of this review.
