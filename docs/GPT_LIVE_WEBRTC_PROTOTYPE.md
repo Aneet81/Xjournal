@@ -14,10 +14,15 @@ The current Talk transport is the default. To opt in on a Debug build, use a loc
 
 The native peer handles microphone and speaker media and feeds the ordinary Live session JSON events to the existing Talk coordinator. The coordinator still owns captions, pinned day, cloud checkpoint, organization and the journal receipt. The server fixes the model, Meridian voice, storage flag and recall event permissions. This Debug transport retains captions on interruption. It currently lacks the CAF fallback, native playback observations and silence steering used by the default path. End mutes the WebRTC microphone immediately and uses the existing server acknowledgment and close watchdog. Account and consent changes close the native peer locally. Server-side active-call revocation and usage limits remain open.
 
-On an iPhone, verify connection, mic and Meridian playback, Bluetooth and lock-screen routing, historical recall, sign-out and consent withdrawal, graceful End, and the saved journal after relaunch. The mock proves caption-to-journal behavior and duplicate close handling. It does not exercise real provider SDP negotiation or hardware audio.
-
+The mock exercises caption-to-journal behavior and duplicate close handling. The owner’s physical iPhone test covered native connection, audible Meridian playback, graceful End and one journal entry after reopening. See [Status](STATUS.md#private-gpt-live-webrtc) for evidence. Bluetooth and lock-screen routing, historical recall, and sign-out and consent withdrawal during a call still need targeted checks.
 
 The upstream request uses `POST /v1/live/sessions` with a JSON body containing `session` and `transport`. It sends the SDP as a JSON string under `transport.sdp`, uses `transport.type: "webrtc"` and omits `session.type`. Server event selectors are objects with a `type` field. The native JSON request additionally carries bounded startup context. The Safari test continues to send raw SDP to the setup server for its synthetic prompt. Meridian and `store: false` are explicit. On HTTP 400 the handler can log the exact parameter path if it matches a fixed list of request field names. The browser receives a generic setup error. [OpenAI Live session creation reference](https://developers.openai.com/api/reference/resources/live/methods/create)
+
+## Hosted TestFlight gate
+
+Keep Tailscale and developer Mac endpoints in local Debug configuration. TestFlight WebRTC requires an explicit Release configuration for the hosted HTTPS setup service and AI gateway. The existing Debug launch override is unavailable in Release. The hosted services must restrict access to approved active sessions and keep the OpenAI key server-side. Deployment requires separate approval.
+
+Review the pinned WebRTC framework in the release resource allowlist, then verify the signed archive and final exported app. Check their packaged endpoint values against the approved hosted URLs. Before inviting testers, run one owner-approved Let’s Talk call on the installed TestFlight build over ordinary internet with Tailscale disconnected and the Mac powered off. Confirm native WebRTC, an audible Meridian reply, a confirmed close and exactly one journal entry after reopening. Record that result separately from the Debug test.
 
 ## Simulated check
 
