@@ -1,5 +1,6 @@
+import { talkLimitMS } from "../_shared/talk-cutoff.mjs"
 import { json, readBounded } from "../_shared/http.mjs"
-import { checkTalkAccess, validBearer } from "../_shared/talk-access.mjs"
+import { checkTalkAccess, uuidPattern, validBearer } from "../_shared/talk-access.mjs"
 
 const limit = 64 * 1024
 const maximumRequestTime = 25_000
@@ -28,14 +29,14 @@ const safeParameterNames = new Set([
   "transport", "transport.type", "transport.sdp",
 ])
 
-export function createHandler({ supabaseURL, publishableKey, openAIKey, providerEnabled = false, fetcher = fetch, logParameter = console.warn }) {
+export function createHandler({ supabaseURL, publishableKey, openAIKey, providerEnabled = false, permit, armClose, retainSetup, now = () => performance.now(), fetcher = fetch, logParameter = console.warn }) {
   const base = new URL(supabaseURL)
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)
   // The managed Edge runtime can address its own gateway by this internal Docker name.
   const localGateway = base.hostname === "kong"
   if (!(base.protocol === "https:" || (base.protocol === "http:" && (loopback || localGateway))) ||
       base.username || base.password || base.search || base.hash || base.pathname !== "/" ||
-      !publishableKey || (providerEnabled === true && !openAIKey)) {
+      !publishableKey || (providerEnabled === true && (!openAIKey || !permit || !armClose))) {
     throw new Error("Invalid GPT-Live prototype server configuration")
   }
   return async function handle(request) {
@@ -55,7 +56,7 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
       const access = await checkTalkAccess(base, auth, signal, fetcher)
       if (!access.grant) return json(access.status, { error: "This session cannot start calls" })
 
-      let offer, journalContext
+      let offer, journalContext, talkID
       try {
         const body = await readBounded(request.body, signal, limit)
         if (native) {
@@ -66,6 +67,7 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
             return json(400, { error: "Invalid journal voice context" })
           }
           offer = value.sdp
+          talkID = value.talkID
           journalContext = {
             instructions: value.instructions,
             input: [{ role: "developer", content: [{ type: "input_text", text }] }],
@@ -84,48 +86,63 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
       }
       signal.throwIfAborted()
       if (providerEnabled !== true) return json(503, { code: "openai_disabled", accessVerified: true })
-      const result = await fetcher(openaiSessionURL, {
-        method: "POST", redirect: "error", signal,
-        headers: { Authorization: `Bearer ${openAIKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          transport: { type: "webrtc", sdp: offer },
-          session: {
-            model: "gpt-live-1", store: false,
-            audio: { output: { voice: "meridian" } },
-            instructions: "Have a short, natural voice conversation. This is a private connectivity test.",
-            ...journalContext,
-            client: {
-              data_channel: {
-                allowed_client_events: native
-                  ? ["session.close", "session.commentary.append", "session.thinking.append", "session.instructions.append"]
-                  : ["session.close"],
-                allowed_server_events: [
-                  { type: "session.started" },
-                  { type: "session.input_transcript.delta" },
-                  { type: "session.output_transcript.delta" },
-                  { type: "session.closed" },
-                  ...(native ? ["session.delegation.created", "session.commentary.appended", "session.thinking.appended",
-                    "session.instructions.appended", "session.usage.updated", "error"].map(type => ({ type })) : []),
-                ],
+      if (typeof talkID !== "string" || !uuidPattern.test(talkID)) return json(400, { error: "Talk ID required" })
+      if (!await permit("setup", ready.grant, talkID, signal)) return json(409, { error: "Talk setup permit unavailable" })
+      signal.throwIfAborted()
+      const deadline = now() + talkLimitMS
+      // Keep reading the provider reply after a client disconnect so a known session can still be closed.
+      const providerSignal = AbortSignal.timeout(maximumRequestTime)
+      const pending = (async () => {
+        const result = await fetcher(openaiSessionURL, {
+          method: "POST", redirect: "error", signal: providerSignal,
+          headers: { Authorization: `Bearer ${openAIKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            transport: { type: "webrtc", sdp: offer },
+            session: {
+              model: "gpt-live-1", store: false,
+              audio: { output: { voice: "meridian" } },
+              instructions: "Have a short, natural voice conversation. This is a private connectivity test.",
+              ...journalContext,
+              client: {
+                data_channel: {
+                  allowed_client_events: native
+                    ? ["session.close", "session.commentary.append", "session.thinking.append", "session.instructions.append"]
+                    : ["session.close"],
+                  allowed_server_events: [
+                    { type: "session.started" },
+                    { type: "session.input_transcript.delta" },
+                    { type: "session.output_transcript.delta" },
+                    { type: "session.closed" },
+                    ...(native ? ["session.delegation.created", "session.commentary.appended", "session.thinking.appended",
+                      "session.instructions.appended", "session.usage.updated", "error"].map(type => ({ type })) : []),
+                  ],
+                },
               },
             },
-          },
-        }),
-      })
-      if (result.status !== 201) {
-        if (result.status === 400) {
-          const payload = JSON.parse(await readBounded(result.body, signal, limit))
-          const parameter = payload?.error?.param
-          if (safeParameterNames.has(parameter)) logParameter(parameter)
+          }),
+        })
+        if (result.status !== 201) {
+          if (result.status === 400) {
+            const payload = JSON.parse(await readBounded(result.body, providerSignal, limit))
+            const parameter = payload?.error?.param
+            if (safeParameterNames.has(parameter)) logParameter(parameter)
+          }
+          return json(502, { error: "Voice session setup failed" })
         }
-        return json(502, { error: "Voice session setup failed" })
-      }
-      const answer = JSON.parse(await readBounded(result.body, signal, limit))
-      if (typeof answer?.session?.id !== "string" || !answer.session.id ||
-          answer?.transport?.type !== "webrtc" || !validSDP(answer.transport.sdp)) {
-        return json(502, { error: "Invalid voice session answer" })
-      }
-      return json(201, { session: { id: answer.session.id }, transport: { type: "webrtc", sdp: answer.transport.sdp } })
+        const answer = JSON.parse(await readBounded(result.body, providerSignal, limit))
+        if (typeof answer?.session?.id !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(answer.session.id)) {
+          return json(502, { error: "Invalid voice session answer" })
+        }
+        await armClose(answer.session.id, deadline)
+        signal.throwIfAborted()
+        if (answer?.transport?.type !== "webrtc" || !validSDP(answer.transport.sdp) || now() >= deadline ||
+            !await permit("ready", ready.grant, talkID, signal) || now() >= deadline) {
+          return json(502, { error: "Invalid voice session answer" })
+        }
+        return json(201, { session: { id: answer.session.id }, transport: { type: "webrtc", sdp: answer.transport.sdp } })
+      })()
+      retainSetup?.(pending.then(() => {}, () => {}))
+      return await pending
     } catch {
       return json(502, { error: "Voice session setup failed" })
     }

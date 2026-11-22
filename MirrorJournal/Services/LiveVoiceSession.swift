@@ -254,7 +254,8 @@ final class LiveVoiceSession {
             try consent.validate(sharingPermission)
             if let webRTCSetup {
                 let prompt = try JournalVoicePrompt.configuration(today: today, opening: self.opening, history: initialHistory)
-                guard let settings = prompt["session"] as? [String: Any] else { throw AIRequestGateway.Failure.invalidRequest }
+                guard var settings = prompt["session"] as? [String: Any] else { throw AIRequestGateway.Failure.invalidRequest }
+                settings["talkID"] = diagnosticSessionID?.uuidString
                 let connection = webRTCSetup.makeTransport()
                 webRTC = connection
                 let events = connection.events

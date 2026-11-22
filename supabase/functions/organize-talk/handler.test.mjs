@@ -9,11 +9,11 @@ const sessionID = "00000000-0000-0000-0000-000000000002"
 const active = () => ({ owner, sessionID, expiresAt: Date.now() + 60000 })
 const transcript = { schemaVersion: 4, conversationID: sessionID, revision: 2, state: "ended", endedAt: 100, transcript: "User: Synthetic journal." }
 
-function fixture({ providerEnabled = true, openAIKey = "server-only", approved = true, userStatus = 200, grants = [active()], payload = transcript } = {}) {
+function fixture({ providerEnabled = true, openAIKey = "server-only", approved = true, userStatus = 200, grants = [active()], payload = transcript, permit = async () => true } = {}) {
   let provider = 0
   let checks = 0
   const handle = createHandler({
-    supabaseURL: "https://example.supabase.co", publishableKey: "test-public", providerEnabled: providerEnabled ?? undefined, openAIKey,
+    supabaseURL: "https://example.supabase.co", publishableKey: "test-public", providerEnabled: providerEnabled ?? undefined, openAIKey, permit,
     async fetcher(url, init) {
       const path = new URL(url).pathname
       if (path.endsWith("/auth/v1/user")) return Response.json({ id: owner, email_confirmed_at: "yes" }, { status: userStatus })
@@ -31,6 +31,7 @@ function fixture({ providerEnabled = true, openAIKey = "server-only", approved =
       const body = JSON.parse(init.body)
       assert.equal(body.model, "gpt-6-luna")
       assert.equal(body.store, false)
+      assert.equal(body.max_output_tokens, 4096)
       assert.equal(body.instructions, instructions)
       assert.equal(body.input, transcript.transcript)
       assert.equal(body.text.format.name, "full_session_journal")
@@ -107,4 +108,22 @@ test("disabled organizer still rejects stale revisions and invalid sessions", as
     assert.equal((await denied.call()).status, 403)
     assert.equal(denied.providerCalls(), 0)
   }
+})
+
+test("one claimed organizer attempt is consumed even when delivery fails", async () => {
+  let unused = true
+  const mock = fixture({ grants: [active(), active(), null], permit: async (operation, grant, id) => {
+    assert.equal(operation, "organize")
+    assert.equal(grant.owner, owner)
+    assert.equal(id, sessionID)
+    const allowed = unused
+    unused = false
+    return allowed
+  } })
+  assert.equal((await mock.call()).status, 403)
+  assert.equal(mock.providerCalls(), 1)
+  // A new function instance with the same shared store does not get another paid attempt.
+  const retry = fixture({ permit: async () => unused })
+  assert.equal((await retry.call()).status, 409)
+  assert.equal(retry.providerCalls(), 0)
 })

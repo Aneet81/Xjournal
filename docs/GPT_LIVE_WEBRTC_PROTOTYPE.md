@@ -32,16 +32,12 @@ The [release resource gate](RELEASE_RESOURCE_PRIVACY.md#pinned-webrtc-framework)
 
 Run `node --test supabase/functions/gpt-live-webrtc/handler.test.mjs` with Node 22 or later. The tests call the Edge Function handler with simulated Supabase and OpenAI HTTP responses. No credentials or network access are needed.
 
-## One real simulator call
+## Single hosted test safeguards
 
-1. Start a disposable local Supabase instance with Xjournal’s owner-approval RPC and an existing confirmed test account on its owner allowlist. Obtain a short-lived access token by signing in to that account. Use synthetic speech.
-2. After approval for a billable test, set `XJOURNAL_TALK_OPENAI_ENABLED=1` and inject a GPT-Live-enabled project key into the local server environment using your secret manager. Set `SUPABASE_URL` to the local Auth and REST gateway and supply its publishable or anon key in `SUPABASE_PUBLISHABLE_KEY` or `SUPABASE_ANON_KEY`. Run the same handler the Edge Function uses through the loopback-only Deno runner below.
-3. Open `http://127.0.0.1:8787` in simulator Safari. Enter only the test account access token into the masked field, select **Start test call**, and grant microphone access. Check that a short spoken prompt produces a Meridian reply. The audio controls can start playback if Safari blocks autoplay. Select **End call** and check for **Call ended.** The page allows up to one minute of connected conversation before requesting close.
+The candidate requires one operator-armed permit before enabling OpenAI. The setup and organizer share the configured `XJOURNAL_TALK_TEST_ATTEMPT_ID`. A PostgreSQL claim binds one approved owner, their Auth session and the Talk UUID. The function consumes each claim before contacting OpenAI, including on an ambiguous failure. The organizer also requires the exact closed transcript revision and caps output at 4,096 tokens. A retry may report that the permit was consumed while leaving the transcript intact.
 
-```sh
-deno run --allow-env=SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,SUPABASE_ANON_KEY,OPENAI_API_KEY,XJOURNAL_TALK_OPENAI_ENABLED \
-  --allow-read=scripts/gpt-live-webrtc/simulator.html \
-  --allow-net=127.0.0.1,api.openai.com:443 scripts/gpt-live-webrtc/serve.ts
-```
+The setup starts a 60-second server deadline before provider dispatch and attaches OpenAI’s sideband before returning the SDP answer. At cutoff the worker sends `session.close` and checks for `session.closed`; the iPhone remains the primary media peer. OpenAI may reflect media and transcript events to the control socket. The worker only uses the close event and does not log or persist that content. The watchdog depends on the hosted worker, sideband connectivity and provider acknowledgment. It cannot guarantee a hard billing ceiling during a worker failure or provider outage. The SIP hangup endpoint is not assumed to support WebRTC. [OpenAI sideband reference](https://developers.openai.com/api/reference/resources/live/sideband-websocket)
 
-The command assumes the local Supabase URL uses `127.0.0.1`. The simulator test needs outbound WebRTC access as well as the setup request. OpenAI documents that default session setup itself can incur charges. Keep the server on loopback and stop it after the test. [OpenAI GPT-Live WebRTC guide](https://developers.openai.com/api/docs/guides/voice-webrtc) · [Supabase Edge Function authentication](https://supabase.com/docs/guides/functions/auth)
+Leave OpenAI off for deployment verification. Check the actual Edge background-task runtime and reauthorize a single paid test before arming a permit. The test requires a build that sends the Talk UUID. Validate the real sideband attachment and provider-confirmed closure at the cutoff before treating the watchdog as proven. Keep the existing separate deployment approval for the permit migration and function revisions.
+
+The loopback Safari harness is now verification-only. It has no durable hosted permit and runs with OpenAI disabled.

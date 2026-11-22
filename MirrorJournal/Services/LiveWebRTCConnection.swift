@@ -150,9 +150,11 @@ struct LiveWebRTCSetup {
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             request.setValue(publishableKey, forHTTPHeaderField: "apikey")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: [
+            var payload: [String: Any] = [
                 "sdp": sdp, "instructions": prompt["instructions"] ?? "", "input": prompt["input"] ?? [],
-            ])
+            ]
+            if let talkID = prompt["talkID"] { payload["talkID"] = talkID }
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
             let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
             defer { session.finishTasksAndInvalidate() }
             let (data, response) = try await session.data(for: request)

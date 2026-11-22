@@ -1,12 +1,10 @@
 import { createHandler } from "../../supabase/functions/gpt-live-webrtc/handler.mjs"
 
-const providerEnabled = Deno.env.get("XJOURNAL_TALK_OPENAI_ENABLED") === "1"
-
 const handle = createHandler({
   supabaseURL: Deno.env.get("SUPABASE_URL"),
   publishableKey: Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? Deno.env.get("SUPABASE_ANON_KEY"),
-  providerEnabled,
-  openAIKey: providerEnabled ? Deno.env.get("OPENAI_API_KEY") : undefined,
+  // The standalone Safari harness has no durable hosted test permit.
+  providerEnabled: false, openAIKey: undefined, permit: undefined, armClose: undefined, retainSetup: undefined,
 })
 const page = await Deno.readTextFile(new URL("./simulator.html", import.meta.url))
 Deno.serve({ hostname: "127.0.0.1", port: 8787 }, (request) => {

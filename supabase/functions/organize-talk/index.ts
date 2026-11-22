@@ -1,10 +1,19 @@
 import { createHandler } from "./handler.mjs"
 
+import { talkTestPermit } from "../_shared/talk-test-permit.mjs"
+
 const providerEnabled = Deno.env.get("XJOURNAL_TALK_OPENAI_ENABLED") === "1"
 
+const supabaseURL = Deno.env.get("SUPABASE_URL")
+const openAIKey = providerEnabled ? Deno.env.get("OPENAI_API_KEY") : undefined
+const permit = providerEnabled ? talkTestPermit({
+  supabaseURL, serviceKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),
+  attemptID: Deno.env.get("XJOURNAL_TALK_TEST_ATTEMPT_ID"),
+}) : undefined
+
 Deno.serve(createHandler({
-  supabaseURL: Deno.env.get("SUPABASE_URL"),
+  supabaseURL,
   publishableKey: Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? Deno.env.get("SUPABASE_ANON_KEY"),
   providerEnabled,
-  openAIKey: providerEnabled ? Deno.env.get("OPENAI_API_KEY") : undefined,
+  openAIKey, permit,
 }))
