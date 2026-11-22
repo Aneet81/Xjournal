@@ -7,9 +7,9 @@ private final class GatewayHTTP: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() { Self.handler?(self) }
     override func stopLoading() {}
-    func complete() {
+    func complete(body: Data = Data(#"{"id":"synthetic-paid-response","status":"completed","usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120},"output":[]}"#.utf8)) {
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(#"{"id":"synthetic-paid-response","status":"completed","usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120},"output":[]}"#.utf8))
+        client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }
 }
@@ -28,6 +28,51 @@ final class AIRequestGatewayTests: XCTestCase {
         do { _ = try await AIRequestGateway.prepare(request,operation:"organization");XCTFail("Release direct fallback") } catch {}
         #endif
     }
+    func testHostedTalkOrganizerSendsOnlyAcknowledgedIdentityAndUsesExistingDecoder() async throws {
+        let origin = "https://synthetic.supabase.co"
+        let gateway = try AIRequestGateway(url: origin, scope: { "test" }, authorize: { "synthetic.session.jwt" })
+        let package = SessionTranscript(session: TurnSession(conversationID: UUID().uuidString,
+            dayKey: "2026-11-22", timeZone: "UTC", startedAt: .now, endedAt: .now, state: "ended", revision: 7))
+        let fields = FullJournalFields(wakeUp: "", studyHours: "", workHours: "", didRight: "", learned: "",
+            forTomorrow: "", journal: "Synthetic result.", didWrong: "", bedtime: "", rating: nil)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(fields)) as? [String: Any])
+        object["rating"] = NSNull()
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        let reply = try JSONSerialization.data(withJSONObject: [
+            "status": "completed", "output": [["content": [["type": "output_text", "text": text]]]],
+        ])
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [GatewayHTTP.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel(); GatewayHTTP.handler = nil }
+        GatewayHTTP.handler = { protocolRequest in
+            let request = protocolRequest.request
+            XCTAssertEqual(request.url?.absoluteString, origin + "/functions/v1/organize-talk")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic.session.jwt")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "apikey"), "synthetic-publishable")
+            var body = request.httpBody ?? Data()
+            if body.isEmpty, let stream = request.httpBodyStream {
+                stream.open()
+                defer { stream.close() }
+                var buffer = [UInt8](repeating: 0, count: 1024)
+                while true {
+                    let count = stream.read(&buffer, maxLength: buffer.count)
+                    if count <= 0 { break }
+                    body.append(contentsOf: buffer.prefix(count))
+                }
+            }
+            let sent = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+            XCTAssertEqual(Set(sent?.keys.map { $0 } ?? []), ["sessionID", "revision"])
+            XCTAssertEqual(sent?["sessionID"] as? String, package.conversationID)
+            XCTAssertEqual(sent?["revision"] as? Int, package.revision)
+            protocolRequest.complete(body: reply)
+        }
+        let result = try await withSyntheticAIConsent {
+            try await FullTranscriptOrganizer.organizeTalk(package, gateway: gateway, publishableKey: "synthetic-publishable", session: session)
+        }
+        XCTAssertEqual(result, fields)
+    }
+
     func testSharedTransportRejectsStaleResultButRetainsReportedUsage() async throws {
         var scope: String? = "A"
         let gateway = try AIRequestGateway(url: "https://synthetic.example", scope: { scope }, authorize: { "synthetic.session.jwt" })

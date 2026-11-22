@@ -55,10 +55,24 @@ final class JournalAppRuntime {
         guard self.context == nil, !isPreview else { return }
         self.context = context; self.persistence = persistence
         let supabase = self.supabase, profile = self.profile
+        let token = { try await supabase.aiGatewayToken() }
+        let info = Bundle.main
+        if let endpoints = LiveWebRTCSetup.hostedEndpoints(
+            setup: info.object(forInfoDictionaryKey: "JournalWebRTCSetupURL") as? String,
+            organization: info.object(forInfoDictionaryKey: "JournalTalkOrganizationURL") as? String,
+            project: info.object(forInfoDictionaryKey: "SUPABASE_URL") as? String
+        ), let publishableKey = info.object(forInfoDictionaryKey: "SUPABASE_PUBLISHABLE_KEY") as? String,
+           !publishableKey.isEmpty, let gateway = try? AIRequestGateway(url: endpoints.project.absoluteString,
+                                               scope: { supabase.memoryScope }, authorize: token) {
+            voice.webRTCSetup = LiveWebRTCSetup.configured(url: endpoints.setup, publishableKey: publishableKey, authorize: token)
+            voice.organizeHostedTalk = { try await FullTranscriptOrganizer.organizeTalk($0, gateway: gateway, publishableKey: publishableKey) }
+        }
         #if DEBUG
         if let value = ProcessInfo.processInfo.environment["JOURNAL_WEBRTC_SETUP_URL"],
-           let url = URL(string: value), AIRequestGateway.configuredURL?.isEmpty == false {
-            voice.webRTCSetup = LiveWebRTCSetup.local(url: url) { try await supabase.aiGatewayToken() }
+           let url = URL(string: value), AIRequestGateway.configuredURL?.isEmpty == false,
+           let setup = LiveWebRTCSetup.configured(url: url, authorize: token) {
+            voice.webRTCSetup = setup
+            voice.organizeHostedTalk = nil
         }
         #endif
             profile.configure(container: context.container, scope: { supabase.profileScope })

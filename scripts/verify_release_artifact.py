@@ -16,7 +16,7 @@ MACHO = {b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xce\xfa\xed\xfe', b'\xfe\x
 SIGNATURES = {'CodeResources', 'CodeDirectory', 'CodeRequirements', 'CodeSignature'}
 METADATA = {'Metadata.appintents/version.json', 'Metadata.appintents/extract.actionsdata'}
 WEBRTC_MANIFEST = bytes.fromhex('eb9337f2dee5992f74ae2b10f78f526d3eec1da8cfde029131081c0b18579614')
-RELEASE_ENDPOINT_KEYS = ('JournalAIGatewayURL', 'JournalWebRTCSetupURL', 'SUPABASE_URL')
+RELEASE_ENDPOINT_KEYS = ('JournalAIGatewayURL', 'JournalWebRTCSetupURL', 'JournalTalkOrganizationURL', 'SUPABASE_URL')
 
 class Rejected(Exception):
     pass

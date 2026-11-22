@@ -1,40 +1,9 @@
+import { json, readBounded } from "../_shared/http.mjs"
+import { checkTalkAccess, validBearer } from "../_shared/talk-access.mjs"
+
 const limit = 64 * 1024
 const maximumRequestTime = 25_000
 const openaiSessionURL = "https://api.openai.com/v1/live/sessions"
-
-function json(status, body) {
-  return Response.json(body, {
-    status,
-    headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
-  })
-}
-
-async function readBounded(stream, signal) {
-  if (!stream) return ""
-  const reader = stream.getReader()
-  const decoder = new TextDecoder("utf-8", { fatal: true })
-  let bytes = 0
-  let text = ""
-  const cancel = () => { void reader.cancel().catch(() => {}) }
-  signal.addEventListener("abort", cancel, { once: true })
-  try {
-    signal.throwIfAborted()
-    while (true) {
-      const { value, done } = await reader.read()
-      signal.throwIfAborted()
-      if (done) return text + decoder.decode()
-      bytes += value.byteLength
-      if (bytes > limit) throw new RangeError("Body too large")
-      text += decoder.decode(value, { stream: true })
-    }
-  } catch (error) {
-    cancel()
-    throw error
-  } finally {
-    signal.removeEventListener("abort", cancel)
-    reader.releaseLock()
-  }
-}
 
 function validSDP(sdp) {
   return typeof sdp === "string" && /^v=0\r?\n/.test(sdp) &&
@@ -72,8 +41,7 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher 
   return async function handle(request) {
     if (request.method !== "POST") return json(405, { error: "Use POST" })
     const authorization = request.headers.get("Authorization")
-    if (!authorization || authorization.length > 16384 ||
-        !/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(authorization)) {
+    if (!validBearer(authorization)) {
       return json(401, { error: "Sign in to start a call" })
     }
     const contentType = request.headers.get("Content-Type")?.split(";")[0].trim()
@@ -84,32 +52,12 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher 
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(maximumRequestTime)])
     const auth = { Authorization: authorization, apikey: publishableKey }
     try {
-      const userResponse = await fetcher(new URL("/auth/v1/user", base), {
-        headers: auth, signal, redirect: "error",
-      })
-      if (userResponse.status === 401 || userResponse.status === 403) {
-        return json(401, { error: "Sign in to start a call" })
-      }
-      if (!userResponse.ok) return json(503, { error: "Unable to verify sign-in" })
-      const user = await userResponse.json()
-      if (typeof user?.id !== "string" || !user.email_confirmed_at) {
-        return json(403, { error: "This account cannot start calls" })
-      }
-      const approval = await fetcher(new URL("/rest/v1/rpc/is_journal_owner", base), {
-        method: "POST", headers: { ...auth, "Content-Type": "application/json" },
-        body: "{}", signal, redirect: "error",
-      })
-      if (approval.status === 401 || approval.status === 403) {
-        return json(403, { error: "This account cannot start calls" })
-      }
-      if (!approval.ok) return json(503, { error: "Unable to verify approval" })
-      if (await approval.json() !== true) {
-        return json(403, { error: "This account cannot start calls" })
-      }
+      const access = await checkTalkAccess(base, auth, signal, fetcher)
+      if (!access.grant) return json(access.status, { error: "This session cannot start calls" })
 
       let offer, journalContext
       try {
-        const body = await readBounded(request.body, signal)
+        const body = await readBounded(request.body, signal, limit)
         if (native) {
           const value = JSON.parse(body)
           const text = value?.input?.[0]?.content?.[0]?.text
@@ -130,6 +78,10 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher 
         return json(error instanceof RangeError ? 413 : 400, { error: "Invalid SDP offer" })
       }
       if (!validSDP(offer)) return json(400, { error: "Invalid SDP offer" })
+      const ready = await checkTalkAccess(base, auth, signal, fetcher)
+      if (ready.grant?.sessionID !== access.grant.sessionID || ready.grant?.owner !== access.grant.owner) {
+        return json(403, { error: "Talk access changed" })
+      }
       signal.throwIfAborted()
       const result = await fetcher(openaiSessionURL, {
         method: "POST", redirect: "error", signal,
@@ -161,13 +113,13 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher 
       })
       if (result.status !== 201) {
         if (result.status === 400) {
-          const payload = JSON.parse(await readBounded(result.body, signal))
+          const payload = JSON.parse(await readBounded(result.body, signal, limit))
           const parameter = payload?.error?.param
           if (safeParameterNames.has(parameter)) logParameter(parameter)
         }
         return json(502, { error: "Voice session setup failed" })
       }
-      const answer = JSON.parse(await readBounded(result.body, signal))
+      const answer = JSON.parse(await readBounded(result.body, signal, limit))
       if (typeof answer?.session?.id !== "string" || !answer.session.id ||
           answer?.transport?.type !== "webrtc" || !validSDP(answer.transport.sdp)) {
         return json(502, { error: "Invalid voice session answer" })

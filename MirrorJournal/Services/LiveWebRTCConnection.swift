@@ -120,15 +120,25 @@ extension LiveWebRTCConnection: RTCPeerConnectionDelegate {
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
 }
 
-/// The URL and Supabase token are supplied by the local debug runtime. The provider key
+/// The configured endpoint receives the signed-in Supabase token. The provider key
 /// is never part of the request or the answer seen by the iPhone.
 @MainActor
 struct LiveWebRTCSetup {
     let makeTransport: () -> any LiveWebRTCTransport
     let exchange: (String, [String: Any], () throws -> Void) async throws -> String
 
-    #if DEBUG
-    static func local(url: URL, authorize: @escaping () async throws -> String) -> Self? {
+    static func hostedEndpoints(setup: String?, organization: String?, project: String?) -> (setup: URL, project: URL)? {
+        guard let project, let origin = URL(string: project), origin.scheme == "https",
+              let host = origin.host, host.hasSuffix(".supabase.co"),
+              origin.port == nil, origin.user == nil, origin.password == nil,
+              origin.query == nil, origin.fragment == nil, ["", "/"].contains(origin.path),
+              let setup, URL(string: setup) == origin.appending(path: "functions/v1/gpt-live-webrtc"),
+              let organization, URL(string: organization) == origin.appending(path: "functions/v1/organize-talk")
+        else { return nil }
+        return (origin.appending(path: "functions/v1/gpt-live-webrtc"), origin)
+    }
+
+    static func configured(url: URL, publishableKey: String? = nil, authorize: @escaping () async throws -> String) -> Self? {
         guard url.scheme == "https", url.host != nil, url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil,
               url.path == "/functions/v1/gpt-live-webrtc" else { return nil }
@@ -138,6 +148,7 @@ struct LiveWebRTCSetup {
             var request = URLRequest(url: url, timeoutInterval: 25)
             request.httpMethod = "POST"
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.setValue(publishableKey, forHTTPHeaderField: "apikey")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: [
                 "sdp": sdp, "instructions": prompt["instructions"] ?? "", "input": prompt["input"] ?? [],
@@ -153,14 +164,13 @@ struct LiveWebRTCSetup {
             guard (response as? HTTPURLResponse)?.statusCode == 201, data.count <= 65_536,
                   let answer = try? JSONDecoder().decode(Answer.self, from: data),
                   answer.transport.type == "webrtc", !answer.transport.sdp.isEmpty
-            else { throw VoiceInputError.message("WebRTC setup was rejected. Check the local server and signed-in account.") }
+            else { throw VoiceInputError.message("WebRTC setup was rejected. Check the setup service and signed-in account.") }
             return answer.transport.sdp
         }
     }
-    #endif
 }
 
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)

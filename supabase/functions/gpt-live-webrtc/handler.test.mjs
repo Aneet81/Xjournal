@@ -4,11 +4,14 @@ import { createHandler } from "./handler.mjs"
 
 const sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
 const bearer = "Bearer test.account.signature"
+const owner = "00000000-0000-0000-0000-000000000001"
+const active = () => ({ owner, sessionID: "00000000-0000-0000-0000-000000000002", expiresAt: Date.now() + 60000 })
 const key = "test-server-only-key"
 
-function setup({ userStatus = 200, approved = true, providerStatus = 201, providerAnswer } = {}) {
+function setup({ userStatus = 200, approved = true, grant = active(), refreshedGrant = grant, providerStatus = 201, providerAnswer } = {}) {
   const calls = []
   const logged = []
+  let checks = 0
   const handler = createHandler({
     supabaseURL: "https://example.supabase.co",
     publishableKey: "test-anon",
@@ -18,9 +21,10 @@ function setup({ userStatus = 200, approved = true, providerStatus = 201, provid
       url = String(url)
       calls.push({ url, options })
       if (url.endsWith("/auth/v1/user")) {
-        return Response.json({ id: "test-account", email_confirmed_at: "2026-11-21" }, { status: userStatus })
+        return Response.json({ id: owner, email_confirmed_at: "2026-11-21" }, { status: userStatus })
       }
       if (url.endsWith("/rpc/is_journal_owner")) return Response.json(approved)
+      if (url.endsWith("/rpc/journal_gateway_access")) return Response.json(++checks === 1 ? grant : refreshedGrant)
       assert.equal(url, "https://api.openai.com/v1/live/sessions")
       return Response.json(providerAnswer ?? {
         session: { id: "live_test", unexpected: key },
@@ -64,13 +68,13 @@ test("approved account negotiates GPT-Live using the server key and fixed voice"
   assert.equal(response.status, 201)
   assert.equal(response.headers.get("Cache-Control"), "no-store")
   assert.deepEqual(await response.json(), { session: { id: "live_test" }, transport: { type: "webrtc", sdp } })
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 7)
   assert.equal(calls[0].options.headers.Authorization, bearer)
   assert.equal(calls[1].options.headers.Authorization, bearer)
-  assert.equal(calls[2].options.headers.Authorization, `Bearer ${key}`)
-  assert.equal(calls[2].options.method, "POST")
-  assert.equal(calls[2].options.headers["Content-Type"], "application/json")
-  assert.deepEqual(JSON.parse(calls[2].options.body), {
+  assert.equal(calls.at(-1).options.headers.Authorization, `Bearer ${key}`)
+  assert.equal(calls.at(-1).options.method, "POST")
+  assert.equal(calls.at(-1).options.headers["Content-Type"], "application/json")
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body), {
     session: {
       model: "gpt-live-1",
       store: false,
@@ -96,7 +100,7 @@ test("rejects malformed and oversized offers before OpenAI", async () => {
   const { request, calls } = setup()
   assert.equal((await request(bearer, "not SDP")).status, 400)
   assert.equal((await request(bearer, sdp + "a".repeat(65536))).status, 413)
-  assert.equal(calls.length, 4)
+  assert.equal(calls.length, 6)
 })
 
 test("hides upstream errors and rejects malformed answers", async () => {
@@ -136,8 +140,8 @@ test("cancelling a stalled offer never dispatches to OpenAI", async () => {
     publishableKey: "test-anon",
     openAIKey: key,
     fetcher: async () => ++checks === 1
-      ? Response.json({ id: "test-account", email_confirmed_at: "2026-11-21" })
-      : Response.json(true),
+      ? Response.json({ id: owner, email_confirmed_at: "2026-11-21" })
+      : Response.json(checks === 2 ? true : active()),
   })
   const abort = new AbortController()
   const pending = handle(new Request("http://localhost/call", {
@@ -147,7 +151,7 @@ test("cancelling a stalled offer never dispatches to OpenAI", async () => {
   await started
   abort.abort()
   assert.equal((await pending).status, 400)
-  assert.equal(checks, 2)
+  assert.equal(checks, 3)
   assert.equal(cancelled, true)
 })
 
@@ -159,7 +163,7 @@ test("native setup permits journal recall and captions with fixed Meridian setti
     sdp, instructions: "Use synthetic journal context.", input, model: "ignored", voice: "ignored",
   }), "application/json")
   assert.equal(response.status, 201)
-  const body = JSON.parse(calls[2].options.body)
+  const body = JSON.parse(calls.at(-1).options.body)
   assert.deepEqual(body.session.input, input)
   assert.equal(body.session.instructions, "Use synthetic journal context.")
   assert.equal(body.session.model, "gpt-live-1")
@@ -173,5 +177,22 @@ test("native setup permits journal recall and captions with fixed Meridian setti
 test("invalid native context never reaches OpenAI", async () => {
   const { request, calls } = setup()
   assert.equal((await request(bearer, JSON.stringify({ sdp, instructions: [] }), "application/json")).status, 400)
-  assert.equal(calls.length, 2)
+  assert.equal(calls.length, 3)
+})
+
+
+test("approved user needs a valid active matching grant before provider dispatch", async () => {
+  for (const grant of [null, { ...active(), expiresAt: 1 }, { ...active(), owner: active().sessionID }]) {
+    const { request, calls } = setup({ grant })
+    assert.equal((await request()).status, 403)
+    assert.equal(calls.length, 3)
+  }
+})
+
+
+test("session revoked after initial offer admission cannot start OpenAI", async () => {
+  const { request, calls } = setup({ refreshedGrant: null })
+  assert.equal((await request()).status, 403)
+  assert.equal(calls.length, 6)
+  assert.ok(calls.every(call => call.url.startsWith("https://example.supabase.co/")))
 })

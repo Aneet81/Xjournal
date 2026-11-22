@@ -338,6 +338,7 @@ final class VoiceJournalCoordinator {
     }
 
     var webRTCSetup: LiveWebRTCSetup?
+    var organizeHostedTalk: ((SessionTranscript) async throws -> FullJournalFields)?
 
     func start(microphonePermission: () async -> Bool = { await AVAudioApplication.requestRecordPermission() }) async {
         let attempt=diagnostics.context()
@@ -1162,7 +1163,12 @@ final class VoiceJournalCoordinator {
                 !conversation.audioName.hasPrefix("webrtc-captions-") && self.needsTranscriptFallback(conversation)
             },
             ownerScope: { self.memoryScope() }, sync: { await self.syncTurns?(true) },
-            organize: organizeTranscript, phase: { phase in
+            organize: { package in
+                if conversation.audioName.hasPrefix("webrtc-captions-"), let organizeHostedTalk {
+                    return try await organizeHostedTalk(package)
+                }
+                return try await organizeTranscript(package.transcript)
+            }, phase: { phase in
                 switch phase {
                 case .saving:
                     self.isProcessing = true; self.savedDay = nil; self.completedWithoutJournalAddition = false
