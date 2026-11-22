@@ -6,13 +6,17 @@ import argparse
 import hashlib
 import os
 import plistlib
+import re
 import stat
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 MACHO = {b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xce', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca', b'\xca\xfe\xba\xbf', b'\xbf\xba\xfe\xca'}
 SIGNATURES = {'CodeResources', 'CodeDirectory', 'CodeRequirements', 'CodeSignature'}
 METADATA = {'Metadata.appintents/version.json', 'Metadata.appintents/extract.actionsdata'}
+WEBRTC_MANIFEST = bytes.fromhex('eb9337f2dee5992f74ae2b10f78f526d3eec1da8cfde029131081c0b18579614')
+RELEASE_ENDPOINT_KEYS = ('JournalAIGatewayURL', 'JournalWebRTCSetupURL', 'JournalTalkOrganizationURL', 'SUPABASE_URL')
 
 class Rejected(Exception):
     pass
@@ -32,6 +36,22 @@ def digest(path):
         for block in iter(lambda: stream.read(65536), b''):
             value.update(block)
     return value.digest()
+
+def hosted_https(value):
+    if not isinstance(value, str) or not value.isascii() or '\\' in value or any(c.isspace() for c in value):
+        return False
+    try:
+        url = urlsplit(value)
+        host = url.hostname or ''
+        labels = host.split('.')
+        return (url.scheme == 'https' and url.port in (None, 443)
+                and url.username is None and url.password is None
+                and not url.query and not url.fragment
+                and len(labels) >= 2 and labels[-1].isalpha()
+                and all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in labels)
+                and not (host == 'ts.net' or host.endswith(('.ts.net', '.local', '.localhost', '.home.arpa', '.internal', '.lan'))))
+    except ValueError:
+        return False
 
 def validate(bundle, guide, manifest=ROOT / "MirrorJournal/PrivacyInfo.xcprivacy"):
     bundle = Path(bundle)
@@ -55,6 +75,11 @@ def validate(bundle, guide, manifest=ROOT / "MirrorJournal/PrivacyInfo.xcprivacy
                 metadata = plistlib.load(stream)
             require(isinstance(metadata, dict))
             require(metadata.get('CFBundleIdentifier') == identifier and metadata.get('CFBundleExecutable') == executable)
+            if kind == 'app':
+                for key in RELEASE_ENDPOINT_KEYS:
+                    value = metadata.get(key, '')
+                    if value != '' and not hosted_https(value):
+                        raise Rejected('Release endpoint must use hosted HTTPS.')
         except (ValueError, TypeError, plistlib.InvalidFileException):
             raise Rejected('Release metadata rejected.') from None
         saw_executable = False
@@ -62,6 +87,7 @@ def validate(bundle, guide, manifest=ROOT / "MirrorJournal/PrivacyInfo.xcprivacy
         saw_manifest = False
         saw_extension = False
         saw_privacy_bundle = False
+        saw_frameworks = False
         for current, dirs, files in os.walk(folder, followlinks=False, onerror=walk_error):
             base = Path(current)
             # No directory may carry a symlink escape or an unreviewed bundle/plugin.
@@ -74,6 +100,8 @@ def validate(bundle, guide, manifest=ROOT / "MirrorJournal/PrivacyInfo.xcprivacy
                     saw_extension = True; dirs.remove(name)
                 elif rel == 'swift-crypto_Crypto.bundle':
                     check_privacy_bundle(child); saw_privacy_bundle = True; dirs.remove(name)
+                elif kind == 'app' and rel == 'Frameworks':
+                    check_frameworks(child); saw_frameworks = True; dirs.remove(name)
                 else:
                     require(rel in {'_CodeSignature', 'Metadata.appintents'} or (kind == 'app' and rel == 'PlugIns'))
             for name in files:
@@ -94,7 +122,36 @@ def validate(bundle, guide, manifest=ROOT / "MirrorJournal/PrivacyInfo.xcprivacy
                             or (rel.startswith('_CodeSignature/') and name in SIGNATURES))
         require(saw_executable)
         if kind == 'app':
-            require(saw_guide and saw_manifest and saw_extension and saw_privacy_bundle)
+            require(saw_guide and saw_manifest and saw_extension and saw_privacy_bundle and saw_frameworks)
+    def check_frameworks(folder):
+        nonlocal count
+        framework = folder / 'WebRTC.framework'
+        require(set(folder.iterdir()) == {framework} and framework.is_dir() and not framework.is_symlink())
+        required = {'Info.plist', 'PrivacyInfo.xcprivacy', 'WebRTC'}
+        require(required <= {path.name for path in framework.iterdir()})
+        for current, dirs, files in os.walk(framework, followlinks=False, onerror=walk_error):
+            base = Path(current)
+            for name in dirs:
+                path = base / name
+                require(base == framework and name == '_CodeSignature' and not path.is_symlink())
+            for name in files:
+                path = base / name
+                require(stat.S_ISREG(path.lstat().st_mode))
+                if base == framework:
+                    require(name in required)
+                else:
+                    require(base == framework / '_CodeSignature' and name in SIGNATURES)
+                count += 1
+        try:
+            with (framework / 'Info.plist').open('rb') as stream:
+                metadata = plistlib.load(stream)
+            require(isinstance(metadata, dict) and metadata.get('CFBundleIdentifier') == 'org.webrtc.WebRTC'
+                    and metadata.get('CFBundleExecutable') == 'WebRTC' and metadata.get('CFBundlePackageType') == 'FMWK')
+        except (ValueError, TypeError, plistlib.InvalidFileException):
+            raise Rejected('Release framework metadata rejected.') from None
+        require(digest(framework / 'PrivacyInfo.xcprivacy') == WEBRTC_MANIFEST)
+        with (framework / 'WebRTC').open('rb') as stream:
+            require(stream.read(4) in MACHO)
     def check_privacy_bundle(folder):
         nonlocal count
         # Pinned swift-crypto resource bundle has only its manifest/platform signing metadata.

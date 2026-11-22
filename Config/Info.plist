@@ -4,6 +4,12 @@
 <dict>
     <key>JournalAIGatewayURL</key>
     <string>$(JOURNAL_AI_GATEWAY_URL)</string>
+    <key>JournalWebRTCSetupURL</key>
+    <string>$(JOURNAL_WEBRTC_SETUP_ENDPOINT)</string>
+    <key>JournalTalkOrganizationURL</key>
+    <string>$(JOURNAL_TALK_ORGANIZATION_ENDPOINT)</string>
+    <key>JournalHostedTalkTestID</key>
+    <string>$(XJOURNAL_HOSTED_TALK_TEST_ID)</string>
   <key>SUPABASE_URL</key><string>$(SUPABASE_URL)</string>
   <key>SUPABASE_PUBLISHABLE_KEY</key><string>$(SUPABASE_PUBLISHABLE_KEY)</string>
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>journalvoice</string></array></dict></array>

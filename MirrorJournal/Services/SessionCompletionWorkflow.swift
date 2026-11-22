@@ -15,7 +15,7 @@ final class SessionCompletionWorkflow {
     func run(_ conversation: VoiceConversation, context: ModelContext,
              reconcile: () throws -> Void, needsFallback: () -> Bool,
              ownerScope: () -> String?, sync: () async -> Void,
-             organize: (String) async throws -> FullJournalFields,
+             organize: (SessionTranscript) async throws -> FullJournalFields,
              phase: (Phase) -> Void) async throws -> Result {
         try reconcile()
         let scope = ownerScope()
@@ -67,7 +67,7 @@ final class SessionCompletionWorkflow {
         let fields: FullJournalFields
         if let saved = audioRecovery.record(conversation.id)?.organizedFields { fields = saved }
         else {
-            fields = try await organize(package.transcript)
+            fields = try await organize(package)
             try Task.checkCancellation()
             guard ownerScope() == scope else { throw SupabaseBackupError.differentOwner }
             guard try turnCapture.transcriptPackage(sessionID: conversation.id) == package else { throw SupabaseBackupError.conflict }
