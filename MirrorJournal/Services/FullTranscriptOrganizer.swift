@@ -160,11 +160,12 @@ enum FullTranscriptOrganizer {
     }
 
     static func organizeTalk(_ package: SessionTranscript, gateway: AIRequestGateway, publishableKey: String,
-                             session mockSession: URLSession? = nil) async throws -> FullJournalFields {
+                             testID: String? = nil, session mockSession: URLSession? = nil) async throws -> FullJournalFields {
         var request = URLRequest(url: gateway.base.appending(path: "functions/v1/organize-talk"), timeoutInterval: 135)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(publishableKey, forHTTPHeaderField: "apikey")
+        request.setValue(testID, forHTTPHeaderField: "X-Xjournal-Talk-Test")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "sessionID": package.conversationID, "revision": package.revision,
         ])

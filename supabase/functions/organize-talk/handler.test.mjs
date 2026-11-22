@@ -4,16 +4,17 @@ import { readFile } from "node:fs/promises"
 import { createHandler } from "./handler.mjs"
 import { instructions } from "./instructions.mjs"
 
+const attemptID = "00000000-0000-0000-0000-000000000004"
 const owner = "00000000-0000-0000-0000-000000000001"
 const sessionID = "00000000-0000-0000-0000-000000000002"
 const active = () => ({ owner, sessionID, expiresAt: Date.now() + 60000 })
 const transcript = { schemaVersion: 4, conversationID: sessionID, revision: 2, state: "ended", endedAt: 100, transcript: "User: Synthetic journal." }
 
-function fixture({ providerEnabled = true, openAIKey = "server-only", approved = true, userStatus = 200, grants = [active()], payload = transcript, permit = async () => true } = {}) {
+function fixture({ providerEnabled = true, testAttemptID = providerEnabled === true ? attemptID : undefined, testHeader = testAttemptID, openAIKey = "server-only", approved = true, userStatus = 200, grants = [active()], payload = transcript, permit = async () => true } = {}) {
   let provider = 0
   let checks = 0
   const handle = createHandler({
-    supabaseURL: "https://example.supabase.co", publishableKey: "test-public", providerEnabled: providerEnabled ?? undefined, openAIKey, permit,
+    supabaseURL: "https://example.supabase.co", publishableKey: "test-public", providerEnabled: providerEnabled ?? undefined, testAttemptID, openAIKey, permit,
     async fetcher(url, init) {
       const path = new URL(url).pathname
       if (path.endsWith("/auth/v1/user")) return Response.json({ id: owner, email_confirmed_at: "yes" }, { status: userStatus })
@@ -40,7 +41,7 @@ function fixture({ providerEnabled = true, openAIKey = "server-only", approved =
   })
   return {
     call: (authorization = "Bearer test.account.signature", input = { sessionID, revision: 2 }) => handle(new Request("https://example.supabase.co/functions/v1/organize-talk", {
-      method: "POST", headers: authorization ? { Authorization: authorization, "Content-Type": "application/json" } : {}, body: JSON.stringify(input),
+      method: "POST", headers: { ...(authorization ? { Authorization: authorization } : {}), ...(testHeader ? { "X-Xjournal-Talk-Test": testHeader } : {}), "Content-Type": "application/json" }, body: JSON.stringify(input),
     })),
     providerCalls: () => provider,
   }
@@ -126,4 +127,24 @@ test("one claimed organizer attempt is consumed even when delivery fails", async
   const retry = fixture({ permit: async () => unused })
   assert.equal((await retry.call()).status, 409)
   assert.equal(retry.providerCalls(), 0)
+})
+
+test("ordinary organization never claims or dispatches an armed Talk test", async () => {
+  const mock = fixture({ testHeader: null, permit: async () => assert.fail("Ordinary call reached test permit") })
+  assert.equal((await mock.call()).status, 503)
+  assert.equal(mock.providerCalls(), 0)
+})
+
+test("disabled hosted verification claims only one organizer request for the exact revision", async () => {
+  let claimed = false
+  const mock = fixture({ providerEnabled: false, testAttemptID: attemptID, permit: async () => {
+    if (claimed) return false
+    claimed = true
+    return true
+  } })
+  assert.deepEqual(await (await mock.call()).json(), {
+    code: "openai_disabled", accessVerified: true, transcriptRevision: 2, permitClaimed: true,
+  })
+  assert.equal((await mock.call()).status, 409)
+  assert.equal(mock.providerCalls(), 0)
 })

@@ -3,6 +3,7 @@ create table journal_private.talk_test_permits (
     id uuid primary key,
     owner_id uuid not null references auth.users(id) on delete cascade,
     expires_at timestamptz not null,
+    mode text not null check (mode in ('verify', 'live')),
     auth_session_id uuid,
     talk_id uuid,
     setup_claimed_at timestamptz,
@@ -13,13 +14,13 @@ alter table journal_private.talk_test_permits enable row level security;
 revoke all on table journal_private.talk_test_permits from public, anon, authenticated, service_role;
 
 create function public.claim_talk_test_operation(
-    p_attempt uuid, p_owner uuid, p_auth_session uuid, p_talk uuid, p_operation text
+    p_attempt uuid, p_owner uuid, p_auth_session uuid, p_talk uuid, p_operation text, p_mode text
 ) returns boolean
 language plpgsql security definer set search_path = '' as $$
 begin
     if p_auth_session is null or p_talk is null then return false; end if;
     -- Take the row lock before reading the clock, including after a competing transaction.
-    perform 1 from journal_private.talk_test_permits where id = p_attempt and owner_id = p_owner for update;
+    perform 1 from journal_private.talk_test_permits where id = p_attempt and owner_id = p_owner and mode = p_mode for update;
     if not found then return false; end if;
     if p_operation = 'setup' then
         update journal_private.talk_test_permits
@@ -44,5 +45,5 @@ begin
     return found;
 end;
 $$;
-revoke all on function public.claim_talk_test_operation(uuid,uuid,uuid,uuid,text) from public, anon, authenticated, service_role;
-grant execute on function public.claim_talk_test_operation(uuid,uuid,uuid,uuid,text) to service_role;
+revoke all on function public.claim_talk_test_operation(uuid,uuid,uuid,uuid,text,text) from public, anon, authenticated, service_role;
+grant execute on function public.claim_talk_test_operation(uuid,uuid,uuid,uuid,text,text) to service_role;

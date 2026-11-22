@@ -12,9 +12,9 @@ const format = {
   },
 }
 
-export function createHandler({ supabaseURL, publishableKey, openAIKey, providerEnabled = false, permit, fetcher = fetch }) {
+export function createHandler({ supabaseURL, publishableKey, openAIKey, providerEnabled = false, testAttemptID, permit, fetcher = fetch }) {
   const base = new URL(supabaseURL)
-  if (!publishableKey || (providerEnabled === true && (!openAIKey || !permit))) throw Error("Talk organizer configuration is unavailable")
+  if (!publishableKey || (providerEnabled === true && (!openAIKey || !testAttemptID || !permit))) throw Error("Talk organizer configuration is unavailable")
   return async request => {
     if (request.method !== "POST") return json(405, { error: "Use POST" })
     const authorization = request.headers.get("Authorization")
@@ -53,9 +53,13 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
         return json(403, { error: "Talk access changed" })
       }
       signal.throwIfAborted()
-      if (providerEnabled !== true) return json(503, { code: "openai_disabled", accessVerified: true, transcriptRevision: transcript.revision })
+      const testRequest = testAttemptID && permit && request.headers.get("X-Xjournal-Talk-Test") === testAttemptID
+      if (!testRequest) return json(503, { code: "openai_disabled", accessVerified: true, transcriptRevision: transcript.revision })
       if (!await permit("organize", ready.grant, input.sessionID, signal)) return json(409, { error: "Talk organization permit unavailable" })
       signal.throwIfAborted()
+      if (providerEnabled !== true) return json(503, {
+        code: "openai_disabled", accessVerified: true, transcriptRevision: transcript.revision, permitClaimed: true,
+      })
       const result = await fetcher("https://api.openai.com/v1/responses", {
         method: "POST", redirect: "error", signal,
         headers: { Authorization: "Bearer " + openAIKey, "Content-Type": "application/json" },

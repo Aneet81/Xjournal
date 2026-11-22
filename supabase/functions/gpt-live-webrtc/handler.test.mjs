@@ -5,19 +5,20 @@ import { talkCutoff, talkLimitMS } from "../_shared/talk-cutoff.mjs"
 
 const sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
 const bearer = "Bearer test.account.signature"
+const attemptID = "00000000-0000-0000-0000-000000000004"
 const owner = "00000000-0000-0000-0000-000000000001"
 const talkID = "00000000-0000-0000-0000-000000000003"
 const active = () => ({ owner, sessionID: "00000000-0000-0000-0000-000000000002", expiresAt: Date.now() + 60000 })
 const key = "test-server-only-key"
 
-function setup({ providerEnabled = true, openAIKey = key, userStatus = 200, approved = true, grant = active(), refreshedGrant = grant, providerStatus = 201, providerAnswer, permit = async () => true, armClose = async () => {}, now, retainSetup, onProvider } = {}) {
+function setup({ providerEnabled = true, testAttemptID = providerEnabled === true ? attemptID : undefined, testHeader = testAttemptID, openAIKey = key, userStatus = 200, approved = true, grant = active(), refreshedGrant = grant, providerStatus = 201, providerAnswer, permit = async () => true, armClose = async () => {}, now, retainSetup, onProvider } = {}) {
   const calls = []
   const logged = []
   let checks = 0
   const handler = createHandler({
     supabaseURL: "https://example.supabase.co",
     publishableKey: "test-anon",
-    providerEnabled: providerEnabled ?? undefined, permit, armClose, now, retainSetup,
+    providerEnabled: providerEnabled ?? undefined, testAttemptID, permit, armClose, now, retainSetup,
     openAIKey,
     logParameter: name => logged.push(name),
     async fetcher(url, options) {
@@ -39,7 +40,7 @@ function setup({ providerEnabled = true, openAIKey = key, userStatus = 200, appr
   const request = (authorization = bearer, offer = JSON.stringify({ sdp, talkID, instructions: "", input: [{ content: [{ text: "" }] }] }), contentType = "application/json", signal) => handler(new Request("http://localhost/call", {
     signal,
     method: "POST",
-    headers: { ...(authorization ? { Authorization: authorization } : {}), "Content-Type": contentType },
+    headers: { ...(authorization ? { Authorization: authorization } : {}), ...(testHeader ? { "X-Xjournal-Talk-Test": testHeader } : {}), "Content-Type": contentType },
     body: offer,
   }))
   return { request, calls, logged }
@@ -146,7 +147,7 @@ test("cancelling a stalled offer never dispatches to OpenAI", async () => {
   const handle = createHandler({
     supabaseURL: "https://example.supabase.co",
     publishableKey: "test-anon",
-    providerEnabled: true, permit: async () => true, armClose: async () => {},
+    providerEnabled: true, testAttemptID: attemptID, permit: async () => true, armClose: async () => {},
     openAIKey: key,
     fetcher: async () => ++checks === 1
       ? Response.json({ id: owner, email_confirmed_at: "2026-11-21" })
@@ -231,6 +232,7 @@ test("one admitted setup ends the mock session exactly at the server cutoff", as
   const timers = []
   const tasks = []
   const commands = []
+  const events = []
   let callsAllowed = 1
   let open = true
   let settle
@@ -247,6 +249,7 @@ test("one admitted setup ends the mock session exactly at the server cutoff", as
         dispose() {},
       }
     },
+    reportEvent: (event, elapsedMS) => events.push([event, elapsedMS]),
     reportFailure: () => assert.fail("Mock cutoff was not confirmed"),
   })
   const { request, calls } = setup({
@@ -266,6 +269,7 @@ test("one admitted setup ends the mock session exactly at the server cutoff", as
   await Promise.all(tasks)
   assert.equal(open, false)
   assert.deepEqual(commands, [20 + talkLimitMS])
+  assert.deepEqual(events, [["sideband_attached", 0], ["cutoff_close_requested", talkLimitMS], ["cutoff_close_confirmed", talkLimitMS]])
   assert.equal((await request()).status, 409)
   assert.equal(calls.filter(call => call.url === "https://api.openai.com/v1/live/sessions").length, 1)
 })
@@ -302,4 +306,30 @@ test("a client disconnect after dispatch still arms the cutoff for the returned 
   assert.equal((await request(undefined, undefined, undefined, client.signal)).status, 502)
   await Promise.all(tasks)
   assert.deepEqual(armed, ["live_test"])
+})
+
+test("an ordinary or differently tagged call cannot arm the test watchdog", async () => {
+  for (const testHeader of [null, "wrong"]) {
+    const { request, calls } = setup({ testHeader,
+      permit: async () => assert.fail("Ordinary call reached the test permit"),
+      armClose: async () => assert.fail("Ordinary call armed the watchdog"),
+    })
+    assert.equal((await request()).status, 503)
+    assert.ok(calls.every(call => !call.url.includes("api.openai.com")))
+  }
+})
+
+test("the disabled hosted verification can claim setup once without OpenAI", async () => {
+  const claims = new Set()
+  const { request, calls } = setup({ providerEnabled: false, testAttemptID: attemptID,
+    permit: async operation => {
+      if (claims.has(operation)) return false
+      claims.add(operation)
+      return true
+    },
+  })
+  assert.deepEqual(await (await request()).json(), { code: "openai_disabled", accessVerified: true, permitClaimed: true })
+  assert.equal((await request()).status, 409)
+  assert.deepEqual([...claims], ["setup", "ready"])
+  assert.ok(calls.every(call => !call.url.includes("api.openai.com")))
 })

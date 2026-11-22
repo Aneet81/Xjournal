@@ -29,14 +29,14 @@ const safeParameterNames = new Set([
   "transport", "transport.type", "transport.sdp",
 ])
 
-export function createHandler({ supabaseURL, publishableKey, openAIKey, providerEnabled = false, permit, armClose, retainSetup, now = () => performance.now(), fetcher = fetch, logParameter = console.warn }) {
+export function createHandler({ supabaseURL, publishableKey, openAIKey, providerEnabled = false, testAttemptID, permit, armClose, retainSetup, now = () => performance.now(), fetcher = fetch, logParameter = console.warn }) {
   const base = new URL(supabaseURL)
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)
   // The managed Edge runtime can address its own gateway by this internal Docker name.
   const localGateway = base.hostname === "kong"
   if (!(base.protocol === "https:" || (base.protocol === "http:" && (loopback || localGateway))) ||
       base.username || base.password || base.search || base.hash || base.pathname !== "/" ||
-      !publishableKey || (providerEnabled === true && (!openAIKey || !permit || !armClose))) {
+      !publishableKey || (providerEnabled === true && (!openAIKey || !testAttemptID || !permit || !armClose))) {
     throw new Error("Invalid GPT-Live prototype server configuration")
   }
   return async function handle(request) {
@@ -85,10 +85,15 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
         return json(403, { error: "Talk access changed" })
       }
       signal.throwIfAborted()
-      if (providerEnabled !== true) return json(503, { code: "openai_disabled", accessVerified: true })
+      const testRequest = testAttemptID && permit && request.headers.get("X-Xjournal-Talk-Test") === testAttemptID
+      if (!testRequest) return json(503, { code: "openai_disabled", accessVerified: true })
       if (typeof talkID !== "string" || !uuidPattern.test(talkID)) return json(400, { error: "Talk ID required" })
       if (!await permit("setup", ready.grant, talkID, signal)) return json(409, { error: "Talk setup permit unavailable" })
       signal.throwIfAborted()
+      if (providerEnabled !== true) {
+        if (!await permit("ready", ready.grant, talkID, signal)) return json(409, { error: "Talk setup permit unavailable" })
+        return json(503, { code: "openai_disabled", accessVerified: true, permitClaimed: true })
+      }
       const deadline = now() + talkLimitMS
       // Keep reading the provider reply after a client disconnect so a known session can still be closed.
       const providerSignal = AbortSignal.timeout(maximumRequestTime)
