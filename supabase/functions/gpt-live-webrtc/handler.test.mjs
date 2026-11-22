@@ -8,14 +8,15 @@ const owner = "00000000-0000-0000-0000-000000000001"
 const active = () => ({ owner, sessionID: "00000000-0000-0000-0000-000000000002", expiresAt: Date.now() + 60000 })
 const key = "test-server-only-key"
 
-function setup({ userStatus = 200, approved = true, grant = active(), refreshedGrant = grant, providerStatus = 201, providerAnswer } = {}) {
+function setup({ providerEnabled = true, openAIKey = key, userStatus = 200, approved = true, grant = active(), refreshedGrant = grant, providerStatus = 201, providerAnswer } = {}) {
   const calls = []
   const logged = []
   let checks = 0
   const handler = createHandler({
     supabaseURL: "https://example.supabase.co",
     publishableKey: "test-anon",
-    openAIKey: key,
+    providerEnabled: providerEnabled ?? undefined,
+    openAIKey,
     logParameter: name => logged.push(name),
     async fetcher(url, options) {
       url = String(url)
@@ -138,6 +139,7 @@ test("cancelling a stalled offer never dispatches to OpenAI", async () => {
   const handle = createHandler({
     supabaseURL: "https://example.supabase.co",
     publishableKey: "test-anon",
+    providerEnabled: true,
     openAIKey: key,
     fetcher: async () => ++checks === 1
       ? Response.json({ id: owner, email_confirmed_at: "2026-11-21" })
@@ -195,4 +197,24 @@ test("session revoked after initial offer admission cannot start OpenAI", async 
   assert.equal((await request()).status, 403)
   assert.equal(calls.length, 6)
   assert.ok(calls.every(call => call.url.startsWith("https://example.supabase.co/")))
+})
+
+
+test("default-off setup verifies session and offer without contacting OpenAI", async () => {
+  for (const options of [{ providerEnabled: null }, { providerEnabled: false, openAIKey: "" }, { providerEnabled: "1" }]) {
+    const { request, calls } = setup(options)
+    const response = await request()
+    assert.equal(response.status, 503)
+    assert.deepEqual(await response.json(), { code: "openai_disabled", accessVerified: true })
+    assert.equal(calls.length, 6)
+    assert.ok(calls.every(call => call.url.startsWith("https://example.supabase.co/")))
+  }
+})
+
+test("disabled setup still denies an unapproved or expired session", async () => {
+  for (const options of [{ approved: false }, { grant: { ...active(), expiresAt: 1 } }]) {
+    const { request, calls } = setup({ ...options, providerEnabled: false })
+    assert.equal((await request()).status, 403)
+    assert.ok(calls.every(call => call.url.startsWith("https://example.supabase.co/")))
+  }
 })

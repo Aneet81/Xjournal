@@ -9,11 +9,11 @@ const sessionID = "00000000-0000-0000-0000-000000000002"
 const active = () => ({ owner, sessionID, expiresAt: Date.now() + 60000 })
 const transcript = { schemaVersion: 4, conversationID: sessionID, revision: 2, state: "ended", endedAt: 100, transcript: "User: Synthetic journal." }
 
-function fixture({ approved = true, userStatus = 200, grants = [active()], payload = transcript } = {}) {
+function fixture({ providerEnabled = true, openAIKey = "server-only", approved = true, userStatus = 200, grants = [active()], payload = transcript } = {}) {
   let provider = 0
   let checks = 0
   const handle = createHandler({
-    supabaseURL: "https://example.supabase.co", publishableKey: "test-public", openAIKey: "server-only",
+    supabaseURL: "https://example.supabase.co", publishableKey: "test-public", providerEnabled: providerEnabled ?? undefined, openAIKey,
     async fetcher(url, init) {
       const path = new URL(url).pathname
       if (path.endsWith("/auth/v1/user")) return Response.json({ id: owner, email_confirmed_at: "yes" }, { status: userStatus })
@@ -84,4 +84,27 @@ test("Edge and existing iPhone organization instructions match", async () => {
   const swift = await readFile(new URL("../../../MirrorJournal/Services/FullTranscriptOrganizer.swift", import.meta.url), "utf8")
   const prompt = swift.match(/static let instructions = """\n([\s\S]*?)\n    """/)[1]
   assert.equal(instructions, prompt.split("\n").map(line => line.slice(4)).join("\n"))
+})
+
+
+test("default-off organizer verifies exact owner revision without contacting OpenAI", async () => {
+  for (const options of [{ providerEnabled: null }, { providerEnabled: false, openAIKey: "" }, { providerEnabled: "1" }]) {
+    const mock = fixture(options)
+    const response = await mock.call()
+    assert.equal(response.status, 503)
+    assert.deepEqual(await response.json(), { code: "openai_disabled", accessVerified: true, transcriptRevision: 2 })
+    assert.equal(mock.providerCalls(), 0)
+  }
+})
+
+test("disabled organizer still rejects stale revisions and invalid sessions", async () => {
+  const stale = fixture({ providerEnabled: false, payload: { ...transcript, revision: 3 } })
+  assert.equal((await stale.call()).status, 409)
+  assert.equal(stale.providerCalls(), 0)
+
+  for (const options of [{ approved: false }, { grants: [{ ...active(), expiresAt: 1 }] }]) {
+    const denied = fixture({ ...options, providerEnabled: false })
+    assert.equal((await denied.call()).status, 403)
+    assert.equal(denied.providerCalls(), 0)
+  }
 })

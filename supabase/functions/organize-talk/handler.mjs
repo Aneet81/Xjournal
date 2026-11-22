@@ -12,9 +12,9 @@ const format = {
   },
 }
 
-export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher = fetch }) {
+export function createHandler({ supabaseURL, publishableKey, openAIKey, providerEnabled = false, fetcher = fetch }) {
   const base = new URL(supabaseURL)
-  if (!publishableKey || !openAIKey) throw Error("Talk organizer configuration is unavailable")
+  if (!publishableKey || (providerEnabled === true && !openAIKey)) throw Error("Talk organizer configuration is unavailable")
   return async request => {
     if (request.method !== "POST") return json(405, { error: "Use POST" })
     const authorization = request.headers.get("Authorization")
@@ -53,6 +53,7 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher 
         return json(403, { error: "Talk access changed" })
       }
       signal.throwIfAborted()
+      if (providerEnabled !== true) return json(503, { code: "openai_disabled", accessVerified: true, transcriptRevision: transcript.revision })
       const result = await fetcher("https://api.openai.com/v1/responses", {
         method: "POST", redirect: "error", signal,
         headers: { Authorization: "Bearer " + openAIKey, "Content-Type": "application/json" },

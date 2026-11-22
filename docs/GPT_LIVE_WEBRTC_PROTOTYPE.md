@@ -24,7 +24,7 @@ Keep Tailscale and developer Mac endpoints in local Debug configuration. Set `JO
 
 Both functions verify `journal_gateway_access` before sending anything to OpenAI. The organizer accepts a session ID and revision, reads the closed schema-4 transcript under the caller's RLS, and returns the existing structured response. A confirmed transcript is the acknowledged frozen revision, which may include finalized captions from an interrupted call. Local consent and the existing iPhone receipt still gate application. The function uses a 120-second overall deadline and has no database writes. An uncertain provider outcome can incur another charge on retry even though the journal contribution is applied once.
 
-Configuration and deployment require separate approval. Before activating the provider, verify both routes with real hosted JWTs and the publishable key, including platform auth behavior, owner isolation and exact transcript revision lookup. Run the mocked handlers with `node --test supabase/functions/{gpt-live-webrtc,organize-talk}/handler.test.mjs`.
+Configuration and deployment require separate approval. Keep `XJOURNAL_TALK_OPENAI_ENABLED` unset for the hosted access check. Only the exact value `1` enables OpenAI for these two functions. With the switch off, an approved complete request returns HTTP 503 with `code: openai_disabled` and `accessVerified: true`. The organizer also returns the verified transcript revision. Invalid or unapproved sessions and incorrect revisions still fail their normal checks. The disabled path does not read the project OpenAI key or call the provider. Verify both routes with real hosted JWTs and the publishable key, including platform auth behavior, owner isolation and exact transcript revision lookup. Run the mocked handlers with `node --test supabase/functions/{gpt-live-webrtc,organize-talk}/handler.test.mjs`.
 
 The [release resource gate](RELEASE_RESOURCE_PRIVACY.md#pinned-webrtc-framework) covers the pinned framework. Verify the signed archive and final exported app, and check their packaged endpoint values against the approved hosted URLs. Before inviting testers, run one owner-approved Let’s Talk call on the installed TestFlight build over ordinary internet with Tailscale disconnected and the Mac powered off. Confirm native WebRTC, an audible Meridian reply, a confirmed close and exactly one journal entry after reopening. Record that result separately from the Debug test.
 
@@ -35,11 +35,11 @@ Run `node --test supabase/functions/gpt-live-webrtc/handler.test.mjs` with Node 
 ## One real simulator call
 
 1. Start a disposable local Supabase instance with Xjournal’s owner-approval RPC and an existing confirmed test account on its owner allowlist. Obtain a short-lived access token by signing in to that account. Use synthetic speech.
-2. After approval for a billable test, inject a GPT-Live-enabled project key into the local server environment using your secret manager. Set `SUPABASE_URL` to the local Auth and REST gateway and supply its publishable or anon key in `SUPABASE_PUBLISHABLE_KEY` or `SUPABASE_ANON_KEY`. Run the same handler the Edge Function uses through the loopback-only Deno runner below.
+2. After approval for a billable test, set `XJOURNAL_TALK_OPENAI_ENABLED=1` and inject a GPT-Live-enabled project key into the local server environment using your secret manager. Set `SUPABASE_URL` to the local Auth and REST gateway and supply its publishable or anon key in `SUPABASE_PUBLISHABLE_KEY` or `SUPABASE_ANON_KEY`. Run the same handler the Edge Function uses through the loopback-only Deno runner below.
 3. Open `http://127.0.0.1:8787` in simulator Safari. Enter only the test account access token into the masked field, select **Start test call**, and grant microphone access. Check that a short spoken prompt produces a Meridian reply. The audio controls can start playback if Safari blocks autoplay. Select **End call** and check for **Call ended.** The page allows up to one minute of connected conversation before requesting close.
 
 ```sh
-deno run --allow-env=SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,SUPABASE_ANON_KEY,OPENAI_API_KEY \
+deno run --allow-env=SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,SUPABASE_ANON_KEY,OPENAI_API_KEY,XJOURNAL_TALK_OPENAI_ENABLED \
   --allow-read=scripts/gpt-live-webrtc/simulator.html \
   --allow-net=127.0.0.1,api.openai.com:443 scripts/gpt-live-webrtc/serve.ts
 ```

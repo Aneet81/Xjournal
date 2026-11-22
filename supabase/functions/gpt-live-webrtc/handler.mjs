@@ -28,14 +28,14 @@ const safeParameterNames = new Set([
   "transport", "transport.type", "transport.sdp",
 ])
 
-export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher = fetch, logParameter = console.warn }) {
+export function createHandler({ supabaseURL, publishableKey, openAIKey, providerEnabled = false, fetcher = fetch, logParameter = console.warn }) {
   const base = new URL(supabaseURL)
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)
   // The managed Edge runtime can address its own gateway by this internal Docker name.
   const localGateway = base.hostname === "kong"
   if (!(base.protocol === "https:" || (base.protocol === "http:" && (loopback || localGateway))) ||
       base.username || base.password || base.search || base.hash || base.pathname !== "/" ||
-      !publishableKey || !openAIKey) {
+      !publishableKey || (providerEnabled === true && !openAIKey)) {
     throw new Error("Invalid GPT-Live prototype server configuration")
   }
   return async function handle(request) {
@@ -83,6 +83,7 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, fetcher 
         return json(403, { error: "Talk access changed" })
       }
       signal.throwIfAborted()
+      if (providerEnabled !== true) return json(503, { code: "openai_disabled", accessVerified: true })
       const result = await fetcher(openaiSessionURL, {
         method: "POST", redirect: "error", signal,
         headers: { Authorization: `Bearer ${openAIKey}`, "Content-Type": "application/json" },
