@@ -1,36 +1,46 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createHandler } from "./handler.mjs"
+import { talkCutoff, talkLimitMS } from "../_shared/talk-cutoff.mjs"
 
 const sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
 const bearer = "Bearer test.account.signature"
+const attemptID = "00000000-0000-0000-0000-000000000004"
+const owner = "00000000-0000-0000-0000-000000000001"
+const talkID = "00000000-0000-0000-0000-000000000003"
+const active = () => ({ owner, sessionID: "00000000-0000-0000-0000-000000000002", expiresAt: Date.now() + 60000 })
 const key = "test-server-only-key"
 
-function setup({ userStatus = 200, approved = true, providerStatus = 201, providerAnswer } = {}) {
+function setup({ providerEnabled = true, testAttemptID = providerEnabled === true ? attemptID : undefined, testHeader = testAttemptID, openAIKey = key, userStatus = 200, approved = true, grant = active(), refreshedGrant = grant, providerStatus = 201, providerAnswer, permit = async () => true, armClose = async () => {}, now, retainSetup, onProvider } = {}) {
   const calls = []
   const logged = []
+  let checks = 0
   const handler = createHandler({
     supabaseURL: "https://example.supabase.co",
     publishableKey: "test-anon",
-    openAIKey: key,
+    providerEnabled: providerEnabled ?? undefined, testAttemptID, permit, armClose, now, retainSetup,
+    openAIKey,
     logParameter: name => logged.push(name),
     async fetcher(url, options) {
       url = String(url)
       calls.push({ url, options })
       if (url.endsWith("/auth/v1/user")) {
-        return Response.json({ id: "test-account", email_confirmed_at: "2026-11-21" }, { status: userStatus })
+        return Response.json({ id: owner, email_confirmed_at: "2026-11-21" }, { status: userStatus })
       }
       if (url.endsWith("/rpc/is_journal_owner")) return Response.json(approved)
+      if (url.endsWith("/rpc/journal_gateway_access")) return Response.json(++checks === 1 ? grant : refreshedGrant)
       assert.equal(url, "https://api.openai.com/v1/live/sessions")
+      await onProvider?.(options)
       return Response.json(providerAnswer ?? {
         session: { id: "live_test", unexpected: key },
         transport: { type: "webrtc", sdp, unexpected: key },
       }, { status: providerStatus })
     },
   })
-  const request = (authorization = bearer, offer = sdp, contentType = "application/sdp") => handler(new Request("http://localhost/call", {
+  const request = (authorization = bearer, offer = JSON.stringify({ sdp, talkID, instructions: "", input: [{ content: [{ text: "" }] }] }), contentType = "application/json", signal) => handler(new Request("http://localhost/call", {
+    signal,
     method: "POST",
-    headers: { ...(authorization ? { Authorization: authorization } : {}), "Content-Type": contentType },
+    headers: { ...(authorization ? { Authorization: authorization } : {}), ...(testHeader ? { "X-Xjournal-Talk-Test": testHeader } : {}), "Content-Type": contentType },
     body: offer,
   }))
   return { request, calls, logged }
@@ -64,26 +74,29 @@ test("approved account negotiates GPT-Live using the server key and fixed voice"
   assert.equal(response.status, 201)
   assert.equal(response.headers.get("Cache-Control"), "no-store")
   assert.deepEqual(await response.json(), { session: { id: "live_test" }, transport: { type: "webrtc", sdp } })
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 7)
   assert.equal(calls[0].options.headers.Authorization, bearer)
   assert.equal(calls[1].options.headers.Authorization, bearer)
-  assert.equal(calls[2].options.headers.Authorization, `Bearer ${key}`)
-  assert.equal(calls[2].options.method, "POST")
-  assert.equal(calls[2].options.headers["Content-Type"], "application/json")
-  assert.deepEqual(JSON.parse(calls[2].options.body), {
+  assert.equal(calls.at(-1).options.headers.Authorization, `Bearer ${key}`)
+  assert.equal(calls.at(-1).options.method, "POST")
+  assert.equal(calls.at(-1).options.headers["Content-Type"], "application/json")
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body), {
     session: {
       model: "gpt-live-1",
       store: false,
       audio: { output: { voice: "meridian" } },
-      instructions: "Have a short, natural voice conversation. This is a private connectivity test.",
+      instructions: "", input: [{ role: "developer", content: [{ type: "input_text", text: "" }] }],
+      delegation: { type: "client", acknowledgement_delay_ms: 800 },
       client: {
         data_channel: {
-          allowed_client_events: ["session.close"],
+          allowed_client_events: ["session.close", "session.commentary.append", "session.thinking.append", "session.instructions.append"],
           allowed_server_events: [
             { type: "session.started" },
             { type: "session.input_transcript.delta" },
             { type: "session.output_transcript.delta" },
             { type: "session.closed" },
+            ...["session.delegation.created", "session.commentary.appended", "session.thinking.appended",
+              "session.instructions.appended", "session.usage.updated", "error"].map(type => ({ type })),
           ],
         },
       },
@@ -94,9 +107,9 @@ test("approved account negotiates GPT-Live using the server key and fixed voice"
 
 test("rejects malformed and oversized offers before OpenAI", async () => {
   const { request, calls } = setup()
-  assert.equal((await request(bearer, "not SDP")).status, 400)
-  assert.equal((await request(bearer, sdp + "a".repeat(65536))).status, 413)
-  assert.equal(calls.length, 4)
+  assert.equal((await request(bearer, "not SDP", "application/sdp")).status, 400)
+  assert.equal((await request(bearer, sdp + "a".repeat(65536), "application/sdp")).status, 413)
+  assert.equal(calls.length, 6)
 })
 
 test("hides upstream errors and rejects malformed answers", async () => {
@@ -134,10 +147,11 @@ test("cancelling a stalled offer never dispatches to OpenAI", async () => {
   const handle = createHandler({
     supabaseURL: "https://example.supabase.co",
     publishableKey: "test-anon",
+    providerEnabled: true, testAttemptID: attemptID, permit: async () => true, armClose: async () => {},
     openAIKey: key,
     fetcher: async () => ++checks === 1
-      ? Response.json({ id: "test-account", email_confirmed_at: "2026-11-21" })
-      : Response.json(true),
+      ? Response.json({ id: owner, email_confirmed_at: "2026-11-21" })
+      : Response.json(checks === 2 ? true : active()),
   })
   const abort = new AbortController()
   const pending = handle(new Request("http://localhost/call", {
@@ -147,7 +161,7 @@ test("cancelling a stalled offer never dispatches to OpenAI", async () => {
   await started
   abort.abort()
   assert.equal((await pending).status, 400)
-  assert.equal(checks, 2)
+  assert.equal(checks, 3)
   assert.equal(cancelled, true)
 })
 
@@ -156,10 +170,10 @@ test("native setup permits journal recall and captions with fixed Meridian setti
   const { request, calls } = setup()
   const input = [{ role: "developer", content: [{ type: "input_text", text: "Synthetic opening context." }] }]
   const response = await request(bearer, JSON.stringify({
-    sdp, instructions: "Use synthetic journal context.", input, model: "ignored", voice: "ignored",
+    sdp, talkID, instructions: "Use synthetic journal context.", input, model: "ignored", voice: "ignored",
   }), "application/json")
   assert.equal(response.status, 201)
-  const body = JSON.parse(calls[2].options.body)
+  const body = JSON.parse(calls.at(-1).options.body)
   assert.deepEqual(body.session.input, input)
   assert.equal(body.session.instructions, "Use synthetic journal context.")
   assert.equal(body.session.model, "gpt-live-1")
@@ -172,6 +186,150 @@ test("native setup permits journal recall and captions with fixed Meridian setti
 
 test("invalid native context never reaches OpenAI", async () => {
   const { request, calls } = setup()
-  assert.equal((await request(bearer, JSON.stringify({ sdp, instructions: [] }), "application/json")).status, 400)
-  assert.equal(calls.length, 2)
+  assert.equal((await request(bearer, JSON.stringify({ sdp, talkID, instructions: [] }), "application/json")).status, 400)
+  assert.equal(calls.length, 3)
+})
+
+
+test("approved user needs a valid active matching grant before provider dispatch", async () => {
+  for (const grant of [null, { ...active(), expiresAt: 1 }, { ...active(), owner: active().sessionID }]) {
+    const { request, calls } = setup({ grant })
+    assert.equal((await request()).status, 403)
+    assert.equal(calls.length, 3)
+  }
+})
+
+
+test("session revoked after initial offer admission cannot start OpenAI", async () => {
+  const { request, calls } = setup({ refreshedGrant: null })
+  assert.equal((await request()).status, 403)
+  assert.equal(calls.length, 6)
+  assert.ok(calls.every(call => call.url.startsWith("https://example.supabase.co/")))
+})
+
+
+test("default-off setup verifies session and offer without contacting OpenAI", async () => {
+  for (const options of [{ providerEnabled: null }, { providerEnabled: false, openAIKey: "" }, { providerEnabled: "1" }]) {
+    const { request, calls } = setup(options)
+    const response = await request()
+    assert.equal(response.status, 503)
+    assert.deepEqual(await response.json(), { code: "openai_disabled", accessVerified: true })
+    assert.equal(calls.length, 6)
+    assert.ok(calls.every(call => call.url.startsWith("https://example.supabase.co/")))
+  }
+})
+
+test("disabled setup still denies an unapproved or expired session", async () => {
+  for (const options of [{ approved: false }, { grant: { ...active(), expiresAt: 1 } }]) {
+    const { request, calls } = setup({ ...options, providerEnabled: false })
+    assert.equal((await request()).status, 403)
+    assert.ok(calls.every(call => call.url.startsWith("https://example.supabase.co/")))
+  }
+})
+
+test("one admitted setup ends the mock session exactly at the server cutoff", async () => {
+  let time = 20
+  const timers = []
+  const tasks = []
+  const commands = []
+  const events = []
+  let callsAllowed = 1
+  let open = true
+  let settle
+  const closed = new Promise(resolve => { settle = resolve })
+  const armClose = talkCutoff({
+    now: () => time,
+    sleep: ms => new Promise(resolve => timers.push({ at: time + ms, resolve })),
+    waitUntil: task => tasks.push(task),
+    async attach(id) {
+      assert.equal(id, "live_test")
+      return {
+        closed, confirmed: () => !open,
+        async closeSession() { commands.push(time); open = false; settle() },
+        dispose() {},
+      }
+    },
+    reportEvent: (event, elapsedMS) => events.push([event, elapsedMS]),
+    reportFailure: () => assert.fail("Mock cutoff was not confirmed"),
+  })
+  const { request, calls } = setup({
+    now: () => time, armClose,
+    permit: async operation => operation === "ready" || callsAllowed-- > 0,
+  })
+  assert.deepEqual((await Promise.all([request(), request()])).map(result => result.status).sort(), [201, 409])
+  const advance = async to => {
+    time = to
+    for (const timer of timers.filter(timer => timer.at <= time)) timer.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  await advance(20 + talkLimitMS - 1)
+  assert.equal(open, true)
+  assert.deepEqual(commands, [])
+  await advance(20 + talkLimitMS)
+  await Promise.all(tasks)
+  assert.equal(open, false)
+  assert.deepEqual(commands, [20 + talkLimitMS])
+  assert.deepEqual(events, [["sideband_attached", 0], ["cutoff_close_requested", talkLimitMS], ["cutoff_close_confirmed", talkLimitMS]])
+  assert.equal((await request()).status, 409)
+  assert.equal(calls.filter(call => call.url === "https://api.openai.com/v1/live/sessions").length, 1)
+})
+
+test("setup retry after a provider failure does not dispatch again", async () => {
+  let unused = true
+  const { request, calls } = setup({ providerStatus: 502, permit: async () => {
+    const allowed = unused
+    unused = false
+    return allowed
+  } })
+  assert.equal((await request()).status, 502)
+  assert.equal((await request()).status, 409)
+  assert.equal(calls.filter(call => call.url === "https://api.openai.com/v1/live/sessions").length, 1)
+})
+
+test("a failed cutoff attachment never releases the SDP answer", async () => {
+  const { request } = setup({ armClose: async () => { throw Error("offline") } })
+  assert.equal((await request()).status, 502)
+})
+
+test("a client disconnect after dispatch still arms the cutoff for the returned session", async () => {
+  const client = new AbortController()
+  const tasks = []
+  const armed = []
+  const { request } = setup({
+    onProvider(options) {
+      client.abort()
+      assert.equal(options.signal.aborted, false)
+    },
+    retainSetup: task => tasks.push(task),
+    armClose: async id => { armed.push(id) },
+  })
+  assert.equal((await request(undefined, undefined, undefined, client.signal)).status, 502)
+  await Promise.all(tasks)
+  assert.deepEqual(armed, ["live_test"])
+})
+
+test("an ordinary or differently tagged call cannot arm the test watchdog", async () => {
+  for (const testHeader of [null, "wrong"]) {
+    const { request, calls } = setup({ testHeader,
+      permit: async () => assert.fail("Ordinary call reached the test permit"),
+      armClose: async () => assert.fail("Ordinary call armed the watchdog"),
+    })
+    assert.equal((await request()).status, 503)
+    assert.ok(calls.every(call => !call.url.includes("api.openai.com")))
+  }
+})
+
+test("the disabled hosted verification can claim setup once without OpenAI", async () => {
+  const claims = new Set()
+  const { request, calls } = setup({ providerEnabled: false, testAttemptID: attemptID,
+    permit: async operation => {
+      if (claims.has(operation)) return false
+      claims.add(operation)
+      return true
+    },
+  })
+  assert.deepEqual(await (await request()).json(), { code: "openai_disabled", accessVerified: true, permitClaimed: true })
+  assert.equal((await request()).status, 409)
+  assert.deepEqual([...claims], ["setup", "ready"])
+  assert.ok(calls.every(call => !call.url.includes("api.openai.com")))
 })

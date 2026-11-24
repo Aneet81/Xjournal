@@ -630,7 +630,23 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         try await checkWebRTCJournalSave(interrupted: true)
     }
 
-    private func checkWebRTCJournalSave(interrupted: Bool) async throws {
+    func testHostedWebRTCTalkOrganizationCanRetryWithoutDuplicateEntry() async throws {
+        try await checkWebRTCJournalSave(interrupted: false, hostedRetry: true)
+    }
+
+    func testHostedWebRTCRequiresBothEndpointsFromConfiguredProject() {
+        let project = "https://test-project.supabase.co"
+        let setup = project + "/functions/v1/gpt-live-webrtc"
+        let organizer = project + "/functions/v1/organize-talk"
+        XCTAssertEqual(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: organizer, project: project)?.setup.absoluteString, setup)
+        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: nil, project: project))
+        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: nil, organization: organizer, project: project))
+        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: organizer + "?extra=1", project: project))
+        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: organizer, project: "https://other.supabase.co"))
+        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: "https://mac.local/functions/v1/gpt-live-webrtc", organization: organizer, project: project))
+    }
+
+    private func checkWebRTCJournalSave(interrupted: Bool, hostedRetry: Bool = false) async throws {
         try await withSyntheticAIConsent {
             let folder = FileManager.default.temporaryDirectory.appending(path: "mock-webrtc-" + UUID().uuidString)
             folders.append(folder)
@@ -643,6 +659,14 @@ final class FullTranscriptOrganizerTests: XCTestCase {
                 transcribeAudio: { _, _ in XCTFail("WebRTC has no local audio file"); return "" }, turnCapture: capture,
                 organizeTranscript: { text in calls.append(text); return self.fields("I tested the journal.") }
             )
+            var packages: [SessionTranscript] = []
+            if hostedRetry {
+                voice.organizeHostedTalk = { package in
+                    packages.append(package)
+                    if packages.count == 1 { throw URLError(.timedOut) }
+                    return self.fields("I tested the journal.")
+                }
+            }
             voice.webRTCSetup = LiveWebRTCSetup(makeTransport: { connection }) { offer, settings, validate in
                 try validate()
                 XCTAssertEqual(offer, "mock-offer")
@@ -675,7 +699,15 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             XCTAssertEqual(connection.commands, interrupted ? ["session.commentary.append"] : ["session.commentary.append", "session.close"])
             if !interrupted { XCTAssertTrue(connection.microphoneMuted) }
             XCTAssertEqual(connection.closeCount, 1)
-            XCTAssertEqual(calls, ["User: I tested the journal.\nAssistant: It worked."])
+            if hostedRetry {
+                await voice.recoverPending(explicitRetry: true)
+                XCTAssertTrue(calls.isEmpty)
+                XCTAssertEqual(packages.count, 2)
+                XCTAssertEqual(packages.first, packages.last)
+                XCTAssertEqual(packages.last?.transcript, "User: I tested the journal.\nAssistant: It worked.")
+            } else {
+                XCTAssertEqual(calls, ["User: I tested the journal.\nAssistant: It worked."])
+            }
             let entries = try db.mainContext.fetch(FetchDescriptor<DailyEntry>())
             XCTAssertEqual(entries.count, 1)
             XCTAssertEqual(entries.first?.journal, "I tested the journal.")
