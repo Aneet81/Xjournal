@@ -227,7 +227,8 @@ final class JournalAppRuntime {
         let session = supabase.memoryScope
         await voice.offline.process(container: context.container, owner: { self.supabase.offlineRecordingScope },
                                     retry: retry, authorized: {
-            self.supabase.memoryScope == session && self.supabase.offlineRecordingScope == self.supabase.profileScope
+            !self.voice.isActive && !self.voice.isProcessing &&
+                self.supabase.memoryScope == session && self.supabase.offlineRecordingScope == self.supabase.profileScope
         }, transcribe: offlineTranscribe)
     }
 
