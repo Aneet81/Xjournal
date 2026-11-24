@@ -50,6 +50,24 @@ import SwiftData
         XCTAssertTrue(notified)
     }
 
+    func testNotificationFailureKeepsCommittedWakeTimeAndAllowsRepeat() async throws {
+        let db = try store()
+        let firedAt = Date(timeIntervalSince1970: 1_800_000_000.125)
+        try await WakeUpLogging.record(date: firedAt, calendar: calendar, context: db.mainContext) { _ in
+            throw WakeUpUnavailable()
+        }
+
+        let reader = ModelContext(db)
+        let saved = try XCTUnwrap(reader.fetch(FetchDescriptor<DailyEntry>()).first)
+        XCTAssertEqual(saved.wakeCapturedAt, firedAt)
+        try await WakeUpLogging.record(date: firedAt.addingTimeInterval(120), calendar: calendar,
+                                       context: db.mainContext) { confirmation in
+            XCTAssertEqual(confirmation.timestamp, firedAt)
+            XCTAssertEqual(confirmation.displayTime, saved.wakeUp)
+        }
+        XCTAssertEqual(try reader.fetchCount(FetchDescriptor<DailyEntry>()), 1)
+    }
+
     func testConcurrentCallsPreserveFirstWhileNotificationSuspends() async throws {
         let db = try store(), date = Date(timeIntervalSince1970: 1_800_000_000.125)
         var continuation: CheckedContinuation<Void, Never>?

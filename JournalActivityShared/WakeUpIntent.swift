@@ -1,5 +1,10 @@
 import AppIntents
 import Foundation
+import os
+
+enum WakeUpDiagnostics {
+    static let log = Logger(subsystem: "com.aneet.mirrorjournal", category: "WakeUpControl")
+}
 
 @MainActor enum WakeUpBridge {
     static var save: ((Date, Calendar) async throws -> Void)?
@@ -13,7 +18,11 @@ struct LogWakeUpIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult {
         let firedAt = Date()
         let calendar = Calendar.current
-        guard let save = WakeUpBridge.save else { throw WakeUpUnavailable() }
+        WakeUpDiagnostics.log.notice("Wake-up intent started")
+        guard let save = WakeUpBridge.save else {
+            WakeUpDiagnostics.log.error("Wake-up storage binding unavailable")
+            throw WakeUpUnavailable()
+        }
         try await save(firedAt, calendar)
         return .result()
     }

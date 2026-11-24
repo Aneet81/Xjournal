@@ -2,6 +2,7 @@ import Foundation
 import AppIntents
 import SwiftData
 import UserNotifications
+import os
 
 // App-only conformance routes execution to the app process without requesting foreground UI.
 extension LogWakeUpIntent: ForegroundContinuableIntent {}
@@ -13,15 +14,18 @@ extension LogWakeUpIntent: ForegroundContinuableIntent {}
     static func install(container: ModelContainer) {
         WakeUpBridge.save = { date, calendar in
             try await record(date: date, calendar: calendar, context: container.mainContext) { saved in
-            // Never request permission here, and never notify before the durable save.
-            let center = UNUserNotificationCenter.current()
-            let settings = await center.notificationSettings()
-            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
-            let content = UNMutableNotificationContent()
-            content.title = "Woke-up at \(saved.displayTime)"
-            content.sound = .default
-            content.interruptionLevel = .active
-            try await center.add(UNNotificationRequest(identifier: notificationPrefix + saved.day, content: content, trigger: nil))
+                let center = UNUserNotificationCenter.current()
+                let settings = await center.notificationSettings()
+                guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+                    WakeUpDiagnostics.log.notice("Wake-up confirmation skipped: notifications unauthorized")
+                    return
+                }
+                let content = UNMutableNotificationContent()
+                content.title = "Woke-up at \(saved.displayTime)"
+                content.sound = .default
+                content.interruptionLevel = .active
+                try await center.add(UNNotificationRequest(identifier: notificationPrefix + saved.day, content: content, trigger: nil))
+                WakeUpDiagnostics.log.notice("Wake-up confirmation submitted")
             }
         }
     }
@@ -30,8 +34,20 @@ extension LogWakeUpIntent: ForegroundContinuableIntent {}
     static func record(date: Date, calendar: Calendar, context: ModelContext,
                        persist: (() throws -> Void)? = nil,
                        notify: (Saved) async throws -> Void) async throws {
-        let saved = try save(date: date, calendar: calendar, context: context, persist: persist)
-        try await notify(saved)
+        let saved: Saved
+        do {
+            saved = try save(date: date, calendar: calendar, context: context, persist: persist)
+        } catch {
+            WakeUpDiagnostics.log.error("Wake-up journal save failed")
+            throw WakeUpUnavailable()
+        }
+        WakeUpDiagnostics.log.notice("Wake-up journal save confirmed")
+        do {
+            try await notify(saved)
+        } catch {
+            // A notification failure cannot undo an already committed journal save.
+            WakeUpDiagnostics.log.error("Wake-up confirmation submission failed")
+        }
     }
 
     // Synchronous MainActor transaction: concurrent intent invocations cannot interleave saves.
