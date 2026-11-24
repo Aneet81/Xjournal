@@ -469,6 +469,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = H2Y98P9DAR;
+				CODE_SIGN_ENTITLEMENTS = Config/WakeUpControl.entitlements;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Config/Info.plist;
 				JOURNAL_AI_GATEWAY_URL = "";
@@ -496,6 +497,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = H2Y98P9DAR;
+				CODE_SIGN_ENTITLEMENTS = Config/WakeUpControl.entitlements;
 				GENERATE_INFOPLIST_FILE = NO;
 				INCLUDED_SOURCE_FILE_NAMES = (
 					"$(inherited)",
@@ -584,6 +586,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = H2Y98P9DAR;
+				CODE_SIGN_ENTITLEMENTS = Config/WakeUpControl.entitlements;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Config/JournalVoiceActivity-Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -604,6 +607,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = H2Y98P9DAR;
+				CODE_SIGN_ENTITLEMENTS = Config/WakeUpControl.entitlements;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Config/JournalVoiceActivity-Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;

@@ -24,6 +24,14 @@ import SwiftData
         try db.mainContext.save()
         XCTAssertTrue(try db.mainContext.fetch(FetchDescriptor<DailyEntry>()).isEmpty)
     }
+    func testControlReceiptExpiresAtLocalMidnight() throws {
+        let midnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 21)))
+        let before = WakeUpControlReceipt.dayStamp(for: midnight.addingTimeInterval(-1), calendar: calendar)
+        let after = WakeUpControlReceipt.dayStamp(for: midnight, calendar: calendar)
+        XCTAssertNotEqual(before, after)
+        XCTAssertEqual(after, WakeUpControlReceipt.dayStamp(for: midnight.addingTimeInterval(120), calendar: calendar))
+    }
+
     func testLocalMidnightCreatesSeparateDays() throws {
         let db = try store()
         let midnight = calendar.date(from: DateComponents(year: 2026, month: 11, day: 21))!

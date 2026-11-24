@@ -4,7 +4,9 @@ import SwiftData
 import UserNotifications
 import os
 
-// App-only conformance routes execution to the app process without requesting foreground UI.
+import WidgetKit
+
+// Older iOS releases use this app-target conformance for background execution.
 extension LogWakeUpIntent: ForegroundContinuableIntent {}
 
 @MainActor enum WakeUpLogging {
@@ -14,6 +16,14 @@ extension LogWakeUpIntent: ForegroundContinuableIntent {}
     static func install(container: ModelContainer) {
         WakeUpBridge.save = { date, calendar in
             try await record(date: date, calendar: calendar, context: container.mainContext) { saved in
+                if #available(iOS 18.0, *) {
+                    do {
+                        try WakeUpControlReceipt.publish(date: date, calendar: calendar)
+                        ControlCenter.shared.reloadControls(ofKind: WakeUpControlReceipt.kind)
+                    } catch {
+                        WakeUpDiagnostics.log.error("Wake-up control receipt unavailable")
+                    }
+                }
                 let center = UNUserNotificationCenter.current()
                 let settings = await center.notificationSettings()
                 guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
