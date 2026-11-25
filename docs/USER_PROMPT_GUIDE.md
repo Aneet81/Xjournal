@@ -28,7 +28,7 @@ Use [Engineering principles](../ENGINEERING_PRINCIPLES.md) for engineering judgm
 
 ## 3. Explain the justified approach before editing
 
-Give the owner a brief explanation in everyday words. Avoid technical terms unless the owner asks for them. Cover the points that apply:
+Give the owner a brief explanation in everyday words. Avoid technical terms. Cover the points that apply:
 
 - What you understand they want.
 - What you found, including important uncertainty.

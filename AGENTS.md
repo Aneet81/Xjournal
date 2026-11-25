@@ -33,7 +33,7 @@ At the beginning of each new task, and after context compaction, read ENGINEERIN
 
 For every owner message, read and apply the [User prompt guide](docs/USER_PROMPT_GUIDE.md) before deciding how to respond or act. Give every message a quick interpretation; complete the relevant investigation before any edits. Explain the intended approach in simple, nontechnical English. Reread the guide after context compaction before continuing work.
 
-When replying to the owner, use everyday words and avoid technical terms unless the owner asks for them. Follow the [Codex response guide](docs/CODEX_RESPONSE_GUIDE.md).
+When replying to the owner, use everyday words and avoid technical terms. Follow the [Codex response guide](docs/CODEX_RESPONSE_GUIDE.md).
 
 ## Read only what the task needs
 
