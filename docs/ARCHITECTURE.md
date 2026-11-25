@@ -337,3 +337,8 @@ The app's filesystem-synchronized group previously treated the ignored owner arc
 | learned, tomorrow, right, wrong | Learned, Tomorrow, Things I did right, Things I did wrong | Show, hide, add back and rename. Each can move above or below another reflection card. Text and manual edits still use the same journal fields. |
 
 Wake, Sleep, Rating, Study, Work, Reflection, history and all Settings destinations retain their existing actions. The calendar and Talk mic can move between tabs. Entry-bound text sections stay with the selected journal day.
+## Lock Screen wake-up control
+
+`WakeUpControl` shares `LogWakeUpIntent` with the app. The intent explicitly allows locked execution and does not open the app; app-only `ForegroundContinuableIntent` conformance selects the app process. App initialization (and storage retry) binds `WakeUpBridge` to the already-open default ModelContainer. Missing binding or failed storage throws; there is no pending-import file or extension-side store.
+
+`WakeUpLogging` serializes fetch/write/save on MainActor without suspension, creates the local day when absent, preserves existing wake text, and updates the existing manual-edit version and cloud-dirty flag. `DailyEntry.wakeCapturedAt` retains the exact initial instant locally; ordinary `wakeUp` remains the displayed/cloud-backed value. This additive optional field is not included in cloud restoration. Notification submission follows successful save and permission checking; startup reminder cleanup preserves `wake-up.` identifiers. Settings requests authorization while unlocked and explains Lock Screen/Sleep Focus allowances. Store location and protection are unchanged. [Delivery and device gates](STATUS.md#lock-screen-wake-up-candidate).

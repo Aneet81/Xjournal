@@ -5,6 +5,7 @@ import SwiftData
 final class DailyEntry {
     @Attribute(.unique) var dayKey: String
     var date: Date
+    var wakeCapturedAt: Date? = nil
     var wakeUp: String
     var studyHours: String
     var workHours: String

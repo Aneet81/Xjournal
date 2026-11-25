@@ -169,6 +169,9 @@ struct AppRootView: View {
 
     var body: some View {
         personalizedTabs
+        .sheet(isPresented: Binding(get: { WakeEditor.shared.day != nil }, set: { if !$0 { WakeEditor.shared.day = nil } })) {
+            if let day = WakeEditor.shared.day { WakeTimeEditorView(day: day, backup: supabase) }
+        }
         .modifier(FeedbackToast())
         .onChange(of: voice.sourceReviewNoticeKey, initial: true) { _, key in
             feedback.showSourceReviewIfNeeded(key: key)

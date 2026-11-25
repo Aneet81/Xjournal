@@ -14,6 +14,10 @@ Gateway/native consent/account code and release-resource/privacy work are integr
 
 The owner subsequently confirmed that a Talk and typed text both remained visible after closing and reopening the iPhone app. Build identity and cloud acknowledgment for that observation were not checked.
 
+## Combined iPhone test build
+
+The local device build combines My UI source `123b83b` with installed wake-up source `64f661d`. SELF TALK 1.0 build 61 was signed, installed in place over build 60 after an idle check, and launched on the owner’s iPhone. Twelve wake-up tests and five Simulator UI tests passed. App and extension entitlements and embedded connection settings matched build 60. Physical feature acceptance and current sync coverage remain unverified. Both feature PRs remain separate from this local build.
+
 ## My UI feature branch
 
 [PR #43](https://github.com/Aneet81/Xjournal/pull/43), implementation `f2759d2`, adds account-specific layout previews, local typed requests, Apply, Cancel, Undo, reset and quiet Supabase retries. Its first Simulator proof exercised the real green Talk mic, canceled a blue preview, reopened the app and restored the original color with Undo. A separate check exercised the original microphone permission path. Moving the microphone to Journal reached the same permission request. Synthetic audio capture produced a readable nonempty recording after End.
@@ -23,6 +27,19 @@ Local checks cover temporary previews, atomic file-write failure, account switch
 The PR also carries the Talk microphone’s failure messages and recovery actions into Journal when the mic moves there. [My UI verification](VERIFICATION.md#my-ui-layout-controls).
 
 Production activation needs separate approval for the additive `personal_layouts` migration. Physical iPhone installation and acoustic acceptance are pending. The tested database and simulator accounts are disposable. See [layout contract](SUPABASE.md#personal-layout-candidate) and [controls](ARCHITECTURE.md#my-ui).
+## Lock Screen wake-up candidate
+
+Build 60 was verified installed on the owner’s phone. The owner confirmed saving with build 59. The subsequent edit action on PR #41 targets the saved journal day from the confirmation or Today’s Journal. Locked Focus transitions, timed redraw and phone acceptance of the editor remain pending.
+
+
+`codex/lock-screen-wake-up`, isolated from main at `5318f56`, implements the “I’m up” control and direct offline journal save. Nine focused simulator tests pass, including synthetic prior-schema upgrade, reopen, real competing tasks, failures and midnight. Independent read-only review found no blocking source defect; concurrency and migration evidence gaps were then covered. Signed app/widget build 50 from `80b734e` passes identity, provisioning and strict signature checks and was installed in place, then replaced by voice build 51. Physical wake-up acceptance remains pending.
+
+Physical locked execution, cold app-process routing, no unlock/app screen, notification delivery under Sleep Focus, system hold duration and alarm/Snooze interaction remain unverified. Exact timestamp is local-only; existing cloud backup covers displayed wake text. Current phone unsynced state is unknown; recordings remain phone-only. No store relocation/protection change, phone-data copy or backend change. [Verification and setup](VERIFICATION.md#lock-screen-wake-up-logging).
+The owner requested a combined replacement after build 51 omitted wake-up Settings. The wake branch now incorporates PR #40 source `4e5a004` and its build-51 framework runpath fix, preserving the other worktree. Combined build 52 (runtime `60d02f8`, documentation head `76e65cf`) is verified installed in place after owner closure and fresh idle/signature checks. Physical wake-up acceptance remains pending. Nine wake tests, two WebRTC journal-save tests and one Settings UI test pass. Independent integration review found no blocker. This branch now depends on the PR #40 voice changes; no main merge or backend deployment is implied. Native WebRTC still requires the existing Debug launch opt-in; ordinary app opening retains the default transport.
+
+On November 24 the owner reported “I’m up” stopped working. A fresh phone query failed at the wireless pairing tunnel, so the current installed build and failed action are unverified. The follow-up separates committed journal saves from notification submission failures and adds fixed unified-log events under `WakeUpControl` for intent entry, missing storage binding, save outcome and notification outcome. The logs contain no wake times or journal contents. Notification submission does not establish Lock Screen delivery. A device retry with this instrumentation is still needed to identify the failing stage.
+
+The owner subsequently checked Today’s Journal and reported that the Lock Screen action left Wake blank. The local follow-up adds a date-only App Group receipt so the control can show a saved checkmark after the SwiftData write. The new execution-mode declaration is shared by the two targets on iOS 26 and later. The journal remains in the app’s existing store. Physical locked save, checkmark refresh during Sleep Focus, and next-day refresh timing still require verification. Signing requires both existing targets to be provisioned for the same App Group. The current phone signing profiles lack this capability in both targets.
 
 ## Private GPT-Live WebRTC
 

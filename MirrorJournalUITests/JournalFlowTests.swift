@@ -151,6 +151,16 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertEqual(card.label, "Historical success fixture")
     }
 
+    @MainActor func testWakeUpSetupAppearsInSettings() {
+        let app = launch()
+        defer { app.terminate() }
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        XCTAssertTrue(app.buttons["Enable wake-up confirmations"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Supabase"].exists)
+    }
+
     @MainActor func testTalkRequiresExplicitAIChoiceAndNotNowKeepsJournalUsable() {
         let app = launch()
         app.buttons["Enable AI conversations"].tap()
