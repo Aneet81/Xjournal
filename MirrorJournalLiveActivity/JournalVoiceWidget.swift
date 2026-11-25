@@ -5,7 +5,10 @@ import WidgetKit
 
 @main
 struct JournalVoiceWidgetBundle: WidgetBundle {
-    var body: some Widget { JournalVoiceWidget() }
+    var body: some Widget {
+        JournalVoiceWidget()
+        if #available(iOS 18.0, *) { WakeUpControl() }
+    }
 }
 
 struct JournalVoiceWidget: Widget {

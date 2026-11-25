@@ -123,3 +123,9 @@ Ordinary speaker/headset/Bluetooth route changes should retain the Live connecti
 A retained cloud/source review hold must not occupy the Talk screen with a persistent orange banner or generic Supabase review link. Show brief automatically dismissing feedback once for the held source revision; routine syncs and relaunch should not repeat it. Keep the actual hold, saved copies and Settings recovery controls intact. Real failures to persist current speech retain their existing retry/error presentation.
 
 - Google Sheets journal sync is retired. No settings, credentials import, runtime sender or deployment scripts remain. Retain legacy SwiftData fields and existing external data/credentials; retiring the client does not revoke hosted Apps Script deployments.
+
+## Lock Screen wake-up logging
+
+The “I’m up” bottom Lock Screen control uses the system hold gesture. Its App Intent may silently run the app process, but must not open an app screen or request device authentication. Capture the action-time instant and phone-local journal date, save directly to the existing SwiftData store offline, and preserve the first existing wake-up value on repeat holds. No deferred import counts as success. Keep the store location/protection unchanged; report locked-access failure before changing either.
+
+Offer an explicit time correction after successful wake-up logging in every mode and from Today’s Journal. Only the edit action can bring up the editor. A configured wake-up Focus filter uses a brief actionable checkmark and requests a refresh after ten seconds. Other modes use an actionable notification when authorized. Request notification permission during unlocked setup. Post the saved time only after a successful journal save; repeats confirm the retained time. Sleep Focus delivery, gesture duration, absence of unlock/UI, and alarm/Snooze interaction require physical acceptance. [Current status](docs/STATUS.md#lock-screen-wake-up-candidate).
