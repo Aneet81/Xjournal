@@ -55,6 +55,27 @@ final class JournalAppRuntime {
         guard self.context == nil, !isPreview else { return }
         self.context = context; self.persistence = persistence
         let supabase = self.supabase, profile = self.profile
+        let token = { try await supabase.aiGatewayToken() }
+        let info = Bundle.main
+        let testID = (info.object(forInfoDictionaryKey: "JournalHostedTalkTestID") as? String).flatMap(UUID.init(uuidString:))?.uuidString.lowercased()
+        if let endpoints = LiveWebRTCSetup.hostedEndpoints(
+            setup: info.object(forInfoDictionaryKey: "JournalWebRTCSetupURL") as? String,
+            organization: info.object(forInfoDictionaryKey: "JournalTalkOrganizationURL") as? String,
+            project: info.object(forInfoDictionaryKey: "SUPABASE_URL") as? String
+        ), let publishableKey = info.object(forInfoDictionaryKey: "SUPABASE_PUBLISHABLE_KEY") as? String,
+           !publishableKey.isEmpty, let gateway = try? AIRequestGateway(url: endpoints.project.absoluteString,
+                                               scope: { supabase.memoryScope }, authorize: token) {
+            voice.webRTCSetup = LiveWebRTCSetup.configured(url: endpoints.setup, publishableKey: publishableKey, testID: testID, authorize: token)
+            voice.organizeHostedTalk = { try await FullTranscriptOrganizer.organizeTalk($0, gateway: gateway, publishableKey: publishableKey, testID: testID) }
+        }
+        #if DEBUG
+        if let value = ProcessInfo.processInfo.environment["JOURNAL_WEBRTC_SETUP_URL"],
+           let url = URL(string: value), AIRequestGateway.configuredURL?.isEmpty == false,
+           let setup = LiveWebRTCSetup.configured(url: url, authorize: token) {
+            voice.webRTCSetup = setup
+            voice.organizeHostedTalk = nil
+        }
+        #endif
             profile.configure(container: context.container, scope: { supabase.profileScope })
             supabase.profile = profile
             voice.configure(context: context, persistence: persistence,
@@ -143,6 +164,27 @@ final class JournalAppRuntime {
     func pumpTypedOrganization() async {
         guard let context else { return }
         await typedOrganization.pump(context:context,sharingAllowed:{self.consent.allowed},scope:{self.supabase.profileScope},stamp:{self.supabase.memoryScope ?? self.supabase.profileScope},idle:{!self.voice.isActive && !self.voice.isProcessing && !self.voice.isFinalizing},organize:{try await self.organizer.organizeTyped($0, canStart: { self.voice.canOrganizeTyped })},backup:{await self.supabase.sync()})
+    }
+
+    func processOfflineRecordings(retry: Bool = false) async {
+        guard let context, !voice.isActive, !voice.isProcessing else { return }
+        let session = supabase.memoryScope
+        await voice.offline.process(container: context.container, owner: { self.supabase.offlineRecordingScope },
+                                    retry: retry, authorized: {
+            self.supabase.memoryScope == session && self.supabase.offlineRecordingScope == self.supabase.profileScope
+        })
+    }
+
+    func runOfflineRecovery() async {
+        guard !isPreview, !isSynthetic else { return }
+        voice.offline.monitorNetwork()
+        while !Task.isCancelled {
+            if voice.offline.online && supabase.profileScope == nil && supabase.offlineRecordingScope != nil {
+                await bootstrap()
+            }
+            await processOfflineRecordings()
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+        }
     }
 
     func runForeground() async {

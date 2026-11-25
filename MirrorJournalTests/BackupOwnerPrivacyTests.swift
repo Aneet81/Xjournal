@@ -152,6 +152,20 @@ private final class PrivacyHTTP: URLProtocol {
         let backup=SupabaseBackup(defaults:defaults,client:client,diagnostics:diagnostics); await backup.configure(db)
         return (client,backup,db,defaults,transport,owner)
     }
+    func testOfflineCaptureUsesPinnedCachedAccountAndHonorsPersistentSignOut() async throws {
+        let (client, _, db, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        defaults.set(owner.uuidString, forKey: "supabase.localOwner")
+        let cold = SupabaseBackup(defaults: defaults, client: client)
+        XCTAssertEqual(cold.offlineRecordingScope, "account:" + owner.uuidString)
+        defaults.set(UUID().uuidString, forKey: "supabase.localOwner")
+        XCTAssertNil(cold.offlineRecordingScope)
+        defaults.set(owner.uuidString, forKey: "supabase.localOwner")
+        defaults.set(true, forKey: "offlineRecording.signedOut")
+        await cold.configure(db)
+        XCTAssertNil(cold.offlineRecordingScope)
+    }
+
     func testUnavailableCredentialStoragePreservesPendingJournalAndRestoresSameOwnerAccess() async throws {
         let (_, _, db, defaults, transport, owner) = try await fixture()
         defer { transport.invalidateAndCancel() }

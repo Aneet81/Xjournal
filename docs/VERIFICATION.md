@@ -4,6 +4,16 @@
 
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
+## Offline recording verification
+
+On November 20 the offline-recording candidate based on `e942456` passed 66 isolated Simulator tests across OfflineRecordingTests, LiveVoiceAudioTests, TypedJournalOrganizationTests, BackupOwnerPrivacyTests and DayIdentityMigrationTests. Synthetic microphone frames produced a readable CAF after End. Separate persistent-store tests injected transcription and connectivity, verified replay onto an older day and preserved existing text and rating. Account and permission tests covered signed-out cold startup and End during microphone permission. The focused run is recorded in `/tmp/xjournal-offline-verified-new.log`. Real speech recognition, OS airplane mode, cloud receipts and installation were outside this run.
+
+The build 48 consent-loop follow-up passed 17 focused unit tests and two Simulator UI tests. The UI test dismissed AI sharing, reopened the app and tapped the primary microphone. The simulator displayed the system microphone prompt. Denying it produced the microphone-specific Settings message. The routing test covered unknown, offline and connected paths with sharing both enabled and disabled. See [Status](STATUS.md#offline-recording) for the subsequent build 49 phone result.
+
+On merged app source `5318f56`, `NativeSupabaseIntegrationTests.testOfflineNoteBackupAndFreshRestore` passed on two iOS 26.5 simulator installations using real local Supabase Auth, PostgREST and PostgreSQL. The first installation backed up the earlier text, processed a synthetic offline transcription for February 3, 2001, then backed up the changed day. A separate database query confirmed one matching record at revision 2 with the exact two lines. The second simulator had no prior Xjournal installation. With the same test account, an empty journal store and no source writes, it fetched the backup, restored it twice, then reopened the store. Exactly one entry matched either text or the day. Both lines appeared once in order on the original day. Zero offline recording jobs were restored.
+
+To repeat, use a new disposable SDK fixture from `supabase/tests/run_native_local.py --serve-sdk --retirement` with its documented local stack arguments. Pass its private path as `JOURNAL_NATIVE_FIXTURE` to the test host. Run the named test on the source simulator. On a separate fresh simulator, run it with the same fixture and `JOURNAL_NATIVE_RESTORE_ONLY=1`. This exercises the app services through XCTest with controlled transcription and authenticated SDK sessions. Interactive sign-in, microphone capture and the hosted service are outside this backup test.
+
 ## Current evidence boundary
 
 See [Status](STATUS.md#current-delivery-baseline) for current integration and device delivery. The records below describe the exact sources and conditions tested. Follow the current device-update policy linked below when preparing an installation.

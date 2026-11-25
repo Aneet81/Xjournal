@@ -35,6 +35,7 @@ final class AudioRecoveryLedger {
         var transcriptionRunning: Bool?
         var finalTranscript: SessionTranscript?
         var organizedFields: FullJournalFields?
+        var organizationEditVersions: [String: Int]?
         var organizationRevision: Int?
         var confirmedOrganizationRevision: Int?
         var lifecycleUpdatedAt: Date?
@@ -154,6 +155,15 @@ final class AudioRecoveryLedger {
         }
         try update(id) { $0.transcriptWorkflow = true; $0.finalTranscript = package; $0.lifecycleUpdatedAt = now }
     }
+    func preserveOrganizationEditVersions(id: UUID, revision: Int, versions: [String: Int]) throws -> [String: Int] {
+        guard let record = record(id), record.finalTranscript?.revision == revision else {
+            throw JournalRecordingError.message("Organization source changed.")
+        }
+        if let existing = record.organizationEditVersions { return existing }
+        try update(id) { $0.organizationEditVersions = versions }
+        return versions
+    }
+
     func saveOrganizedFields(id: UUID, revision: Int, fields: FullJournalFields, now: Date = .now) throws {
         guard let record = record(id), record.finalTranscript?.revision == revision else {
             throw JournalRecordingError.message("Organization result does not match its saved session version.")

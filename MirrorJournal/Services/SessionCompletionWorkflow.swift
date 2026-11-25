@@ -15,7 +15,7 @@ final class SessionCompletionWorkflow {
     func run(_ conversation: VoiceConversation, context: ModelContext,
              reconcile: () throws -> Void, needsFallback: () -> Bool,
              ownerScope: () -> String?, sync: () async -> Void,
-             organize: (String) async throws -> FullJournalFields,
+             organize: (SessionTranscript) async throws -> FullJournalFields,
              phase: (Phase) -> Void) async throws -> Result {
         try reconcile()
         let scope = ownerScope()
@@ -64,18 +64,38 @@ final class SessionCompletionWorkflow {
         // Live disconnection error no longer describes this organization attempt.
         // New provider/application failures are still surfaced by the caller.
         phase(.organizing)
-        let fields: FullJournalFields
-        if let saved = audioRecovery.record(conversation.id)?.organizedFields { fields = saved }
-        else {
-            fields = try await organize(package.transcript)
+        let journal = try turnCapture.journalWords(for: package)
+        let record = audioRecovery.record(conversation.id)
+        let versions: [String: Int]
+        var fields: FullJournalFields
+        if let saved = record?.organizedFields {
+            // Older cached results have no matching edit baseline. Protect any manually edited fields.
+            versions = record?.organizationEditVersions ?? [:]
+            fields = saved
+        } else {
+            versions = try audioRecovery.preserveOrganizationEditVersions(id: conversation.id,
+                revision: package.revision, versions: editVersions(day: day, context: context))
+            fields = try await organize(package)
             try Task.checkCancellation()
             guard ownerScope() == scope else { throw SupabaseBackupError.differentOwner }
             guard try turnCapture.transcriptPackage(sessionID: conversation.id) == package else { throw SupabaseBackupError.conflict }
+            fields.journal = journal
             try audioRecovery.saveOrganizedFields(id: conversation.id, revision: package.revision, fields: fields)
         }
+        let currentVersions = try editVersions(day: day, context: context)
+        if versions["learned", default: 0] != currentVersions["learned", default: 0] { fields.learned = "" }
+        if versions["forTomorrow", default: 0] != currentVersions["forTomorrow", default: 0] { fields.forTomorrow = "" }
+        if versions["didRight", default: 0] != currentVersions["didRight", default: 0] { fields.didRight = "" }
+        if versions["didWrong", default: 0] != currentVersions["didWrong", default: 0] { fields.didWrong = "" }
+        fields.journal = journal
         let outcome = try VoiceOrganizationRecovery.applyFull(fields, package: package, talk: conversation, context: context)
         // A valid empty response finishes this session without adding journal text.
         // Keep its receipt/source and avoid a fabricated journal-save confirmation or tab jump.
         return Result(empty: fields.sections.items.isEmpty, day: outcome.entry?.dayKey)
+    }
+
+    private func editVersions(day: String, context: ModelContext) throws -> [String: Int] {
+        let entry = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == day })).first
+        return try entry.map(ManualJournalEdit.editVersions) ?? [:]
     }
 }

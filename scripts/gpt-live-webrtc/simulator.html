@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xjournal private voice test</title>
+<h1>Xjournal private voice test</h1>
+<p>Starting a call sends your microphone audio directly to OpenAI and can incur charges.</p>
+<label>Approved test account access token <input id="token" type="password" autocomplete="off"></label>
+<button id="start">Start test call</button>
+<button id="end" disabled>End call</button>
+<p id="status" role="status">Ready</p>
+<audio id="remote" autoplay controls></audio>
+<p>Speech recognized <output id="inputSpeech">Not observed</output></p>
+<p>Reply transcript <output id="outputSpeech">Not observed</output></p>
+<p>Safari audio <output id="playback">Not observed</output></p>
+<script type="module">
+const token = document.querySelector("#token")
+const start = document.querySelector("#start")
+const end = document.querySelector("#end")
+const status = document.querySelector("#status")
+const remote = document.querySelector("#remote")
+const inputSpeech = document.querySelector("#inputSpeech")
+const outputSpeech = document.querySelector("#outputSpeech")
+const playback = document.querySelector("#playback")
+let current
+
+remote.addEventListener("playing", () => {
+  if (current) playback.textContent = "Playing"
+})
+
+function stop(message) {
+  const call = current
+  current = undefined
+  clearTimeout(call?.timer)
+  call?.abort.abort()
+  call?.peer.close()
+  call?.stream?.getTracks().forEach(track => track.stop())
+  remote.srcObject = null
+  start.disabled = false
+  end.disabled = true
+  status.textContent = message
+}
+
+function gatherCandidates(peer, signal) {
+  if (peer.iceGatheringState === "complete") return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    function cleanup() {
+      peer.removeEventListener("icegatheringstatechange", changed)
+      signal.removeEventListener("abort", cancelled)
+    }
+    function changed() {
+      if (peer.iceGatheringState !== "complete") return
+      cleanup()
+      resolve()
+    }
+    function cancelled() {
+      cleanup()
+      reject(signal.reason)
+    }
+    peer.addEventListener("icegatheringstatechange", changed)
+    signal.addEventListener("abort", cancelled, { once: true })
+    if (signal.aborted) cancelled()
+    else changed()
+  })
+}
+
+start.onclick = async () => {
+  const accessToken = token.value.trim()
+  if (!accessToken) {
+    status.textContent = "Enter an approved test account access token."
+    return
+  }
+  if (!navigator.mediaDevices?.getUserMedia || !globalThis.RTCPeerConnection) {
+    status.textContent = "Open this page in a simulator browser with microphone and WebRTC support."
+    return
+  }
+  const peer = new RTCPeerConnection()
+  const call = { peer, abort: new AbortController() }
+  current = call
+  inputSpeech.textContent = outputSpeech.textContent = playback.textContent = "Not observed"
+  start.disabled = true
+  end.disabled = false
+  status.textContent = "Opening microphone…"
+  call.timer = setTimeout(() => {
+    if (current === call) stop("Call setup timed out.")
+  }, 35000)
+  try {
+    call.stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    if (current !== call) {
+      call.stream.getTracks().forEach(track => track.stop())
+      return
+    }
+    const track = call.stream.getAudioTracks()[0]
+    const unavailable = "Microphone unavailable. Check Safari permission and the simulator sound input."
+    if (!track || track.readyState !== "live") {
+      stop(unavailable)
+      return
+    }
+    track.addEventListener("ended", () => {
+      if (current === call && !call.sessionRequested) stop(unavailable)
+    }, { once: true })
+    peer.addTrack(track, call.stream)
+    peer.ontrack = ({ track, streams }) => {
+      if (current !== call) return
+      remote.srcObject = streams[0] ?? new MediaStream([track])
+      playback.textContent = "Remote track received"
+      void remote.play().catch(() => {
+        if (current === call) playback.textContent = "Select Play on the audio control"
+      })
+    }
+    peer.onconnectionstatechange = () => {
+      if (current !== call) return
+      if (["failed", "closed", "disconnected"].includes(peer.connectionState)) stop("Call disconnected.")
+    }
+    call.events = peer.createDataChannel("oai-events")
+    call.events.onmessage = ({ data }) => {
+      if (current !== call) return
+      let event
+      try { event = JSON.parse(data) } catch { return }
+      if (event.type === "session.started") {
+        clearTimeout(call.timer)
+        call.timer = setTimeout(finish, 60000)
+        status.textContent = "Connected"
+      }
+      if (typeof event.delta === "string" && event.delta.trim()) {
+        if (event.type === "session.input_transcript.delta") inputSpeech.textContent = "Observed"
+        if (event.type === "session.output_transcript.delta") outputSpeech.textContent = "Observed"
+      }
+      if (event.type === "session.closed") stop("Call ended.")
+    }
+    call.events.onclose = () => {
+      if (current === call) stop("Disconnected before final confirmation.")
+    }
+    await peer.setLocalDescription(await peer.createOffer())
+    await gatherCandidates(peer, call.abort.signal)
+    if (current !== call) return
+    if (track.readyState !== "live") {
+      stop(unavailable)
+      return
+    }
+    call.sessionRequested = true
+    token.value = ""
+    status.textContent = "Requesting private voice session…"
+    const response = await fetch("/functions/v1/gpt-live-webrtc", {
+      method: "POST", signal: call.abort.signal,
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/sdp" },
+      body: peer.localDescription.sdp,
+    })
+    if (!response.ok) {
+      if (current === call) stop(`Call setup blocked (HTTP ${response.status}).`)
+      return
+    }
+    const { transport } = await response.json()
+    await peer.setRemoteDescription({ type: "answer", sdp: transport.sdp })
+  } catch {
+    if (current === call) stop("Could not start the call. Check microphone access and the test server.")
+  }
+}
+function finish() {
+  const call = current
+  if (call?.events?.readyState !== "open") {
+    stop("Call ended before confirmation.")
+    return
+  }
+  end.disabled = true
+  status.textContent = "Ending call…"
+  call.stream.getAudioTracks().forEach(track => { track.enabled = false })
+  clearTimeout(call.timer)
+  call.timer = setTimeout(() => stop("Disconnected before final confirmation."), 5000)
+  try { call.events.send(JSON.stringify({ type: "session.close" })) }
+  catch { stop("Disconnected before final confirmation.") }
+}
+end.onclick = finish
+addEventListener("pagehide", () => stop("Call ended."))
+</script>
+</html>

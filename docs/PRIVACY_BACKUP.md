@@ -6,6 +6,10 @@ Current development-install rules are in [Device-update policy](DEVICE_UPDATE_PO
 
 Current coverage and remaining limits are recorded below. Compact storage and restore holds are integrated; old build-5 and candidate evidence is historical. Current delivery is owned by [Status](STATUS.md#current-delivery-baseline). Neither this review nor a passing synthetic test establishes complete device-loss recovery or physical file protection. [Current stage evidence](VERIFICATION.md), [remaining goal](LATEST_BUILD_REVIEW.md).
 
+## Offline voice notes
+
+Offline recordings use their own protected local CAF directory. The current queue retains audio after transcription and on failure. The finished journal text participates in ordinary approved journal backup. Supabase restoration does not restore these recordings or pending offline jobs.
+
 ## Actual retention
 
 The November 8 owner clarification defines two days as a cleanup schedule, not a minimum recording age. Local transcripts remain retained; no automatic 30-day eviction is implemented.
