@@ -19,6 +19,8 @@ The owner subsequently confirmed that a Talk and typed text both remained visibl
 Build 60 was verified installed on the owner’s phone. The owner confirmed saving with build 59. The subsequent edit action on PR #41 targets the saved journal day from the confirmation or Today’s Journal. Locked Focus transitions, timed redraw and phone acceptance of the editor remain pending.
 
 
+### Earlier build evidence
+
 `codex/lock-screen-wake-up`, isolated from main at `5318f56`, implements the “I’m up” control and direct offline journal save. Nine focused simulator tests pass, including synthetic prior-schema upgrade, reopen, real competing tasks, failures and midnight. Independent read-only review found no blocking source defect; concurrency and migration evidence gaps were then covered. Signed app/widget build 50 from `80b734e` passes identity, provisioning and strict signature checks and was installed in place, then replaced by voice build 51. Physical wake-up acceptance remains pending.
 
 Physical locked execution, cold app-process routing, no unlock/app screen, notification delivery under Sleep Focus, system hold duration and alarm/Snooze interaction remain unverified. Exact timestamp is local-only; existing cloud backup covers displayed wake text. Current phone unsynced state is unknown; recordings remain phone-only. No store relocation/protection change, phone-data copy or backend change. [Verification and setup](VERIFICATION.md#lock-screen-wake-up-logging).
@@ -26,7 +28,7 @@ The owner requested a combined replacement after build 51 omitted wake-up Settin
 
 On November 24 the owner reported “I’m up” stopped working. A fresh phone query failed at the wireless pairing tunnel, so the current installed build and failed action are unverified. The follow-up separates committed journal saves from notification submission failures and adds fixed unified-log events under `WakeUpControl` for intent entry, missing storage binding, save outcome and notification outcome. The logs contain no wake times or journal contents. Notification submission does not establish Lock Screen delivery. A device retry with this instrumentation is still needed to identify the failing stage.
 
-The owner subsequently checked Today’s Journal and reported that the Lock Screen action left Wake blank. The local follow-up adds a date-only App Group receipt so the control can show a saved checkmark after the SwiftData write. The new execution-mode declaration is shared by the two targets on iOS 26 and later. The journal remains in the app’s existing store. Physical locked save, checkmark refresh during Sleep Focus, and next-day refresh timing still require verification. Signing requires both existing targets to be provisioned for the same App Group. The current phone signing profiles lack this capability in both targets.
+During earlier device testing, the owner reported that the Lock Screen action left Wake blank. The subsequent implementation uses a date-only App Group receipt for the saved checkmark after the SwiftData write. The app provides the intent's save and edit handlers. The journal stays in its existing store. Device signing requires the same App Group on the app and widget. The remaining build-60 acceptance checks are listed above.
 
 ## Private GPT-Live WebRTC
 
