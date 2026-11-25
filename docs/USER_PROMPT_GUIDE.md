@@ -15,6 +15,14 @@ The owner may speak informally, describe symptoms, suggest a cause, or change an
 - Ask concise questions when uncertainty could materially change the outcome, scope, data safety, or a product decision. Continue independent investigation while waiting. For minor uncertainties, state a reasonable assumption and proceed within the authorized scope.
 - An observation or question may need only an explanation or investigation. Do not turn every message or unfinished checklist item into application-code changes.
 
+### Task continuity
+
+For a feature, fix, workflow change, or multi-step verification, use the [project task guard](TASK_CONTINUITY.md) before editing. Check the existing records first, including in a new chat. Record the user-visible outcome and the checks that would show it works. For a deployment or device checkpoint, use the authorized deliverable to define the task and link the later readiness work. Keep deployment, testing, and acceptance distinct.
+
+Compare every incoming request and every next step you propose with the recorded outcome. Routine steps can proceed directly. Before materially changing direction, tell the owner which outstanding checks the switch would leave open. Finish any remaining authorized checks first. When the owner explicitly defers the task or changes its scope, preserve the original criteria and record the direction before switching. A side question can be answered while the task stays open.
+
+Record actual evidence, including owner confirmation when required. A prepared test or an install is not a passed test. Continue authorized work while checks remain. If waiting for permission, device access, or a user test, identify the specific check, leave it open, and say what will resume it.
+
 ## 2. Investigate the existing system before edits
 
 Use [Engineering principles](../ENGINEERING_PRINCIPLES.md) for engineering judgment and the [architecture map](ARCHITECTURE.md) for existing responsibilities and dependencies. Follow [AGENTS.md](../AGENTS.md)'s reading table for requirements, decisions, current status, verification, and task-specific contracts. These documents retain their own responsibilities; this guide connects the owner's request to them.

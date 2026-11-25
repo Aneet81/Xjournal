@@ -35,6 +35,8 @@ For every owner message, read and apply the [User prompt guide](docs/USER_PROMPT
 
 When replying to the owner, follow the [Codex response guide](docs/CODEX_RESPONSE_GUIDE.md).
 
+For implementation and multi-step verification, follow the [task continuity procedure](docs/USER_PROMPT_GUIDE.md#task-continuity). Before editing, record what the owner asked to achieve and the evidence needed to finish. At every turn, including after compaction or a new chat, check the active record before proposing work. Finish the authorized task first. Before materially changing direction, name the unfinished checks and preserve them unless the owner explicitly changes the finish criteria or defers the task.
+
 ## Read only what the task needs
 
 | Document | When to read |
