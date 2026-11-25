@@ -51,3 +51,7 @@ Conversational output cancellation adds the fixed `playbackInterrupted` event wi
 ## Unexpected Live termination origins
 
 Fixed events `voiceSendFailed`, `voiceReceiveFailed`, `voiceCommandRejected` and `voiceRemoteClosed` distinguish runtime paths. Send/receive failures use existing fixed failure categories; receive also records the numeric WebSocket close code in the bounded count field. Receive includes parsing/playback processing and is not proof of a transport-only fault. Fatal command rejection classifies only fixed authentication/request categories, never arbitrary codes or provider messages. Remote-close `confirmed` means the app was already closing; it is not proof of heard audio or transcript completeness. No error reason, transcript, token or URL is added. The strict reader recognizes only these explicit labels.
+
+## Lock Screen wake-up diagnostics
+
+Wake-up troubleshooting uses the iOS unified log under subsystem `com.aneet.mirrorjournal` and category `WakeUpControl`. Fixed messages distinguish intent entry, missing storage binding, save failure or success, and confirmation status. They carry no journal contents, wake times, credentials, or raw errors. The app’s Technical logs toggle controls its own log store only. Confirmation submission records acceptance by the notification API. Lock Screen presentation, including Sleep Focus behavior, needs observation on the phone.

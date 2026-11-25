@@ -64,6 +64,9 @@ struct AppRootView: View {
             }
 
         }
+        .sheet(isPresented: Binding(get: { WakeEditor.shared.day != nil }, set: { if !$0 { WakeEditor.shared.day = nil } })) {
+            if let day = WakeEditor.shared.day { WakeTimeEditorView(day: day, backup: supabase) }
+        }
         .modifier(FeedbackToast())
         .environment(consent)
         .onChange(of: supabase.memoryScope, initial: true) { _, scope in consent.bind(supabase.aiSharingScope, session: scope) }

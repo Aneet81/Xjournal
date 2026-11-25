@@ -33,7 +33,7 @@ At the beginning of each new task, and after context compaction, read ENGINEERIN
 
 For every owner message, read and apply the [User prompt guide](docs/USER_PROMPT_GUIDE.md) before deciding how to respond or act. Give every message a quick interpretation; complete the relevant investigation before any edits. Explain the intended approach in simple, nontechnical English. Reread the guide after context compaction before continuing work.
 
-When replying to the owner, follow the [Codex response guide](docs/CODEX_RESPONSE_GUIDE.md).
+When replying to the owner, use everyday words and avoid technical terms. Follow the [Codex response guide](docs/CODEX_RESPONSE_GUIDE.md).
 
 For implementation and multi-step verification, follow the [task continuity procedure](docs/USER_PROMPT_GUIDE.md#task-continuity). Before editing, record what the owner asked to achieve and the evidence needed to finish. At every turn, including after compaction or a new chat, check the active record before proposing work. Finish the authorized task first. Before materially changing direction, name the unfinished checks and preserve them unless the owner explicitly changes the finish criteria or defers the task.
 

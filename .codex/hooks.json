@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I -c 'import hashlib, json, pathlib, sys; p = pathlib.Path(sys.argv.pop(1)); code = p.read_bytes(); exec(compile(code, str(p), \"exec\")) if hashlib.sha256(code).hexdigest() == \"85edec7c75d2bce10453743e25c063c54878a7b440dc1d67b7b0902c2aebfcc6\" else print(json.dumps({\"systemMessage\": \"Xjournal task guard code differs from its reviewed hook. Review the updated definition.\"}))' \"$(git rev-parse --show-toplevel)/.codex/task_guard.py\" hook",
+            "command": "python3 -I -c 'import hashlib, json, pathlib, sys; p = pathlib.Path(sys.argv.pop(1)); code = p.read_bytes(); exec(compile(code, str(p), \"exec\")) if hashlib.sha256(code).hexdigest() == \"b198e8b96d5b39a099c20799923b139536cf9ca9a11ffd3f4308a05412d2e0f3\" else print(json.dumps({\"systemMessage\": \"Xjournal task guard code differs from its reviewed hook. Review the updated definition.\"}))' \"$(git rev-parse --show-toplevel)/.codex/task_guard.py\" hook",
             "timeout": 5
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I -c 'import hashlib, json, pathlib, sys; p = pathlib.Path(sys.argv.pop(1)); code = p.read_bytes(); exec(compile(code, str(p), \"exec\")) if hashlib.sha256(code).hexdigest() == \"85edec7c75d2bce10453743e25c063c54878a7b440dc1d67b7b0902c2aebfcc6\" else print(json.dumps({\"systemMessage\": \"Xjournal task guard code differs from its reviewed hook. Review the updated definition.\"}))' \"$(git rev-parse --show-toplevel)/.codex/task_guard.py\" hook",
+            "command": "python3 -I -c 'import hashlib, json, pathlib, sys; p = pathlib.Path(sys.argv.pop(1)); code = p.read_bytes(); exec(compile(code, str(p), \"exec\")) if hashlib.sha256(code).hexdigest() == \"b198e8b96d5b39a099c20799923b139536cf9ca9a11ffd3f4308a05412d2e0f3\" else print(json.dumps({\"systemMessage\": \"Xjournal task guard code differs from its reviewed hook. Review the updated definition.\"}))' \"$(git rev-parse --show-toplevel)/.codex/task_guard.py\" hook",
             "timeout": 5
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I -c 'import hashlib, json, pathlib, sys; p = pathlib.Path(sys.argv.pop(1)); code = p.read_bytes(); exec(compile(code, str(p), \"exec\")) if hashlib.sha256(code).hexdigest() == \"85edec7c75d2bce10453743e25c063c54878a7b440dc1d67b7b0902c2aebfcc6\" else print(json.dumps({\"systemMessage\": \"Xjournal task guard code differs from its reviewed hook. Review the updated definition.\"}))' \"$(git rev-parse --show-toplevel)/.codex/task_guard.py\" hook",
+            "command": "python3 -I -c 'import hashlib, json, pathlib, sys; p = pathlib.Path(sys.argv.pop(1)); code = p.read_bytes(); exec(compile(code, str(p), \"exec\")) if hashlib.sha256(code).hexdigest() == \"b198e8b96d5b39a099c20799923b139536cf9ca9a11ffd3f4308a05412d2e0f3\" else print(json.dumps({\"systemMessage\": \"Xjournal task guard code differs from its reviewed hook. Review the updated definition.\"}))' \"$(git rev-parse --show-toplevel)/.codex/task_guard.py\" hook",
             "timeout": 5
           }
         ]
