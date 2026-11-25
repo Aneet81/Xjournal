@@ -24,6 +24,12 @@ import SwiftData
         try db.mainContext.save()
         XCTAssertTrue(try db.mainContext.fetch(FetchDescriptor<DailyEntry>()).isEmpty)
     }
+    func testConfirmationExpiresAfterTenSeconds() {
+        let published = Date(timeIntervalSince1970: 1000)
+        XCTAssertTrue(WakeUpControlReceipt.confirmationVisible(published: published, now: published.addingTimeInterval(9.9)))
+        XCTAssertFalse(WakeUpControlReceipt.confirmationVisible(published: published, now: published.addingTimeInterval(10)))
+    }
+
     func testControlReceiptExpiresAtLocalMidnight() throws {
         let midnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 21)))
         let before = WakeUpControlReceipt.dayStamp(for: midnight.addingTimeInterval(-1), calendar: calendar)

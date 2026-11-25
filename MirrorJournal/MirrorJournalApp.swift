@@ -10,6 +10,7 @@ struct MirrorJournalApp: App {
     @State private var documentImportError: String?
 
     init() {
+        WakeEditor.shared.register()
         do {
 #if DEBUG && targetEnvironment(simulator)
             if let testID = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] {
