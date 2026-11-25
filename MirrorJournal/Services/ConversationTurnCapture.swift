@@ -401,6 +401,13 @@ private struct TurnOutbox: Codable {
         return result
     }
 
+    func journalWords(for package: SessionTranscript) throws -> String {
+        guard let record = archive.records.first(where: { $0.session.conversationID == package.conversationID }),
+              SessionTranscript(session: record.session) == package else { throw CaptureError.invalid }
+        let words = record.session.turns.filter { $0.speaker == "user" }.map(\.text).joined(separator: "\n")
+        return SessionTranscript.assemble(live: words, recovery: record.session.recoveryAppend?.text)
+    }
+
     func prepareFullTranscriptUpload(sessionID: UUID) throws {
         guard !loadFailed, diskCurrent, !localConflict,
               let i = archive.records.firstIndex(where: { $0.session.conversationID == sessionID.uuidString }),
