@@ -312,7 +312,7 @@ private struct InlineDayView: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") {
-                            if TypedJournalOrganization.save(addition,section:additionSection,entry:entry,owner:backup.diagnosticsScope ?? "device",persist:{persistence.save(context)}) {
+                            if TypedJournalOrganization.save(addition,section:additionSection,entry:entry,owner:backup.diagnosticsScope ?? "device",trackJournalVersion:true,persist:{persistence.save(context)}) {
                                 showsAddition = false; addition = ""; saveError = nil
                                 feedback.show(.journalSaved)
                                 Task {
@@ -391,6 +391,20 @@ private struct InlineDayView: View {
             HStack {
                 Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
+                if title == "Journal", editable, TypedJournalOrganization.isYesterday(entry.dayKey) {
+                    Button("Save") {
+                        do {
+                            _ = try TypedJournalOrganization.saveYesterdayJournal(entry: entry,
+                                owner: backup.diagnosticsScope ?? "device", persist: { persistence.save(context) })
+                            feedback.show(.journalSaved)
+                            Task { await backup.sync(); await pumpTypedOrganization() }
+                        } catch {
+                            feedback.show(.saveFailed)
+                        }
+                    }.buttonStyle(.plain)
+                     .disabled(entry.journal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                     .accessibilityIdentifier("save-yesterday-journal")
+                }
                 if title == "Journal", DateEditPolicy.isEditable(dayKey: entry.dayKey) {
                     Button {
                         addition = ""; additionSection = .journal; saveError = nil; showsAddition = true
