@@ -7,7 +7,7 @@ Personal app: **SELF TALK**. Make the real day legible through optional journali
 ## Experience
 
 - Routine journaling should require only Talk and End. Saving, organization, backup and safe retries are automatic; technical inspection controls are for owner testing/support, not required customer tasks. Unresolved evidence must be retained without inventing successful completion.
-- Exactly two tabs: **Let’s Talk** (default) and **Today’s Journal**. One prominent round Start/End control starts listening directly; no second recording tap, transcript screen or modal workflow.
+- The original layout has two tabs: **Let’s Talk** (default) and **Today’s Journal**. One prominent round Start/End control starts listening directly; no second recording tap, transcript screen or modal workflow.
 - Open naturally using the phone-local time and available saved context. Distinguish today's notes, prior evidence and unknown history without inventing shared events or declaring first-ever use from an empty store. Vary wording, greet once and yield if the person speaks first. Optional retrieval must not block audio or keep the conversation waiting indefinitely; late/superseded results must respect interruption and End.
 - Friendlike back-and-forth with a masculine voice: brief reactions, occasional useful questions from different angles, room for pauses/interruption, no clinical intake, repetitive questioning, diagnosis, moralizing or unsolicited lectures. Respect skip, wait, uncertainty and subject changes.
 - Explore a topic for roughly two or three useful exchanges, then widen back toward the day when appropriate; do not get stuck. The app periodically reinforces this guide; conversational quality remains subject to real-phone acceptance, not a guaranteed semantic topic limit.
@@ -123,3 +123,7 @@ Ordinary speaker/headset/Bluetooth route changes should retain the Live connecti
 A retained cloud/source review hold must not occupy the Talk screen with a persistent orange banner or generic Supabase review link. Show brief automatically dismissing feedback once for the held source revision; routine syncs and relaunch should not repeat it. Keep the actual hold, saved copies and Settings recovery controls intact. Real failures to persist current speech retain their existing retry/error presentation.
 
 - Google Sheets journal sync is retired. No settings, credentials import, runtime sender or deployment scripts remain. Retain legacy SwiftData fields and existing external data/credentials; retiring the client does not revoke hosted Apps Script deployments.
+
+## My UI
+
+Settings offers optional, account-specific changes to the two default tabs and supported controls. A typed request is interpreted on the phone. Preview the proposed appearance on the real screen before Apply. Cancel discards the preview, Undo restores the preceding layout, and reset offers the original appearance. Opening a saved journal day takes precedence over the preferred opening tab. Keep Settings and the active call’s End action reachable. Hiding a card preserves its journal data. Sync only approved settings and keep retry status internal.

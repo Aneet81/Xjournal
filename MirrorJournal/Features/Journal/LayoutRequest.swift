@@ -1,0 +1,112 @@
+import Foundation
+
+enum LayoutRequest {
+    static func parse(_ input: String, current: PersonalLayout) throws -> PersonalLayout {
+        var words = input.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        if words.first == "please" { words.removeFirst() }
+        if words.last == "please" { words.removeLast() }
+        let text = words.joined(separator: " ")
+        if ["reset", "reset my ui", "restore original layout"].contains(text) { return PersonalLayout() }
+        let targets = ["mic", "microphone", "talk button"]
+        var layout = current
+        if let control = parseControl(text, current: layout) { return control }
+        for target in targets {
+            for accent in MicAccent.allCases {
+                let color = accent.rawValue
+                let commands = ["make my TARGET COLOR", "make the TARGET COLOR", "turn my TARGET COLOR",
+                                "set my TARGET to COLOR", "change the TARGET to COLOR", "COLOR TARGET",
+                                "make TARGET COLOR", "set the TARGET color to COLOR", "change my TARGET color to COLOR"]
+                for command in commands {
+                    let base = command.replacingOccurrences(of: "TARGET", with: target)
+                        .replacingOccurrences(of: "COLOR", with: color)
+                    if text == base || text == base + " and add a subtle effect" {
+                        layout.micAccent = accent
+                        if text != base { layout.glow = true }
+                        return layout
+                    }
+                }
+            }
+        }
+        throw Unsupported(words: Set(words))
+    }
+
+    private static func parseControl(_ text: String, current: PersonalLayout) -> PersonalLayout? {
+        var layout = current
+        let tabs: [(String, LayoutTab)] = [("journal", .journal), ("today s journal", .journal),
+                                          ("talk", .voice), ("let s talk", .voice), ("lets talk", .voice)]
+        for (name, tab) in tabs {
+            switch text {
+            case "open " + name + " first", "start on " + name: layout.set("opening", tab.rawValue)
+            case "put " + name + " first": layout.set("first", tab.rawValue)
+            case "hide " + name: layout.set(tab.rawValue, "hidden")
+            case "show " + name: layout.set(tab.rawValue, "visible")
+            default:
+                for (alias, id) in [("mic","mic"), ("microphone","mic"), ("calendar","calendar"), ("rating","rating")] {
+                    if ["move the " + alias + " to " + name, "put the " + alias + " in " + name].contains(text) {
+                        layout.set(id + ".tab", tab.rawValue)
+                        return layout
+                    }
+                }
+                continue
+            }
+            return layout
+        }
+        for (alias, id) in [("what i learned today","learned"), ("learned","learned"), ("mic","mic"),
+                            ("microphone","mic"), ("calendar","calendar"), ("rating","rating")] {
+            if ["hide " + alias, "hide the " + alias].contains(text) { layout.set(id + ".visible", "hidden"); return layout }
+            if ["show " + alias, "add " + alias, "show the " + alias].contains(text) { layout.set(id + ".visible", "visible"); return layout }
+        }
+        let sections = [("learned", "learned"), ("tomorrow", "tomorrow"),
+                        ("things i did right", "right"), ("things i did wrong", "wrong")]
+        for (alias, id) in sections {
+            for (other, otherID) in sections where otherID != id {
+                for placement in ["above", "below"] where text == "move " + alias + " " + placement + " " + other {
+                    var order = layout.cards.filter { $0 != id }
+                    guard let index = order.firstIndex(of: otherID) else { return nil }
+                    order.insert(id, at: placement == "above" ? index : index + 1)
+                    layout.set("cards.order", order.joined(separator: ","))
+                    return layout
+                }
+            }
+            if text == "hide " + alias { layout.set(id + ".visible", "hidden"); return layout }
+            if ["add " + alias, "show " + alias].contains(text) { layout.set(id + ".visible", "visible"); return layout }
+            let prefix = "rename " + alias + " to "
+            if inputLabel(text, prefix: prefix, layout: &layout, id: id) { return layout }
+        }
+        switch text {
+        case "show only this week", "weekly calendar", "weekly view", "set the calendar to weekly view": layout.set("calendar.mode", "week")
+        case "show the full month": layout.set("calendar.mode", "month")
+        case "make the calendar bigger": layout.set("calendar.size", "large")
+        case "show my full journal": layout.set("journal.height", "full")
+        case "align the mic left", "use left alignment for the mic": layout.set("mic.alignment", "left")
+        case "align the mic right", "use right alignment for the mic": layout.set("mic.alignment", "right")
+        case "align the mic center": layout.set("mic.alignment", "center")
+        default:
+            for color in MicAccent.allCases where text == "make my tabs " + color.rawValue {
+                layout.set("tab.accent", color.rawValue)
+                return layout
+            }
+            return nil
+        }
+        return layout
+    }
+
+    private static func inputLabel(_ text: String, prefix: String, layout: inout PersonalLayout, id: String) -> Bool {
+        guard text.hasPrefix(prefix) else { return false }
+        let words = text.dropFirst(prefix.count).split(separator: " ")
+        guard (1...6).contains(words.count), !words.contains("and"), words.joined(separator: " ").count <= 40 else { return false }
+        layout.set(id + ".title", words.joined(separator: " ").capitalized)
+        return true
+    }
+
+    struct Unsupported: LocalizedError {
+        let words: Set<String>
+        var errorDescription: String? {
+            if !words.isDisjoint(with: ["mic", "microphone"]) {
+                return "Choose original, green, blue, or purple for the Talk microphone. Try “Make my mic green” or “Move the mic to Journal.”"
+            }
+            if words.contains("calendar") { return "For Calendar, try “Show only this week,” “Make the calendar bigger,” or “Put the calendar in Let’s Talk.”" }
+            return "Choose a control from the matches below, or open Supported changes and examples."
+        }
+    }
+}

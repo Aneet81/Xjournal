@@ -38,6 +38,14 @@ import Supabase
     var memoryScope: String? { account.memoryScope }
     var enabled: Bool { account.enabled }
     var configured: Bool { client != nil }
+    var layoutOwner: UUID? {
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixture = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] {
+            return UUID(uuidString: fixture)
+        }
+        #endif
+        return account.layoutOwner
+    }
     var signedIn: Bool { userID != nil }
     private var retiredSessionIDs: Set<String> { checkpoints.retiredSessionIDs }
     private var generation: UUID { account.generation }
@@ -517,5 +525,53 @@ import Supabase
             diagnostics.record(.journalBackupFailed,context:trace,failure:.category(error))
             if logout == signOutRevision, token == generation || userID == nil { status="Supabase: \(error.localizedDescription)" }
         }
+    }
+}
+
+struct LayoutCloudRow: Codable {
+    let user_id: UUID
+    let revision: UUID
+    let version: Int
+    let layout: PersonalLayout
+}
+
+extension SupabaseBackup {
+    private func requireLayoutOwner(_ owner: UUID, token: UUID, client: SupabaseClient) async throws {
+        if signedIn {
+            try await requireOwner(owner, token: token)
+            return
+        }
+        // Background refresh can authorize the cached session without running journal restore.
+        guard layoutOwner == owner, generation == token, !Task.isCancelled else { throw SupabaseBackupError.differentOwner }
+        let session = try await client.auth.session
+        guard session.user.id == owner else { throw SupabaseBackupError.differentOwner }
+        let enrolled: Bool = try await client.rpc("is_journal_owner").execute().value
+        guard enrolled, layoutOwner == owner, generation == token, !Task.isCancelled else {
+            throw SupabaseBackupError.differentOwner
+        }
+    }
+
+    func exchangeLayout(owner: UUID, pending: LayoutCloudRow?, bases: [UUID]) async throws -> LayoutCloudRow? {
+        let token = generation
+        guard !Task.isCancelled, let client else { throw SupabaseBackupError.differentOwner }
+        try await requireLayoutOwner(owner, token: token, client: client)
+        let table = client.from("personal_layouts")
+        let rows: [LayoutCloudRow] = try await table.select().eq("user_id", value: owner).limit(1).execute().value
+        guard !Task.isCancelled else { throw CancellationError() }
+        try await requireLayoutOwner(owner, token: token, client: client)
+        let current = rows.first
+        guard let pending, pending.user_id == owner else { return current }
+        if let current {
+            guard bases.contains(current.revision), current.revision != pending.revision else { return current }
+            struct Changes: Encodable {
+                let revision: UUID
+                let layout: PersonalLayout
+            }
+            let result: [LayoutCloudRow] = try await table.update(Changes(revision: pending.revision, layout: pending.layout))
+                .eq("user_id", value: owner).eq("revision", value: current.revision).select().execute().value
+            return result.first
+        }
+        let result: [LayoutCloudRow] = try await table.insert(pending).select().execute().value
+        return result.first
     }
 }

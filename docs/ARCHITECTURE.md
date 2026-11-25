@@ -322,3 +322,18 @@ The gateway Auth adapter now requires a structured own-login RPC grant and caps 
 ## Release resource boundary
 
 The app's filesystem-synchronized group previously treated the ignored owner archive as an implicit resource. Project Release settings now exclude raw data/document/recording formats across app-owned targets; the app explicitly retains ConversationGuide.txt. A post-build release wrapper checks approved resource inventory, required app/extension binaries, guide bytes and the pinned dependency privacy bundle. The wrapper runs after metadata/signing; final exported artifacts must also pass the standalone checker. Plain Xcode success alone is not distribution clearance. Release's bundled-import guard returns nil before resource lookup or store access; Debug personal import and the pure import/restore logic remain unchanged. [Contract and reproducible commands](RELEASE_RESOURCE_PRIVACY.md).
+
+## My UI
+
+`LayoutRequest` interprets supported wording locally. `PersonalLayoutStore` holds an in-memory preview and atomically replaces one file per signed-in owner on Apply or Undo. Each file contains the applied layout, previous layout, revision and pending write ancestry. `AppRootView` binds the owner and retries through `SupabaseBackup.exchangeLayout` while active. On backgrounding, the runtime requests an iOS background refresh when a write is pending. iOS chooses whether and when to run it. The cloud exchange reads the owner’s revision and conditionally inserts or updates. Another device’s winning revision can be restored with the displaced local edit available through Undo. See [cloud contract](SUPABASE.md#personal-layout-candidate).
+
+| Control ID | Displayed control | Supported changes and underlying action |
+| --- | --- | --- |
+| voice, journal | Let’s Talk (waveform), Today’s Journal (calendar) | Opening tab, tab order, visibility and shared tab tint. End-to-journal navigation still uses the saved day. |
+| mic | Talk microphone (mic.fill), also “microphone” or “Talk button” | Color, static glow, horizontal alignment, visibility, placement. Both placements use the same Talk mic action and voice coordinator. |
+| calendar | Month heading, Today, previous and next arrows, date buttons | Week/month display, size, visibility and placement. Both placements use the root calendar selection and journal entries. Date rating colors are fixed. |
+| rating | Rate Your Day | Visibility and placement of the current-day control. Yesterday’s rating retains its original eligibility. |
+| journal.height | Journal | Full content height. Its plus button retains the journal addition action. |
+| learned, tomorrow, right, wrong | Learned, Tomorrow, Things I did right, Things I did wrong | Show, hide, add back and rename. Each can move above or below another reflection card. Text and manual edits still use the same journal fields. |
+
+Wake, Sleep, Rating, Study, Work, Reflection, history and all Settings destinations retain their existing actions. The calendar and Talk mic can move between tabs. Entry-bound text sections stay with the selected journal day.

@@ -1,3 +1,4 @@
+import BackgroundTasks
 import Foundation
 import Observation
 import SwiftData
@@ -8,6 +9,9 @@ import UIKit
 final class JournalAppRuntime {
     let consent: AISharingConsent
     let feedback = AppFeedback()
+    let layout: PersonalLayoutStore
+    static let layoutRefreshID = "com.aneet.mirrorjournal.layout-sync"
+
     let voice: VoiceJournalCoordinator
     private let organizer: JournalOrganizationService
     let profile: PersonalProfileStore
@@ -36,6 +40,7 @@ final class JournalAppRuntime {
     }
 
     init() {
+        layout = PersonalLayoutStore()
         consent = .shared; supabase = SupabaseBackup(); profile = PersonalProfileStore(); syntheticOverride = nil; startupSideEffects = true
         let organizer = JournalOrganizationService()
         self.organizer = organizer
@@ -45,7 +50,8 @@ final class JournalAppRuntime {
     #if DEBUG
     /// Isolated integration tests retain real orchestration while replacing external dependencies.
     init(voice: VoiceJournalCoordinator, supabase: SupabaseBackup, consent: AISharingConsent,
-         organizer: JournalOrganizationService, profile: PersonalProfileStore) {
+         organizer: JournalOrganizationService, profile: PersonalProfileStore, layout: PersonalLayoutStore? = nil) {
+        self.layout = layout ?? PersonalLayoutStore()
         self.voice = voice; self.supabase = supabase; self.consent = consent
         self.organizer = organizer; self.profile = profile; syntheticOverride = false; startupSideEffects = false
     }
@@ -249,7 +255,24 @@ final class JournalAppRuntime {
         await performDayEnd(background: true)
     }
 
+    private func requestLayoutRetry() {
+        guard layout.hasPendingWrite, startupSideEffects, !isSynthetic, !isPreview else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.layoutRefreshID)
+        request.earliestBeginDate = .now.addingTimeInterval(60)
+        // Foreground retry and durable pending state also cover unavailable background refresh.
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    func retryLayoutInBackground() async {
+        guard !isSynthetic, !isPreview, !Task.isCancelled else { return }
+        layout.bind(supabase.layoutOwner)
+        guard layout.hasPendingWrite else { return }
+        defer { requestLayoutRetry() }
+        try? await layout.synchronize(using: supabase.exchangeLayout)
+    }
+
     func enterBackground() {
+        requestLayoutRetry()
         AppDiagnostics.shared.record(.appBackground,context:AppDiagnostics.shared.context())
         UIApplication.shared.isIdleTimerDisabled = false
         if voice.live.state == .connecting { voice.live.cancelConnecting() }

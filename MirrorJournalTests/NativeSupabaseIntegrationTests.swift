@@ -97,6 +97,72 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let value = try XCTUnwrap(document.sessions.first { $0["conversationID"] == .string(id) })
         return try JSONDecoder().decode(TurnSession.self, from: JSONEncoder().encode(value))
     }
+    func testPersonalLayoutTwoDevicesAndLostAcknowledgment() async throws {
+        let fixture = try fixture()
+        let firstDirectory = try directory()
+        let secondDirectory = try directory()
+
+        let firstSettings = try defaults(fixture.ownerID)
+        func signedInDevice(_ directory: URL, settings: UserDefaults) async throws -> SupabaseBackup {
+            let sdk = client(fixture, storageURL: directory.appending(path: "auth.json"))
+            try await authorize(sdk, fixture: fixture)
+            let backup = SupabaseBackup(defaults: settings, client: sdk)
+            await backup.configure(try database())
+            XCTAssertEqual(backup.layoutOwner, fixture.ownerID)
+            return backup
+        }
+
+        let firstBackend = try await signedInDevice(firstDirectory, settings: firstSettings)
+        let secondBackend = try await signedInDevice(secondDirectory, settings: try defaults(fixture.ownerID))
+        let first = PersonalLayoutStore(directory: firstDirectory.appending(path: "layout"))
+        let second = PersonalLayoutStore(directory: secondDirectory.appending(path: "layout"))
+        first.bind(firstBackend.layoutOwner)
+        second.bind(secondBackend.layoutOwner)
+        try await first.synchronize(using: firstBackend.exchangeLayout)
+        if let expected = ProcessInfo.processInfo.environment["JOURNAL_LAYOUT_RESTORE_REVISION"] {
+            XCTAssertEqual(first.revision.uuidString.lowercased(), expected.lowercased())
+            XCTAssertEqual(first.displayed.micAccent, .purple)
+            XCTAssertEqual(first.displayed.glow, true)
+        }
+        first.preview(try LayoutRequest.parse("Make my mic green and add a subtle effect", current: first.displayed))
+        first.apply()
+        do {
+            try await first.synchronize { owner, pending, bases in
+                let stored = try await firstBackend.exchangeLayout(owner: owner, pending: pending, bases: bases)
+                XCTAssertEqual(stored?.revision, pending?.revision)
+                throw URLError(.networkConnectionLost)
+            }
+            XCTFail("Expected lost acknowledgment")
+        } catch is URLError {}
+        let reopened = PersonalLayoutStore(directory: firstDirectory.appending(path: "layout"))
+        let coldBackend = SupabaseBackup(defaults: firstSettings, client: client(fixture, storageURL: firstDirectory.appending(path: "auth.json")))
+        XCTAssertFalse(coldBackend.signedIn)
+        XCTAssertEqual(coldBackend.layoutOwner, fixture.ownerID)
+        let runtime = JournalAppRuntime(voice: VoiceJournalCoordinator(), supabase: coldBackend,
+                                        consent: AISharingConsent(url: firstDirectory.appending(path: "consent.json")),
+                                        organizer: JournalOrganizationService(),
+                                        profile: PersonalProfileStore(directory: firstDirectory.appending(path: "profile")),
+                                        layout: reopened)
+        await runtime.retryLayoutInBackground()
+        XCTAssertFalse(coldBackend.signedIn)
+        XCTAssertFalse(reopened.hasPendingWrite)
+        try await second.synchronize(using: secondBackend.exchangeLayout)
+        XCTAssertEqual(second.displayed, reopened.displayed)
+        XCTAssertEqual(second.displayed.glow, true)
+        XCTAssertEqual(second.revision, reopened.revision)
+
+        reopened.preview(.purple)
+        reopened.apply()
+        second.preview(.blue)
+        second.apply()
+        try await reopened.synchronize(using: firstBackend.exchangeLayout)
+        try await second.synchronize(using: secondBackend.exchangeLayout)
+        XCTAssertEqual(second.displayed.micAccent, .purple)
+        XCTAssertEqual(second.revision, reopened.revision)
+        second.undo()
+        XCTAssertEqual(second.displayed.micAccent, .blue)
+    }
+
     func testProfileDecisionsBackupRestoreLostReceiptAndCompetingChoice() async throws {
         let fixture=try fixture(),folder=try directory(),db=try database()
         let sdk=client(fixture,storageURL:folder.appending(path:"profile-auth.json"));try await authorize(sdk,fixture:fixture)

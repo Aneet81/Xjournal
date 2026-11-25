@@ -1,6 +1,106 @@
 import XCTest
 
 final class JournalFlowTests: XCTestCase {
+    @MainActor func testPersonalizeTalkMic() {
+        let app = launch()
+        let mic = app.buttons["live-voice-toggle"]
+        func editor() {
+            app.buttons["Settings"].tap()
+            app.buttons["My UI"].tap()
+        }
+        editor()
+        app.textFields.firstMatch.tap()
+        app.textFields.firstMatch.typeText("Make my mic green")
+        app.buttons["Update my UI"].tap()
+        XCTAssertEqual(mic.value as? String, "green")
+        let proof = XCTAttachment(screenshot: app.screenshot())
+        proof.lifetime = .keepAlways
+        add(proof)
+        app.buttons["Apply"].tap()
+        editor()
+        app.textFields.firstMatch.tap()
+        app.textFields.firstMatch.typeText("Make my mic blue")
+        app.buttons["Update my UI"].tap()
+        app.buttons["Cancel"].tap()
+        XCTAssertEqual(mic.value as? String, "green")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(mic.waitForExistence(timeout: 8))
+        XCTAssertEqual(mic.value as? String, "green")
+        editor()
+        let undo = app.buttons["Undo last change"]
+        XCTAssertTrue(app.navigationBars["My UI"].waitForExistence(timeout: 5))
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 5), "Undo must be saved before leaving the editor.")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertNotEqual(mic.value as? String, "green")
+    }
+
+    @MainActor func testMovedControlsAndHiddenTabsRecovery() {
+        let app = launch()
+        #if targetEnvironment(simulator)
+        app.terminate()
+        app.resetAuthorizationStatus(for: .microphone)
+        app.launch()
+        #endif
+        func request(_ command: String) {
+            if !app.buttons["Settings"].isHittable { app.tabBars.buttons["Let’s Talk"].tap() }
+            app.buttons["Settings"].tap()
+            app.buttons["My UI"].tap()
+            app.textFields.firstMatch.tap()
+            app.textFields.firstMatch.typeText(command)
+            app.buttons["Update my UI"].tap()
+            app.buttons["Apply"].tap()
+        }
+        request("Move the mic to Journal")
+        XCTAssertTrue(app.navigationBars["Today’s Journal"].exists)
+        XCTAssertTrue(app.buttons["live-voice-toggle"].exists)
+        #if targetEnvironment(simulator)
+        app.buttons["live-voice-toggle"].tap()
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        XCTAssertTrue(prompt.waitForExistence(timeout: 8))
+        prompt.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Don")).firstMatch.tap()
+        #endif
+        app.tabBars.buttons["Let’s Talk"].tap()
+        XCTAssertFalse(app.buttons["live-voice-toggle"].exists)
+        request("Put the calendar in Let’s Talk")
+        XCTAssertTrue(app.buttons["Previous month"].exists)
+        request("Hide Journal")
+        request("Hide Talk")
+        XCTAssertTrue(app.staticTexts["Both tabs are hidden"].exists)
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.buttons["AI sharing"].exists)
+        app.buttons["My UI"].tap()
+        app.buttons["Reset to original layout"].tap()
+        app.buttons["Apply"].tap()
+        XCTAssertTrue(app.buttons["live-voice-toggle"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].exists)
+    }
+
+    @MainActor func testHiddenReflectionCardRetainsItsSavedText() {
+        let app = launch()
+        let day = dateKey(Calendar.current.date(byAdding: .day, value: -3, to: .now)!)
+        let card = app.staticTexts["read-things i did right-" + day]
+        func edit(_ command: String) {
+            app.tabBars.buttons["Let’s Talk"].tap()
+            app.buttons["Settings"].tap()
+            app.buttons["My UI"].tap()
+            app.textFields.firstMatch.tap()
+            app.textFields.firstMatch.typeText(command)
+            app.buttons["Update my UI"].tap()
+            app.buttons["Apply"].tap()
+        }
+        app.tabBars.buttons["Today’s Journal"].tap()
+        app.buttons["day-" + day].tap()
+        XCTAssertEqual(card.label, "Historical success fixture")
+        edit("Hide Things I did right")
+        XCTAssertFalse(card.exists)
+        edit("Add Things I did right")
+        XCTAssertEqual(card.label, "Historical success fixture")
+    }
+
     @MainActor func testTalkRequiresExplicitAIChoiceAndNotNowKeepsJournalUsable() {
         let app = launch()
         app.buttons["Enable AI conversations"].tap()

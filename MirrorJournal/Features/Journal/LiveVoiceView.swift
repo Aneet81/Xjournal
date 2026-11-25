@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 
 struct LiveVoiceView: View {
+    @Environment(PersonalLayoutStore.self) private var layout
     @Environment(VoiceJournalCoordinator.self) private var voice
     @Environment(AISharingConsent.self) private var consent
     @Environment(JournalAppRuntime.self) private var runtime
@@ -17,12 +18,6 @@ struct LiveVoiceView: View {
         Self.usesLocalMicrophone(sharingAllowed: consent.allowed, connected: voice.offline.connectionAvailable)
     }
     private var canRecordLocally: Bool { voice.savesTalks && runtime.supabase.offlineRecordingScope != nil }
-    private var buttonLabel: String {
-        if voice.offline.active { return "Stop recording" }
-        if voice.isActive { return "End conversation" }
-        return localMode ? "Record on this phone" : "Start conversation"
-    }
-
     private var microphoneStatus: String {
         if voice.isProcessing { return voice.status }
         if voice.isActive { return voice.live.message }
@@ -38,18 +33,34 @@ struct LiveVoiceView: View {
     }
 
     var body: some View {
+        Group {
+            if layout.displayed.shows("calendar", in: .voice, original: .journal) {
+                ScrollView { talkContent }
+            } else { talkContent }
+        }
+        .onChange(of: voice.sourceReviewNoticeKey, initial: true) { _, key in
+            feedback.showSourceReviewIfNeeded(key: key)
+        }
+        .sheet(isPresented: $showAISharing) {
+            NavigationStack { AISharingConsentView() }
+        }
+        .navigationTitle("SELF TALK").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            NavigationLink(value: JournalSettingsRoute.settings) {
+                Image(systemName: "gearshape")
+            }
+            .accessibilityLabel("Settings")
+        }
+    }
+
+    private var talkContent: some View {
         VStack(spacing: 18) {
             Spacer()
-            DayRatingControl()
-            JournalRecordButton(isRecording: voice.isActive, isBusy: voice.live.state == .closing || voice.isProcessing || voice.isFinalizing)
-            {
-                if voice.isActive { Task { await voice.end() } }
-                else if localMode { recordLocally() }
-                else { Task { await voice.start() } }
+            if layout.displayed.shows("rating", in: .voice, original: .voice) { DayRatingControl() }
+            if layout.displayed.shows("mic", in: .voice, original: .voice) {
+                TalkMicButton()
             }
-            .disabled(!voice.isActive && localMode && !canRecordLocally)
-            .accessibilityLabel(buttonLabel)
-            .accessibilityIdentifier("live-voice-toggle")
+            if layout.displayed.shows("calendar", in: .voice, original: .journal) { JournalCalendar() }
             if !voice.offline.active {
                 Text(microphoneStatus)
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -126,18 +137,55 @@ struct LiveVoiceView: View {
             Spacer()
         }
         .padding(24).frame(maxWidth: .infinity)
-        .onChange(of: voice.sourceReviewNoticeKey, initial: true) { _, key in
-            feedback.showSourceReviewIfNeeded(key: key)
+
+    }
+}
+
+struct TalkMicButton: View {
+    @Environment(PersonalLayoutStore.self) private var layout
+    @Environment(VoiceJournalCoordinator.self) private var voice
+    @Environment(AISharingConsent.self) private var consent
+    @Environment(JournalAppRuntime.self) private var runtime
+    @Environment(\.modelContext) private var context
+
+    private var localMode: Bool {
+        LiveVoiceView.usesLocalMicrophone(sharingAllowed: consent.allowed, connected: voice.offline.connectionAvailable)
+    }
+    private var canRecordLocally: Bool { voice.savesTalks && runtime.supabase.offlineRecordingScope != nil }
+    private var buttonLabel: String {
+        if voice.offline.active { return "Stop recording" }
+        if voice.isActive { return "End conversation" }
+        return localMode ? "Record on this phone" : "Start conversation"
+    }
+
+    private func recordLocally() {
+        Task {
+            guard canRecordLocally, !voice.isActive, !voice.isProcessing else { return }
+            await voice.offline.start(context: context, scope: { runtime.supabase.offlineRecordingScope })
         }
-        .sheet(isPresented: $showAISharing) {
-            NavigationStack { AISharingConsentView() }
-        }
-        .navigationTitle("SELF TALK").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            NavigationLink(value: JournalSettingsRoute.settings) {
-                Image(systemName: "gearshape")
+    }
+
+    var body: some View {
+            JournalRecordButton(accent: layout.displayed.micAccent, isRecording: voice.isActive, isBusy: voice.live.state == .closing || voice.isProcessing || voice.isFinalizing)
+            {
+                if voice.isActive { Task { await voice.end() } }
+                else if localMode { recordLocally() }
+                else { Task { await voice.start() } }
             }
-            .accessibilityLabel("Settings")
+            .disabled(!voice.isActive && localMode && !canRecordLocally)
+            .shadow(color: layout.displayed.glow == true ? Color.secondary.opacity(0.35) : .clear, radius: 5)
+            .accessibilityLabel(buttonLabel)
+            .accessibilityValue(layout.displayed.micAccent == .original ? "" : layout.displayed.micAccent.rawValue)
+            .accessibilityIdentifier("live-voice-toggle")
+            .frame(maxWidth: layout.displayed.option("mic.alignment") == nil ? nil : .infinity,
+                   alignment: alignment)
+    }
+
+    private var alignment: Alignment {
+        switch layout.displayed.option("mic.alignment") {
+        case "left": .leading
+        case "right": .trailing
+        default: .center
         }
     }
 }

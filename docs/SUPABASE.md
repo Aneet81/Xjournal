@@ -194,3 +194,13 @@ Default null does not grandfather existing schedules. Claim skips absent/obsolet
 ## One hosted Talk test permit
 
 `journal_private.talk_test_permits` has one row per explicitly armed test UUID, owned by an Auth user (cascade on account deletion). Each permit has an immutable verification or live mode enforced by the claim RPC. The row binds the winning Auth session ID and iPhone Talk UUID as application references. The service-role-only `claim_talk_test_operation` RPC atomically consumes setup and organization claims. Organization additionally requires the setup to have marked the permit ready. In live mode this follows successful cutoff setup, while verify mode exercises the claim without a provider connection. The row contains only the mode, IDs, the permit expiry and claim timestamps. No content, tokens, provider session IDs or journal data are stored. Set an expiry before arming. Expiry denies new claims and preserves the row as evidence against replay. Retain consumed permits through the test and any retry window. The [migration candidate](../supabase/talk_test_permit_candidate.sql) stays outside the active migration directory and seeds no permits. Rollback requires disabling the Talk provider first, then separately authorizing removal of the exact RPC and table.
+
+## Personal layout candidate
+
+Each signed-in user owns one optional layout in `personal_layouts`, keyed by
+`user_id` referencing Auth with cascading deletion. Control IDs in the
+versioned JSON are application identifiers. The iPhone reads its own row on
+sign-in and foreground. Only Apply and Undo queue writes. First creation
+uses insert and later replacements match the previously observed revision.
+A duplicate or uncertain response is checked against the stored revision. A cold background retry checks the previously verified cached account, the current Auth session and enrollment before using the layout endpoint.
+Reset saves the original settings. Journal entries have no dependency on this row.

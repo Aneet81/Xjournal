@@ -14,6 +14,14 @@ Gateway/native consent/account code and release-resource/privacy work are integr
 
 The owner subsequently confirmed that a Talk and typed text both remained visible after closing and reopening the iPhone app. Build identity and cloud acknowledgment for that observation were not checked.
 
+## My UI feature branch
+
+The My UI candidate adds account-specific layout previews, local typed requests, Apply, Cancel, Undo, reset and quiet Supabase retries. Its first Simulator proof exercised the real green Talk mic, canceled a blue preview, reopened the app and restored the original color with Undo. A separate check exercised the original microphone permission path. Moving the microphone to Journal reached the same permission request. Synthetic audio capture produced a readable nonempty recording after End.
+
+Local checks cover temporary previews, atomic file-write failure, account switches, unknown settings, stale acknowledgments, losing a concurrent edit, reopening offline edits, card visibility and existing journal actions. Two iPhone simulators used the real local Supabase service. The second simulator restored the exact revision and appearance saved by the first. The native tests also exercised independent authenticated clients, a lost write response, restore and competing changes through PostgREST. The migration passed local owner/enrollment and conditional-update checks. Independent review identified account binding, restore compatibility, date selection, navigation and editor guidance issues. The branch includes corrections and retains the original voice connection.
+
+Production activation needs separate approval for the additive `personal_layouts` migration. Physical iPhone installation and acoustic acceptance are pending. The tested database and simulator accounts are disposable. See [layout contract](SUPABASE.md#personal-layout-candidate) and [controls](ARCHITECTURE.md#my-ui).
+
 ## Private GPT-Live WebRTC
 
 

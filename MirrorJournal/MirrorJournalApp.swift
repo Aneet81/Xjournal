@@ -136,6 +136,9 @@ struct MirrorJournalApp: App {
                 .padding()
             }
         }
+        .backgroundTask(.appRefresh(JournalAppRuntime.layoutRefreshID)) {
+            await runtime.retryLayoutInBackground()
+        }
         .backgroundTask(.appRefresh(NightlyBackup.identifier)) {
             await performNightlyBackup()
         }

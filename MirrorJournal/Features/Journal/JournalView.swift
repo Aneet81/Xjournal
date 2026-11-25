@@ -9,8 +9,9 @@ struct JournalView: View {
     @Environment(SupabaseBackup.self) private var backend
     @Query(sort: \DailyEntry.date) private var entries: [DailyEntry]
     @Query(sort: \AIFinding.date) private var findings: [AIFinding]
-    @State private var selectedDate: Date? = DateKeys.startOfDay(for: .now)
-    @State private var month = DateKeys.startOfMonth(for: .now)
+    @Environment(JournalCalendarSelection.self) private var selection
+    @Environment(PersonalLayoutStore.self) private var layout
+    private var selectedDate: Date? { selection.date }
     @State private var recordingError: String?
     @State private var showsManualInput = false
     @State private var reflectionError: String?
@@ -28,18 +29,11 @@ struct JournalView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 12) {
-                    CalendarMonthView(
-                        month: month, selectedDate: selectedDate,
-                        ratings: Dictionary(
-                            uniqueKeysWithValues: entries.compactMap { entry in entry.rating.map { (entry.dayKey, $0) }
-                            }),
-                        entryKeys: Set(entries.filter { !$0.labeledText.isEmpty || $0.hasRating }.map(\.dayKey)),
-                        isDateEnabled: { !DateEditPolicy.isFuture($0) },
-                        canShowNextMonth: month < DateKeys.startOfMonth(for: .now),
-                        onSelect: select, onPreviousMonth: { changeMonth(-1) },
-                        onNextMonth: { changeMonth(1) }, onToday: { select(.now) }
-                    )
-                    .id("calendar")
+                    if layout.displayed.shows("mic", in: .journal, original: .voice) { TalkMicButton() }
+                    if layout.displayed.shows("rating", in: .journal, original: .voice) { DayRatingControl() }
+                    if layout.displayed.shows("calendar", in: .journal, original: .journal) {
+                        JournalCalendar()
+                    }
                     if let day=selectedDate.map({DateKeys.dayKey(for:$0)}) {
                         DayRatingControl(dayKey:day)
                     }
@@ -89,7 +83,7 @@ struct JournalView: View {
                     }
                     journalActions
                     historyTable(proxy: proxy)
-                }
+                }.id("journal-top")
             }
             .scrollDismissesKeyboard(.interactively)
             .padding(.horizontal, 12).padding(.vertical, 5)
@@ -100,6 +94,12 @@ struct JournalView: View {
                 if let requestedDay, entries.contains(where: { $0.dayKey == requestedDay }), let date = DateKeys.date(forDayKey: requestedDay) {
                     select(date)
                 }
+                ensureEntry()
+            }
+            .onChange(of: layout.revision) { _, _ in ensureEntry() }
+            .onChange(of: selection.selectionRevision) { _, _ in
+                showsManualInput = false
+                reflectionError = nil
                 ensureEntry()
             }
             .onChange(of: requestedDay) { _, key in
@@ -134,7 +134,7 @@ struct JournalView: View {
             ) { entry in
                 Button {
                     select(entry.displayDate())
-                    proxy.scrollTo("calendar", anchor: .top)
+                    proxy.scrollTo("journal-top", anchor: .top)
                 } label: {
                     HStack(alignment: .top, spacing: 8) {
                         Text(entry.displayDate().formatted(date: .numeric, time: .omitted)).frame(width: 80, alignment: .leading)
@@ -151,15 +151,15 @@ struct JournalView: View {
 
     private func select(_ date: Date) {
         guard !DateEditPolicy.isFuture(date) else { return }
-        selectedDate = DateKeys.startOfDay(for: date)
+        selection.select(date)
         reflectionError = nil
         showsManualInput = false
-        month = DateKeys.startOfMonth(for: date)
         ensureEntry()
     }
 
     @discardableResult
     private func ensureEntry() -> DailyEntry? {
+        guard layout.draft == nil else { return nil }
         if let selectedEntry { return selectedEntry }
         guard let selectedDate, DateEditPolicy.isEditable(selectedDate) else { return nil }
         let key = DateKeys.dayKey(for: selectedDate)
@@ -180,18 +180,64 @@ struct JournalView: View {
         }
     }
 
-    private func changeMonth(_ amount: Int) {
-        guard let next = Calendar.current.date(byAdding: .month, value: amount, to: month),
-            next <= DateKeys.startOfMonth(for: .now)
-        else { return }
-        month = next
-        selectedDate = nil
-        showsManualInput = false
-    }
+}
 
+@MainActor @Observable final class JournalCalendarSelection {
+    private(set) var selectionRevision = 0
+    var date: Date? = DateKeys.startOfDay(for: .now)
+    var month = DateKeys.startOfMonth(for: .now)
+    func select(_ date: Date) {
+        guard !DateEditPolicy.isFuture(date) else { return }
+        selectionRevision += 1
+        self.date = DateKeys.startOfDay(for: date)
+        month = DateKeys.startOfMonth(for: date)
+    }
+    func changeMonth(_ amount: Int) {
+        guard let next = Calendar.current.date(byAdding: .month, value: amount, to: month),
+              next <= DateKeys.startOfMonth(for: .now) else { return }
+        selectionRevision += 1
+        month = next
+        date = nil
+    }
+}
+
+struct JournalCalendar: View {
+    @Environment(PersonalLayoutStore.self) private var layout
+    private var weekly: Bool { layout.displayed.option("calendar.mode") == "week" }
+    private func step(_ amount: Int) {
+        if weekly {
+            let anchor = selection.date ?? selection.month
+            if let day = Calendar.current.date(byAdding: .weekOfYear, value: amount, to: anchor) {
+                selection.select(min(day, .now))
+            }
+        } else { selection.changeMonth(amount) }
+    }
+    private var canAdvance: Bool {
+        if weekly {
+            return !Calendar.current.isDate(selection.date ?? selection.month, equalTo: .now, toGranularity: .weekOfYear)
+        }
+        return selection.month < DateKeys.startOfMonth(for: .now)
+    }
+    @Environment(JournalCalendarSelection.self) private var selection
+    @Query(sort: \DailyEntry.date) private var entries: [DailyEntry]
+    var body: some View {
+                    CalendarMonthView(
+                        month: selection.month, selectedDate: selection.date,
+                        ratings: Dictionary(
+                            uniqueKeysWithValues: entries.compactMap { entry in entry.rating.map { (entry.dayKey, $0) }
+                            }),
+                        entryKeys: Set(entries.filter { !$0.labeledText.isEmpty || $0.hasRating }.map(\.dayKey)),
+                        isDateEnabled: { !DateEditPolicy.isFuture($0) },
+                        canShowNextMonth: canAdvance,
+                        onSelect: { selection.select($0) }, onPreviousMonth: { step(-1) },
+                        onNextMonth: { step(1) }, onToday: { selection.select(.now) }
+                    )
+
+    }
 }
 
 private struct InlineDayView: View {
+    @Environment(PersonalLayoutStore.self) private var layout
     @Bindable var entry: DailyEntry
     let allowsEditing: Bool
     @Environment(\.modelContext) private var context
@@ -285,14 +331,11 @@ private struct InlineDayView: View {
                 hours("Study", path: \.studyHours)
                 hours("Work", path: \.workHours)
             }
-            section("Journal", path: \.journal, height: 220)
-            HStack(alignment: .top, spacing: 5) {
-                section("Learned", path: \.learned, height: 150)
-                section("Tomorrow", path: \.forTomorrow, height: 150)
-            }
-            HStack(alignment: .top, spacing: 5) {
-                section("Things I did right", path: \.didRight, height: 150)
-                section("Things I did wrong", path: \.didWrong, height: 150)
+            section("Journal", path: \.journal, height: layout.displayed.option("journal.height") == "full" ? nil : 220)
+            ForEach(cardRows, id: \.self) { row in
+                HStack(alignment: .top, spacing: 5) {
+                    ForEach(row, id: \.self) { id in reflectionCard(id) }
+                }
             }
         }
         .padding(5)
@@ -364,6 +407,21 @@ private struct InlineDayView: View {
         }.frame(maxWidth: .infinity)
     }
 
+    private var cardRows: [[String]] {
+        let visible = layout.displayed.cards.filter { layout.displayed.option($0 + ".visible") != "hidden" }
+        return stride(from: 0, to: visible.count, by: 2).map { Array(visible[$0..<min($0 + 2, visible.count)]) }
+    }
+
+    @ViewBuilder private func reflectionCard(_ id: String) -> some View {
+        switch id {
+        case "learned": section(layout.displayed.cardTitle(id, original: "Learned"), path: \.learned, height: 150)
+        case "tomorrow": section(layout.displayed.cardTitle(id, original: "Tomorrow"), path: \.forTomorrow, height: 150)
+        case "right": section(layout.displayed.cardTitle(id, original: "Things I did right"), path: \.didRight, height: 150)
+        case "wrong": section(layout.displayed.cardTitle(id, original: "Things I did wrong"), path: \.didWrong, height: 150)
+        default: EmptyView()
+        }
+    }
+
     private func hours(_ title: String, path: ReferenceWritableKeyPath<DailyEntry, String>) -> some View {
         HStack {
             Text(title).font(.caption).foregroundStyle(.secondary)
@@ -384,14 +442,14 @@ private struct InlineDayView: View {
         }.padding(5).frame(maxWidth: .infinity)
     }
 
-    private func section(_ title: String, path: ReferenceWritableKeyPath<DailyEntry, String>, height: CGFloat)
+    private func section(_ title: String, path: ReferenceWritableKeyPath<DailyEntry, String>, height: CGFloat?)
         -> some View
     {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
-                if title == "Journal", DateEditPolicy.isEditable(dayKey: entry.dayKey) {
+                if path == \DailyEntry.journal, DateEditPolicy.isEditable(dayKey: entry.dayKey) {
                     Button {
                         addition = ""; additionSection = .journal; saveError = nil; showsAddition = true
                     } label: { Image(systemName: "plus") }
@@ -399,7 +457,18 @@ private struct InlineDayView: View {
                     .accessibilityIdentifier("add-to-journal")
                 }
             }
-            ScrollView(.vertical) {
+            if height == nil {
+                sectionText(title, path: path).fixedSize(horizontal: false, vertical: true)
+            } else {
+                ScrollView(.vertical) { sectionText(title, path: path) }
+                    .scrollIndicators(.visible).scrollBounceBehavior(.basedOnSize)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading).frame(height: height).padding(5)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    @ViewBuilder private func sectionText(_ title: String, path: ReferenceWritableKeyPath<DailyEntry, String>) -> some View {
                 if editable {
                     TextField("—", text: binding(path), axis: .vertical)
                         .accessibilityIdentifier("day-" + title.lowercased())
@@ -408,10 +477,6 @@ private struct InlineDayView: View {
                         .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                         .accessibilityIdentifier("read-\(title.lowercased())-\(entry.dayKey)")
                 }
-            }.scrollIndicators(.visible).scrollBounceBehavior(.basedOnSize)
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading).frame(height: height).padding(5)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func binding(_ path: ReferenceWritableKeyPath<DailyEntry, String>) -> Binding<String> {
