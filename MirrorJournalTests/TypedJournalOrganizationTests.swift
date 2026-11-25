@@ -33,6 +33,36 @@ import SwiftData
         XCTAssertNil(entry.typedOrganizationData)
         XCTAssertEqual(entry.learned, "I learned patience.")
     }
+    func testTodayFirstAdditionRemainsEligibleAfterAnotherAppend() async throws {
+        let (db, entry) = try fixture()
+        let today = Date.now
+        entry.dayKey = DateKeys.dayKey(for: today)
+        let persist = { (try? db.mainContext.save()) != nil }
+        XCTAssertTrue(TypedJournalOrganization.save("First.", section: .journal, entry: entry,
+                                                    owner: "owner", trackJournalVersion: true, persist: persist))
+        let state = try TypedJournalOrganization.state(entry)
+        XCTAssertEqual(state.savedJournalVersions?.count, 1)
+        XCTAssertNotEqual(state.jobs.first?.journalSnapshot, true)
+        XCTAssertTrue(TypedJournalOrganization.save("Second.", section: .journal, entry: entry,
+                                                    owner: "owner", trackJournalVersion: true, persist: persist))
+
+        let runner = TypedJournalOrganization()
+        var sources: [String] = []
+        for _ in 0..<2 {
+            await runner.pump(context: db.mainContext, sharingAllowed: { true }, scope: { "owner" },
+                              stamp: { "lease" }, idle: { true }, organize: { source in
+                sources.append(source)
+                var result = self.fields()
+                result.learned = source == "User: First." ? "First takeaway." : "Second takeaway."
+                return result
+            }, backup: {})
+        }
+        XCTAssertEqual(sources, ["User: First.", "User: Second."])
+        XCTAssertEqual(entry.journal, "First.\nSecond.")
+        XCTAssertEqual(entry.learned, "First takeaway.\nSecond takeaway.")
+        XCTAssertTrue(try TypedJournalOrganization.state(entry).jobs.isEmpty)
+    }
+
     func testYesterdaySaveQueuesExistingTextOnceAcrossRetryAndCompletion() async throws {
         let (db, entry) = try fixture()
         entry.journal = "  Existing exact journal.\nI watered my plant.  "

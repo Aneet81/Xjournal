@@ -48,7 +48,7 @@ import SwiftData
             entry.manualEditVersionsData = versions
             return false
         }
-        if trackJournalVersion && (isYesterday(entry.dayKey) || entry.journal.isEmpty) {
+        if trackJournalVersion && isYesterday(entry.dayKey) {
             return ManualJournalEdit.append(text, to: section, entry: entry) {
                 do {
                     if try enrollJournalSnapshot(entry: entry, owner: owner, now: .now, persist: persist) { return true }
@@ -61,7 +61,12 @@ import SwiftData
             var state = try state(entry)
             let current=entry[keyPath:section.path]
             let source=current.isEmpty ? text : current+"\n"+text
-            state.jobs.append(Job(id:UUID(),owner:owner,section:section.rawValue,text:text,createdAt:.now,prefixBytes:source.utf8.count,prefixHash:digest(Data(source.utf8)),editVersions:try ManualJournalEdit.editVersions(entry)))
+            let hash = digest(Data(source.utf8))
+            if trackJournalVersion && current.isEmpty {
+                // Record the exact version without making this append job require whole-journal equality.
+                state.savedJournalVersions = (state.savedJournalVersions ?? []).union([owner + ":" + hash])
+            }
+            state.jobs.append(Job(id:UUID(),owner:owner,section:section.rawValue,text:text,createdAt:.now,prefixBytes:source.utf8.count,prefixHash:hash,editVersions:try ManualJournalEdit.editVersions(entry)))
             try store(state,in:entry)
             guard ManualJournalEdit.append(text,to:section,entry:entry,save:persist) else {
                 entry.typedOrganizationData=old; return false
