@@ -2,7 +2,7 @@
 
 **Document purpose:** Help the owner understand what the code does, what changed, and what the change means when they work on the app. Use plain English that makes sense on the first read.
 
-Name what each part of the app does and explain events in the order they happen. Say exactly what a change does or what a test checks. Include a file or function name when it helps the owner find the code.
+Use everyday words in updates, questions, and final replies. Avoid technical terms unless the owner asks for them. Lead with what happened and what it means for the owner, then explain any remaining step in plain language. When the owner needs to find something, use its exact on-screen label or provide a clearly named link.
 
 ## Original response
 
