@@ -12,23 +12,24 @@ extension LogWakeUpIntent: ForegroundContinuableIntent {}
 
 @MainActor enum WakeUpLogging {
     static let notificationPrefix = "wake-up."
-    struct Saved: Equatable { let day: String; let displayTime: String; let timestamp: Date? }
+    struct Saved: Equatable {
+        let day: String
+        let displayTime: String
+        let timestamp: Date?
+        let alreadySaved: Bool
+
+        var confirmationTitle: String {
+            alreadySaved ? "Wake time already saved at " + displayTime : "Woke-up at " + displayTime
+        }
+    }
 
     static func install(container: ModelContainer) {
-        WakeUpBridge.edit = { intent, day in
-            try await intent.requestToContinueInForeground()
-            WakeEditor.shared.day = day
-        }
         WakeUpBridge.save = { date, calendar in
             try await record(date: date, calendar: calendar, context: container.mainContext) { saved in
-                if WakeUpControlReceipt.quietFocus, #available(iOS 18.0, *) {
+                if #available(iOS 18.0, *) {
                     do {
-                        try WakeUpControlReceipt.publish(date: date, calendar: calendar)
+                        try WakeUpControlReceipt.publish(date: date, calendar: calendar, alreadySaved: saved.alreadySaved)
                         ControlCenter.shared.reloadControls(ofKind: WakeUpControlReceipt.kind)
-                        Task {
-                            do { try await Task.sleep(for: .seconds(WakeUpControlReceipt.confirmationSeconds)) } catch { return }
-                            ControlCenter.shared.reloadControls(ofKind: WakeUpControlReceipt.kind)
-                        }
                     } catch {
                         WakeUpDiagnostics.log.error("Wake-up control receipt unavailable")
                     }
@@ -41,7 +42,7 @@ extension LogWakeUpIntent: ForegroundContinuableIntent {}
                     return
                 }
                 let content = UNMutableNotificationContent()
-                content.title = "Woke-up at \(saved.displayTime)"
+                content.title = saved.confirmationTitle
                 content.categoryIdentifier = WakeEditor.category
                 content.sound = .default
                 content.interruptionLevel = .active
@@ -82,7 +83,7 @@ extension LogWakeUpIntent: ForegroundContinuableIntent {}
         if !entry.wakeUp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // Ensure an unsaved foreground edit is durable before confirming it.
             try (persist ?? { try context.save() })()
-            return Saved(day: day, displayTime: entry.wakeUp, timestamp: entry.wakeCapturedAt)
+            return Saved(day: day, displayTime: entry.wakeUp, timestamp: entry.wakeCapturedAt, alreadySaved: true)
         }
         let old = (entry.wakeUp, entry.wakeCapturedAt, entry.updatedAt, entry.needsCloudSync, entry.manualEditVersionsData)
         if existing == nil { context.insert(entry) }
@@ -103,7 +104,7 @@ extension LogWakeUpIntent: ForegroundContinuableIntent {}
             if existing == nil { context.delete(entry) }
             throw error
         }
-        return Saved(day: day, displayTime: entry.wakeUp, timestamp: entry.wakeCapturedAt)
+        return Saved(day: day, displayTime: entry.wakeUp, timestamp: entry.wakeCapturedAt, alreadySaved: false)
     }
 }
 

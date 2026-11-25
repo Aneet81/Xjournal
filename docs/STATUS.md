@@ -14,9 +14,11 @@ Gateway/native consent/account code and release-resource/privacy work are integr
 
 The owner subsequently confirmed that a Talk and typed text both remained visible after closing and reopening the iPhone app. Build identity and cloud acknowledgment for that observation were not checked.
 
+The owner confirmed that everyday hosted Let’s Talk works on their account and saves entries. They also confirmed the new Journal organization behavior on their phone. These are owner observations. The exact app build, hosted revision, and fresh-install hosted restore were not checked for this report. The withdrawn demo audio cleanup is outside current delivery work.
+
 ## Lock Screen wake-up candidate
 
-Build 60 was verified installed on the owner’s phone. The owner confirmed saving with build 59. The subsequent edit action on PR #41 targets the saved journal day from the confirmation or Today’s Journal. Locked Focus transitions, timed redraw and phone acceptance of the editor remain pending.
+The owner confirmed wake-up saving worked and requested clear feedback on a repeat hold in both regular and quiet Focus modes. The local follow-up preserves the recorded time, shares the same saved state between modes, and uses Focus only to suppress the notification. The follow-up has not been installed. Earlier builds offered Edit directly from the temporary quiet control; the new control confirms repeats instead. Edit remains in Today’s Journal and on the regular confirmation notification.
 
 
 ### Earlier build evidence
@@ -28,7 +30,7 @@ The owner requested a combined replacement after build 51 omitted wake-up Settin
 
 On November 24 the owner reported “I’m up” stopped working. A fresh phone query failed at the wireless pairing tunnel, so the current installed build and failed action are unverified. The follow-up separates committed journal saves from notification submission failures and adds fixed unified-log events under `WakeUpControl` for intent entry, missing storage binding, save outcome and notification outcome. The logs contain no wake times or journal contents. Notification submission does not establish Lock Screen delivery. A device retry with this instrumentation is still needed to identify the failing stage.
 
-During earlier device testing, the owner reported that the Lock Screen action left Wake blank. The subsequent implementation uses a date-only App Group receipt for the saved checkmark after the SwiftData write. The app provides the intent's save and edit handlers. The journal stays in its existing store. Device signing requires the same App Group on the app and widget. The remaining build-60 acceptance checks are listed above.
+During earlier device testing, the owner reported that the Lock Screen action left Wake blank. The subsequent implementation uses a date-only App Group receipt for the saved checkmark after the SwiftData write. The app provides the intent's save and edit handlers. The journal stays in its existing store. Device signing requires the same App Group on the app and widget. See the current device check above.
 
 ## Private GPT-Live WebRTC
 

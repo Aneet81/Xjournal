@@ -5,9 +5,13 @@ import WidgetKit
 @available(iOS 18.0, *)
 struct WakeUpControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
-        StaticControlConfiguration(kind: WakeUpControlReceipt.kind, provider: WakeUpValueProvider()) { saved in
-            ControlWidgetButton(action: LogWakeUpIntent(editDay: saved ? Date.now.ISO8601Format(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()) : nil)) {
-                Label(saved ? "Edit time" : "I’m up", systemImage: saved ? "checkmark.circle.fill" : "sunrise.fill")
+        StaticControlConfiguration(kind: WakeUpControlReceipt.kind, provider: WakeUpValueProvider()) { state in
+            ControlWidgetButton(action: LogWakeUpIntent()) {
+                switch state {
+                case .ready: Label("I’m up", systemImage: "sunrise.fill")
+                case .saved: Label("Wake time saved", systemImage: "checkmark.circle.fill")
+                case .alreadySaved: Label("Already saved", systemImage: "checkmark.circle")
+                }
             }
         }
         .displayName("I’m up")
@@ -18,9 +22,9 @@ struct WakeUpControl: ControlWidget {
 
 @available(iOS 18.0, *)
 private struct WakeUpValueProvider: ControlValueProvider {
-    let previewValue = false
+    let previewValue = WakeUpControlReceipt.State.ready
 
-    func currentValue() async throws -> Bool {
-        WakeUpControlReceipt.quietFocus && WakeUpControlReceipt.isSavedToday()
+    func currentValue() async throws -> WakeUpControlReceipt.State {
+        WakeUpControlReceipt.currentState()
     }
 }

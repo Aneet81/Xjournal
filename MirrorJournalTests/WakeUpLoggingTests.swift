@@ -13,7 +13,11 @@ import SwiftData
         let db = try store(), date = Date(timeIntervalSince1970: 1_800_000_000.125)
         let first = try WakeUpLogging.save(date: date, calendar: calendar, context: db.mainContext)
         let repeatSave = try WakeUpLogging.save(date: date.addingTimeInterval(120), calendar: calendar, context: db.mainContext)
-        XCTAssertEqual(first, repeatSave)
+        XCTAssertEqual(first.timestamp, repeatSave.timestamp)
+        XCTAssertEqual(first.displayTime, repeatSave.displayTime)
+        XCTAssertFalse(first.alreadySaved)
+        XCTAssertTrue(repeatSave.alreadySaved)
+        XCTAssertEqual(repeatSave.confirmationTitle, "Wake time already saved at " + first.displayTime)
         let entries = try db.mainContext.fetch(FetchDescriptor<DailyEntry>())
         XCTAssertEqual(entries.count, 1); XCTAssertEqual(entries.first?.wakeCapturedAt, date)
         XCTAssertEqual(entries.first?.wakeUp, first.displayTime)
@@ -24,10 +28,14 @@ import SwiftData
         try db.mainContext.save()
         XCTAssertTrue(try db.mainContext.fetch(FetchDescriptor<DailyEntry>()).isEmpty)
     }
-    func testConfirmationExpiresAfterTenSeconds() {
-        let published = Date(timeIntervalSince1970: 1000)
-        XCTAssertTrue(WakeUpControlReceipt.confirmationVisible(published: published, now: published.addingTimeInterval(9.9)))
-        XCTAssertFalse(WakeUpControlReceipt.confirmationVisible(published: published, now: published.addingTimeInterval(10)))
+    func testSharedReceiptShowsSavedAndRepeatRegardlessOfFocus() {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let stamp = WakeUpControlReceipt.dayStamp(for: date, calendar: calendar)
+        XCTAssertEqual(WakeUpControlReceipt.state(for: Data(stamp.utf8), date: date, calendar: calendar), .saved)
+        let repeatReceipt = Data((stamp + ":repeat").utf8)
+        XCTAssertEqual(WakeUpControlReceipt.state(for: repeatReceipt, date: date, calendar: calendar), .alreadySaved)
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: date)!
+        XCTAssertEqual(WakeUpControlReceipt.state(for: repeatReceipt, date: tomorrow, calendar: calendar), .ready)
     }
 
     func testControlReceiptExpiresAtLocalMidnight() throws {
