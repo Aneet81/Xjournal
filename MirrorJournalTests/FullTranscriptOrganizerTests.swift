@@ -22,7 +22,9 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         XCTAssertEqual(payload["instructions"] as? String, FullTranscriptOrganizer.instructions)
         XCTAssertFalse(payload["store"] as? Bool ?? true)
         XCTAssertNil(payload["max_output_tokens"]) // No inherited 8,000-token truncation cap.
-        XCTAssertTrue(FullTranscriptOrganizer.instructions.contains("Do not rewrite, paraphrase, summarize, correct grammar or omit details."))
+        XCTAssertTrue(FullTranscriptOrganizer.instructions.contains("The Journal keeps every user utterance verbatim in order."))
+        XCTAssertTrue(FullTranscriptOrganizer.instructions.contains("takeaways in your own words"))
+        XCTAssertTrue(FullTranscriptOrganizer.instructions.contains("Leave a field empty if the user did not supply evidence for it."))
         for absent in ["sentence_ids", "CONVERSATION_FOR_CONTEXT_ONLY", "JOURNAL_DATE", "USER_SENTENCES"] {
             XCTAssertFalse(String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self).contains(absent))
         }
@@ -279,7 +281,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             try captions(voice,talk)
             await voice.closed(confirmed:true,conversation:talk)
             XCTAssertEqual(backups,1)
-            XCTAssertEqual(voice.savedDay == nil,text.isEmpty)
+            XCTAssertNotNil(voice.savedDay)
             await voice.recoverPending();await voice.resumeAcknowledgedOrganization()
             XCTAssertEqual(backups,1,"Do not replay a completed application just to trigger backup")
         }
@@ -294,44 +296,50 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         await voice.closed(confirmed:true,conversation:talk)
         XCTAssertFalse(talk.applied);XCTAssertEqual(backups,0)
     }
-    func testEmptyOrganizerResultPreservesRawSessionAndReportsNoJournalAdditionWithoutRetry() async throws {
+    func testEmptyOrganizerResultStillSavesVerbatimJournalWithoutRetry() async throws {
         let (db,talk,capture,folder)=try fixture()
         var calls=0
         let existing=DailyEntry(date:talk.date);existing.journal="Existing journal wording.";existing.didRight="Existing highlight."
         db.mainContext.insert(existing);try db.mainContext.save()
-        let previousUpdate=existing.updatedAt
         let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
             organizeTranscript:{_ in calls += 1;return self.fields("")})
         resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
         try captions(voice,talk)
         await voice.closed(confirmed:true,conversation:talk)
         XCTAssertTrue(talk.applied);XCTAssertEqual(calls,1)
-        XCTAssertNil(voice.savedDay,"Empty organization must not navigate to an unchanged journal")
-        XCTAssertEqual(voice.idleMessage,"Conversation saved. No new journal content was added.")
+        XCTAssertNotNil(voice.savedDay,"The exact user transcript is journal content")
+        XCTAssertEqual(voice.idleMessage,"Journal organized and saved on this phone")
         XCTAssertNil(voice.conversationError);XCTAssertFalse(voice.organizationNeedsRetry)
-        XCTAssertEqual(existing.journal,"Existing journal wording.");XCTAssertEqual(existing.didRight,"Existing highlight.")
-        XCTAssertEqual(existing.updatedAt,previousUpdate)
+        XCTAssertEqual(existing.journal,"Existing journal wording.\nI tried. I tried.");XCTAssertEqual(existing.didRight,"Existing highlight.")
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
         XCTAssertTrue(try capture.transcriptPackage(sessionID:talk.id).transcript.contains("I tried. I tried."))
         await voice.recoverPending();await voice.resumeAcknowledgedOrganization()
         XCTAssertEqual(calls,1,"A valid empty response must not create a paid retry loop")
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),1)
     }
-    func testNewNonemptyResultReplacesPreviousEmptyCompletionFeedback() async throws {
+    func testOrganizerCannotRewriteVerbatimJournalOrRepurposeManualClear() async throws {
         let (db,talk,capture,folder)=try fixture()
-        var result=fields("")
-        let voice=VoiceJournalCoordinator(recoveryDirectory:folder.appending(path:"recovery"),turnCapture:capture,
-            organizeTranscript:{_ in result})
-        resumeConfigure(voice,db,capture,upload:{$0.session_payload.revision})
-        try captions(voice,talk);await voice.closed(confirmed:true,conversation:talk)
-        XCTAssertNil(voice.savedDay)
-        let second=VoiceConversation(date:.now);second.isJournalSession=true
-        db.mainContext.insert(second);try db.mainContext.save()
-        capture.begin(id:second.id,startedAt:second.startedAt,dayKey:try VoiceConversationStore.resolveDayKey(for:second,context:db.mainContext))
-        result=fields("I tried. I tried.")
-        try captions(voice,second);await voice.closed(confirmed:true,conversation:second)
-        XCTAssertNotNil(voice.savedDay)
-        XCTAssertEqual(voice.idleMessage,"Journal organized and saved on this phone")
+        let entry = DailyEntry(date: talk.date)
+        entry.learned = "Earlier lesson."
+        db.mainContext.insert(entry); try db.mainContext.save()
+        let voice = VoiceJournalCoordinator(recoveryDirectory: folder.appending(path: "recovery"), turnCapture: capture,
+            organizeTranscript: { _ in
+                XCTAssertTrue(ManualJournalEdit.recordEdit("learned", entry: entry))
+                entry.learned = ""
+                try db.mainContext.save()
+                var result = self.fields("Model rewritten wording.")
+                result.learned = "AI lesson."
+                result.didRight = "Kept trying."
+                return result
+            })
+        resumeConfigure(voice, db, capture, upload: { $0.session_payload.revision })
+        try captions(voice, talk)
+        await voice.closed(confirmed: true, conversation: talk)
+        await voice.recoverPending()
+        XCTAssertEqual(entry.journal, "I tried. I tried.")
+        XCTAssertEqual(entry.learned, "")
+        XCTAssertEqual(entry.didRight, "Kept trying.")
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
     }
     func testEmptyOrganizerFeedbackIsTransientAndDoesNotClaimSuccessAfterRelaunch() async throws {
         let (db,talk,capture,folder)=try fixture()
@@ -622,6 +630,100 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         XCTAssertEqual(talk.state,"awaitingTranscriptAck")
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()),0)
     }
+    func testWebRTCTalkEndSavesJournalExactlyOnce() async throws {
+        try await checkWebRTCJournalSave(interrupted: false)
+    }
+
+    func testInterruptedWebRTCTalkSavesCapturedCaptionsWithoutAudioRecovery() async throws {
+        try await checkWebRTCJournalSave(interrupted: true)
+    }
+
+    func testHostedWebRTCTalkOrganizationCanRetryWithoutDuplicateEntry() async throws {
+        try await checkWebRTCJournalSave(interrupted: false, hostedRetry: true)
+    }
+
+    func testHostedWebRTCRequiresBothEndpointsFromConfiguredProject() {
+        let project = "https://test-project.supabase.co"
+        let setup = project + "/functions/v1/gpt-live-webrtc"
+        let organizer = project + "/functions/v1/organize-talk"
+        XCTAssertEqual(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: organizer, project: project)?.setup.absoluteString, setup)
+        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: nil, project: project))
+        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: nil, organization: organizer, project: project))
+        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: organizer + "?extra=1", project: project))
+        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: organizer, project: "https://other.supabase.co"))
+        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: "https://mac.local/functions/v1/gpt-live-webrtc", organization: organizer, project: project))
+    }
+
+    private func checkWebRTCJournalSave(interrupted: Bool, hostedRetry: Bool = false) async throws {
+        try await withSyntheticAIConsent {
+            let folder = FileManager.default.temporaryDirectory.appending(path: "mock-webrtc-" + UUID().uuidString)
+            folders.append(folder)
+            let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            let capture = ConversationTurnCapture(enabled: true, directory: folder.appending(path: "capture"))
+            let connection = MockLiveWebRTC()
+            var calls: [String] = []
+            let voice = VoiceJournalCoordinator(
+                recoveryDirectory: folder.appending(path: "recovery"),
+                transcribeAudio: { _, _ in XCTFail("WebRTC has no local audio file"); return "" }, turnCapture: capture,
+                organizeTranscript: { text in calls.append(text); return self.fields("I tested the journal.") }
+            )
+            var packages: [SessionTranscript] = []
+            if hostedRetry {
+                voice.organizeHostedTalk = { package in
+                    packages.append(package)
+                    if packages.count == 1 { throw URLError(.timedOut) }
+                    return self.fields("I tested the journal.")
+                }
+            }
+            voice.webRTCSetup = LiveWebRTCSetup(makeTransport: { connection }) { offer, settings, validate in
+                try validate()
+                XCTAssertEqual(offer, "mock-offer")
+                XCTAssertNotNil(settings["instructions"])
+                return "mock-answer"
+            }
+            voice.configure(context: db.mainContext, persistence: JournalPersistence(), syncTurns: { _ in
+                await capture.sync(owner: "synthetic-owner", drainClosed: true,
+                                   immutableSessionStorage: true, storageVersion: 4) { $0.session_payload.revision }
+            })
+            await voice.start(microphonePermission: { true })
+            for _ in 0..<100 where voice.live.state != .listening { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(voice.live.state, .listening)
+            connection.emit(["type": "session.input_transcript.delta", "event_id": "user",
+                             "delta": "I tested the journal.", "start_ms": 0, "end_ms": 100])
+            connection.emit(["type": "session.output_transcript.delta", "event_id": "assistant",
+                             "delta": "It worked.", "start_ms": 200, "end_ms": 300])
+            if interrupted {
+                connection.disconnect()
+            } else {
+                await voice.end()
+                await voice.end()
+            }
+            let terminal: LiveVoiceSession.State = interrupted ? .failed : .ended
+            for _ in 0..<100 where voice.isFinalizing || voice.live.state != terminal {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            await voice.recoverPending(explicitRetry: true)
+            XCTAssertEqual(voice.live.state, terminal)
+            XCTAssertEqual(connection.commands, interrupted ? ["session.commentary.append"] : ["session.commentary.append", "session.close"])
+            if !interrupted { XCTAssertTrue(connection.microphoneMuted) }
+            XCTAssertEqual(connection.closeCount, 1)
+            if hostedRetry {
+                await voice.recoverPending(explicitRetry: true)
+                XCTAssertTrue(calls.isEmpty)
+                XCTAssertEqual(packages.count, 2)
+                XCTAssertEqual(packages.first, packages.last)
+                XCTAssertEqual(packages.last?.transcript, "User: I tested the journal.\nAssistant: It worked.")
+            } else {
+                XCTAssertEqual(calls, ["User: I tested the journal.\nAssistant: It worked."])
+            }
+            let entries = try db.mainContext.fetch(FetchDescriptor<DailyEntry>())
+            XCTAssertEqual(entries.count, 1)
+            XCTAssertEqual(entries.first?.journal, "I tested the journal.")
+            XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<VoiceJournalContribution>()), 1)
+            XCTAssertEqual(try XCTUnwrap(db.mainContext.fetch(FetchDescriptor<VoiceConversation>()).first).closeConfirmed, !interrupted)
+        }
+    }
+
     func testNormalEndUsesOneExactAcknowledgedDialogueAndNeverTranscribesAudio() async throws {
         let (db, talk, capture, folder) = try fixture()
         var inputs: [String] = [], uploaded: [SessionTranscript] = []
@@ -680,5 +782,38 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         XCTAssertEqual(reopened.record(talk.id)?.finalTranscript, package)
         XCTAssertEqual(reopened.record(talk.id)?.recoveryAppend?.text, recovered)
         XCTAssertFalse(reopened.eligibleForTranscriptCleanup(try XCTUnwrap(reopened.record(talk.id))))
+    }
+}
+
+
+@MainActor
+private final class MockLiveWebRTC: LiveWebRTCTransport {
+    let events: AsyncThrowingStream<Data, Error>
+    private let continuation: AsyncThrowingStream<Data, Error>.Continuation
+    private(set) var commands: [String] = []
+    private(set) var microphoneMuted = false
+    private(set) var closeCount = 0
+
+    init() { (events, continuation) = AsyncThrowingStream.makeStream() }
+    func start(exchange: (String) async throws -> String) async throws {
+        let answer = try await exchange("mock-offer")
+        XCTAssertEqual(answer, "mock-answer")
+        emit(["type": "session.started", "session": ["id": "mock-session"]])
+    }
+    func send(_ data: Data) throws {
+        let event = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let type = try XCTUnwrap(event["type"] as? String)
+        commands.append(type)
+        if type == "session.close" {
+            emit(["type": "session.closed"])
+            emit(["type": "session.closed"])
+        }
+    }
+    func disconnect() { continuation.finish(throwing: URLError(.networkConnectionLost)) }
+    func muteMicrophone() { microphoneMuted = true }
+    func close() { closeCount += 1; continuation.finish() }
+    func emit(_ event: [String: Any]) {
+        do { continuation.yield(try JSONSerialization.data(withJSONObject: event)) }
+        catch { continuation.finish(throwing: error) }
     }
 }

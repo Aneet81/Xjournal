@@ -33,6 +33,94 @@ import SwiftData
         XCTAssertNil(entry.typedOrganizationData)
         XCTAssertEqual(entry.learned, "I learned patience.")
     }
+    func testTodayFirstAdditionRemainsEligibleAfterAnotherAppend() async throws {
+        let (db, entry) = try fixture()
+        let today = Date.now
+        entry.dayKey = DateKeys.dayKey(for: today)
+        let persist = { (try? db.mainContext.save()) != nil }
+        XCTAssertTrue(TypedJournalOrganization.save("First.", section: .journal, entry: entry,
+                                                    owner: "owner", trackJournalVersion: true, persist: persist))
+        let state = try TypedJournalOrganization.state(entry)
+        XCTAssertEqual(state.savedJournalVersions?.count, 1)
+        XCTAssertNotEqual(state.jobs.first?.journalSnapshot, true)
+        XCTAssertTrue(TypedJournalOrganization.save("Second.", section: .journal, entry: entry,
+                                                    owner: "owner", trackJournalVersion: true, persist: persist))
+
+        let runner = TypedJournalOrganization()
+        var sources: [String] = []
+        for _ in 0..<2 {
+            await runner.pump(context: db.mainContext, sharingAllowed: { true }, scope: { "owner" },
+                              stamp: { "lease" }, idle: { true }, organize: { source in
+                sources.append(source)
+                var result = self.fields()
+                result.learned = source == "User: First." ? "First takeaway." : "Second takeaway."
+                return result
+            }, backup: {})
+        }
+        XCTAssertEqual(sources, ["User: First.", "User: Second."])
+        XCTAssertEqual(entry.journal, "First.\nSecond.")
+        XCTAssertEqual(entry.learned, "First takeaway.\nSecond takeaway.")
+        XCTAssertTrue(try TypedJournalOrganization.state(entry).jobs.isEmpty)
+    }
+
+    func testYesterdaySaveQueuesExistingTextOnceAcrossRetryAndCompletion() async throws {
+        let (db, entry) = try fixture()
+        entry.journal = "  Existing exact journal.\nI watered my plant.  "
+        let persist = { (try? db.mainContext.save()) != nil }
+        let save = { try TypedJournalOrganization.saveYesterdayJournal(entry: entry, owner: "owner", persist: persist) }
+        XCTAssertTrue(try save())
+        XCTAssertFalse(try save())
+        let runner = TypedJournalOrganization()
+        let now = Date.now
+        var calls = 0
+        await runner.pump(context: db.mainContext, sharingAllowed: { true }, scope: { "owner" },
+                          stamp: { "lease" }, idle: { true }, now: now, organize: { text in
+            calls += 1
+            XCTAssertEqual(text, "User: " + entry.journal)
+            throw URLError(.notConnectedToInternet)
+        }, backup: {})
+        XCTAssertFalse(try save())
+        await runner.pump(context: db.mainContext, sharingAllowed: { true }, scope: { "owner" },
+                          stamp: { "lease" }, idle: { true }, now: now.addingTimeInterval(61), organize: { _ in
+            calls += 1
+            return self.fields()
+        }, backup: {})
+        XCTAssertFalse(try save())
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(entry.learned, "I learned patience.")
+        XCTAssertEqual(entry.journal, "  Existing exact journal.\nI watered my plant.  ")
+        XCTAssertTrue(try TypedJournalOrganization.state(entry).jobs.isEmpty)
+    }
+
+    func testChangedYesterdaySnapshotAndManualHighlightAreProtected() async throws {
+        let (db, entry) = try fixture()
+        entry.journal = "Earlier source."
+        let persist = { (try? db.mainContext.save()) != nil }
+        XCTAssertTrue(try TypedJournalOrganization.saveYesterdayJournal(entry: entry, owner: "owner", persist: persist))
+        let runner = TypedJournalOrganization()
+        var idle = true
+        await runner.pump(context: db.mainContext, sharingAllowed: { true }, scope: { "owner" },
+                          stamp: { "lease" }, idle: { idle }, organize: { _ in
+            entry.journal += " New version."
+            XCTAssertTrue(try TypedJournalOrganization.saveYesterdayJournal(entry: entry, owner: "owner", persist: persist))
+            XCTAssertTrue(ManualJournalEdit.recordEdit("learned", entry: entry))
+            entry.learned = "My edit."
+            idle = false
+            return self.fields()
+        }, backup: { XCTFail("Old snapshot must not apply") })
+        XCTAssertEqual(entry.journal, "Earlier source. New version.")
+        XCTAssertEqual(entry.learned, "My edit.")
+        idle = true
+        await runner.pump(context: db.mainContext, sharingAllowed: { true }, scope: { "owner" },
+                          stamp: { "lease" }, idle: { true }, organize: { text in
+            XCTAssertEqual(text, "User: Earlier source. New version.")
+            return self.fields()
+        }, backup: {})
+        XCTAssertEqual(entry.learned, "My edit.")
+        XCTAssertEqual(entry.didRight, "I watered my plant.")
+        XCTAssertTrue(try TypedJournalOrganization.state(entry).jobs.first?.held == true)
+    }
+
     func testExplicitExistingEntryEnrollmentIsOwnerCheckedAndOnlyOnce() async throws {
         let (db,e)=try fixture();e.dayKey="2026-11-11";e.journal="Existing exact journal.";try db.mainContext.save()
         XCTAssertThrowsError(try TypedJournalOrganization.enqueueExistingJournal(entry:e,expectedOwner:"owner",owner:"other",context:db.mainContext))
@@ -145,11 +233,11 @@ import SwiftData
         await runner.pump(context:db.mainContext,sharingAllowed:{true},scope:{"owner"},stamp:{"lease"},idle:{true},organize:{_ in self.fields()},backup:{})
         XCTAssertNil(e.typedOrganizationData)
     }
-    func testDelayedCompletionKeepsOriginalDateAndSelectedSection() async throws {
+    func testManualHighlightDoesNotBecomeJournalSource() async throws {
         let (db,e)=try fixture();let day=e.dayKey
         XCTAssertTrue(TypedJournalOrganization.save("Original lesson.",section:.learned,entry:e,owner:"owner",persist:{(try? db.mainContext.save()) != nil}))
-        await TypedJournalOrganization().pump(context:db.mainContext,sharingAllowed:{true},scope:{"owner"},stamp:{"lease"},idle:{true},now:Date.now.addingTimeInterval(3*86400),organize:{_ in self.fields()},backup:{})
-        XCTAssertEqual(e.dayKey,day);XCTAssertEqual(e.learned,"Original lesson.");XCTAssertEqual(e.journal,"I watered my plant.")
+        await TypedJournalOrganization().pump(context:db.mainContext,sharingAllowed:{true},scope:{"owner"},stamp:{"lease"},idle:{true},now:Date.now.addingTimeInterval(3*86400),organize:{_ in XCTFail("Manual highlights are not journal source"); return self.fields()},backup:{})
+        XCTAssertEqual(e.dayKey,day);XCTAssertEqual(e.learned,"Original lesson.");XCTAssertTrue(e.journal.isEmpty)
     }
     func testCorruptPendingStateIsKeptAndNeverSent() async throws {
         let (db,e)=try fixture();e.typedOrganizationData=Data("invalid".utf8);try db.mainContext.save()

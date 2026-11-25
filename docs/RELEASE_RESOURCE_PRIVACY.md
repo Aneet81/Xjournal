@@ -44,3 +44,9 @@ Initial experiments exposed the pre-sign sandbox/dependency issue described abov
 ## Integrated privacy-manifest follow-up
 
 The integrated `feature/app-privacy-manifest` audit added the reviewed main app PrivacyInfo.xcprivacy to this strict allowlist and requires it to match source bytes. Its current artifact contains 19 approved files; the original 18-file proof above predates that addition. This does not permit arbitrary xcprivacy files in other locations or modify private-resource exclusions. [Draft labels, SDK gaps and current proof](APP_STORE_PRIVACY.md).
+
+## Pinned WebRTC framework
+
+PR #40 requires exactly `Frameworks/WebRTC.framework`. The checker allows its executable, identity plist, pinned privacy manifest and standard signing metadata. It rejects extra siblings, resources and symlinks. Configured Release endpoint fields must use hosted HTTPS syntax. The checker rejects Tailscale, local hostnames and IP literals. Verify the final configured hostnames against the approved hosted services before distributing.
+
+The independent provenance check used SwiftPM revision `3b7fca3bf68209386d7c9818235bd178281f90af` at WebRTC `158.0.0`. The freshly downloaded XCFramework archive matched the checksum in the pinned Package.swift. Applying Xcode’s recorded `strip -D -S -no_atom_info` operation to the upstream iOS slice produced an executable identical to the unsigned device Release bundle’s copy. The framework plist and privacy manifest also matched. This comparison verifies the tested artifact and is separate from the recurring resource checker. Repeat artifact and signing verification for the signed TestFlight archive and final export. [Delivery status](STATUS.md#private-gpt-live-webrtc).

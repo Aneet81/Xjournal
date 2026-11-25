@@ -48,6 +48,17 @@ final class AIRequestGateway {
         request.setValue("Bearer " + jwt, forHTTPHeaderField: "Authorization")
         return Lease(request: request, scope: before)
     }
+    func prepareTalkOrganization(_ original: URLRequest) async throws -> Lease {
+        guard original.url == base.appending(path: "functions/v1/organize-talk") else { throw Failure.invalidRequest }
+        guard let before = scope() else { throw Failure.unavailable }
+        let jwt = try await authorize()
+        try Task.checkCancellation()
+        guard before == scope(), !jwt.isEmpty else { throw Failure.accountChanged }
+        var request = original
+        request.setValue("Bearer " + jwt, forHTTPHeaderField: "Authorization")
+        return Lease(request: request, scope: before)
+    }
+
     func renewedAuthorization(for lease: Lease) async throws -> String {
         try validate(lease)
         let token = try await authorize()

@@ -337,7 +337,10 @@ final class VoiceJournalCoordinator {
         if !isActive { JournalVoiceActivity.removeStale() }
     }
 
-    func start() async {
+    var webRTCSetup: LiveWebRTCSetup?
+    var organizeHostedTalk: ((SessionTranscript) async throws -> FullJournalFields)?
+
+    func start(microphonePermission: () async -> Bool = { await AVAudioApplication.requestRecordPermission() }) async {
         let attempt=diagnostics.context()
         diagnostics.record(.talkTapped,context:attempt)
         guard !isActive, !isProcessing, !recoveringAudio, let context else {diagnostics.record(.startBlocked,context:attempt);return}
@@ -352,7 +355,7 @@ final class VoiceJournalCoordinator {
             // Full session capture is now the only new-talk workflow; retain an existing upload pause.
             if savesTalks && !turnCapture.enabled { try turnCapture.setCanaryEnabled(true) }
             if savesTalks && legacyCaptions.needsRetry { error = "Older captions remain in local retry storage; retry them before relying on complete cloud/journal text." }
-            guard let key = try AIRequestGateway.credential(), !key.isEmpty else {
+            guard let key = try webRTCSetup == nil ? AIRequestGateway.credential() : "server-authenticated", !key.isEmpty else {
                 throw JournalRecordingError.message("Add your OpenAI key in Settings.")
             }
             if let memoryRead {
@@ -368,7 +371,9 @@ final class VoiceJournalCoordinator {
             if savesTalks {
                 let conversation = VoiceConversation()
                 conversation.isJournalSession = true
-                conversation.audioName = "live-\(conversation.id.uuidString).caf"
+                // A distinct filename identifies captions-only sessions after relaunch.
+                let audioPrefix = webRTCSetup == nil ? "live-" : "webrtc-captions-"
+                conversation.audioName = "\(audioPrefix)\(conversation.id.uuidString).caf"
                 context.insert(conversation)
                 try context.save()
                 current = conversation
@@ -389,7 +394,7 @@ final class VoiceJournalCoordinator {
                         }
                     }
                 }
-                audioURL = Self.audioDirectory.appending(path: conversation.audioName)
+                if webRTCSetup == nil { audioURL = Self.audioDirectory.appending(path: conversation.audioName) }
             }
             let dayKey = try current.map { try VoiceConversationStore.resolveDayKey(for: $0, context: context) } ?? DateKeys.dayKey(for: .now)
             let today = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == dayKey }))
@@ -401,7 +406,8 @@ final class VoiceJournalCoordinator {
                 audioURL: audioURL, contextScope: memoryScope,
                 recentContext: { [weak self] in
                     self?.startupJournalContext(today: dayKey, calendar: calendar) ?? ""
-                }, opening: openingPrompt(today: today?.labeledText ?? "", calendar: calendar))
+                }, opening: openingPrompt(today: today?.labeledText ?? "", calendar: calendar),
+                webRTCSetup: webRTCSetup, microphonePermission: microphonePermission)
         } catch {diagnostics.record(.startFailed,context:diagnosticStart,failure:.category(error),elapsed:ProcessInfo.processInfo.systemUptime-began);self.error = error.localizedDescription}
     }
 
@@ -901,7 +907,8 @@ final class VoiceJournalCoordinator {
             current.failure = confirmed ? nil : live.message
             try context.save()
             diagnostics.record(.captureCloseSaved,context:diagnosticContext(current.id),count:diagnosticCaptionCounts[current.id],confirmed:confirmed)
-            try audioRecovery.stopped(id: current.id, audioName: current.audioName, at: current.endedAt!, interrupted: !confirmed)
+            try audioRecovery.stopped(id: current.id, audioName: current.audioName, at: current.endedAt!,
+                                      interrupted: !confirmed && !current.audioName.hasPrefix("webrtc-captions-"))
             recoveryRevision += 1
             if !confirmed {
                 error = live.message
@@ -915,7 +922,9 @@ final class VoiceJournalCoordinator {
             }
             let words = try VoiceConversationStore.userWords(for: current, context: context)
             guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                error = "No words were transcribed. Your audio is kept. Try again."
+                error = current.audioName.hasPrefix("webrtc-captions-")
+                    ? "No words were transcribed in this WebRTC talk. Try again."
+                    : "No words were transcribed. Your audio is kept. Try again."
                 return
             }
             try await process(current)
@@ -1026,6 +1035,12 @@ final class VoiceJournalCoordinator {
             talk.endedAt = now; talk.state = "interrupted"; try context.save()
         }
         turnCapture.finish(id: talk.id, confirmed: false, at: talk.endedAt!)
+        if talk.audioName.hasPrefix("webrtc-captions-") {
+            try audioRecovery.stopped(id: talk.id, audioName: talk.audioName, at: talk.endedAt!, interrupted: false)
+            try turnCapture.completeTranscriptRecovery(sessionID: talk.id, append: nil)
+            await syncTurns?(true)
+            return
+        }
         try audioRecovery.stopped(id: talk.id, audioName: talk.audioName, at: talk.endedAt!, interrupted: true)
         let scope = memoryScope()
         if (turnCapture.retainedPieces(for: talk.id) ?? []).allSatisfy({ $0.text.isEmpty }),
@@ -1144,9 +1159,16 @@ final class VoiceJournalCoordinator {
     private func processFullTranscript(_ conversation: VoiceConversation, context: ModelContext) async throws {
         let result = try await completion.run(conversation, context: context,
             reconcile: { try self.reconcileStagedCaptions(for: conversation) },
-            needsFallback: { self.needsTranscriptFallback(conversation) },
+            needsFallback: {
+                !conversation.audioName.hasPrefix("webrtc-captions-") && self.needsTranscriptFallback(conversation)
+            },
             ownerScope: { self.memoryScope() }, sync: { await self.syncTurns?(true) },
-            organize: organizeTranscript, phase: { phase in
+            organize: { package in
+                if conversation.audioName.hasPrefix("webrtc-captions-"), let organizeHostedTalk {
+                    return try await organizeHostedTalk(package)
+                }
+                return try await organizeTranscript(package.transcript)
+            }, phase: { phase in
                 switch phase {
                 case .saving:
                     self.isProcessing = true; self.savedDay = nil; self.completedWithoutJournalAddition = false

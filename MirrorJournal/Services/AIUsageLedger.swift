@@ -168,7 +168,8 @@ enum AIUsageContext { @TaskLocal static var ledger: AIUsageLedger = .shared }
 /// Accounts for one explicit URLSession request; never retries or changes its request/response.
 enum AIUsageTransport {
     static func data(for request: URLRequest, operation: AIUsageLedger.Operation, model: AIUsageLedger.Model,
-                     session: URLSession = .shared, ledger: AIUsageLedger = AIUsageContext.ledger) async throws -> (Data, URLResponse) {
+                     session: URLSession = .shared, ledger: AIUsageLedger = AIUsageContext.ledger,
+                     talkGateway: AIRequestGateway? = nil) async throws -> (Data, URLResponse) {
         let consent = await AISharingConsent.current()
         let permission = try await consent.requirePermission()
         let start = ProcessInfo.processInfo.systemUptime
@@ -176,7 +177,13 @@ enum AIUsageTransport {
         var finalized = false
         do {
             try Task.checkCancellation()
-            let (routed, gateway, lease) = try await AIRequestGateway.prepare(request, operation: operation.rawValue)
+            let (routed, gateway, lease): (URLRequest, AIRequestGateway?, AIRequestGateway.Lease?)
+            if let talkGateway {
+                let prepared = try await talkGateway.prepareTalkOrganization(request)
+                (routed, gateway, lease) = (prepared.request, talkGateway, prepared)
+            } else {
+                (routed, gateway, lease) = try await AIRequestGateway.prepare(request, operation: operation.rawValue)
+            }
             try await consent.validate(permission)
             let data: Data, response: URLResponse
             if let gateway, let lease { (data, response) = try await gateway.data(for: lease, session: session, permission: { try consent.validate(permission) }) }
