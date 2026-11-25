@@ -102,7 +102,13 @@ final class JournalAppRuntime {
         guard let context else { return }
         let supabase = self.supabase, voice = self.voice
         await execution.initialize { [self] in
-            if isSynthetic { return true }
+            if isSynthetic {
+                #if DEBUG && targetEnvironment(simulator)
+                do { try await prepareMicFailureFixture(context: context) }
+                catch { startupError = error.localizedDescription; return false }
+                #endif
+                return true
+            }
             AppDiagnostics.shared.bindOwner(supabase.diagnosticsScope)
             AppDiagnostics.shared.record(.appOpened,context:AppDiagnostics.shared.context())
             supabase.aiSharingConsent = consent
@@ -172,13 +178,41 @@ final class JournalAppRuntime {
         await typedOrganization.pump(context:context,sharingAllowed:{self.consent.allowed},scope:{self.supabase.profileScope},stamp:{self.supabase.memoryScope ?? self.supabase.profileScope},idle:{!self.voice.isActive && !self.voice.isProcessing && !self.voice.isFinalizing},organize:{try await self.organizer.organizeTyped($0, canStart: { self.voice.canOrganizeTyped })},backup:{await self.supabase.sync()})
     }
 
+    private var offlineTranscribe: (URL) async throws -> String = OfflineRecordingQueue.transcribe
+
+    #if DEBUG && targetEnvironment(simulator)
+    private func prepareMicFailureFixture(context: ModelContext) async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let id = env["JOURNAL_UI_TEST_ID"], UUID(uuidString: id) != nil,
+              let fixture = env["JOURNAL_MIC_FAILURE_FIXTURE"] else { return }
+        voice.offline.useConnectedFixture()
+        switch fixture {
+        case "start":
+            voice.webRTCSetup = nil
+            voice.startCredential = { nil }
+            consent.bind(supabase.aiSharingScope)
+            try consent.choose(true)
+        case "transcription":
+            guard let scope = supabase.offlineRecordingScope else { return }
+            let job = OfflineRecording(owner: scope)
+            job.failures = 2
+            context.insert(job)
+            try context.save()
+            offlineTranscribe = { _ in throw URLError(.cannotDecodeContentData) }
+            await processOfflineRecordings()
+            offlineTranscribe = { _ in "Synthetic microphone retry succeeded." }
+        default: break
+        }
+    }
+    #endif
+
     func processOfflineRecordings(retry: Bool = false) async {
         guard let context, !voice.isActive, !voice.isProcessing else { return }
         let session = supabase.memoryScope
         await voice.offline.process(container: context.container, owner: { self.supabase.offlineRecordingScope },
                                     retry: retry, authorized: {
             self.supabase.memoryScope == session && self.supabase.offlineRecordingScope == self.supabase.profileScope
-        })
+        }, transcribe: offlineTranscribe)
     }
 
     func runOfflineRecovery() async {

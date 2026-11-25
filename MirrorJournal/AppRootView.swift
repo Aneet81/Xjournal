@@ -170,6 +170,9 @@ struct AppRootView: View {
     var body: some View {
         personalizedTabs
         .modifier(FeedbackToast())
+        .onChange(of: voice.sourceReviewNoticeKey, initial: true) { _, key in
+            feedback.showSourceReviewIfNeeded(key: key)
+        }
         .environment(consent)
         .onChange(of: supabase.memoryScope, initial: true) { _, scope in consent.bind(supabase.aiSharingScope, session: scope) }
         .onChange(of: consent.generation) { _, _ in voice.live.sharingPermissionChanged() }

@@ -29,7 +29,10 @@ struct JournalView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 12) {
-                    if layout.displayed.shows("mic", in: .journal, original: .voice) { TalkMicButton() }
+                    if layout.displayed.shows("mic", in: .journal, original: .voice) {
+                        TalkMicButton()
+                        TalkMicFeedback()
+                    }
                     if layout.displayed.shows("rating", in: .journal, original: .voice) { DayRatingControl() }
                     if layout.displayed.shows("calendar", in: .journal, original: .journal) {
                         JournalCalendar()

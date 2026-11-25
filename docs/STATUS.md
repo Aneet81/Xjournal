@@ -20,6 +20,8 @@ The owner subsequently confirmed that a Talk and typed text both remained visibl
 
 Local checks cover temporary previews, atomic file-write failure, account switches, unknown settings, stale acknowledgments, losing a concurrent edit, reopening offline edits, card visibility and existing journal actions. Two iPhone simulators used the real local Supabase service. The second simulator restored the exact revision and appearance saved by the first. The native tests also exercised independent authenticated clients, a lost write response, restore and competing changes through PostgREST. The migration passed local owner/enrollment and conditional-update checks. Independent review identified account binding, restore compatibility, date selection, navigation and editor guidance issues. The branch includes corrections and retains the original voice connection.
 
+The PR also carries the Talk microphone’s failure messages and recovery actions into Journal when the mic moves there. [My UI verification](VERIFICATION.md#my-ui-layout-controls).
+
 Production activation needs separate approval for the additive `personal_layouts` migration. Physical iPhone installation and acoustic acceptance are pending. The tested database and simulator accounts are disposable. See [layout contract](SUPABASE.md#personal-layout-candidate) and [controls](ARCHITECTURE.md#my-ui).
 
 ## Private GPT-Live WebRTC

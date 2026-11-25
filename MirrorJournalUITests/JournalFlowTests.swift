@@ -38,6 +38,56 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertNotEqual(mic.value as? String, "green")
     }
 
+    #if targetEnvironment(simulator)
+    @MainActor private func launchMicFixture(_ fixture: String, journalOnly: Bool) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["JOURNAL_MIC_FAILURE_FIXTURE"] = fixture
+        app.launch()
+        if journalOnly {
+            for request in ["Move the mic to Journal", "Hide Talk"] {
+                if !app.buttons["Settings"].isHittable { app.tabBars.buttons["Let’s Talk"].tap() }
+                app.buttons["Settings"].tap()
+                app.buttons["My UI"].tap()
+                app.textFields.firstMatch.tap()
+                app.textFields.firstMatch.typeText(request)
+                app.buttons["Update my UI"].tap()
+                app.buttons["Apply"].tap()
+            }
+            XCTAssertTrue(app.navigationBars["Today’s Journal"].exists)
+            XCTAssertFalse(app.tabBars.buttons["Let’s Talk"].exists)
+        }
+        return app
+    }
+
+    @MainActor private func checkFailedMicStart(in app: XCUIApplication) {
+        let mic = app.buttons["live-voice-toggle"]
+        XCTAssertEqual(mic.label, "Start conversation")
+        mic.tap()
+        XCTAssertTrue(app.staticTexts["Add your OpenAI key in Settings."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Retry saved conversation"].isHittable)
+    }
+
+    @MainActor func testJournalMicShowsStartFailureWithTalkHidden() {
+        checkFailedMicStart(in: launchMicFixture("start", journalOnly: true))
+    }
+
+    @MainActor func testDefaultTalkMicShowsStartFailure() {
+        checkFailedMicStart(in: launchMicFixture("start", journalOnly: false))
+    }
+
+    @MainActor func testJournalMicRetriesFailedTranscriptionWithTalkHidden() {
+        let app = launchMicFixture("transcription", journalOnly: true)
+        XCTAssertTrue(app.staticTexts["Transcription paused. Your recording is kept."].isHittable)
+        let retry = app.buttons["Retry offline transcription"]
+        retry.tap()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        let journal = app.staticTexts["read-journal-" + dateKey(.now)]
+        XCTAssertTrue(journal.label.contains("Synthetic microphone retry succeeded."))
+    }
+
+    #endif
+
     @MainActor func testMovedControlsAndHiddenTabsRecovery() {
         let app = launch()
         #if targetEnvironment(simulator)

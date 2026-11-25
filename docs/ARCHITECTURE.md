@@ -330,7 +330,7 @@ The app's filesystem-synchronized group previously treated the ignored owner arc
 | Control ID | Displayed control | Supported changes and underlying action |
 | --- | --- | --- |
 | voice, journal | Let’s Talk (waveform), Today’s Journal (calendar) | Opening tab, tab order, visibility and shared tab tint. End-to-journal navigation still uses the saved day. |
-| mic | Talk microphone (mic.fill), also “microphone” or “Talk button” | Color, static glow, horizontal alignment, visibility, placement. Both placements use the same Talk mic action and voice coordinator. |
+| mic | Talk microphone (mic.fill), also “microphone” or “Talk button” | Color, static glow, horizontal alignment, visibility, placement. Both placements use the same Talk mic action, failure messages and retry controls backed by the voice coordinator and offline recording queue. |
 | calendar | Month heading, Today, previous and next arrows, date buttons | Week/month display, size, visibility and placement. Both placements use the root calendar selection and journal entries. Date rating colors are fixed. |
 | rating | Rate Your Day | Visibility and placement of the current-day control. Yesterday’s rating retains its original eligibility. |
 | journal.height | Journal | Full content height. Its plus button retains the journal addition action. |

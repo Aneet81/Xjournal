@@ -38,6 +38,10 @@ final class OfflineRecordingQueue {
     private var monitor: NWPathMonitor?
     static var directory: URL { URL.applicationSupportDirectory.appending(path: "OfflineRecordings", directoryHint: .isDirectory) }
 
+    #if DEBUG && targetEnvironment(simulator)
+    func useConnectedFixture() { connectionAvailable = true }
+    #endif
+
     func monitorNetwork() {
         guard monitor == nil else { return }
         let monitor = NWPathMonitor()
