@@ -13,6 +13,13 @@
 - App membership, AI permission and operator/admin access are separate decisions. Approving a user's journal access must not grant operator privileges or access to anyone else's journal. Retain restricted enrollment until its replacement and privacy/recovery checks are verified and separately approved for production.
 - Preserve the established GPT voice, journal experience, offline saving and existing app identity for all users. Public readiness requires separate evidence; this direction does not declare enrollment, account deletion or shared-phone privacy complete.
 
+## Enrollment and sign-in
+
+- First use requires sign-in before journal access or entry creation, then one combined AI/cloud consent screen. Agree enables AI and Supabase saving; **Keep local only** permits local journaling and recording without AI processing or cloud uploads. Bind all retained local entries and recordings to that signed-in account. Remember login and the choice across reopening; allow changes through Settings → AI sharing. No choice yet must not admit journal or wake actions.
+
+- Beta uses invited accounts; the public App Store launch will allow self-registration after its release checks and separately approved live configuration. TestFlight installation invitations and account membership are distinct. Keep one email sign-in flow across these stages.
+- The customer app opens to sign-in when no account is admitted. Restore the same returning user's session and preserve their offline journal. Explicit sign-out hides journal screens and prevents local actions without deleting pending work. The first account phase retains the existing one-account-per-installation binding; do not open another user's retained store or claim full same-phone account switching.
+
 ## Experience
 
 - Routine journaling should require only Talk and End. Saving, organization, backup and safe retries are automatic; technical inspection controls are for owner testing/support, not required customer tasks. Unresolved evidence must be retained without inventing successful completion.

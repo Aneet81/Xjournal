@@ -36,6 +36,7 @@ private final class PrivacyHTTP: URLProtocol {
         held?.respond(reply)
     }
     static var layoutWrites = 0
+    static var layoutRows: [[String: Any]] = []
     static var scheduleEnableRequests: [Bool] = []
     static var holdScheduleSave = false
     private static var pendingScheduleSave: PrivacyHTTP?
@@ -80,6 +81,7 @@ private final class PrivacyHTTP: URLProtocol {
         pendingLock.lock(); let request=pending; pending=nil; pendingLock.unlock()
         request?.respond(uploadAck)
     }
+    static var verificationResponse: [String: Any]?
     static var owner=UUID()
     static var calls:[String]=[]
     static var lastJournalURL: URL?
@@ -89,7 +91,21 @@ private final class PrivacyHTTP: URLProtocol {
     override func startLoading() {
         let path=request.url!.path
         Self.calls.append(path)
-        if path.hasSuffix("/personal_layouts"), request.httpMethod != "GET" { Self.layoutWrites += 1 }
+        if path.hasSuffix("/verify"), let value = Self.verificationResponse { respond(value); return }
+        if path.hasSuffix("/personal_layouts") {
+            if request.httpMethod != "GET" {
+                Self.layoutWrites += 1
+                let body = request.httpBody ?? request.httpBodyStream.map { stream -> Data in
+                    stream.open(); defer { stream.close() }; var data = Data(); var bytes = [UInt8](repeating: 0, count: 1024)
+                    while stream.hasBytesAvailable { let count = stream.read(&bytes, maxLength: bytes.count); if count <= 0 { break }; data.append(contentsOf: bytes.prefix(count)) }; return data
+                } ?? Data()
+                if let current = Self.layoutRows.first,
+                   let changes = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                    Self.layoutRows = [current.merging(changes) { _, changed in changed }]
+                }
+            }
+            respond(Self.layoutRows); return
+        }
         if path.hasSuffix("/logout"), Self.holdLogout {
             Self.pendingLock.lock(); Self.pendingLogout = self; Self.pendingLock.unlock(); return
         }
@@ -196,6 +212,13 @@ private final class PrivacyHTTP: URLProtocol {
         _ = try await client.auth.setSession(accessToken:token,refreshToken:"synthetic")
     }
 
+    private func explicitLogin(_ backup: SupabaseBackup, client: SupabaseClient, owner: UUID) async throws {
+        try await session(client, owner: owner)
+        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase; encoder.dateEncodingStrategy = .iso8601
+        PrivacyHTTP.verificationResponse = try JSONSerialization.jsonObject(with: encoder.encode(try await client.auth.session)) as? [String: Any]
+        await backup.verifyCode("synthetic", email: "synthetic@example.invalid")
+    }
+
     @discardableResult private func approveCombinedServices(_ backup: SupabaseBackup) throws -> AISharingConsent {
         let folder = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at:folder) }
@@ -210,8 +233,9 @@ private final class PrivacyHTTP: URLProtocol {
         PrivacyHTTP.failZoneUpdate = false; PrivacyHTTP.loseZoneAcknowledgment = false
         PrivacyHTTP.holdZoneUpdate = false; PrivacyHTTP.releaseZoneUpdate()
         PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule(); PrivacyHTTP.scheduleRows = []
-        PrivacyHTTP.scheduleEnableRequests = []; PrivacyHTTP.layoutWrites = 0
+        PrivacyHTTP.scheduleEnableRequests = []; PrivacyHTTP.layoutWrites = 0; PrivacyHTTP.layoutRows = []
         PrivacyHTTP.retirementIDs=[]; PrivacyHTTP.holdLogout=false; PrivacyHTTP.releaseLogout()
+        PrivacyHTTP.verificationResponse=nil
         PrivacyHTTP.calls=[]; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]; PrivacyHTTP.holdRefresh=false;PrivacyHTTP.holdCheckpoint=false
         let config=URLSessionConfiguration.ephemeral; config.protocolClasses=[PrivacyHTTP.self]
         let transport=URLSession(configuration:config)
@@ -339,6 +363,165 @@ private final class PrivacyHTTP: URLProtocol {
         XCTAssertEqual(PrivacyHTTP.scheduleEnableRequests,[false])
     }
 
+    func testLocalJournalAccessUsesSameAccountCacheAndPersistentSignOut() async throws {
+        let (client, backup, db, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        XCTAssertEqual(backup.journalAccessScope, "account:" + owner.uuidString)
+        defaults.removeObject(forKey: "supabase.localOwner")
+        let cold = SupabaseBackup(defaults: defaults, client: client)
+        XCTAssertNil(cold.journalAccessScope)
+        defaults.set(owner.uuidString, forKey: "supabase.localOwner")
+        XCTAssertEqual(cold.journalAccessScope, "account:" + owner.uuidString)
+        defaults.set(UUID().uuidString, forKey: "supabase.localOwner")
+        XCTAssertNil(cold.journalAccessScope)
+        defaults.set(owner.uuidString, forKey: "supabase.localOwner")
+        let entry = DailyEntry(date: .now); entry.journal = "Synthetic retained local-only entry."
+        db.mainContext.insert(entry); try db.mainContext.save()
+        await backup.signOut()
+        XCTAssertNil(backup.journalAccessScope)
+        XCTAssertNil(SupabaseBackup(defaults: defaults, client: client).journalAccessScope)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 1)
+        XCTAssertEqual(entry.journal, "Synthetic retained local-only entry.")
+    }
+
+    func testFirstSignInBindsBeforeBackupAndAnotherAccountCannotReadLocalOnlyJournal() async throws {
+        let (client, backup, db, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        XCTAssertEqual(defaults.string(forKey: "supabase.localOwner"), owner.uuidString)
+        XCTAssertFalse(backup.enabled)
+        let entry = DailyEntry(date: .now); entry.journal = "Only account A owns this synthetic entry."
+        db.mainContext.insert(entry); try db.mainContext.save()
+        await backup.signOut()
+        try await session(client, owner: UUID())
+        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase; encoder.dateEncodingStrategy = .iso8601
+        PrivacyHTTP.verificationResponse = try JSONSerialization.jsonObject(with: encoder.encode(try await client.auth.session)) as? [String: Any]
+        let membershipChecks = PrivacyHTTP.calls.filter { $0.hasSuffix("is_journal_owner") }.count
+        let other = SupabaseBackup(defaults: defaults, client: client)
+        await other.verifyCode("synthetic", email: "synthetic@example.invalid")
+        XCTAssertGreaterThan(PrivacyHTTP.calls.filter { $0.hasSuffix("is_journal_owner") }.count, membershipChecks)
+        XCTAssertFalse(other.signedIn)
+        XCTAssertNil(other.journalAccessScope)
+        XCTAssertFalse(other.enabled)
+        XCTAssertEqual(defaults.string(forKey: "supabase.localOwner"), owner.uuidString)
+        XCTAssertEqual(entry.journal, "Only account A owns this synthetic entry.")
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 1)
+    }
+
+    func testSignOutDuringColdSDKRefreshCannotRestoreAccountAuthority() async throws {
+        let (client, _, db, defaults, transport, owner) = try await fixture()
+        defer { PrivacyHTTP.holdRefresh = false; PrivacyHTTP.releaseRefresh(); transport.invalidateAndCancel() }
+        try await session(client, owner: owner, expiresIn: 10)
+        PrivacyHTTP.holdRefresh = true
+        let cold = SupabaseBackup(defaults: defaults, client: client)
+        let configuring = Task { await cold.configure(db) }
+        try await waitFor { PrivacyHTTP.refreshPending }
+        // Persistent marker is the first synchronous action of sign-out; hold the old refresh.
+        defaults.set(true, forKey: "offlineRecording.signedOut")
+        PrivacyHTTP.releaseRefresh(); await configuring.value
+        XCTAssertFalse(cold.signedIn); XCTAssertFalse(cold.enabled)
+        XCTAssertNil(cold.journalAccessScope); XCTAssertNil(cold.memoryScope)
+    }
+
+    func testPersistentSignOutCannotAutoRestoreStaleSDKCredentials() async throws {
+        let (client, _, db, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        defaults.set(true, forKey: "offlineRecording.signedOut")
+        defaults.set(true, forKey: "supabase.approved." + owner.uuidString)
+        let cold = SupabaseBackup(defaults: defaults, client: client)
+        await cold.configure(db)
+        XCTAssertFalse(cold.signedIn); XCTAssertFalse(cold.enabled)
+        XCTAssertNil(cold.journalAccessScope); XCTAssertNil(cold.memoryScope)
+        do { _ = try await cold.aiGatewayToken(); XCTFail("Signed-out account authorized AI") } catch {}
+    }
+
+    func testWakeUpBridgeCannotWriteWhileSignedOut() async throws {
+        let (_, backup, db, _, transport, _) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        WakeUpLogging.install(container: db, canAccess: { backup.journalAccessScope != nil })
+        await backup.signOut()
+        let save = try XCTUnwrap(WakeUpBridge.save)
+        do { try await save(.now, .current); XCTFail("Signed-out wake action wrote a journal") } catch {}
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 0)
+    }
+
+    func testSignInThenDeclineKeepsAccountBoundLocalJournalAndRecordingAcrossReopen() async throws {
+        let (client, backup, db, defaults, transport, owner) = try await fixture()
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { transport.invalidateAndCancel(); try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "consent.json"), scope = "account:" + owner.uuidString
+        let consent = AISharingConsent(url: url); backup.aiSharingConsent = consent
+        XCTAssertTrue(backup.signedIn)
+        XCTAssertTrue(consent.needsJournalServiceChoice(for: scope))
+        XCTAssertFalse(backup.localJournalReady); XCTAssertFalse(backup.enabled); XCTAssertFalse(consent.allowed)
+        let keptLocal = await backup.keepJournalLocal(); XCTAssertTrue(keptLocal)
+        XCTAssertFalse(consent.needsJournalServiceChoice(for: scope))
+        XCTAssertTrue(backup.localJournalReady); XCTAssertFalse(backup.enabled); XCTAssertFalse(consent.allowed)
+        let day = DailyEntry(date: .now); day.journal = "Synthetic local-only day."
+        let recording = OfflineRecording(owner: try XCTUnwrap(backup.offlineRecordingScope))
+        db.mainContext.insert(day); db.mainContext.insert(recording); try db.mainContext.save()
+        await backup.sync()
+        XCTAssertEqual(defaults.string(forKey: "supabase.localOwner"), owner.uuidString)
+        XCTAssertEqual(recording.owner, scope)
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("sync_journal_records") || $0.hasSuffix("checkpoint_session_conversation") })
+        let reopened = SupabaseBackup(defaults: defaults, client: client)
+        reopened.aiSharingConsent = AISharingConsent(url: url)
+        await reopened.configure(db)
+        XCTAssertTrue(reopened.signedIn); XCTAssertTrue(reopened.localJournalReady)
+        XCTAssertFalse(reopened.enabled)
+        XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<DailyEntry>()).first?.journal, day.journal)
+        XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<OfflineRecording>()).first?.owner, scope)
+    }
+
+    func testLocalOnlyCanBeRememberedOfflineWithBoundCachedLogin() async throws {
+        let (client, _, _, defaults, transport, owner) = try await fixture()
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { transport.invalidateAndCancel(); try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "consent.json")
+        let cold = SupabaseBackup(defaults: defaults, client: client)
+        cold.aiSharingConsent = AISharingConsent(url: url)
+        XCTAssertFalse(cold.signedIn)
+        XCTAssertNotNil(cold.journalAccessScope)
+        let keptLocal = await cold.keepJournalLocal(); XCTAssertTrue(keptLocal)
+        XCTAssertTrue(cold.localJournalReady)
+        XCTAssertNil(cold.aiSharingScope); XCTAssertFalse(cold.aiSharingConsent!.allowed)
+        XCTAssertFalse(AISharingConsent(url: url).needsJournalServiceChoice(for: "account:" + owner.uuidString))
+    }
+
+    func testColdRuntimeWiresRememberedLocalChoiceBeforeAnyBootstrap() async throws {
+        let (client, _, _, defaults, transport, owner) = try await fixture()
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { transport.invalidateAndCancel(); try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "consent.json"), scope = "account:" + owner.uuidString
+        let choice = AISharingConsent(url: url); choice.bind(scope); try choice.choose(false)
+        let cold = SupabaseBackup(defaults: defaults, client: client)
+        XCTAssertFalse(cold.localJournalReady)
+        let organizer = JournalOrganizationService()
+        let runtime = JournalAppRuntime(voice: VoiceJournalCoordinator(organizationService: organizer),
+            supabase: cold, consent: AISharingConsent(url: url), organizer: organizer, profile: PersonalProfileStore(directory: folder.appending(path: "profile")))
+        XCTAssertFalse(cold.signedIn)
+        XCTAssertTrue(runtime.supabase.localJournalReady)
+        XCTAssertNil(cold.aiSharingScope)
+        defaults.set(true, forKey: "offlineRecording.signedOut")
+        XCTAssertFalse(cold.localJournalReady)
+    }
+
+    func testLocalOnlyDuringInitialSetupAuthenticationCannotBeOverridden() async throws {
+        let (client, backup, _, _, transport, owner) = try await fixture()
+        defer { PrivacyHTTP.holdRefresh = false; PrivacyHTTP.releaseRefresh(); transport.invalidateAndCancel() }
+        backup.preparePreview()
+        try await session(client, owner: owner, expiresIn: 10)
+        PrivacyHTTP.failScheduleSave = false; PrivacyHTTP.holdRefresh = true
+        let setup = Task { await backup.enableJournalServices(minute: 1439, threshold: 1200) }
+        try await waitFor { PrivacyHTTP.refreshPending }
+        let keptLocal = await backup.keepJournalLocal(); XCTAssertTrue(keptLocal)
+        PrivacyHTTP.holdRefresh = false; PrivacyHTTP.releaseRefresh()
+        let setupResult = await setup.value; XCTAssertFalse(setupResult)
+        try await waitFor { !backup.journalSetupBusy && !backup.journalWithdrawalPending }
+        XCTAssertFalse(PrivacyHTTP.scheduleEnableRequests.contains(true))
+        XCTAssertFalse(backup.enabled); XCTAssertFalse(backup.aiSharingConsent!.allowed)
+        XCTAssertTrue(backup.localJournalReady)
+    }
+
     func testUnifiedApprovalRemembersAllServicesAndIsolatesAnotherAccount() async throws {
         let (client, backup, db, defaults, transport, owner) = try await fixture()
         defer { transport.invalidateAndCancel() }
@@ -381,6 +564,15 @@ private final class PrivacyHTTP: URLProtocol {
         PrivacyHTTP.failScheduleSave = false
         let retried = await backup.enableJournalServices(minute:1439,threshold:1200)
         XCTAssertTrue(retried)
+        let paused = await backup.saveHWMTSchedule(enabled: false, minute: 800, threshold: 1200)
+        XCTAssertTrue(paused)
+        let requestsBeforeReopen = PrivacyHTTP.scheduleEnableRequests
+        let afterPause = SupabaseBackup(defaults: defaults, client: client)
+        afterPause.aiSharingConsent = AISharingConsent(url: url)
+        await afterPause.configure(db)
+        XCTAssertEqual(PrivacyHTTP.scheduleEnableRequests, requestsBeforeReopen)
+        XCTAssertEqual(afterPause.hwmtSchedule?.enabled, false)
+        XCTAssertEqual(afterPause.hwmtSchedule?.minute_of_day, 800)
         PrivacyHTTP.failScheduleSave = true
         let stoppedOffline = await backup.stopJournalAI()
         XCTAssertFalse(stoppedOffline)
@@ -536,6 +728,45 @@ private final class PrivacyHTTP: URLProtocol {
         XCTAssertFalse(backup.enabled)
     }
 
+    func testConsentBlockedLayoutEditSurvivesSyncReopenAndRetry() async throws {
+        let (_, backup, _, _, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cloud = LayoutCloudRow(user_id: owner, revision: UUID(), version: 1, layout: PersonalLayout())
+        PrivacyHTTP.layoutRows = [try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(cloud)) as? [String: Any])]
+        let store = PersonalLayoutStore(directory: directory)
+        store.bind(owner)
+        try await store.synchronize(using: backup.exchangeLayout)
+        XCTAssertFalse(store.hasPendingWrite)
+        let stopped = await backup.stopJournalAI()
+        XCTAssertTrue(stopped)
+        store.preview(.green); store.apply()
+        for _ in 0..<2 { try await store.synchronize(using: backup.exchangeLayout) }
+        XCTAssertEqual(store.displayed.micAccent, .green)
+        XCTAssertTrue(store.hasPendingWrite)
+        XCTAssertEqual(PrivacyHTTP.layoutWrites, 0)
+
+        let reopened = PersonalLayoutStore(directory: directory)
+        reopened.bind(owner)
+        XCTAssertEqual(reopened.displayed.micAccent, .green)
+        XCTAssertTrue(reopened.hasPendingWrite)
+        try await reopened.synchronize(using: backup.exchangeLayout)
+        XCTAssertEqual(reopened.displayed.micAccent, .green)
+        XCTAssertTrue(reopened.hasPendingWrite)
+        backup.preparePreview()
+        let enabled = await backup.enableJournalServices(minute: 1439, threshold: 1200)
+        XCTAssertTrue(enabled)
+        try await reopened.synchronize(using: backup.exchangeLayout)
+        XCTAssertEqual(PrivacyHTTP.layoutWrites, 1)
+        XCTAssertFalse(reopened.hasPendingWrite)
+        XCTAssertEqual(reopened.displayed.micAccent, .green)
+        let restored = PersonalLayoutStore(directory: directory.appending(path: "second-device"))
+        restored.bind(owner)
+        try await restored.synchronize(using: backup.exchangeLayout)
+        XCTAssertEqual(restored.displayed.micAccent, .green)
+    }
+
     func testLayoutSyncRetainsItsOwnQueueButRequiresCombinedConsent() async throws {
         let (_, backup, _, _, transport, owner) = try await fixture()
         defer { transport.invalidateAndCancel() }
@@ -670,7 +901,7 @@ private final class PrivacyHTTP: URLProtocol {
     }
 
     func testConsentStopsBeforeSuspendedLogoutAndOldLeaseCannotReturnOnSameOwnerLogin() async throws {
-        let (client, backup, db, _, transport, owner) = try await fixture()
+        let (client, backup, _, _, transport, owner) = try await fixture()
         let dir = FileManager.default.temporaryDirectory.appending(path: "consent-auth-" + UUID().uuidString)
         defer { PrivacyHTTP.releaseLogout(); transport.invalidateAndCancel(); try? FileManager.default.removeItem(at: dir) }
         let consent = AISharingConsent(url: dir.appending(path: "permission.json")); backup.aiSharingConsent = consent
@@ -679,7 +910,7 @@ private final class PrivacyHTTP: URLProtocol {
         let pending = Task { await backup.signOut() }; try await waitFor { PrivacyHTTP.logoutPending }
         XCTAssertFalse(consent.allowed); XCTAssertNil(backup.aiSharingScope); XCTAssertThrowsError(try consent.validate(old))
         PrivacyHTTP.releaseLogout(); await pending.value
-        try await session(client, owner: owner); await backup.configure(db)
+        try await explicitLogin(backup, client: client, owner: owner)
         XCTAssertTrue(consent.allowed); XCTAssertThrowsError(try consent.validate(old))
     }
     func testServerWithdrawalBypassesLocalPendingHandoverWithoutDiscardingIt() async throws {
@@ -693,6 +924,45 @@ private final class PrivacyHTTP: URLProtocol {
         let saved = await backup.saveHWMTSchedule(enabled: false, minute: 1320, threshold: 1200)
         XCTAssertTrue(saved); XCTAssertTrue(PrivacyHTTP.calls.contains { $0.hasSuffix("/set_hwmt_schedule_consent") })
         XCTAssertEqual(f.hwmtState, bytes)
+    }
+    #if DEBUG && targetEnvironment(simulator)
+    func testSyntheticAccountHostCanAcknowledgeLocalChoiceAndReallow() async throws {
+        let keys = ["JOURNAL_SYNTHETIC_AUTH", "JOURNAL_SIGN_IN_PREVIEW", "JOURNAL_UI_TEST_ID"]
+        let previous = keys.map { ProcessInfo.processInfo.environment[$0] }
+        defer { for (key, value) in zip(keys, previous) { if let value { setenv(key, value, 1) } else { unsetenv(key) } } }
+        setenv(keys[0], "1", 1); setenv(keys[1], "1", 1); setenv(keys[2], UUID().uuidString, 1)
+        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let backup = try XCTUnwrap(AccountUITestFixture.backup())
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + "/consent.json")
+        let consent = AISharingConsent(url: url); backup.aiSharingConsent = consent
+        await backup.configure(db); await backup.verifyCode("123456", email: "tester@example.invalid")
+        XCTAssertTrue(backup.signedIn, backup.status)
+        let local = await backup.keepJournalLocal(); XCTAssertTrue(local)
+        XCTAssertFalse(backup.journalWithdrawalPending, backup.journalSetupStatus ?? "No setup status")
+        backup.preparePreview()
+        let allowed = await backup.enableJournalServices(minute: 1320, threshold: 1200)
+        XCTAssertTrue(allowed, (backup.journalSetupStatus ?? "") + " / " + backup.hwmtScheduleStatus)
+        XCTAssertTrue(consent.journalServicesApproved)
+    }
+    #endif
+    func testJournalSetupJoinsAdmissionScheduleReadBeforeUsingSelectedTime() async throws {
+        let (_, backup, _, _, transport, _) = try await fixture()
+        defer { PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule(); transport.invalidateAndCancel() }
+        PrivacyHTTP.scheduleRows = [["enabled":false,"managed":true,"minute_of_day":1320,
+            "time_zone":"America/New_York","word_threshold":1200,"first_day":"2026-11-09"]]
+        PrivacyHTTP.holdSchedule = true
+        let admission = Task { await backup.refreshHWMTBackend() }
+        try await waitFor { PrivacyHTTP.schedulePending }
+        var completed = false
+        let setup = Task { await backup.refreshJournalSetup(); completed = true }
+        await Task.yield()
+        XCTAssertFalse(completed)
+        XCTAssertTrue(backup.journalScheduleBusy)
+        PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule()
+        await admission.value; await setup.value
+        XCTAssertTrue(completed)
+        XCTAssertEqual(backup.hwmtSchedule?.minute_of_day, 1320)
+        XCTAssertFalse(backup.journalScheduleBusy)
     }
     func testWithdrawalRejectsSuspendedOldScheduleAndRunsFreshRead() async throws {
         let (_, backup, _, _, transport, _) = try await fixture()
@@ -750,10 +1020,10 @@ private final class PrivacyHTTP: URLProtocol {
         XCTAssertEqual(defaults.string(forKey:"supabase.localOwner"),owner.uuidString)
     }
     func testOldLogoutCompletionCannotClearNewVerifiedOwnerView() async throws {
-        let (client,backup,db,_,transport,owner)=try await fixture()
+        let (client,backup,_,_,transport,owner)=try await fixture()
         defer {PrivacyHTTP.releaseLogout();transport.invalidateAndCancel()}
         PrivacyHTTP.holdLogout=true;let pending=Task {await backup.signOut()};try await waitFor {PrivacyHTTP.logoutPending}
-        try await session(client,owner:owner);await backup.configure(db);let newScope=backup.memoryScope
+        try await explicitLogin(backup, client: client, owner: owner);let newScope=backup.memoryScope
         XCTAssertTrue(backup.signedIn)
         PrivacyHTTP.releaseLogout(fail:true);await pending.value
         XCTAssertTrue(backup.signedIn);XCTAssertEqual(backup.memoryScope,newScope)
@@ -954,7 +1224,7 @@ private final class PrivacyHTTP: URLProtocol {
 
     func testCheckpointDispatchRechecksPauseAndScopeAfterSuspendedSDKAuth() async throws {
         for change in ["global-pause","consent-withdrawal","checkpoint-pause","sign-out","replace-owner","reverify-owner"] {
-            let (client,backup,db,defaults,transport,owner)=try await fixture()
+            let (client,backup,_,defaults,transport,owner)=try await fixture()
             let (capture,folder)=try checkpoint(backup,defaults:defaults,owner:owner)
             defer { PrivacyHTTP.releaseRefresh();transport.invalidateAndCancel();try? FileManager.default.removeItem(at:folder) }
             // Future exp passes setSession; within the SDK's 30-second margin forces the
@@ -971,8 +1241,7 @@ private final class PrivacyHTTP: URLProtocol {
                 let priorScope=backup.memoryScope
                 await backup.signOut()
                 if change != "sign-out" {
-                    try await session(client,owner:change == "replace-owner" ? UUID() : owner)
-                    await backup.configure(db)
+                    try await explicitLogin(backup, client: client, owner: change == "replace-owner" ? UUID() : owner)
                     XCTAssertNotEqual(backup.memoryScope,priorScope)
                 }
             }
@@ -1005,12 +1274,12 @@ private final class PrivacyHTTP: URLProtocol {
     }
 
     func testChangedSDKOwnerCannotApplyCachedRestoreOrBindLocalJournal() async throws {
-        let (client,backup,db,defaults,transport,_)=try await fixture(); defer { transport.invalidateAndCancel() }
+        let (client,backup,db,defaults,transport,owner)=try await fixture(); defer { transport.invalidateAndCancel() }
         await backup.prepareRestore(); XCTAssertEqual(backup.restorePreview.count,1,backup.status)
         try await session(client,owner:UUID())
         await backup.restore()
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()),0)
-        XCTAssertNil(defaults.string(forKey:"supabase.localOwner")); XCTAssertFalse(backup.signedIn); XCTAssertTrue(backup.restorePreview.isEmpty)
+        XCTAssertEqual(defaults.string(forKey:"supabase.localOwner"),owner.uuidString); XCTAssertFalse(backup.signedIn); XCTAssertTrue(backup.restorePreview.isEmpty)
     }
     func testSameSDKOwnerCanRestoreAndReplayWithoutOverwriting() async throws {
         let (_,backup,db,defaults,transport,owner)=try await fixture(); defer { transport.invalidateAndCancel() }
@@ -1035,7 +1304,7 @@ private final class PrivacyHTTP: URLProtocol {
             XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("sync_journal_records") })
             XCTAssertFalse(backup.signedIn)
             XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<DailyEntry>()).first?.journal,row.journal)
-            if !priorApproval { XCTAssertNil(defaults.string(forKey:"supabase.localOwner")) }
+            if !priorApproval { XCTAssertEqual(defaults.string(forKey:"supabase.localOwner"),owner.uuidString) }
         }
     }
     func testOwnerChangeWhileUploadResponseIsHeldCannotSaveReceiptToEitherAccount() async throws {

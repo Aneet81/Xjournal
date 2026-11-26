@@ -15,7 +15,7 @@ struct SupabaseSettingsView: View {
             Group {
             if backup.signedIn {
                 Section {
-                    Text(backup.email ?? "Owner")
+                    Text(backup.email ?? "Your account")
                     if backup.enabled {
                         Button("Sync now") { Task { await backup.sync() } }
                         Button("Pause Supabase backup") { backup.pause() }
@@ -54,7 +54,7 @@ struct SupabaseSettingsView: View {
                     }
                 }
             } else {
-                Section("Owner sign-in") {
+                Section("Sign in") {
                     TextField("Email",text:$email).textInputAutocapitalization(.never).keyboardType(.emailAddress).autocorrectionDisabled()
                     Button("Send sign-in email") { Task { await backup.sendCode(email) } }.disabled(!backup.configured || !email.contains("@"))
                     TextField("Email code (if provided)",text:$code).keyboardType(.numberPad).textContentType(.oneTimeCode)
@@ -71,7 +71,7 @@ struct SupabaseSettingsView: View {
                     } catch { controlError = "The upload setting could not be saved. The previous setting remains active." }
                 })).accessibilityIdentifier("turn-uploads-paused")
                 Text("One Talk → End saves both speakers’ ordered text in one cloud session row. Further talks on the same day have their own session rows; the organized daily journal is separate. Caption recovery IDs stay on this phone. Captions save on this phone first; uploads run on speaker changes, about every 30 seconds and at End. Session capture stays on. An existing upload pause is preserved; resume uploads explicitly. The same final text goes to the journal organizer after Supabase confirms the session.").font(.caption)
-                Text("Pausing stops new checkpoint requests; an already sent request may finish and save its receipt. Organized journal and contribution backups continue under the separate Supabase backup control. Caption fragments are not uploaded as separate rows. Initial owner backup approval is still required.").font(.caption)
+                Text("Pausing stops new checkpoint requests; an already sent request may finish and save its receipt. Organized journal and contribution backups continue under the separate Supabase backup control. Caption fragments are not uploaded as separate rows. Your initial backup approval is still required.").font(.caption)
                 if backup.deferredReceiptCount > 0 { Text("Organization receipts stay on this phone until their closed conversation is backed up.").font(.caption) }
                 if backup.legacyReceiptHoldCount > 0 { Text("Older unverified conversation receipts stay on this phone for review.").font(.caption) }
                 if let controlError { Text(controlError).foregroundStyle(.red) }
@@ -140,7 +140,7 @@ struct SupabaseSettingsView: View {
                 Text("Approved Supabase backup includes dated journals, four AI findings, real conversations, both speakers' text and saved journal contribution records. Audio stays on this phone.")
                 Text("Accepted profile statements, corrections and sharing choices use the approved profile backup. Automatic profile caches, audio-recovery attempts, pending caption retry storage, unfinished organization checkpoints and usage history remain local.").font(.caption)
                 Text("Audio cleanup is checked every two days when the app can run. Eligible audio requires a confirmed journal backup, or a failed transcription followed by two failed retries. Legacy recordings outside this workflow are held. Transcripts stay on this phone; 30-day cleanup is not active.").font(.caption)
-                Text("Signing out stops cloud access; it does not hide or erase this phone's journal. A cloud text acknowledgement does not prove audio recovery is complete.").font(.caption)
+                Text("Signing out hides your journal and stops account access. Your saved work stays on this phone. A cloud text acknowledgement does not prove audio recovery is complete.").font(.caption)
             }
         }
         .navigationTitle("Supabase").navigationBarTitleDisplayMode(.inline)
