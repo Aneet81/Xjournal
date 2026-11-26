@@ -6,6 +6,12 @@ For development installs/updates, follow [Device-update policy](DEVICE_UPDATE_PO
 
 Owner-approved November 2, 2026. [Requirements](../REQUIREMENTS.md) owns behavior; [Status](STATUS.md) separates deployed schema, builds and actual user acceptance.
 
+## Account ownership and enrollment
+
+Product intent is private accounts for multiple users. `user_id` and “owner” identify the user owning each record. The existing `is_journal_owner()` name is a compatibility API: its implementation checks the authenticated, confirmed email against the private `journal_private.owner_emails` membership list. It contains no single-user constant and can admit multiple approved accounts. Keep the helper and row ownership predicates together; removing one is not a safe onboarding change. [Supabase RLS guidance](https://supabase.com/docs/guides/database/postgres/row-level-security).
+
+The native app, gateway and current web dashboard reuse this membership helper. The dashboard filters metadata to the signed-in user; it has no separate implemented operator-role check. Membership must not be reinterpreted as operator authority. A future operator surface needs explicit separate authorization and must not gain journal access merely from its role. Historical “owner-only” descriptions record the restricted personal rollout, not the intended audience. Recorded signup settings below are dated evidence, not a fresh hosted inspection. [Remaining gates](STATUS.md#multi-user-direction-review).
+
 ## What syncs
 
 SwiftData remains the immediate offline store. Supabase backs up journal snapshots, **Health / Wealth / Mood / Time only**, one compact raw session per real Talk, both speakers’ complete speaker-labelled transcript, and per-session organization receipts. Unmarked old development sessions, legacy drafts and all audio stay local. Google journal sync is retired; existing external copies and credentials are untouched.
@@ -47,7 +53,7 @@ This is **not end-to-end encryption**: project administrators retain database ac
 
 1. Install the official Supabase CLI; inspect `supabase --help` and each subcommand's help (CLI major versions differ).
 2. Migrations under `supabase/migrations/` are ordered, additive and contain no real diary data. For a new project, link to the intended project, inspect `supabase db push --help`, then apply pending migrations using the CLI. For this project the original three migrations and daily-dialogue/identity migrations were already applied with MCP; **do not paste them again**. Local filenames have been reconciled to the actual hosted migration versions. Check `supabase migration list` before any future CLI push.
-3. Provision the owner's email privately in `journal_private.owner_emails`; no public editing policy. Confirm the email through Supabase Auth. Owner enrollment is complete. New registrations are now disabled with explicit owner approval and saved/API-readback proof (`disable_signup: true`); existing owner email sign-in remains enabled.
+3. Provision each explicitly approved user’s email privately in `journal_private.owner_emails`; no public editing policy. Confirm the email through Supabase Auth. The original product-owner enrollment is historical evidence; no other enrollment is established here. The last recorded hosted settings have new registrations disabled with explicit owner approval and saved/API-readback proof (`disable_signup: true`); the existing approved account can still sign in. Verify current settings before proposing enrollment changes.
 4. Allowed Auth redirect: `journalvoice://auth` (configured in the hosted project). Open the email link on the same iPhone that requested it (PKCE). The code field also supports email OTP when the mail template includes a code. Do not paste sign-in links/codes into Git or this chat.
 5. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in your environment or merge them into ignored `.env.local`, following [.env.example](../.env.example). Run `python3 scripts/configure_supabase.py [optional-dotenv-path]`. It accepts only public keys and generates ignored `Config/Supabase.local.xcconfig`. Native apps do not automatically load dotenv files. Never overwrite an existing OpenAI key file just to configure Supabase.
 6. Open the root Xcode project. `supabase-swift` is pinned to 2.55.6, with transitive versions committed in `Package.resolved`. Build/install in place; do not uninstall to migrate.
@@ -74,7 +80,7 @@ Cloud restore is explicit: review counts/sample → Restore missing records. A d
 
 ## Current hosted Auth notes
 
-Owner email sign-in is confirmed. Automatic approval review initially blocked disabling new registrations until the owner explicitly approved that setting. Approval was received, the setting was saved, and both reloaded dashboard and Auth settings API verify it is disabled. Email sign-in/confirmation stay enabled; anonymous sign-in is disabled. RLS independently denies every nonowner.
+Owner email sign-in is confirmed. Automatic approval review initially blocked disabling new registrations until the owner explicitly approved that setting. Approval was received, the setting was saved, and both reloaded dashboard and Auth settings API verify it is disabled. Email sign-in/confirmation stay enabled; anonymous sign-in is disabled. The allowlist and row ownership policies independently restrict cloud access to approved accounts and their own rows. This is the recorded historical configuration, not live verification for this review.
 
 After enrollment the Auth advisor reports [leaked-password protection disabled](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection). This app uses email links/codes, not password login; no password was provisioned by this work. Password-based protection/plan availability has not been changed. Do not claim the latest advisor run has zero findings.
 

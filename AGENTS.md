@@ -4,6 +4,10 @@
 
 At the beginning of each new task, and after context compaction, read ENGINEERING_PRINCIPLES.md and apply its engineering philosophy throughout your work.
 
+## Product direction
+
+SELF TALK is being built for multiple users, each with their own account and private journal. Apply [Accounts and privacy](REQUIREMENTS.md#accounts-and-privacy) to every change. Treat existing personal history, private archives, test-account exceptions and the product owner's phone as migration or verification cases, never defaults for other users. In storage code, “owner” means the record's user, not the product owner. Preserve account isolation, per-user consent and recovery across asynchronous work. Customer membership must not imply operator/admin access. Check the [current gaps](docs/STATUS.md#multi-user-direction-review) before claiming multi-user readiness.
+
 ## Repository and privacy rules
 
 - Canonical repository: `git@github.com:Aneet81/Xjournal.git` (private).

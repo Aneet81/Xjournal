@@ -11,7 +11,7 @@ This is a local-first native application with supporting services. The Swift fil
 
 ```mermaid
 flowchart LR
-  User[Owner] --> App[SELF TALK iOS app]
+  User[Journal user] --> App[SELF TALK iOS app]
   App --> Local[SwiftData and protected local files]
   App --> Auth[Supabase Auth]
   App --> DB[Supabase Postgres: RLS and RPCs]
@@ -22,11 +22,11 @@ flowchart LR
   Gateway -.-> Control[Local SQLite admission controls]
   Cron[Scheduled HWMT worker] --> DB
   Cron --> AI
-  Admin[Owner-only static dashboard] --> Auth
+  Admin[Restricted account dashboard] --> Auth
   Admin --> DB
 ```
 
-Dashed gateway edges are implemented but require hosted activation/configuration. The HWMT worker is a separate service, not the client gateway. The web dashboard reads cloud data and cannot substitute for phone-local recovery. Deployment evidence and unknowns live in [Status](STATUS.md#current-delivery-baseline) and [the ordered follow-up](ARCHITECTURE_FOLLOW_UP.md).
+Dashed gateway edges are implemented but require hosted activation/configuration. The HWMT worker is a separate service, not the client gateway. The web dashboard reads only the signed-in account’s cloud metadata and cannot substitute for phone-local recovery. Its current `admin/app.js` uses the same `is_journal_owner` membership helper as native access, not a separate operator role; do not treat it as an implemented operator console. Deployment evidence and unknowns live in [Status](STATUS.md#current-delivery-baseline) and [the ordered follow-up](ARCHITECTURE_FOLLOW_UP.md).
 
 | Responsibility | Entry points and dependencies | Boundary to preserve |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ Local audio, retry/proof files, profile caches and database rows have different 
 
 Most native coordination is MainActor-isolated, including `VoiceJournalCoordinator`, `SupabaseBackup` and `ConversationTurnCapture`. Suspension points still admit owner changes, new revisions and cancellation. Generation/identity checks are correctness boundaries, not redundant checks. Audio hardware is serialized off the UI thread; bulk recovery hashing and usage writes have separate workers. This reduces particular stalls, not every possible main-thread cost.
 
-Phone Auth and RLS govern cloud data; local account binding prevents attaching retained data to a different owner. This is not a local journal lock: the root view remains accessible while signed out, while account-bound sharing/read operations are held. AI consent is separate from account access and backup permission. `AIRequestGateway.credential()` uses the server route when configured, permits the existing Keychain path in unconfigured Debug, and fails closed in Release. The gateway's shared SQLite controls coordinate one host/filesystem; they are neither multi-host global quotas nor an actual billing ledger. Secrets belong outside source and logs. [Credential contract](OPENAI_CREDENTIAL_CHECKPOINT.md), [consent](AI_SHARING_CONSENT.md), [gateway](../server/live-gateway/README.md).
+The product serves private user accounts; “owner” below means the user owning a record, not a hard-coded person. Phone Auth and RLS govern cloud data; local account binding prevents attaching retained data to a different owner. Shared-phone account privacy is a required gap, not a supported multi-account store: the root view remains accessible while signed out, while account-bound sharing/read operations are held. AI consent is separate from account access and backup permission. `AIRequestGateway.credential()` uses the server route when configured, permits the existing Keychain path in unconfigured Debug, and fails closed in Release. The gateway's shared SQLite controls coordinate one host/filesystem; they are neither multi-host global quotas nor an actual billing ledger. Secrets belong outside source and logs. [Credential contract](OPENAI_CREDENTIAL_CHECKPOINT.md), [consent](AI_SHARING_CONSENT.md), [gateway](../server/live-gateway/README.md).
 
 ## How to use this map
 

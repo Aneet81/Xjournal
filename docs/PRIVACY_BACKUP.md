@@ -6,6 +6,10 @@ Current development-install rules are in [Device-update policy](DEVICE_UPDATE_PO
 
 Current coverage and remaining limits are recorded below. Compact storage and restore holds are integrated; old build-5 and candidate evidence is historical. Current delivery is owned by [Status](STATUS.md#current-delivery-baseline). Neither this review nor a passing synthetic test establishes complete device-loss recovery or physical file protection. [Current stage evidence](VERIFICATION.md), [remaining goal](LATEST_BUILD_REVIEW.md).
 
+## Account privacy on this phone
+
+The product requires a private journal for each user. Current cloud reads/writes are account-scoped and a retained local store cannot attach to a different account. Signing out stops account-bound sharing but keeps that store visible in the journal UI. This is data preservation, not shared-phone privacy or completed account switching. Profile/consent guards do not hide journal screens. [Required behavior](../REQUIREMENTS.md#accounts-and-privacy) and [remaining release checks](STATUS.md#multi-user-direction-review) distinguish that requirement from the current implementation.
+
 ## Offline voice notes
 
 Offline recordings use their own protected local CAF directory. The current queue retains audio after transcription and on failure. The finished journal text participates in ordinary approved journal backup. Supabase restoration does not restore these recordings or pending offline jobs.
