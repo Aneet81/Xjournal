@@ -1,7 +1,8 @@
 import AVFoundation
 import Observation
 
-/// Personal-device client: the owner's key is read from Keychain, never bundled.
+/// Dormant legacy voice-input client; reads a development key directly from Keychain.
+/// This is not the authenticated customer AI route.
 /// Silence does not end a recording. Stop drains queued audio and awaits its final.
 @MainActor @Observable
 final class OpenAIVoiceInput {

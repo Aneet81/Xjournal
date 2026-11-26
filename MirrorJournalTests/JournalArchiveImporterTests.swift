@@ -13,9 +13,49 @@ final class JournalArchiveImporterTests: XCTestCase {
         let url=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString+".json")
         defer {try? FileManager.default.removeItem(at:url)}
         try Data("invalid synthetic archive".utf8).write(to:url)
-        XCTAssertThrowsError(try JournalArchiveImporter.importAvailableBundledArchive(into:db.mainContext,resourceURL:url))
+        XCTAssertNil(try JournalArchiveImporter.importAvailableBundledArchive(into:db.mainContext,resourceURL:url))
+        XCTAssertThrowsError(try JournalArchiveImporter.importAvailableBundledArchive(into:db.mainContext,allowPrivateBootstrap:true,resourceURL:url))
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()),1)
     }
+    func testPrivateBootstrapRequiresExplicitMatchingAccount() {
+        let owner = UUID(), other = UUID()
+        let environment = ["JOURNAL_IMPORT_PRIVATE_ARCHIVE_OWNER": owner.uuidString]
+        XCTAssertFalse(JournalArchiveImporter.privateBootstrapAllowed(environment: [:], ownerScope: "account:" + owner.uuidString))
+        XCTAssertFalse(JournalArchiveImporter.privateBootstrapAllowed(environment: environment, ownerScope: nil))
+        XCTAssertFalse(JournalArchiveImporter.privateBootstrapAllowed(environment: environment, ownerScope: "device"))
+        XCTAssertFalse(JournalArchiveImporter.privateBootstrapAllowed(environment: environment, ownerScope: "account:" + other.uuidString))
+        XCTAssertFalse(JournalArchiveImporter.privateBootstrapAllowed(environment: ["JOURNAL_IMPORT_PRIVATE_ARCHIVE_OWNER": "invalid"], ownerScope: "account:invalid"))
+        #if DEBUG
+        XCTAssertTrue(JournalArchiveImporter.privateBootstrapAllowed(environment: environment, ownerScope: "account:" + owner.uuidString.lowercased()))
+        #else
+        XCTAssertFalse(JournalArchiveImporter.privateBootstrapAllowed(environment: environment, ownerScope: "account:" + owner.uuidString))
+        #endif
+    }
+
+    func testExplicitPrivateBootstrapImportsSyntheticArchiveOnce() throws {
+        let db = try ModelContainer(for: DailyEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(sampleArchive.utf8).write(to: url)
+        let owner = UUID()
+        let environment = ["JOURNAL_IMPORT_PRIVATE_ARCHIVE_OWNER": owner.uuidString]
+        for scope in [String?.none, "device", "account:" + UUID().uuidString] {
+            let allowed = JournalArchiveImporter.privateBootstrapAllowed(environment: environment, ownerScope: scope)
+            XCTAssertNil(try JournalArchiveImporter.importAvailableBundledArchive(into: db.mainContext, allowPrivateBootstrap: allowed, resourceURL: url))
+            XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 0)
+        }
+        let allowed = JournalArchiveImporter.privateBootstrapAllowed(environment: environment, ownerScope: "account:" + owner.uuidString)
+        let first = try JournalArchiveImporter.importAvailableBundledArchive(into: db.mainContext, allowPrivateBootstrap: allowed, resourceURL: url)
+        #if DEBUG
+        XCTAssertEqual(first?.insertedCount, 2)
+        let retry = try JournalArchiveImporter.importAvailableBundledArchive(into: db.mainContext, allowPrivateBootstrap: allowed, resourceURL: url)
+        XCTAssertEqual(retry?.insertedCount, 0)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 2)
+        #else
+        XCTAssertNil(first)
+        #endif
+    }
+
     func testSyntheticArchivePreservesDateRangeCountsAndExactFields() throws {
         let archive = try JournalArchiveImporter.decodeArchive(Data(sampleArchive.utf8))
         XCTAssertEqual(archive.version, 1)

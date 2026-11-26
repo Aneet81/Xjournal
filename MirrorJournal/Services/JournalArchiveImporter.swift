@@ -31,14 +31,23 @@ struct ArchivedJournalEntry: Decodable {
 
 @MainActor
 enum JournalArchiveImporter {
-    static func importAvailableBundledArchive(into modelContext: ModelContext, resourceURL: URL? = Bundle.main.url(forResource:"JournalEntries2025",withExtension:"json",subdirectory:"Resources") ?? Bundle.main.url(forResource:"JournalEntries2025",withExtension:"json")) throws -> JournalArchiveImportReport? {
+    static func importAvailableBundledArchive(into modelContext: ModelContext, allowPrivateBootstrap: Bool = false, resourceURL: URL? = Bundle.main.url(forResource:"JournalEntries2025",withExtension:"json",subdirectory:"Resources") ?? Bundle.main.url(forResource:"JournalEntries2025",withExtension:"json")) throws -> JournalArchiveImportReport? {
         #if !DEBUG
         return nil
         #else
-        // An optional development archive is not required to open an existing journal.
-        guard let resourceURL else {return nil}
+        // Personal migration is explicit and account-bound at startup, never a new-user seed.
+        guard allowPrivateBootstrap, let resourceURL else {return nil}
         let importContext=ModelContext(modelContext.container);importContext.autosaveEnabled=false
         return try importArchive(Data(contentsOf:resourceURL),into:importContext)
+        #endif
+    }
+    nonisolated static func privateBootstrapAllowed(environment: [String: String], ownerScope: String?) -> Bool {
+        #if DEBUG
+        guard let raw = environment["JOURNAL_IMPORT_PRIVATE_ARCHIVE_OWNER"],
+              let owner = UUID(uuidString: raw), let ownerScope else { return false }
+        return ownerScope.lowercased() == "account:" + owner.uuidString.lowercased()
+        #else
+        return false
         #endif
     }
     nonisolated static var bundledImportEnabled: Bool {
@@ -48,7 +57,7 @@ enum JournalArchiveImporter {
         false
         #endif
     }
-    static func importBundledArchive(into modelContext: ModelContext, allowBundledImport: Bool = true) throws -> JournalArchiveImportReport? {
+    static func importBundledArchive(into modelContext: ModelContext, allowBundledImport: Bool = false) throws -> JournalArchiveImportReport? {
         guard bundledImportEnabled, allowBundledImport else { return nil }
 
         let resourceURL = Bundle.main.url(

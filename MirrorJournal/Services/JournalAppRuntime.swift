@@ -145,7 +145,9 @@ final class JournalAppRuntime {
             }
             #endif
 
-        do { _ = try JournalArchiveImporter.importAvailableBundledArchive(into: context) }
+        do { _ = try JournalArchiveImporter.importAvailableBundledArchive(into: context,
+            allowPrivateBootstrap: JournalArchiveImporter.privateBootstrapAllowed(
+                environment: ProcessInfo.processInfo.environment, ownerScope: supabase.profileScope)) }
         catch { startupError = error.localizedDescription }
         #if DEBUG
         let environment = ProcessInfo.processInfo.environment

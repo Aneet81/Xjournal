@@ -85,6 +85,7 @@ final class SupabaseAccountSession {
         let session=try await client.auth.session
         guard generation == token else { throw SupabaseBackupError.differentOwner }
         guard session.user.id == id else { invalidateOwnerView(); throw SupabaseBackupError.differentOwner }
+        // Legacy RPC name: approved account membership, not the product owner or an admin role.
         let owner:Bool=try await client.rpc("is_journal_owner").execute().value
         let current=try await client.auth.session
         guard generation == token else { throw SupabaseBackupError.differentOwner }

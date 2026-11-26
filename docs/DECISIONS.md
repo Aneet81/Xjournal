@@ -8,6 +8,7 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 | Decision | Reason / boundary |
 | --- | --- |
+| Multiple users, each with their own account and private journal | November 26 owner direction replaces the personal-only product assumption. Existing experience and GPT voice remain. Personal archives and repairs are explicit migrations, not onboarding. Per-user isolation and consent apply to every workflow; membership does not grant operator access. [Requirements](../REQUIREMENTS.md#accounts-and-privacy), [remaining gates](STATUS.md#multi-user-direction-review). |
 | Automatically organize new typed additions after saving their original wording; yesterday rating appears while unrated | November 12 supersedes the earlier AI-free typed-save decision. Original destination text stays saved, existing manual values/edits are protected, and organization uses the existing model separately from voice. November 11 existing journal is explicitly approved for one enrollment, not a general historical scan. [Recovery](ORGANIZATION_RECOVERY.md#typed-additions). |
 
 | SELF TALK is the product and user-facing name | Owner-selected name. Preserve com.aneet.mirrorjournal, signing, internal module/executable/build paths and existing data. Availability/trademark clearance and live listing changes remain separate. |
