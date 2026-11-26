@@ -21,3 +21,5 @@ See [Verification](docs/VERIFICATION.md) for test commands, device checks and ba
 Supabase setup, privacy, migration and first-upload instructions: [docs/SUPABASE.md](docs/SUPABASE.md).
 
 Session saving uses one plain speaker-labelled transcript per Talk, separate from the organized daily journal. Local caption evidence supports recovery; cloud fragment uploads are obsolete. See [contract](docs/TURN_CAPTURE_STAGE.md), [retirement plan](docs/LEGACY_SESSION_RETIREMENT.md) and [actual status](docs/STATUS.md).
+
+App-level operator dashboard scope and local verification: [App administration](docs/APP_ADMINISTRATION.md).
