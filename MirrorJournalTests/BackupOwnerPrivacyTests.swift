@@ -68,6 +68,11 @@ private final class PrivacyHTTP: URLProtocol {
         request?.respond(uploadAck)
     }
     static var owner=UUID()
+    static var verificationEmail = "synthetic@example.invalid"
+    static var holdAdmission = false
+    private static var pendingAdmission: PrivacyHTTP?
+    static var admissionPending: Bool { pendingLock.lock(); defer { pendingLock.unlock() }; return pendingAdmission != nil }
+    static func releaseAdmission() { pendingLock.lock(); let held = pendingAdmission; pendingAdmission = nil; pendingLock.unlock(); held?.respond(true) }
     static var calls:[String]=[]
     static var lastJournalURL: URL?
     static var journalRows:[[String:Any]]=[]
@@ -102,6 +107,15 @@ private final class PrivacyHTTP: URLProtocol {
                 Self.pendingLock.lock(); Self.pendingScheduleSave = self; Self.savedScheduleReply = saved; Self.pendingLock.unlock(); return
             }
             respond(saved); return
+        }
+        if path.hasSuffix("is_journal_owner"), Self.holdAdmission {
+            Self.pendingLock.lock(); Self.pendingAdmission = self; Self.pendingLock.unlock(); return
+        }
+        if path.hasSuffix("/verify") {
+            let user: [String: Any] = ["id": Self.owner.uuidString, "aud":"authenticated", "role":"authenticated", "email":Self.verificationEmail, "app_metadata":[:], "user_metadata":[:], "created_at":"2026-01-01T00:00:00Z", "updated_at":"2026-01-01T00:00:00Z"]
+            let jwt = try! JSONSerialization.data(withJSONObject:["sub": Self.owner.uuidString, "exp":Date.now.timeIntervalSince1970+3600])
+            let token = "eyJhbGciOiJub25lIn0." + jwt.base64EncodedString().replacingOccurrences(of:"=",with:"").replacingOccurrences(of:"+",with:"-").replacingOccurrences(of:"/",with:"_") + ".synthetic"
+            respond(["access_token":token,"token_type":"bearer","expires_in":3600,"expires_at":Date.now.timeIntervalSince1970+3600,"refresh_token":"synthetic","user":user]); return
         }
         if path.hasSuffix("/journal_entries") { Self.lastJournalURL = request.url }
         if path.hasSuffix("sync_journal_records"), Self.holdUpload {
@@ -170,6 +184,7 @@ private final class PrivacyHTTP: URLProtocol {
     }
 
     private func fixture(diagnostics:AppDiagnostics = .shared) async throws -> (SupabaseClient,SupabaseBackup,ModelContainer,UserDefaults,URLSession,UUID) {
+        PrivacyHTTP.verificationEmail = "synthetic@example.invalid"; PrivacyHTTP.holdAdmission = false; PrivacyHTTP.releaseAdmission()
         PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule(); PrivacyHTTP.scheduleRows = []
         PrivacyHTTP.scheduleEnableRequests = []; PrivacyHTTP.layoutWrites = 0
         PrivacyHTTP.retirementIDs=[]; PrivacyHTTP.holdLogout=false; PrivacyHTTP.releaseLogout()
@@ -187,6 +202,128 @@ private final class PrivacyHTTP: URLProtocol {
         let backup=SupabaseBackup(defaults:defaults,client:client,diagnostics:diagnostics); await backup.configure(db)
         try approveCombinedServices(backup)
         return (client,backup,db,defaults,transport,owner)
+    }
+    func testRegistrationEndpointsDenyWithoutPriorEmailScopedConsent() async throws {
+        let (_, backup, _, _, transport, _) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        await backup.signOut()
+        PrivacyHTTP.calls = []
+        await backup.sendCode("synthetic@example.invalid")
+        await backup.verifyCode("123456", email: "synthetic@example.invalid")
+        await backup.handle(URL(string: "journalvoice://auth?code=synthetic")!)
+        XCTAssertTrue(PrivacyHTTP.calls.isEmpty)
+        XCTAssertFalse(backup.signedIn)
+        XCTAssertFalse(backup.enabled)
+    }
+    func testRegistrationConsentPrecedesOTPAndDeclineStopsResend() async throws {
+        let (_, backup, db, _, transport, _) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        await backup.signOut()
+        let journal = DailyEntry(date: .now); journal.journal = "Preserve the local journal."; db.mainContext.insert(journal); try db.mainContext.save()
+        PrivacyHTTP.calls = []
+        backup.preparePreview()
+        await backup.beginRegistration(email: "synthetic@example.invalid", minute: 1439, threshold: 1200)
+        XCTAssertEqual(PrivacyHTTP.calls.filter { $0.hasSuffix("/otp") }.count, 1)
+        XCTAssertFalse(backup.aiSharingConsent!.allowed)
+        XCTAssertFalse(backup.enabled)
+        await backup.sendCode("other@example.invalid")
+        XCTAssertEqual(PrivacyHTTP.calls.filter { $0.hasSuffix("/otp") }.count, 1)
+        backup.declineRegistration()
+        await backup.sendCode("synthetic@example.invalid")
+        XCTAssertEqual(PrivacyHTTP.calls.filter { $0.hasSuffix("/otp") }.count, 1)
+        XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<DailyEntry>()).first?.journal, journal.journal)
+    }
+    func testLocalChoiceQueuedAfterVerificationDeniesActiveServicesImmediately() async throws {
+        let (_, backup, _, _, transport, _) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        XCTAssertTrue(backup.aiSharingConsent!.allowed)
+        backup.declineRegistration()
+        XCTAssertFalse(backup.aiSharingConsent!.allowed)
+        XCTAssertFalse(backup.enabled)
+        XCTAssertTrue(backup.journalWithdrawalPending)
+        for _ in 0..<200 { if !backup.journalWithdrawalPending { break }; try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertFalse(backup.journalWithdrawalPending)
+    }
+    func testVerifiedRegistrationFinishesAllServicesUsingTheOneApproval() async throws {
+        let (_, backup, _, _, transport, _) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        await backup.signOut()
+        PrivacyHTTP.calls = []
+        backup.preparePreview()
+        await backup.beginRegistration(email: "synthetic@example.invalid", minute: 617, threshold: 1200)
+        XCTAssertFalse(backup.aiSharingConsent!.allowed)
+        await backup.verifyCode("123456", email: "synthetic@example.invalid")
+        XCTAssertTrue(backup.signedIn, backup.status)
+        XCTAssertTrue(backup.enabled, backup.journalSetupStatus ?? backup.status)
+        XCTAssertTrue(backup.aiSharingConsent!.journalServicesApproved, backup.status)
+        XCTAssertNil(backup.aiSharingConsent!.registrationApproval)
+        XCTAssertEqual(backup.hwmtSchedule?.minute_of_day, 617)
+        XCTAssertEqual(PrivacyHTTP.scheduleEnableRequests, [true])
+    }
+    func testRegistrationDeclinedDuringAdmissionCannotFinishOrEnableServices() async throws {
+        let (client, backup, db, defaults, transport, _) = try await fixture()
+        defer { PrivacyHTTP.holdAdmission = false; PrivacyHTTP.releaseAdmission(); transport.invalidateAndCancel() }
+        await backup.signOut()
+        backup.preparePreview()
+        await backup.beginRegistration(email: "synthetic@example.invalid", minute: 1439, threshold: 1200)
+        PrivacyHTTP.holdAdmission = true
+        let verify = Task { await backup.verifyCode("123456", email: "synthetic@example.invalid") }
+        for _ in 0..<200 { if PrivacyHTTP.admissionPending { break }; try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(PrivacyHTTP.admissionPending)
+        backup.declineRegistration()
+        PrivacyHTTP.releaseAdmission(); await verify.value
+        XCTAssertFalse(backup.signedIn)
+        XCTAssertFalse(backup.enabled)
+        XCTAssertTrue(PrivacyHTTP.scheduleEnableRequests.isEmpty)
+        PrivacyHTTP.holdAdmission = false
+        PrivacyHTTP.calls = []
+        let reopened = SupabaseBackup(defaults: defaults, client: client)
+        reopened.aiSharingConsent = backup.aiSharingConsent
+        await reopened.configure(db)
+        XCTAssertFalse(reopened.signedIn)
+        XCTAssertTrue(PrivacyHTTP.calls.isEmpty)
+    }
+    func testVerifiedDifferentEmailCannotInheritRegistrationApproval() async throws {
+        let (client, backup, db, defaults, transport, _) = try await fixture()
+        defer { PrivacyHTTP.verificationEmail = "synthetic@example.invalid"; transport.invalidateAndCancel() }
+        await backup.signOut()
+        backup.preparePreview()
+        await backup.beginRegistration(email: "synthetic@example.invalid", minute: 1439, threshold: 1200)
+        PrivacyHTTP.verificationEmail = "other@example.invalid"
+        await backup.verifyCode("123456", email: "synthetic@example.invalid")
+        XCTAssertFalse(backup.signedIn)
+        XCTAssertFalse(backup.enabled)
+        XCTAssertTrue(PrivacyHTTP.scheduleEnableRequests.isEmpty)
+        PrivacyHTTP.calls = []
+        let reopened = SupabaseBackup(defaults: defaults, client: client)
+        reopened.aiSharingConsent = backup.aiSharingConsent
+        await reopened.configure(db)
+        XCTAssertFalse(reopened.signedIn)
+        XCTAssertTrue(PrivacyHTTP.calls.isEmpty)
+    }
+    func testStopDeniesAccountAIEvenIfRegistrationCancellationCannotBeWritten() async throws {
+        let (_, backup, _, _, transport, _) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "consent.json")
+        let original = AISharingConsent(url: url); backup.aiSharingConsent = original
+        try original.choose(true, journalServices: true)
+        try original.approveRegistration(email: "synthetic@example.invalid", minute:1439, threshold:1200)
+        var writes = 0
+        let failing = AISharingConsent(url: url, write: { data, destination in
+            writes += 1
+            if writes == 2 { throw AISharingConsent.Failure.storage }
+            try data.write(to: destination, options: .atomic)
+        })
+        backup.aiSharingConsent = failing
+        let stopped = await backup.stopJournalAI()
+        XCTAssertFalse(stopped)
+        XCTAssertFalse(failing.allowed)
+        XCTAssertFalse(backup.enabled)
+        let reopened = AISharingConsent(url:url); reopened.bind(failing.owner)
+        XCTAssertFalse(reopened.allowed)
+        XCTAssertNil(reopened.registrationApproval)
     }
     func testUnifiedApprovalRemembersAllServicesAndIsolatesAnotherAccount() async throws {
         let (client, backup, db, defaults, transport, owner) = try await fixture()

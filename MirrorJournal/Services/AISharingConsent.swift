@@ -14,7 +14,7 @@ import Observation
     }
     static let shared = AISharingConsent(url: sharedURL)
     static func current() -> AISharingConsent { AISharingContext.consent ?? shared }
-    struct Record: Codable { let owner: String; let version: Int; let allowed: Bool; let at: Date; var journalServicesVersion: Int? = nil }
+    struct Record: Codable { let owner: String; let version: Int; let allowed: Bool; let at: Date; var journalServicesVersion: Int? = nil; var registrationID: UUID? = nil; var minute: Int? = nil; var threshold: Int? = nil }
     struct Lease: Equatable, Sendable { let owner: String; let generation: UUID }
     enum Failure: LocalizedError {
         case permission, storage, withdrawalUnconfirmed
@@ -68,15 +68,44 @@ import Observation
         return record.version == Self.version && record.journalServicesVersion == 1
     }
     var journalServicesApproved: Bool { allowed && journalServicesAccepted }
+    // A pre-account approval permits authentication only. Email scopes can never authorize AI.
+    private static let registrationKey = "registration"
+    var registrationApproval: Record? {
+        guard storageReadable, !withdrawals.contains(Self.registrationKey), let record = records[Self.registrationKey],
+              record.allowed, record.version == Self.version, record.journalServicesVersion == 1,
+              record.registrationID != nil else { return nil }
+        return record
+    }
+    static func normalizedEmail(_ email: String) -> String { email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    func approveRegistration(email: String, minute: Int, threshold: Int) throws {
+        let address = Self.normalizedEmail(email)
+        guard address.split(separator: "@").count == 2, (0..<1440).contains(minute), threshold > 0 else { throw Failure.storage }
+        try save(Record(owner: address, version: Self.version, allowed: true, at: .now,
+                        journalServicesVersion: 1, registrationID: UUID(), minute: minute, threshold: threshold), key: Self.registrationKey)
+    }
+    func cancelRegistration() throws {
+        guard let record = records[Self.registrationKey] else { return }
+        try save(Record(owner: record.owner, version: Self.version, allowed: false, at: .now), key: Self.registrationKey)
+    }
+    func requireRegistration(email: String? = nil) throws -> Record {
+        guard let record = registrationApproval,
+              email.map({ Self.normalizedEmail($0) == record.owner }) ?? true else { throw Failure.permission }
+        return record
+    }
     func choose(_ allowed: Bool, at: Date = .now, journalServices: Bool = false) throws {
-        guard storageReadable, let owner else { throw Failure.storage }
-        generation = UUID() // Even revoke/re-allow must invalidate older in-flight work.
+        guard let owner else { throw Failure.storage }
+        try save(Record(owner: owner, version: Self.version, allowed: allowed, at: at,
+                        journalServicesVersion: journalServices ? 1 : nil), key: owner)
+    }
+    private func save(_ record: Record, key: String) throws {
+        guard storageReadable else { throw Failure.storage }
+        let allowed = record.allowed
+        generation = UUID()
         var next = records
-        next[owner] = Record(owner: owner, version: Self.version, allowed: allowed, at: at,
-            journalServicesVersion: journalServices ? 1 : nil)
+        next[key] = record
         if !allowed { records = next }
         // Save a deny marker before touching an old approval. A failed final write stays denied on reopen.
-        withdrawals.insert(owner)
+        withdrawals.insert(key)
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
@@ -87,7 +116,7 @@ import Observation
             try write(JSONEncoder().encode(next), url)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             if allowed {
-                var cleared = withdrawals; cleared.remove(owner)
+                var cleared = withdrawals; cleared.remove(key)
                 try writeIntent(JSONEncoder().encode(cleared), intentURL)
                 withdrawals = cleared
             }

@@ -32,6 +32,25 @@ private final class ConsentHTTP: URLProtocol {
     override func tearDown() { try? FileManager.default.removeItem(at: folder); ConsentHTTP.pending = nil; ConsentHTTP.entered = nil; ConsentHTTP.requests = 0 }
     private var url: URL { folder.appending(path: "permission.json") }
     private func store() -> AISharingConsent { let s = AISharingConsent(url: url); s.bind(owner); return s }
+    func testRegistrationApprovalIsEmailBoundDurableAndDoesNotAuthorizeAI() throws {
+        let consent = store()
+        try consent.approveRegistration(email: "  Person@Example.invalid ", minute: 1439, threshold: 1200)
+        XCTAssertEqual(try consent.requireRegistration(email: "person@example.invalid").minute, 1439)
+        XCTAssertThrowsError(try consent.requireRegistration(email: "other@example.invalid"))
+        XCTAssertFalse(consent.allowed)
+        consent.bind("device"); XCTAssertFalse(consent.allowed)
+        let reopened = store()
+        XCTAssertEqual(reopened.registrationApproval?.registrationID, consent.registrationApproval?.registrationID)
+        try reopened.cancelRegistration()
+        XCTAssertNil(store().registrationApproval)
+        XCTAssertThrowsError(try store().requireRegistration())
+    }
+    func testFailedRegistrationWriteCannotEnableAuthenticationAfterReopen() throws {
+        let consent = AISharingConsent(url: url, write: { _, _ in throw AISharingConsent.Failure.storage })
+        XCTAssertThrowsError(try consent.approveRegistration(email: "synthetic@example.invalid", minute: 1439, threshold: 1200))
+        XCTAssertNil(consent.registrationApproval)
+        XCTAssertNil(store().registrationApproval)
+    }
     func testFreshDeniedAndExplicitChoiceSurvivesReopen() throws {
         let s = store(); XCTAssertFalse(s.allowed); XCTAssertThrowsError(try s.requirePermission())
         try s.choose(false); XCTAssertFalse(store().allowed)

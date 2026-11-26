@@ -65,7 +65,16 @@ final class SupabaseAccountSession {
     func configure() async {
         diagnostics.bindOwner(diagnosticsScope)
         guard let client else { return }
-        do { let session = try await client.auth.session; try await accept(session.user.id, email: session.user.email) }
+        if defaults.bool(forKey: "supabase.registrationPending") {
+            guard let cached = client.auth.currentSession, let address = cached.user.email,
+                  (try? aiSharingConsent?.requireRegistration(email: address)) != nil else { return }
+        }
+        do {
+            let session = try await client.auth.session
+            let pending = defaults.bool(forKey: "supabase.registrationPending")
+            try await accept(session.user.id, email: session.user.email, explicitSignIn: pending,
+                             registrationID: pending ? aiSharingConsent?.registrationApproval?.registrationID : nil)
+        }
         catch { if userID == nil { onStatus("Sign in to Supabase") } }
     }
     private func invalidateOwnerView() {
@@ -94,7 +103,7 @@ final class SupabaseAccountSession {
         guard userID == owner, generation == token, session.user.id == owner else { throw SupabaseBackupError.differentOwner }
         return session.accessToken
     }
-    private func accept(_ id:UUID,email:String?, explicitSignIn: Bool = false) async throws {
+    private func accept(_ id:UUID,email:String?, explicitSignIn: Bool = false, registrationID: UUID? = nil) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
         if userID != id { invalidateOwnerView() }
         let token=generation
@@ -109,8 +118,16 @@ final class SupabaseAccountSession {
             defaults.removeObject(forKey: "myUI.verifiedOwner")
             invalidateOwnerView(); throw SupabaseBackupError.differentOwner
         }
+        if explicitSignIn {
+            guard let address = email else { throw AISharingConsent.Failure.permission }
+            _ = try aiSharingConsent?.requireRegistration(email: address)
+            guard let registrationID, aiSharingConsent?.registrationApproval?.registrationID == registrationID else { throw AISharingConsent.Failure.permission }
+        }
         defaults.set(id.uuidString, forKey: "myUI.verifiedOwner")
-        if explicitSignIn { defaults.removeObject(forKey: "offlineRecording.signedOut") }
+        if explicitSignIn {
+            defaults.removeObject(forKey: "offlineRecording.signedOut")
+            defaults.removeObject(forKey: "supabase.registrationPending")
+        }
         aiConsentSuspended=false
         self.userID=id; self.email=email; onStatus(enabled ? "Ready" : "Review existing records before backup")
         diagnostics.bindOwner(diagnosticsScope)
@@ -118,25 +135,41 @@ final class SupabaseAccountSession {
     }
     func sendCode(_ address: String) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
-        try await client.auth.signInWithOTP(email: address.trimmingCharacters(in: .whitespacesAndNewlines), redirectTo: URL(string: "journalvoice://auth"), shouldCreateUser: true)
+        guard let consent = aiSharingConsent else { throw AISharingConsent.Failure.permission }
+        let approval = try consent.requireRegistration(email: address)
+        let logout = signOutRevision
+        defaults.set(true, forKey: "supabase.registrationPending")
+        try await client.auth.signInWithOTP(email: approval.owner, redirectTo: URL(string: "journalvoice://auth"), shouldCreateUser: true)
+        guard logout == signOutRevision, consent.registrationApproval?.registrationID == approval.registrationID else { throw AISharingConsent.Failure.permission }
         onStatus("Check your email for the sign-in link or code")
     }
     func verifyCode(_ code: String, email: String) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
+        let approval = try aiSharingConsent?.requireRegistration(email: email)
+        guard let approval else { throw AISharingConsent.Failure.permission }
         let logout = signOutRevision
+        defaults.set(true, forKey: "supabase.registrationPending")
         _ = try await client.auth.verifyOTP(email: email, token: code, type: .email)
         let session = try await client.auth.session
-        guard logout == signOutRevision else { throw SupabaseBackupError.differentOwner }
-        try await accept(session.user.id, email: session.user.email, explicitSignIn: true)
+        guard logout == signOutRevision,
+              aiSharingConsent?.registrationApproval?.registrationID == approval.registrationID,
+              session.user.email.map(AISharingConsent.normalizedEmail) == approval.owner else { throw AISharingConsent.Failure.permission }
+        try await accept(session.user.id, email: session.user.email, explicitSignIn: true, registrationID: approval.registrationID)
     }
     func handle(_ url: URL) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
+        let approval = try aiSharingConsent?.requireRegistration()
+        guard let approval else { throw AISharingConsent.Failure.permission }
         let logout = signOutRevision
+        defaults.set(true, forKey: "supabase.registrationPending")
         let session = try await client.auth.session(from: url)
-        guard logout == signOutRevision else { throw SupabaseBackupError.differentOwner }
-        try await accept(session.user.id, email: session.user.email, explicitSignIn: true)
+        guard logout == signOutRevision,
+              aiSharingConsent?.registrationApproval?.registrationID == approval.registrationID,
+              session.user.email.map(AISharingConsent.normalizedEmail) == approval.owner else { throw AISharingConsent.Failure.permission }
+        try await accept(session.user.id, email: session.user.email, explicitSignIn: true, registrationID: approval.registrationID)
     }
     func signOut() async {
+        try? aiSharingConsent?.cancelRegistration()
         defaults.removeObject(forKey: "myUI.verifiedOwner")
         defaults.set(true, forKey: "offlineRecording.signedOut")
         aiConsentSuspended = true; bindAIConsent()

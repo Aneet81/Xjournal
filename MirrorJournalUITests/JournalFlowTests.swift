@@ -269,18 +269,23 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["allow-ai-sharing"].exists)
         #endif
     }
-    @MainActor func testUnifiedSetupRequiresAccountAndRemainsAvailableAfterRelaunch() {
+    @MainActor func testUnifiedSetupRequiresConsentBeforeAccountAndKeepsLocalChoice() {
         let app = launch()
         app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
         XCTAssertTrue(app.navigationBars["Journal setup"].waitForExistence(timeout:5))
-        XCTAssertFalse(app.buttons["allow-ai-sharing"].exists)
-        let signIn = app.buttons["Sign in"]
-        reveal(signIn,in:app,upwards:true); signIn.tap()
-        XCTAssertTrue(app.navigationBars["Supabase"].waitForExistence(timeout:5))
-        XCTAssertTrue(app.buttons["Send sign-in email"].exists)
+        XCTAssertTrue(app.textFields["Email"].exists)
+        let approval = app.buttons["allow-ai-sharing"]
+        reveal(approval,in:app,upwards:true)
+        XCTAssertTrue(approval.exists)
+        XCTAssertFalse(app.buttons["Send sign-in email"].exists)
+        XCTAssertFalse(app.buttons["Verify code"].exists)
+        let local = app.buttons["Keep local only"]
+        reveal(local,in:app,upwards:true); local.tap()
         app.terminate(); app.launch()
         app.buttons["Enable AI conversations"].tap()
         XCTAssertTrue(app.navigationBars["Journal setup"].waitForExistence(timeout:5))
+        reveal(approval,in:app,upwards:true)
+        XCTAssertTrue(approval.exists)
         XCTAssertFalse(app.buttons["stop-ai-sharing"].exists)
         app.terminate()
     }
@@ -540,8 +545,13 @@ final class JournalFlowTests: XCTestCase {
         let app = launch()
         app.buttons["Settings"].tap()
         app.buttons["Supabase"].tap()
+        XCTAssertTrue(app.buttons["Set up AI and cloud"].waitForExistence(timeout:5))
+        XCTAssertFalse(app.buttons["Send sign-in email"].exists)
+        app.buttons["Set up AI and cloud"].tap()
         XCTAssertTrue(app.textFields["Email"].waitForExistence(timeout:5))
-        XCTAssertTrue(app.buttons["Send sign-in email"].exists)
+        let approval = app.buttons["allow-ai-sharing"]
+        reveal(approval,in:app,upwards:true)
+        XCTAssertTrue(approval.exists)
         XCTAssertFalse(app.buttons["Review records to back up"].exists)
         XCTAssertFalse(app.buttons["Approve upload and enable backup"].exists)
         XCTAssertEqual(app.sheets.count,0)

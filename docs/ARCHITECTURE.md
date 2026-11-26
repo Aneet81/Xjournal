@@ -43,6 +43,8 @@ Dashed gateway edges are implemented but require hosted activation/configuration
 
 `AISharingConsentView` presents one disclosure, existing-record preview and local clock. `SupabaseBackup.enableJournalServices` coordinates the existing owner-checked schedule RPC, protected local permission and cloud enrollment. The accepted-disclosure marker survives interrupted setup without prematurely admitting phone AI. `stopJournalAI` invalidates local permission first and retains a server-withdrawal retry across reopen. The signed-in account’s combined consent gates snapshot, checkpoint, profile and layout uploads. A paused upload queue can resume only with valid combined consent. Withdrawal stops new phone AI and uploads immediately and queues server disable after any in-flight schedule enable. Existing records and read access remain intact. [Behavior and tests](AI_SHARING_CONSENT.md).
 
+Consent-first registration uses the existing `AISharingConsent` protected record store for a versioned email-bound pending choice. `SupabaseAccountSession` gates OTP/link/code dispatch, verifies the exact pending choice again after asynchronous admission and holds rejected SDK sessions across configure. `SupabaseBackup` prepares a local-only preview before approval and completes matching-account enrollment with the selected schedule after authentication. Pre-account approval never grants device AI/upload permission. Local-only capability gaps are tracked in [the consent outcome](UNIFIED_APPROVAL.md#consent-before-account-creation).
+
 ## Workflow ownership after restructuring
 
 ```mermaid

@@ -2,7 +2,7 @@
 
 **Document purpose:** Introduces SELF TALK and explains how to open and orient yourself in the project. It links to the authoritative behavior, architecture, status, and operating documents rather than serving as a release record.
 
-A personal native SwiftUI iOS journal. Talk with an AI companion, end the conversation, then read the organized day beneath a rating-colored calendar. Local SwiftData saves first. Approved owner-only Supabase backup covers journals, four AI pillars and both speakers’ real-journal transcripts; audio stays on the iPhone. Initial Supabase upload requires sign-in and preview approval.
+A personal native SwiftUI iOS journal. Talk with an AI companion, end the conversation, then read the organized day beneath a rating-colored calendar. Local SwiftData saves first. Approved owner-only Supabase backup covers journals, four AI pillars and both speakers’ real-journal transcripts; audio stays on the iPhone. Combined AI/cloud approval and an existing-record preview precede new email sign-in/account creation; verified permitted sign-in then finishes service setup. Local-only feature expansion is deferred; see [scope and inventory](docs/UNIFIED_APPROVAL.md#consent-before-account-creation).
 
 Start with [AGENTS.md](AGENTS.md) for workflow and the document map. [Requirements](REQUIREMENTS.md) describe the product; [Status](docs/STATUS.md) distinguishes implementation, deployment and verification; [Architecture](docs/ARCHITECTURE.md) maps the source.
 

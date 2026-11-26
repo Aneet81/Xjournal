@@ -24,3 +24,16 @@ Combined-consent correction
 - Withdrawal immediately denies phone AI and new uploads; remote HWMT withdrawal stays pending until the server acknowledges it. Already-dispatched requests cannot be recalled.
 - Operational cloud pause may resume only while the combined consent is still valid. Pending text, recordings, receipts and cloud records are preserved.
 - Tests must cover legacy flags without combined consent, combined approval/reopen, withdrawal during upload, retries and account changes. The closed-phone timed HWMT test remains open.
+
+## Consent before account creation
+
+Owner outcome: exactly two choices. Accept the combined AI/cloud disclosure before any new email sign-in/account-creation request; declining stays local. No cloud-only enrollment. This continues the consent scope above, not a new offline implementation.
+
+Implementation brief and finish checks:
+
+- Gate OTP sending, code verification and email-link acceptance in the existing account service, not only the view. Store a protected, versioned pre-account approval scoped to the entered email. It permits authentication only, never device AI or uploads.
+- After verified, admitted matching-email sign-in, bind the accepted disclosure to that account, retain first-upload preview checks and finish the existing schedule/AI/cloud setup without asking for the same consent twice. Failed setup stays denied/retryable.
+- Declining cancels pending registration authority. Reopening, email changes, stale callbacks, account changes and withdrawal cannot reuse a cancelled approval. Keep existing journals, transcripts and cloud data unchanged.
+- Verify synthetic authentication interception, no authentication dispatch without approval, remembered email scope, withdrawal and setup/owner regressions. Real email delivery, current hosted registration policy, closed-phone scheduling and physical acceptance are separate open gates. No server settings, migration, deployment or installation in this follow-up.
+
+Local-only inventory: `LiveVoiceView.usesLocalMicrophone` selects local capture when AI sharing is denied; `OfflineRecordingQueue` retains audio on the phone and deferred transcription requires AI permission. Manual journal saving requires no AI consent. Automatic on-device transcription/section organization and complete anonymous/local-only onboarding acceptance are not established. The owner deferred that offline work; this task must not claim it is complete. Separate account-entry work must preserve this consent-first ordering when integrated.

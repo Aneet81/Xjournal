@@ -95,6 +95,7 @@ import Supabase
     func configure(_ container: ModelContainer) async {
         self.container = container
         await account.configure()
+        await finishRegistrationSetup()
     }
     private func invalidateOwnerView() {
         hwmtSchedule=nil
@@ -106,10 +107,55 @@ import Supabase
     private func requireOwner(_ owner: UUID, token: UUID) async throws { try await account.requireOwner(owner, token: token) }
     func aiGatewayToken() async throws -> String { try await account.aiGatewayToken() }
     func sendCode(_ address: String) async { await perform { try await self.account.sendCode(address) } }
-    func verifyCode(_ code: String, email: String) async { await perform { try await self.account.verifyCode(code, email: email) } }
+    func verifyCode(_ code: String, email: String) async {
+        await perform { try await self.account.verifyCode(code, email: email) }
+        await finishRegistrationSetup()
+    }
+    func beginRegistration(email: String, minute: Int, threshold: Int) async {
+        guard !signedIn, !isBusy, registrationPreviewReady, let consent = aiSharingConsent else { return }
+        do { try consent.approveRegistration(email: email, minute: minute, threshold: threshold) }
+        catch { status = error.localizedDescription; return }
+        await sendCode(email)
+    }
+    func declineRegistration() {
+        // Also covers a tap queued just as email verification finishes.
+        let owner = userID
+        if owner != nil {
+            defaults.set(false, forKey: approvalKey)
+            defaults.set(true, forKey: withdrawalKey)
+        }
+        var failure: Error?
+        if let consent = aiSharingConsent {
+            if consent.owner != nil {
+                do { try consent.choose(false) } catch { failure = error }
+            }
+            do { try consent.cancelRegistration() } catch { failure = error }
+        }
+        status = failure?.localizedDescription ?? "Local only · sign-in cancelled"
+        if let owner {
+            let choice = aiSharingConsent?.generation
+            Task { [weak self] in
+                guard let self, self.userID == owner, self.aiSharingConsent?.generation == choice else { return }
+                _ = await self.stopJournalAI()
+            }
+        }
+    }
+    private func finishRegistrationSetup() async {
+        guard signedIn, !isBusy, !journalSetupBusy, let consent = aiSharingConsent,
+              let approval = consent.registrationApproval,
+              email.map(AISharingConsent.normalizedEmail) == approval.owner else { return }
+        do { try consent.choose(false, journalServices: true) }
+        catch { journalSetupStatus = error.localizedDescription; return }
+        preparePreview()
+        if await enableJournalServices(minute: approval.minute ?? 1439, threshold: approval.threshold ?? 1200) {
+            do { try consent.cancelRegistration() }
+            catch { journalSetupStatus = "Services enabled · setup confirmation needs retry" }
+        }
+    }
     func handle(_ url: URL) async {
         guard url.scheme == "journalvoice", url.host == "auth" else { return }
         await perform { try await self.account.handle(url) }
+        await finishRegistrationSetup()
     }
     func signOut() async { await account.signOut() }
     typealias SyncScope = CloudRecordContracts.SyncScope
@@ -135,11 +181,13 @@ import Supabase
         }
         return "Backed up to Supabase"
     }
+    private(set) var registrationPreviewReady = false
     private var journalPreviewScope: String?
     var journalPreviewReady: Bool { memoryScope != nil && journalPreviewScope == memoryScope }
     func preparePreview() {
         journalPreviewScope = nil
-        guard !isBusy, let container, signedIn else { return }
+        registrationPreviewReady = false
+        guard !isBusy, let container else { return }
         do {
             try container.mainContext.save(); preview = try captureAvailable(container.mainContext)
             // First approval must also be possible before organization creates the first daily entry.
@@ -148,6 +196,7 @@ import Supabase
                     conversation: session.conversationID, value: StoredConversation(session))
             }
             journalPreviewScope = memoryScope
+            registrationPreviewReady = !signedIn
             status = "Review before first upload"
         }
         catch { status=error.localizedDescription }
@@ -226,7 +275,7 @@ import Supabase
         guard let owner = userID, let consent = aiSharingConsent else { return false }
         defaults.set(true, forKey: withdrawalKey)
         defaults.set(false, forKey: approvalKey)
-        do { try consent.choose(false) }
+        do { try consent.choose(false); try consent.cancelRegistration() }
         catch {
             journalSetupStatus = "Stopping AI needs retry · server stop is unconfirmed"
             return false

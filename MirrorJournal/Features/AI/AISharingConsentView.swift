@@ -7,6 +7,8 @@ struct AISharingConsentView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var analysisTime = Calendar.current.date(bySettingHour: 23, minute: 59, second: 0, of: .now)!
     @AppStorage(HWMTAnalysis.thresholdKey) private var threshold = 1200
+    @State private var email = ""
+    @State private var code = ""
     var initialMinute: Int? = nil
 
     var body: some View {
@@ -16,17 +18,10 @@ struct AISharingConsentView: View {
                 Text("OpenAI receives live microphone audio for voice chat and relevant conversation, journal and profile text for organization, recall and Health, Wealth, Mood and Time reflections. Scheduled analysis continues with your phone closed. This may include sensitive information and uses paid API credits.")
                 Text("Your approval is remembered for this account on this phone. Data already sent cannot be recalled. OpenAI may retain data under its API policies. Microphone access is an iPhone permission.").font(.footnote)
                 Link("OpenAI data policies", destination: URL(string: "https://developers.openai.com/api/docs/guides/your-data")!)
-                if backup.signedIn {
-                    DatePicker("Daily HWMT time", selection: $analysisTime, displayedComponents: .hourAndMinute)
-                    Text(TimeZone.current.identifier).font(.caption)
-                    Text("After End, \(threshold) new user words can trigger analysis earlier. At the selected time, shorter uploaded conversations are included.").font(.caption)
-                    if !backup.enabled && !backup.journalPreviewReady {
-                        Text("Existing records could not be previewed yet. Retry before enabling cloud saving.").font(.caption).foregroundStyle(.orange)
-                        Button("Retry preview") { backup.preparePreview() }.disabled(backup.isBusy || backup.journalSetupBusy)
-                    }
-                    if !backup.enabled && !backup.preview.isEmpty {
-                        DisclosureGroup("Existing records included in cloud saving") {
-                            Text("\(backup.preview.count) records")
+                if !backup.enabled && !backup.preview.isEmpty {
+                    DisclosureGroup("Existing records included in cloud saving") {
+                        Text("\(backup.preview.count) records")
+                        if backup.signedIn {
                             ForEach(Array(backup.preview.filter { $0.table == "journal_entries" }.prefix(3)), id: \.identity) { row in
                                 if let entry = try? row.decode(JournalBackup.self) {
                                     Text(entry.dayKey).font(.headline)
@@ -34,6 +29,15 @@ struct AISharingConsentView: View {
                                 }
                             }
                         }
+                    }
+                }
+                if backup.signedIn {
+                    DatePicker("Daily HWMT time", selection: $analysisTime, displayedComponents: .hourAndMinute)
+                    Text(TimeZone.current.identifier).font(.caption)
+                    Text("After End, \(threshold) new user words can trigger analysis earlier. At the selected time, shorter uploaded conversations are included.").font(.caption)
+                    if !backup.enabled && !backup.journalPreviewReady {
+                        Text("Existing records could not be previewed yet. Retry before enabling cloud saving.").font(.caption).foregroundStyle(.orange)
+                        Button("Retry preview") { backup.preparePreview() }.disabled(backup.isBusy || backup.journalSetupBusy)
                     }
                     if backup.journalWithdrawalPending {
                         Text("Server stop is pending. Reconnect and retry.").foregroundStyle(.orange)
@@ -53,11 +57,33 @@ struct AISharingConsentView: View {
                     }
                     if let status = backup.journalSetupStatus { Text(status).font(.caption) }
                 } else {
-                    Text("Sign in to connect your approval to your private journal account.")
-                    NavigationLink("Sign in") { SupabaseSettingsView() }
+                    if let approval = consent.registrationApproval {
+                        Text("Check your email: " + approval.owner)
+                        TextField("Email code (if provided)", text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode)
+                        Button("Verify code") { Task { await backup.verifyCode(code, email: approval.owner) } }.disabled(code.isEmpty || backup.isBusy)
+                        Button("Resend sign-in email") { Task { await backup.sendCode(approval.owner) } }.disabled(backup.isBusy)
+                        Button("Change email") { backup.declineRegistration(); code = "" }.disabled(backup.isBusy)
+                    } else {
+                        if !backup.registrationPreviewReady {
+                            Button("Retry preview") { backup.preparePreview() }.disabled(backup.isBusy)
+                        } else if backup.preview.isEmpty { Text("No existing records to upload.").font(.caption) }
+                        Text("Agree first, then create or sign into your account. Declining keeps your journal on this phone.")
+                        TextField("Email", text: $email).textInputAutocapitalization(.never).keyboardType(.emailAddress).autocorrectionDisabled()
+                        DatePicker("Daily HWMT time", selection: $analysisTime, displayedComponents: .hourAndMinute)
+                        Text(TimeZone.current.identifier).font(.caption)
+                        Button("Agree and continue") {
+                            Task {
+                                let parts = Calendar.current.dateComponents([.hour, .minute], from: analysisTime)
+                                await backup.beginRegistration(email: email, minute: (parts.hour ?? 23) * 60 + (parts.minute ?? 59), threshold: threshold)
+                            }
+                        }.accessibilityIdentifier("allow-ai-sharing")
+                        .disabled(!backup.configured || !backup.registrationPreviewReady || !email.contains("@") || backup.isBusy)
+                    }
+                    Button("Keep local only") { backup.declineRegistration(); dismiss() }
+                    Text(backup.status).font(.caption)
                 }
             }
-            Button("Not now") { dismiss() }
+            if backup.signedIn { Button("Not now") { dismiss() } }
         }
         .navigationTitle("Journal setup").navigationBarTitleDisplayMode(.inline)
         .task {
