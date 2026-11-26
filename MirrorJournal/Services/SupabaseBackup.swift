@@ -699,8 +699,8 @@ extension SupabaseBackup {
         try await requireLayoutOwner(owner, token: token, client: client)
         let current = rows.first
         guard let pending, pending.user_id == owner else { return current }
-        // Layout reads remain available; every new cloud write requires the combined approval.
-        guard account.hasCombinedConsent else { return current }
+        // No result leaves a consent-blocked local edit pending instead of restoring the old cloud row.
+        guard account.hasCombinedConsent else { return nil }
         if let current {
             guard bases.contains(current.revision), current.revision != pending.revision else { return current }
             struct Changes: Encodable {

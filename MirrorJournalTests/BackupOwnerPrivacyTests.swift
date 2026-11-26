@@ -23,6 +23,7 @@ private final class PrivacyHTTP: URLProtocol {
     private static var pendingCheckpoint:PrivacyHTTP?
     private static var pendingLogout:PrivacyHTTP?
     static var layoutWrites = 0
+    static var layoutRows: [[String: Any]] = []
     static var scheduleEnableRequests: [Bool] = []
     static var holdScheduleSave = false
     private static var pendingScheduleSave: PrivacyHTTP?
@@ -78,7 +79,20 @@ private final class PrivacyHTTP: URLProtocol {
         let path=request.url!.path
         Self.calls.append(path)
         if path.hasSuffix("/verify"), let value = Self.verificationResponse { respond(value); return }
-        if path.hasSuffix("/personal_layouts"), request.httpMethod != "GET" { Self.layoutWrites += 1 }
+        if path.hasSuffix("/personal_layouts") {
+            if request.httpMethod != "GET" {
+                Self.layoutWrites += 1
+                let body = request.httpBody ?? request.httpBodyStream.map { stream -> Data in
+                    stream.open(); defer { stream.close() }; var data = Data(); var bytes = [UInt8](repeating: 0, count: 1024)
+                    while stream.hasBytesAvailable { let count = stream.read(&bytes, maxLength: bytes.count); if count <= 0 { break }; data.append(contentsOf: bytes.prefix(count)) }; return data
+                } ?? Data()
+                if let current = Self.layoutRows.first,
+                   let changes = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                    Self.layoutRows = [current.merging(changes) { _, changed in changed }]
+                }
+            }
+            respond(Self.layoutRows); return
+        }
         if path.hasSuffix("/logout"), Self.holdLogout {
             Self.pendingLock.lock(); Self.pendingLogout = self; Self.pendingLock.unlock(); return
         }
@@ -180,7 +194,7 @@ private final class PrivacyHTTP: URLProtocol {
 
     private func fixture(diagnostics:AppDiagnostics = .shared) async throws -> (SupabaseClient,SupabaseBackup,ModelContainer,UserDefaults,URLSession,UUID) {
         PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule(); PrivacyHTTP.scheduleRows = []
-        PrivacyHTTP.scheduleEnableRequests = []; PrivacyHTTP.layoutWrites = 0
+        PrivacyHTTP.scheduleEnableRequests = []; PrivacyHTTP.layoutWrites = 0; PrivacyHTTP.layoutRows = []
         PrivacyHTTP.retirementIDs=[]; PrivacyHTTP.holdLogout=false; PrivacyHTTP.releaseLogout()
         PrivacyHTTP.verificationResponse=nil
         PrivacyHTTP.calls=[]; PrivacyHTTP.holdUpload=false; PrivacyHTTP.uploadAck=[]; PrivacyHTTP.holdRefresh=false;PrivacyHTTP.holdCheckpoint=false
@@ -399,6 +413,15 @@ private final class PrivacyHTTP: URLProtocol {
         PrivacyHTTP.failScheduleSave = false
         let retried = await backup.enableJournalServices(minute:1439,threshold:1200)
         XCTAssertTrue(retried)
+        let paused = await backup.saveHWMTSchedule(enabled: false, minute: 800, threshold: 1200)
+        XCTAssertTrue(paused)
+        let requestsBeforeReopen = PrivacyHTTP.scheduleEnableRequests
+        let afterPause = SupabaseBackup(defaults: defaults, client: client)
+        afterPause.aiSharingConsent = AISharingConsent(url: url)
+        await afterPause.configure(db)
+        XCTAssertEqual(PrivacyHTTP.scheduleEnableRequests, requestsBeforeReopen)
+        XCTAssertEqual(afterPause.hwmtSchedule?.enabled, false)
+        XCTAssertEqual(afterPause.hwmtSchedule?.minute_of_day, 800)
         PrivacyHTTP.failScheduleSave = true
         let stoppedOffline = await backup.stopJournalAI()
         XCTAssertFalse(stoppedOffline)
@@ -552,6 +575,45 @@ private final class PrivacyHTTP: URLProtocol {
         XCTAssertEqual(PrivacyHTTP.scheduleEnableRequests,[true,false])
         XCTAssertEqual(backup.hwmtSchedule?.enabled,false)
         XCTAssertFalse(backup.enabled)
+    }
+
+    func testConsentBlockedLayoutEditSurvivesSyncReopenAndRetry() async throws {
+        let (_, backup, _, _, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cloud = LayoutCloudRow(user_id: owner, revision: UUID(), version: 1, layout: PersonalLayout())
+        PrivacyHTTP.layoutRows = [try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(cloud)) as? [String: Any])]
+        let store = PersonalLayoutStore(directory: directory)
+        store.bind(owner)
+        try await store.synchronize(using: backup.exchangeLayout)
+        XCTAssertFalse(store.hasPendingWrite)
+        let stopped = await backup.stopJournalAI()
+        XCTAssertTrue(stopped)
+        store.preview(.green); store.apply()
+        for _ in 0..<2 { try await store.synchronize(using: backup.exchangeLayout) }
+        XCTAssertEqual(store.displayed.micAccent, .green)
+        XCTAssertTrue(store.hasPendingWrite)
+        XCTAssertEqual(PrivacyHTTP.layoutWrites, 0)
+
+        let reopened = PersonalLayoutStore(directory: directory)
+        reopened.bind(owner)
+        XCTAssertEqual(reopened.displayed.micAccent, .green)
+        XCTAssertTrue(reopened.hasPendingWrite)
+        try await reopened.synchronize(using: backup.exchangeLayout)
+        XCTAssertEqual(reopened.displayed.micAccent, .green)
+        XCTAssertTrue(reopened.hasPendingWrite)
+        backup.preparePreview()
+        let enabled = await backup.enableJournalServices(minute: 1439, threshold: 1200)
+        XCTAssertTrue(enabled)
+        try await reopened.synchronize(using: backup.exchangeLayout)
+        XCTAssertEqual(PrivacyHTTP.layoutWrites, 1)
+        XCTAssertFalse(reopened.hasPendingWrite)
+        XCTAssertEqual(reopened.displayed.micAccent, .green)
+        let restored = PersonalLayoutStore(directory: directory.appending(path: "second-device"))
+        restored.bind(owner)
+        try await restored.synchronize(using: backup.exchangeLayout)
+        XCTAssertEqual(restored.displayed.micAccent, .green)
     }
 
     func testLayoutSyncRetainsItsOwnQueueButRequiresCombinedConsent() async throws {

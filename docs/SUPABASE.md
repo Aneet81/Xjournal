@@ -214,7 +214,7 @@ Each signed-in user owns one optional layout in `personal_layouts`, keyed by
 versioned JSON are application identifiers. The iPhone reads its own row on
 sign-in and foreground. Only Apply and Undo queue writes. First creation
 uses insert and later replacements match the previously observed revision.
-A duplicate or uncertain response is checked against the stored revision. A cold background retry checks the previously verified cached account, the current Auth session and enrollment before using the layout endpoint.
+A duplicate or uncertain response is checked against the stored revision. A consent-blocked pending write returns no result rather than the previously stored row, preserving the local edit and pending revision until approval allows retry; read-only restoration remains available. A cold background retry checks the previously verified cached account, the current Auth session and enrollment before using the layout endpoint.
 Reset saves the original settings. Journal entries have no dependency on this row.
 
 First-use consent follows admitted sign-in. Keep local only records an account-scoped denial and leaves the retained store pinned to `supabase.localOwner`; it does not authorize uploads or reassign rows. Offline recordings carry the same account scope explicitly. A remembered cached account can save a denial offline; enabling AI/cloud still requires online account checks and combined approval. [Delivery](STATUS.md#customer-sign-in-flow).
