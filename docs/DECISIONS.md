@@ -6,6 +6,10 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 ## Active
 
+### Recording cleanup cancelled by owner
+
+The owner explicitly cancelled the demo recording cleanup associated with PR #37. Closing the PR represents a decision to abandon that work, not evidence of a missing feature that Codex should complete. Do not recommend, remind about, reopen or resume recording cleanup or PR #37 unless the owner explicitly asks again. Earlier deletion approvals and cleanup delivery proposals are superseded. Existing ordinary retention/recovery rules remain unchanged; this documentation change deletes no recordings or journals. See [current status](STATUS.md#cancelled-demo-recording-cleanup-pr-37).
+
 The owner clarified that one combined consent is required for AI processing and cloud saving. Cloud-only saving without that consent is outside the product. The prior PR #47 cloud-only compatibility path was an agent interpretation, not an owner decision, and is removed. Legacy flags cannot substitute for the combined disclosure. Withdrawal preserves all existing data while blocking new phone requests/uploads and requesting acknowledged server withdrawal.
 
 
