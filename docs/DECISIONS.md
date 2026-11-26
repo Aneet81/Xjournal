@@ -11,6 +11,7 @@ The owner clarified that one combined consent is required for AI processing and 
 
 | Decision | Reason / boundary |
 | --- | --- |
+| Invitation beta, public sign-up at launch | One email sign-in flow serves both enrollment stages. Installation invitations and app-account access are separate. Live public enrollment still requires its release checks and approval. [Requirements](../REQUIREMENTS.md#enrollment-and-sign-in). |
 | Multiple users, each with their own account and private journal | November 26 owner direction replaces the personal-only product assumption. Existing experience and GPT voice remain. Personal archives and repairs are explicit migrations, not onboarding. Per-user isolation and consent apply to every workflow; membership does not grant operator access. [Requirements](../REQUIREMENTS.md#accounts-and-privacy), [remaining gates](STATUS.md#multi-user-direction-review). |
 | Automatically organize new typed additions after saving their original wording; yesterday rating appears while unrated | November 12 supersedes the earlier AI-free typed-save decision. Original destination text stays saved, existing manual values/edits are protected, and organization uses the existing model separately from voice. November 11 existing journal is explicitly approved for one enrollment, not a general historical scan. [Recovery](ORGANIZATION_RECOVERY.md#typed-additions). |
 
@@ -149,3 +150,7 @@ The November 26 owner request adds optional Connection after the four areas and 
 ## Oversized HWMT input and fair scheduling
 
 The owner approved fixing cross-user scheduling and explicitly chose “Process oversized days in linked pieces, one AI call per piece.” This supersedes one-call-only intent for oversized input; normal input remains one call. Preserve original text, checkpoint confirmed pieces, isolate unpublished results and retain all earlier findings. Numeric evidence references remove the enum-size failure without weakening source/speaker validation. Use existing job/batch architecture; no new content table or automatic historical migration. Production SQL and worker activation require separate concrete approval.
+
+## First-use account and consent ordering
+
+The owner requires sign-in first, combined AI/cloud choice second, then journal access. Declining preserves account-bound local journaling; the remembered choice can change in Settings. This supersedes PR #47 head consent-before-authentication ordering and retains the combined-only policy (no cloud-only grant). Existing-account migration and operator access remain distinct. [Delivery](STATUS.md#customer-sign-in-flow).

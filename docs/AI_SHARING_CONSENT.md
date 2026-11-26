@@ -64,3 +64,5 @@ Withdrawal is deliberately independent of schedule clock/zone/threshold validati
 ## Gateway integration candidate
 
 The consent-only tests/evidence above describe PR #5. The combined candidate preserves gateway routing, immediate owner/sign-out invalidation and sharing controls together, with final-dispatch and Live-renewal consent leases checked directly. [Exact heads, conflict resolution, combined tests and rollout gates](GATEWAY_CONSENT_INTEGRATION.md) are separate proof; neither branch is deployed by this integration.
+
+First use asks for this combined choice after sign-in and before journal access. Keep local only persists a denial for the signed-in account; returning users may change it through Settings → AI sharing. A missing or legacy AI-only grant requires the combined disclosure. [Current delivery](STATUS.md#customer-sign-in-flow).

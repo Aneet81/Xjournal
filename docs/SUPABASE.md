@@ -47,7 +47,7 @@ Journal key is ISO local day, unique per owner; conversation key is the existing
 
 All original tables have owner SELECT/INSERT/UPDATE RLS; anon has no access and clients have no DELETE privilege. Confirmed Auth email must also match the privately provisioned owner allowlist. The narrowly privileged lookup lives in the unexposed `journal_private` schema; the public wrapper and sync RPC are security invoker. Allowlist email/account details are not committed. The existing private Storage bucket is unused.
 
-This is **not end-to-end encryption**: project administrators retain database access. No automatic retention/deletion. Device local records are not hidden by signing out; only cloud access stops. Local journal is bound to the first approved/restored account; another account cannot attach it. Tokens use the SDK's dedicated Keychain storage. Public app configuration uses the publishable key, never a service-role/secret key or database password. Existing direct OpenAI Keychain use is unchanged.
+This is **not end-to-end encryption**: project administrators retain database access. No automatic retention/deletion. The account-entry candidate hides local journal screens/actions after explicit sign-out; records remain retained. Installed-phone acceptance and full same-phone switching are still separate. Local journal is bound at the first admitted sign-in, separately from backup consent; another account cannot attach it. Tokens use the SDK's dedicated Keychain storage. Public app configuration uses the publishable key, never a service-role/secret key or database password. Existing direct OpenAI Keychain use is unchanged.
 
 ## Setup / migrations
 
@@ -64,7 +64,7 @@ This is **not end-to-end encryption**: project administrators retain database ac
 
 ## First upload and restoration
 
-Sign in with the owner email, then use **Settings → AI sharing → Journal setup** to inspect the existing-record preview and approve AI processing plus cloud saving together. No journal upload happens merely from signing in. Original DOCX/JSON/store backups stay intact and ignored by Git.
+Sign in with your account email, then use **Settings → AI sharing → Journal setup** to inspect the existing-record preview and approve AI processing plus cloud saving together. No journal upload happens merely from signing in. Original DOCX/JSON/store backups stay intact and ignored by Git.
 
 Each bounded batch (50 records) is a transaction through `sync_journal_records`. Stable keys prevent duplicate days/events. Identical payload retries return the same revision. Changed payloads must supply the last acknowledged server revision; stale or unknown conflicting copies stop with an error. Parent tables precede children. Partial network progress is safe to resume; there is no claim of one global transaction for the entire archive. Successful server receipts are independent of retained legacy Sheets fields.
 
@@ -214,8 +214,12 @@ Each signed-in user owns one optional layout in `personal_layouts`, keyed by
 versioned JSON are application identifiers. The iPhone reads its own row on
 sign-in and foreground. Only Apply and Undo queue writes. First creation
 uses insert and later replacements match the previously observed revision.
-A duplicate or uncertain response is checked against the stored revision. A cold background retry checks the previously verified cached account, the current Auth session and enrollment before using the layout endpoint.
+A duplicate or uncertain response is checked against the stored revision. A consent-blocked pending write returns no result rather than the previously stored row, preserving the local edit and pending revision until approval allows retry; read-only restoration remains available. A cold background retry checks the previously verified cached account, the current Auth session and enrollment before using the layout endpoint.
 Reset saves the original settings. Journal entries have no dependency on this row.
+
+## First-use account and consent
+
+First-use consent follows admitted sign-in. Keep local only records an account-scoped denial and leaves the retained store pinned to `supabase.localOwner`; it does not authorize uploads or reassign rows. Offline recordings carry the same account scope explicitly. A remembered cached account can save a denial offline; enabling AI/cloud still requires online account checks and combined approval. [Delivery](STATUS.md#customer-sign-in-flow).
 
 ## Fairness and long-input job continuation
 

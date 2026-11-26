@@ -1,6 +1,91 @@
 import XCTest
 
 final class JournalFlowTests: XCTestCase {
+    @MainActor func testSignedOutEntryHidesJournalAndOffersEmailSignIn() {
+        let app = XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["JOURNAL_SIGN_IN_PREVIEW"] = "1"
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.textFields["account-email"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Send sign-in email"].isEnabled)
+        XCTAssertFalse(app.tabBars.buttons["Today’s Journal"].exists)
+        XCTAssertFalse(app.staticTexts["Historical journal fixture: every saved section can be read."].exists)
+        XCTAssertFalse(app.buttons["Start"].exists)
+        XCTAssertTrue(app.textFields["account-code"].exists)
+        let capture = XCTAttachment(screenshot: app.screenshot()); capture.name = "Customer sign-in"; capture.lifetime = .keepAlways; add(capture)
+    }
+
+    @MainActor private func launchAccountFlow(id: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"] = id
+        app.launchEnvironment["JOURNAL_SIGN_IN_PREVIEW"] = "1"
+        app.launchEnvironment["JOURNAL_SYNTHETIC_AUTH"] = "1"
+        app.launch()
+        return app
+    }
+    @MainActor private func focus(_ element: XCUIElement, in app: XCUIApplication) {
+        element.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 2) { element.tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3), app.debugDescription)
+    }
+    @MainActor private func signInSyntheticAccount(_ app: XCUIApplication) {
+        continueAfterFailure = false
+        let email = app.textFields["account-email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.tabBars.buttons["Today’s Journal"].exists)
+        focus(email, in: app); email.typeText("tester@example.invalid")
+        XCTAssertEqual(email.value as? String, "tester@example.invalid", app.debugDescription)
+        app.buttons["Done"].tap()
+        app.buttons["Send sign-in email"].tap()
+        XCTAssertTrue(app.staticTexts["Open the link in your email on this phone, or enter a code if your email includes one."].waitForExistence(timeout: 5))
+        let code = app.textFields["account-code"]; focus(code, in: app)
+        for digit in "123456" { code.typeText(String(digit)) }
+        XCTAssertEqual(code.value as? String, "123456", app.debugDescription)
+        let before = XCTAttachment(screenshot: app.screenshot()); before.name = "Before code verification"; before.lifetime = .keepAlways; add(before)
+        app.buttons["Done"].tap()
+        reveal(app.buttons["Verify code"], in: app, upwards: true)
+        app.buttons["Verify code"].tap()
+        XCTAssertTrue(app.navigationBars["Journal setup"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.tabBars.buttons["Today’s Journal"].exists)
+    }
+    @MainActor func testFirstUseSignInDeclineReopenAndChangeChoiceInSettings() {
+        let app = launchAccountFlow(id: UUID().uuidString)
+        defer { app.terminate() }
+        signInSyntheticAccount(app)
+        reveal(app.buttons["keep-journal-local"], in: app, upwards: true)
+        app.buttons["keep-journal-local"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].waitForExistence(timeout: 8))
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.textFields["account-email"].exists)
+        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
+        XCTAssertTrue(app.navigationBars["Journal setup"].waitForExistence(timeout: 5))
+        // Closing immediately after a local choice may interrupt the remote stop acknowledgment.
+        let retry = app.buttons["Retry stopping AI"]
+        if retry.waitForExistence(timeout: 2) { reveal(retry, in: app, upwards: true); retry.tap() }
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 8), app.debugDescription)
+        reveal(app.buttons["allow-ai-sharing"], in: app, upwards: true)
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        app.buttons["allow-ai-sharing"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].waitForExistence(timeout: 10), app.debugDescription)
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.textFields["account-email"].exists)
+    }
+    @MainActor func testFirstUseSignInAgreeAndRememberCombinedChoice() {
+        let app = launchAccountFlow(id: UUID().uuidString)
+        defer { app.terminate() }
+        signInSyntheticAccount(app)
+        reveal(app.buttons["allow-ai-sharing"], in: app, upwards: true)
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        app.buttons["allow-ai-sharing"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].waitForExistence(timeout: 10), app.debugDescription)
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.textFields["account-email"].exists)
+    }
+
     @MainActor private func openMyUI(_ app: XCUIApplication) {
         let link = app.buttons["My UI"]
         for _ in 0..<3 {
@@ -229,6 +314,7 @@ final class JournalFlowTests: XCTestCase {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        let capture = XCTAttachment(screenshot: app.screenshot()); capture.name = "Account settings navigation"; capture.lifetime = .keepAlways; add(capture)
         XCTAssertTrue(app.buttons["Enable wake-up confirmations"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Supabase"].exists)
     }
@@ -718,6 +804,7 @@ final class JournalFlowTests: XCTestCase {
     @MainActor
     private func launch(journal: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchEnvironment["JOURNAL_SIGN_IN_PREVIEW"] = "0"
         app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
         if journal { app.launchEnvironment["MIRROR_INITIAL_TAB"] = "journal" }
         app.launch()
@@ -731,7 +818,7 @@ final class JournalFlowTests: XCTestCase {
             let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: upwards ? 0.3 : 0.75))
             start.press(forDuration: 0.05, thenDragTo: end)
         }
-        XCTAssertTrue(element.isHittable)
+        XCTAssertTrue(element.isHittable, app.debugDescription)
     }
 
     private func dateKey(_ date: Date) -> String {

@@ -24,3 +24,4 @@ Combined-consent correction
 - Withdrawal immediately denies phone AI and new uploads; remote HWMT withdrawal stays pending until the server acknowledges it. Already-dispatched requests cannot be recalled.
 - Operational cloud pause may resume only while the combined consent is still valid. Pending text, recordings, receipts and cloud records are preserved.
 - Tests must cover legacy flags without combined consent, combined approval/reopen, withdrawal during upload, retries and account changes. The closed-phone timed HWMT test remains open.
+First-use order is sign-in, then combined consent, then journal access. The latest owner instruction supersedes PR #47 head `fc5c413` ordering consent before authentication. Declining is a durable account-scoped local-only choice, not a temporary dismissal; Settings → AI sharing can change it later.
