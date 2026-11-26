@@ -349,11 +349,15 @@ Wake, Sleep, Rating, Study, Work, Reflection, history and all Settings destinati
 
 ## Backend HWMT original-source contract
 
-`hwmt-runner/prompt.mjs` owns the complete analysis guide. `core.mjs` sends it on every single Responses request with exact original source strings; it validates user evidence, commits immutable batches and exposes optional Connection. `TypedJournalOrganization` captures new original Journal additions/snapshots; `SupabaseSnapshots` carries them as optional `typedSources`. `HWMTBatching`, findings restore/display and day-memory readers accept Connection. The old phone-only request explicitly keeps its four-area schema. Candidate SQL and activation constraints are in [HWMT backend](HWMT_BACKEND.md).
+`hwmt-runner/prompt.mjs` owns the complete analysis guide. `core.mjs` sends it on every single Responses request with exact original source strings; it validates user evidence, commits immutable batches and exposes optional Connection. `TypedJournalOrganization` captures new original Journal additions/snapshots; `SupabaseSnapshots` carries them as optional `typedSources`. `HWMTBatching`, findings restore/display and day-memory readers accept Connection. The old phone-only request explicitly keeps its four-area schema. SQL, activation and rollback constraints are in [HWMT backend](HWMT_BACKEND.md).
 
 ## HWMT travel time zone
 
 `AppRootView` forwards `NSSystemTimeZoneDidChange` to the existing `SupabaseBackup.refreshHWMTBackend`; ordinary foreground and background sync already enter that path. `followHWMTTimeZone` conditionally patches only the owner’s zone/timestamp after a fresh read and account/consent checks. The original selected minute, consent, pause state, first day and journal identities remain unchanged. `CloudRecordContracts.HWMTBackendSchedule.updated_at` is optional for legacy decoding; reporting waits for a current server timestamp. [Limits and data contract](HWMT_BACKEND.md#travel-time-zone-reporting).
+
+## HWMT fairness/capacity
+
+The existing jobs table gains service-only checkpoint state and last-claim ordering. `claim_hwmt_backend` rotates owners and resumes frozen cohorts before new uploads. `core.runTick` bounds concurrency to four; each `runOne` performs one AI request for one complete input or one linked window. `pagination.mjs` partitions original UTF-8 bytes and projects compact numeric evidence references without changing persisted source IDs. `checkpoint_hwmt_backend` saves unpublished pieces under the same guards as finalization. `finish_hwmt_backend` preserves checkpointed prefix and publishes only the complete result. Existing native linked-batch restoration/disclosure needs no runtime change. [Contract and deployment bounds](HWMT_BACKEND.md#fair-scheduling-and-linked-capacity).
 
 ## Account entry and first-use consent
 

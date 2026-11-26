@@ -1,7 +1,7 @@
 import { OPENAI_PROJECT_ID, openAIHeaders } from "../_shared/openai-project.mjs";
 // Service-to-service only. Never accepts an account ID, prompt or arbitrary URL from a caller.
 // @ts-ignore pure module is also exercised by the offline Node harness.
-import { runOne } from './core.mjs';
+import { runTick } from './core.mjs';
 Deno.serve(async request => {
   const expected=Deno.env.get('HWMT_RUNNER_SECRET');
   const actual=request.headers.get('x-hwmt-runner-secret');
@@ -25,5 +25,5 @@ Deno.serve(async request => {
     const text=content.find(x=>x.type==='output_text')?.text;
     if(typeof text!=='string')throw new Error('provider_output');return JSON.parse(text);
   }
-  try{return Response.json(await runOne({rpc,respond,now:undefined}));}catch{return Response.json({state:'worker_unavailable'},{status:503});}
+  try{const result=await runTick({rpc,respond,now:undefined});return Response.json(result,{status:result.state==='worker_unavailable'?503:200});}catch{return Response.json({state:'worker_unavailable'},{status:503});}
 });
