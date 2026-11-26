@@ -14,12 +14,15 @@ extension LogWakeUpIntent: ForegroundContinuableIntent {}
     static let notificationPrefix = "wake-up."
     struct Saved: Equatable { let day: String; let displayTime: String; let timestamp: Date? }
 
-    static func install(container: ModelContainer) {
+    static func install(container: ModelContainer, canAccess: @escaping @MainActor () -> Bool = { false }) {
         WakeUpBridge.edit = { intent, day in
+            guard canAccess() else { throw WakeUpUnavailable() }
             try await intent.requestToContinueInForeground()
+            guard canAccess() else { throw WakeUpUnavailable() }
             WakeEditor.shared.day = day
         }
         WakeUpBridge.save = { date, calendar in
+            guard canAccess() else { throw WakeUpUnavailable() }
             try await record(date: date, calendar: calendar, context: container.mainContext) { saved in
                 if WakeUpControlReceipt.quietFocus, #available(iOS 18.0, *) {
                     do {

@@ -8,7 +8,7 @@ Current coverage and remaining limits are recorded below. Compact storage and re
 
 ## Account privacy on this phone
 
-The product requires a private journal for each user. Current cloud reads/writes are account-scoped and a retained local store cannot attach to a different account. Signing out stops account-bound sharing but keeps that store visible in the journal UI. This is data preservation, not shared-phone privacy or completed account switching. Profile/consent guards do not hide journal screens. [Required behavior](../REQUIREMENTS.md#accounts-and-privacy) and [remaining release checks](STATUS.md#multi-user-direction-review) distinguish that requirement from the current implementation.
+The product requires a private journal for each user. Current cloud reads/writes are account-scoped and a retained local store cannot attach to a different account. The account-entry candidate now hides journal screens and wake-up editing/writes after explicit sign-out while preserving the retained store. Automatic configuration cannot clear a persistent sign-out; explicit successful sign-in is required. Same-account cached SDK identity plus the bound-store marker supports returning offline access. The local store binds at first admitted account access, independently of backup consent. A different account is refused; full same-phone account switching is not implemented. These are candidate source/local checks, not installed-phone acceptance. [Required behavior](../REQUIREMENTS.md#accounts-and-privacy) and [remaining release checks](STATUS.md#multi-user-direction-review) distinguish that requirement from the current implementation.
 
 ## Offline voice notes
 

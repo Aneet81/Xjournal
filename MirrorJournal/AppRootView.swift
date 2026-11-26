@@ -13,6 +13,7 @@ struct AppRootView: View {
     private var profile: PersonalProfileStore { runtime.profile }
     private var typedOrganization: TypedJournalOrganization { runtime.typedOrganization }
     private var supabase: SupabaseBackup { runtime.supabase }
+    @State private var checkingAccount = true
     @State private var settingsPath: [JournalSettingsRoute] = []
 
     private enum AppTab: Hashable {
@@ -38,7 +39,66 @@ struct AppRootView: View {
         _selectedTab = State(initialValue: initialTab)
     }
 
+    private var journalAccessible: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil,
+           ProcessInfo.processInfo.environment["JOURNAL_SIGN_IN_PREVIEW"] != "1" { return true }
+        #endif
+        return supabase.journalAccessScope != nil
+    }
+
     var body: some View {
+        Group {
+            if journalAccessible { journalTabs }
+            else if checkingAccount { ProgressView("Opening SELF TALK…") }
+            else { AccountSignInView() }
+        }
+        .sheet(isPresented: Binding(get: { journalAccessible && WakeEditor.shared.day != nil }, set: { if !$0 { WakeEditor.shared.day = nil } })) {
+            if journalAccessible, let day = WakeEditor.shared.day { WakeTimeEditorView(day: day, backup: supabase) }
+        }
+        .modifier(FeedbackToast())
+        .environment(consent)
+        .environment(runtime)
+        .environment(feedback)
+        .environment(voice)
+        .environment(typedOrganization)
+        .environment(supabase)
+        .environment(profile)
+        .onChange(of: supabase.journalAccessScope) { _, scope in
+            guard scope == nil else { return }
+            settingsPath.removeAll(); WakeEditor.shared.day = nil; feedback.clear()
+        }
+        .onChange(of: supabase.memoryScope, initial: true) { _, scope in consent.bind(supabase.aiSharingScope, session: scope) }
+        .onChange(of: consent.generation) { _, _ in voice.live.sharingPermissionChanged() }
+        .task(id: consent.generation) {
+            guard consent.allowed else { return }
+            await runtime.pumpTypedOrganization()
+        }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { feedback.clear() } }
+        .onChange(of:supabase.diagnosticsScope,initial:true) {_,scope in AppDiagnostics.shared.bindOwner(scope) }
+        .onChange(of: supabase.memoryScope) { _, _ in voice.live.authorizationScopeChanged() }
+        .onChange(of: supabase.offlineRecordingScope) { _, scope in Task { await voice.offline.scopeChanged(scope) } }
+        .onOpenURL { url in Task { await supabase.handle(url) } }
+        .task {
+            runtime.prepare(context: modelContext, persistence: persistence)
+            await runtime.bootstrap()
+            checkingAccount = false
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            runtime.prepare(context: modelContext, persistence: persistence)
+            async let offlineRecovery: Void = runtime.runOfflineRecovery()
+            await runtime.runForeground()
+            await offlineRecovery
+        }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { runtime.enterBackground() } }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await runtime.runDayEnd()
+        }
+    }
+
+    private var journalTabs: some View {
         TabView(selection: $selectedTab) {
             NavigationStack(path: $settingsPath) {
                 LiveVoiceView().navigationDestination(for: JournalSettingsRoute.self) { route in
@@ -64,43 +124,6 @@ struct AppRootView: View {
             }
 
         }
-        .sheet(isPresented: Binding(get: { WakeEditor.shared.day != nil }, set: { if !$0 { WakeEditor.shared.day = nil } })) {
-            if let day = WakeEditor.shared.day { WakeTimeEditorView(day: day, backup: supabase) }
-        }
-        .modifier(FeedbackToast())
-        .environment(consent)
-        .onChange(of: supabase.memoryScope, initial: true) { _, scope in consent.bind(supabase.aiSharingScope, session: scope) }
-        .onChange(of: consent.generation) { _, _ in voice.live.sharingPermissionChanged() }
-        .task(id: consent.generation) {
-            guard consent.allowed else { return }
-            await runtime.pumpTypedOrganization()
-        }
-        .environment(runtime)
-        .environment(feedback)
-        .onChange(of: scenePhase) { _, phase in if phase != .active { feedback.clear() } }
-        .environment(voice)
-        .environment(typedOrganization)
-        .environment(supabase)
-        .environment(profile)
-        .onChange(of:supabase.diagnosticsScope,initial:true) {_,scope in
-            AppDiagnostics.shared.bindOwner(scope)
-        }
-        .onChange(of: supabase.memoryScope) { _, _ in voice.live.authorizationScopeChanged() }
-        .onChange(of: supabase.offlineRecordingScope) { _, scope in
-            Task { await voice.offline.scopeChanged(scope) }
-        }
-        .onOpenURL { url in Task { await supabase.handle(url) } }
-        .task {
-            runtime.prepare(context: modelContext, persistence: persistence)
-            await runtime.bootstrap()
-        }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
-            runtime.prepare(context: modelContext, persistence: persistence)
-            async let offlineRecovery: Void = runtime.runOfflineRecovery()
-            await runtime.runForeground()
-            await offlineRecovery
-        }
         .onChange(of: voice.savedDay) { _, day in
             if day != nil {
                 if !voice.organizationNeedsRetry { selectedTab = .journal }
@@ -125,13 +148,6 @@ struct AppRootView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.regularMaterial)
             }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { runtime.enterBackground() }
-        }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
-            await runtime.runDayEnd()
         }
         .task {
             NotificationScheduler.disableReminders()

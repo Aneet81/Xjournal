@@ -11,12 +11,13 @@ struct MirrorJournalApp: App {
 
     init() {
         WakeEditor.shared.register()
+        let accountAccess = runtime.supabase
         do {
 #if DEBUG && targetEnvironment(simulator)
             if let testID = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] {
                 let url = URL.documentsDirectory.appending(path: "ui-test-\(testID).store")
                 let loaded = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(url: url))
-                WakeUpLogging.install(container: loaded)
+                WakeUpLogging.install(container: loaded, canAccess: { true })
                 _container = State(initialValue: loaded)
                 let context = loaded.mainContext
                 if try context.fetchCount(FetchDescriptor<DailyEntry>()) == 0 {
@@ -112,7 +113,7 @@ struct MirrorJournalApp: App {
                 do { try HistoricalJournalImporter.importTransferIfPresent(container: loaded) }
                 catch { _documentImportError = State(initialValue: error.localizedDescription) }
             #endif
-            WakeUpLogging.install(container: loaded)
+            WakeUpLogging.install(container: loaded, canAccess: { accountAccess.journalAccessScope != nil })
             _container = State(initialValue: loaded)
         } catch {
             _storageError = State(initialValue: error.localizedDescription)
@@ -131,7 +132,7 @@ struct MirrorJournalApp: App {
                     Button("Retry opening journal") {
                         do {
                             let loaded = try ModelContainer(for: VoiceDatabase.schema)
-                            WakeUpLogging.install(container: loaded)
+                            WakeUpLogging.install(container: loaded, canAccess: { runtime.supabase.journalAccessScope != nil })
                             container = loaded
                             storageError = nil
                         } catch { storageError = error.localizedDescription }

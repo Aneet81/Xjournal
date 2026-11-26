@@ -1,12 +1,28 @@
 import XCTest
 
 final class JournalFlowTests: XCTestCase {
+    @MainActor func testSignedOutEntryHidesJournalAndOffersEmailSignIn() {
+        let app = XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["JOURNAL_SIGN_IN_PREVIEW"] = "1"
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.textFields["account-email"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Send sign-in email"].isEnabled)
+        XCTAssertFalse(app.tabBars.buttons["Today’s Journal"].exists)
+        XCTAssertFalse(app.staticTexts["Historical journal fixture: every saved section can be read."].exists)
+        XCTAssertFalse(app.buttons["Start"].exists)
+        XCTAssertTrue(app.textFields["account-code"].exists)
+        let capture = XCTAttachment(screenshot: app.screenshot()); capture.name = "Customer sign-in"; capture.lifetime = .keepAlways; add(capture)
+    }
+
     @MainActor func testWakeUpSetupAppearsInSettings() {
         let app = launch()
         defer { app.terminate() }
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        let capture = XCTAttachment(screenshot: app.screenshot()); capture.name = "Account settings navigation"; capture.lifetime = .keepAlways; add(capture)
         XCTAssertTrue(app.buttons["Enable wake-up confirmations"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Supabase"].exists)
     }
@@ -509,6 +525,7 @@ final class JournalFlowTests: XCTestCase {
     @MainActor
     private func launch(journal: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchEnvironment["JOURNAL_SIGN_IN_PREVIEW"] = "0"
         app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
         if journal { app.launchEnvironment["MIRROR_INITIAL_TAB"] = "journal" }
         app.launch()

@@ -33,6 +33,7 @@ import Supabase
     private let defaults: UserDefaults
     private var approvalKey: String { "supabase.approved." + (userID?.uuidString ?? "none") }
     var profileScope: String? { account.profileScope }
+    var journalAccessScope: String? { account.journalAccessScope }
     var offlineRecordingScope: String? { account.offlineRecordingScope }
     var diagnosticsScope: String? { account.diagnosticsScope }
     var memoryScope: String? { account.memoryScope }

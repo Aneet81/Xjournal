@@ -13,6 +13,12 @@
 - App membership, AI permission and operator/admin access are separate decisions. Approving a user's journal access must not grant operator privileges or access to anyone else's journal. Retain restricted enrollment until its replacement and privacy/recovery checks are verified and separately approved for production.
 - Preserve the established GPT voice, journal experience, offline saving and existing app identity for all users. Public readiness requires separate evidence; this direction does not declare enrollment, account deletion or shared-phone privacy complete.
 
+## Enrollment and app administration
+
+- Beta uses invited accounts; the public App Store launch will allow self-registration after its release checks and separately approved live configuration. TestFlight installation invitations and account membership are distinct. Keep one email sign-in flow across these stages.
+- The customer app opens to sign-in when no account is admitted. Restore the same returning user's session and preserve their offline journal. Explicit sign-out hides journal screens and prevents local actions without deleting pending work. The first account phase retains the existing one-account-per-installation binding; do not open another user's retained store or claim full same-phone account switching.
+- Build an app-level operator dashboard for user counts, service status, usage/cost information and user-access management. Operators must have explicit authorization separate from journal membership. Do not load journal text, transcripts, audio or profile statements. Report missing billing/activity telemetry as unavailable rather than inventing numbers or treating saved sessions as billed usage/live devices.
+
 ## Experience
 
 - Routine journaling should require only Talk and End. Saving, organization, backup and safe retries are automatic; technical inspection controls are for owner testing/support, not required customer tasks. Unresolved evidence must be retained without inventing successful completion.

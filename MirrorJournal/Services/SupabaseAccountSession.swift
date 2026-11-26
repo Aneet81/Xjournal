@@ -38,6 +38,19 @@ final class SupabaseAccountSession {
         guard userID == nil else { return nil }
         return profileScope
     }
+    /// Local journal access is independent of network availability, but explicit sign-out locks it.
+    /// A cold offline launch may use only the cached SDK identity matching the bound store.
+    var journalAccessScope: String? {
+        guard !defaults.bool(forKey: "offlineRecording.signedOut") else { return nil }
+        if let userID {
+            guard client?.auth.currentSession?.user.id == userID else { return nil }
+            return "account:" + userID.uuidString
+        }
+        guard let cached = client?.auth.currentSession?.user.id,
+              defaults.string(forKey: "supabase.localOwner") == cached.uuidString else { return nil }
+        return "account:" + cached.uuidString
+    }
+
     var diagnosticsScope: String? {
         if let userID {return "account:"+userID.uuidString}
         if let raw=defaults.string(forKey:"supabase.localOwner"),let id=UUID(uuidString:raw) {return "account:"+id.uuidString}
@@ -48,7 +61,7 @@ final class SupabaseAccountSession {
 
     func configure() async {
         diagnostics.bindOwner(diagnosticsScope)
-        guard let client else { return }
+        guard let client, !defaults.bool(forKey: "offlineRecording.signedOut") else { return }
         do { let session = try await client.auth.session; try await accept(session.user.id, email: session.user.email) }
         catch { if userID == nil { onStatus("Sign in to Supabase") } }
     }
@@ -80,6 +93,7 @@ final class SupabaseAccountSession {
     }
     private func accept(_ id:UUID,email:String?, explicitSignIn: Bool = false) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
+        guard explicitSignIn || !defaults.bool(forKey: "offlineRecording.signedOut") else { throw SupabaseBackupError.differentOwner }
         if userID != id { invalidateOwnerView() }
         let token=generation
         let session=try await client.auth.session
@@ -95,6 +109,9 @@ final class SupabaseAccountSession {
         }
         if explicitSignIn { defaults.removeObject(forKey: "offlineRecording.signedOut") }
         aiConsentSuspended=false
+        // Bind retained local data before exposing journal access, independently of upload consent.
+        // Otherwise a second account could adopt pre-backup entries after the first signs out.
+        defaults.set(id.uuidString, forKey: "supabase.localOwner")
         self.userID=id; self.email=email; onStatus(enabled ? "Ready" : "Review existing records before backup")
         diagnostics.bindOwner(diagnosticsScope)
         await onAccepted()

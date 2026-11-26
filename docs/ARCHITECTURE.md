@@ -22,11 +22,11 @@ flowchart LR
   Gateway -.-> Control[Local SQLite admission controls]
   Cron[Scheduled HWMT worker] --> DB
   Cron --> AI
-  Admin[Restricted account dashboard] --> Auth
+  Admin[App operator dashboard candidate] --> Auth
   Admin --> DB
 ```
 
-Dashed gateway edges are implemented but require hosted activation/configuration. The HWMT worker is a separate service, not the client gateway. The web dashboard reads only the signed-in account’s cloud metadata and cannot substitute for phone-local recovery. Its current `admin/app.js` uses the same `is_journal_owner` membership helper as native access, not a separate operator role; do not treat it as an implemented operator console. Deployment evidence and unknowns live in [Status](STATUS.md#current-delivery-baseline) and [the ordered follow-up](ARCHITECTURE_FOLLOW_UP.md).
+Dashed gateway edges are implemented but require hosted activation/configuration. The HWMT worker is a separate service, not the client gateway. The operator dashboard candidate uses distinct live-session/operator-authorized metadata RPCs; it does not read journal contents or substitute for phone-local recovery. The previously deployed personal overview used the customer membership helper. The new operator schema and dashboard require separate activation; see [operator contract](APP_ADMINISTRATION.md). Deployment evidence and unknowns live in [Status](STATUS.md#current-delivery-baseline) and [the ordered follow-up](ARCHITECTURE_FOLLOW_UP.md).
 
 | Responsibility | Entry points and dependencies | Boundary to preserve |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ Local audio, retry/proof files, profile caches and database rows have different 
 
 Most native coordination is MainActor-isolated, including `VoiceJournalCoordinator`, `SupabaseBackup` and `ConversationTurnCapture`. Suspension points still admit owner changes, new revisions and cancellation. Generation/identity checks are correctness boundaries, not redundant checks. Audio hardware is serialized off the UI thread; bulk recovery hashing and usage writes have separate workers. This reduces particular stalls, not every possible main-thread cost.
 
-The product serves private user accounts; “owner” below means the user owning a record, not a hard-coded person. Phone Auth and RLS govern cloud data; local account binding prevents attaching retained data to a different owner. Shared-phone account privacy is a required gap, not a supported multi-account store: the root view remains accessible while signed out, while account-bound sharing/read operations are held. AI consent is separate from account access and backup permission. `AIRequestGateway.credential()` uses the server route when configured, permits the existing Keychain path in unconfigured Debug, and fails closed in Release. The gateway's shared SQLite controls coordinate one host/filesystem; they are neither multi-host global quotas nor an actual billing ledger. Secrets belong outside source and logs. [Credential contract](OPENAI_CREDENTIAL_CHECKPOINT.md), [consent](AI_SHARING_CONSENT.md), [gateway](../server/live-gateway/README.md).
+The product serves private user accounts; “owner” below means the user owning a record, not a hard-coded person. Phone Auth and RLS govern cloud data; local account binding prevents attaching retained data to a different owner. The account-entry candidate hides journal tabs and wake editing/writes on explicit sign-out. The same cached SDK identity and bound local-store marker permit offline local access; first accepted account access binds that store before backup approval. The native app retains one account per installation and refuses a different account rather than mixing stores. Full same-phone switching and physical acceptance remain open. AI consent is separate from account access and backup permission. `AIRequestGateway.credential()` uses the server route when configured, permits the existing Keychain path in unconfigured Debug, and fails closed in Release. The gateway's shared SQLite controls coordinate one host/filesystem; they are neither multi-host global quotas nor an actual billing ledger. Secrets belong outside source and logs. [Credential contract](OPENAI_CREDENTIAL_CHECKPOINT.md), [consent](AI_SHARING_CONSENT.md), [gateway](../server/live-gateway/README.md).
 
 ## How to use this map
 
@@ -302,7 +302,7 @@ LiveVoiceView observes VoiceJournalCoordinator.sourceReviewNoticeKey instead of 
 
 ## Personal web overview
 
-`admin/` is a standalone static owner-authenticated read-only dashboard. It reuses current cloud tables without app/schema changes; metadata-only polling and tab-scoped Auth are independent of native capture. [Access, projections, tests and deployment](PERSONAL_DASHBOARD.md).
+`admin/` is the app-level operator dashboard candidate. The browser uses only metadata/account-access RPCs with a distinct operator/live-session gate, not direct content/table reads. Blocking membership pauses scheduled HWMT and the consent-aware worker also checks membership before dispatch; allowing does not resume schedules or grant AI consent. The schema candidate is not deployed. [Scope, limitations, verification and activation](APP_ADMINISTRATION.md); [original overview](PERSONAL_DASHBOARD.md).
 
 ## Server credential foundation (integrated source; hosted activation pending)
 
