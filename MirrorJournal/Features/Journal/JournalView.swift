@@ -52,7 +52,7 @@ struct JournalView: View {
                     }
                     if let day = selectedDate.map({ DateKeys.dayKey(for: $0) }), let finding = findings.first(where: { $0.dayKey == day }) {
                         DisclosureGroup("Reflection") {
-                            ForEach([("Health",finding.health),("Wealth",finding.wealth),("Mood",finding.mood),("Time",finding.time)],id: \.0) { label,value in
+                            ForEach([("Health",finding.health),("Wealth",finding.wealth),("Mood",finding.mood),("Time",finding.time),("Connection",finding.connection ?? "")],id: \.0) { label,value in
                                 VStack(alignment:.leading) { Text(label).font(.headline); Text(value).textSelection(.enabled) }
                             }
                             if let data = finding.hwmtState, let state = try? JSONDecoder().decode(HWMT.State.self, from: data) {

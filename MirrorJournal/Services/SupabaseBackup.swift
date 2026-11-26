@@ -212,10 +212,10 @@ import Supabase
                     payload: row.payload, expected_revision: row.revision)
                 let d = try record.decode(FindingBackup.self)
                 guard let state = d.hwmt, state.owner.lowercased() == scope.lowercased(), row.record_key == row.day_key else { throw SupabaseBackupError.invalidRecord }
-                try HWMT.validateBackup(state, day: row.record_key, payload: .init(health: d.health, wealth: d.wealth, mood: d.mood, time: d.time))
+                try HWMT.validateBackup(state, day: row.record_key, payload: .init(health: d.health, wealth: d.wealth, mood: d.mood, time: d.time, connection: d.connection))
                 let f = all.first { $0.dayKey == row.record_key } ?? AIFinding(dayKey: row.record_key, date: d.date, payload: HWMT.empty)
                 if !all.contains(where: { $0.dayKey == row.record_key }) { c.insert(f) }
-                f.health = d.health; f.wealth = d.wealth; f.mood = d.mood; f.time = d.time
+                f.health = d.health; f.wealth = d.wealth; f.mood = d.mood; f.time = d.time; f.connection = d.connection
                 f.date = d.date; f.createdAt = d.createdAt; f.sourceUpdatedAt = d.sourceUpdatedAt
                 f.hwmtState = try JSONEncoder().encode(state)
                 updates.append((record, row.revision))

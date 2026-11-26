@@ -5,12 +5,13 @@ struct FindingPayload: Codable, Equatable {
     let wealth: String
     let mood: String
     let time: String
+    var connection: String? = nil
     var pattern: String = ""
     var helped: String = ""
     var hurt: String = ""
     var nextAction: String = ""
 
-    enum CodingKeys: String, CodingKey { case health, wealth, mood, time }
+    enum CodingKeys: String, CodingKey { case health, wealth, mood, time, connection }
 
 }
 

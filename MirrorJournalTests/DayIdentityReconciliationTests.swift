@@ -30,7 +30,7 @@ final class DayIdentityReconciliationTests: XCTestCase {
         let journal = DailyEntry(date: journalDate, calendar: utc)
         journal.journal = "Phone journal version."; journal.rating = 0; db.mainContext.insert(journal)
         try db.mainContext.save()
-        var remoteJournal = JournalBackup(journal); remoteJournal.journal = "Conflicting cloud journal version."
+        var remoteJournal = try JournalBackup(journal); remoteJournal.journal = "Conflicting cloud journal version."
         let records = [try SupabaseRecord.make("journal_entries", journal.dayKey, day: journal.dayKey, value: remoteJournal),
                        try .make("conversations", talk.id.uuidString, day: "2026-11-05", value: ConversationBackup(talk))]
         return Fixture(db: db, talk: talk, journal: journal, records: records)

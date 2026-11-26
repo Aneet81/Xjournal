@@ -41,6 +41,24 @@ import SwiftData
     static func save(_ text: String, section: ManualJournalEdit.Section, entry: DailyEntry,
                      owner: String, trackJournalVersion: Bool = false, persist: () -> Bool) -> Bool {
         if section != .journal {
+            return saveAddition(text, section: section, entry: entry, owner: owner, trackJournalVersion: trackJournalVersion, persist: persist)
+        }
+        let previous = entry.originalTypedSourcesData
+        do {
+            var sources = try TypedJournalSource.load(previous)
+            sources.append(.init(id: UUID(), text: text, createdAt: .now))
+            let encoded = try JSONEncoder().encode(sources)
+            return saveAddition(text, section: section, entry: entry, owner: owner,
+                                trackJournalVersion: trackJournalVersion, persist: {
+                entry.originalTypedSourcesData = encoded
+                guard persist() else { entry.originalTypedSourcesData = previous; return false }
+                return true
+            })
+        } catch { return false }
+    }
+    private static func saveAddition(_ text: String, section: ManualJournalEdit.Section, entry: DailyEntry,
+                     owner: String, trackJournalVersion: Bool = false, persist: () -> Bool) -> Bool {
+        if section != .journal {
             let versions = entry.manualEditVersionsData
             guard let field = ManualJournalEdit.fieldPaths.first(where: { $0.value == section.path })?.key,
                   ManualJournalEdit.recordEdit(field, entry: entry) else { return false }
@@ -83,7 +101,15 @@ import SwiftData
     @discardableResult static func saveYesterdayJournal(entry: DailyEntry, owner: String, now: Date = .now,
                                                         persist: () -> Bool) throws -> Bool {
         guard isYesterday(entry.dayKey, now: now) else { throw Failure.invalidState }
-        return try enrollJournalSnapshot(entry: entry, owner: owner, now: now, persist: persist)
+        let previous = entry.originalTypedSourcesData
+        var sources = try TypedJournalSource.load(previous)
+        sources.append(.init(id: UUID(), text: entry.journal, createdAt: now))
+        let encoded = try JSONEncoder().encode(sources)
+        return try enrollJournalSnapshot(entry: entry, owner: owner, now: now, persist: {
+            entry.originalTypedSourcesData = encoded
+            guard persist() else { entry.originalTypedSourcesData = previous; return false }
+            return true
+        })
     }
 
     private static func enrollJournalSnapshot(entry: DailyEntry, owner: String, now: Date,

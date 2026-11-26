@@ -13,7 +13,7 @@ struct DayMemory {
 
     var confirmedEmpty: Bool {
         let knownFields = ["journal_entries": ["wakeUp","studyHours","workHours","didRight","learned","forTomorrow","journal","didWrong","bedtime","rating","ratingNumber"],
-                           "daily_findings": ["health","wealth","mood","time"]]
+                           "daily_findings": ["health","wealth","mood","time","connection"]]
         for record in records {
             if let fields = knownFields[record.table], !fields.contains(where: { record.payload[$0] != nil }) { return false }
         }
@@ -38,7 +38,7 @@ struct DayMemory {
         }
         let paths=["wakeUp","studyHours","workHours","didRight","learned","forTomorrow","journal","didWrong","bedtime","rating"]
         for r in records where r.table == "journal_entries" || r.table == "daily_findings" {
-            let fields=r.table == "daily_findings" ? ["health","wealth","mood","time"] : paths
+            let fields=r.table == "daily_findings" ? ["health","wealth","mood","time","connection"] : paths
             for field in fields {
                 guard let value=(field == "rating" ? r.payload["ratingNumber"].flatMap { $0.isNil ? nil : $0 } ?? r.payload[field] : r.payload[field]), !value.isNil else { continue }
                 if let text=value.stringValue { add(r.identity+":"+field,r.table == "daily_findings" ? "AI interpretation" : "user journal field",text) }

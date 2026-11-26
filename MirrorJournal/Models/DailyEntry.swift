@@ -20,6 +20,8 @@ final class DailyEntry {
     var sleepEditedAt: Date? = nil
     // Local-only durable typed-organization work; journal backup carries the saved fields.
     var typedOrganizationData: Data? = nil
+    // Original typed additions remain separate from organized fields and survive cloud restoration.
+    var originalTypedSourcesData: Data? = nil
     var manualEditVersionsData: Data? = nil
     var ratingNumber: Double? = nil
     var ratingText: String {
@@ -148,5 +150,20 @@ enum ManualJournalEdit {
         if save() { return true }
         entry[keyPath: section.path] = old; entry.updatedAt = updated; entry.needsCloudSync = pending
         return false
+    }
+}
+
+struct TypedJournalSource: Codable, Equatable {
+    let id: UUID
+    let text: String
+    let createdAt: Date
+
+    static func load(_ data: Data?) throws -> [TypedJournalSource] {
+        let values = try data.map { try JSONDecoder().decode([TypedJournalSource].self, from: $0) } ?? []
+        guard Set(values.map(\.id)).count == values.count,
+              values.allSatisfy({ !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.createdAt.timeIntervalSinceReferenceDate.isFinite }) else {
+            throw TypedJournalOrganization.Failure.invalidState
+        }
+        return values
     }
 }
