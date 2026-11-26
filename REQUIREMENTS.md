@@ -44,6 +44,8 @@
 
 ## Automatic backend HWMT schedule
 
+- Automatically report the phone’s current time zone when the system reports travel or ordinary sync runs, preserving the selected local clock time, threshold, pause state and consent. No manual Save is needed. Until a connected app can report the new zone, the server uses the last acknowledged zone. Do not relabel journal dates or rerun completed source batches.
+
 - Each backend analysis sends the full owner-authored HWMT guide as OpenAI instructions and original typed Journal text/finalized Talk dialogue as input together in one model call. Four optional areas are followed by one short optional Connection paragraph, grounded in user words and distinguishing explicit from suggested links. Do not claim recurrence from one occurrence or prior AI output. Preserve original typed inputs independently of organization; no inferred historical originals. See [source contract](docs/HWMT_BACKEND.md#full-prompt-and-original-sources).
 
 

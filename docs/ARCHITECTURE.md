@@ -350,3 +350,7 @@ Wake, Sleep, Rating, Study, Work, Reflection, history and all Settings destinati
 ## Backend HWMT original-source contract
 
 `hwmt-runner/prompt.mjs` owns the complete analysis guide. `core.mjs` sends it on every single Responses request with exact original source strings; it validates user evidence, commits immutable batches and exposes optional Connection. `TypedJournalOrganization` captures new original Journal additions/snapshots; `SupabaseSnapshots` carries them as optional `typedSources`. `HWMTBatching`, findings restore/display and day-memory readers accept Connection. The old phone-only request explicitly keeps its four-area schema. Candidate SQL and activation constraints are in [HWMT backend](HWMT_BACKEND.md).
+
+## HWMT travel time zone
+
+`AppRootView` forwards `NSSystemTimeZoneDidChange` to the existing `SupabaseBackup.refreshHWMTBackend`; ordinary foreground and background sync already enter that path. `followHWMTTimeZone` conditionally patches only the owner’s zone/timestamp after a fresh read and account/consent checks. The original selected minute, consent, pause state, first day and journal identities remain unchanged. `CloudRecordContracts.HWMTBackendSchedule.updated_at` is optional for legacy decoding; reporting waits for a current server timestamp. [Limits and data contract](HWMT_BACKEND.md#travel-time-zone-reporting).

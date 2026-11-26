@@ -145,3 +145,7 @@ Use private state, immutable dependency injection and MainActor isolation where 
 ## HWMT full-guide original-source decision
 
 The November 26 owner request adds optional Connection after the four areas and requires one backend model call containing full instructions plus original typed Journal/finalized Talk input. This supersedes four-fields-only intent for backend findings; it does not authorize other invented categories, journal rewriting or historical reconstruction. Preserve original typed Journal sources prospectively, separately from organized output. Local legacy HWMT retains its four-area request. Activation/compatibility gates live in [HWMT backend](HWMT_BACKEND.md).
+
+## Automatic travel time zone
+
+The owner requested automatic following of the current phone time zone while retaining the selected HWMT local run time. This supersedes the previous requirement to save the schedule again after travel. Use the existing metadata transport with stale-update and consent protection; no location permission or new backend service. Offline/suspended reporting delay and multiple-active-device ambiguity remain explicit limits. [Implementation](HWMT_BACKEND.md#travel-time-zone-reporting).

@@ -266,6 +266,7 @@ import Supabase
     typealias HWMTBackendSchedule = CloudRecordContracts.HWMTBackendSchedule
     private(set) var hwmtSchedule: HWMTBackendSchedule?
     private(set) var hwmtScheduleStatus = "Checking server schedule…"
+    var hwmtCurrentTimeZone: () -> String = { TimeZone.autoupdatingCurrent.identifier }
     private var hwmtScheduleBusy = false
     private var hwmtScheduleSaveBusy = false
     private var hwmtScheduleRevision = UUID()
@@ -292,10 +293,16 @@ import Supabase
             let rows: [HWMTBackendSchedule] = try await client.from("hwmt_backend_settings").select().eq("user_id", value: owner.uuidString).limit(1).execute().value
             try await requireOwner(owner, token: token)
             guard revision == hwmtScheduleRevision else { return }
-            hwmtSchedule = rows.first
+            var reported = rows.first
+            if let schedule = reported {
+                reported = try await followHWMTTimeZone(schedule, owner: owner, token: token, revision: revision)
+            }
+            try await requireOwner(owner, token: token)
+            guard revision == hwmtScheduleRevision else { return }
+            hwmtSchedule = reported
             defaults.set(true, forKey: "hwmt.backendKnown." + scope)
             defaults.set(rows.first?.managed ?? false, forKey: "hwmt.backendManaged." + scope)
-            guard let schedule = rows.first, schedule.managed else { hwmtScheduleStatus = "Server schedule not enabled"; return }
+            guard let schedule = reported, schedule.managed else { hwmtScheduleStatus = "Server schedule not enabled"; return }
             var result: [RemoteRow] = []; var offset = 0
             while true {
                 let page: [RemoteRow] = try await client.from("daily_findings").select().eq("user_id", value: owner.uuidString)
@@ -347,6 +354,40 @@ import Supabase
             } else { hwmtScheduleStatus = "Server schedule/results unavailable · retry when connected" }
         }
     }
+    /// Report device travel without rewriting clock, consent, activation day or pause state.
+    private func followHWMTTimeZone(_ schedule: HWMTBackendSchedule, owner: UUID,
+                                   token: UUID, revision: UUID) async throws -> HWMTBackendSchedule {
+        let zone = hwmtCurrentTimeZone()
+        guard schedule.managed, schedule.time_zone != zone, TimeZone(identifier: zone) != nil,
+              let previousStamp = schedule.updated_at, let client,
+              let consent = aiSharingConsent, consent.journalServicesAccepted else { return schedule }
+        let consentGeneration = consent.generation
+        try await requireOwner(owner, token: token)
+        guard revision == hwmtScheduleRevision, consent.generation == consentGeneration,
+              consent.owner == "account:" + owner.uuidString, consent.journalServicesAccepted,
+              hwmtCurrentTimeZone() == zone else { return schedule }
+        struct ZoneChange: Encodable { let time_zone: String; let updated_at: String }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let rows: [HWMTBackendSchedule] = try await client.from("hwmt_backend_settings")
+            .update(ZoneChange(time_zone: zone, updated_at: formatter.string(from: .now)))
+            .eq("user_id", value: owner.uuidString).eq("time_zone", value: schedule.time_zone)
+            .eq("updated_at", value: previousStamp).select().execute().value
+        try await requireOwner(owner, token: token)
+        guard revision == hwmtScheduleRevision, consent.generation == consentGeneration,
+              consent.owner == "account:" + owner.uuidString, consent.journalServicesAccepted else { return schedule }
+        // Another device or a manual edit won: reload on the existing retry cycle, never overwrite it.
+        guard let saved = rows.first else { return schedule }
+        guard saved.time_zone == zone, saved.minute_of_day == schedule.minute_of_day,
+              saved.enabled == schedule.enabled, saved.managed == schedule.managed,
+              saved.word_threshold == schedule.word_threshold, saved.first_day == schedule.first_day,
+              saved.ai_consent_version == schedule.ai_consent_version,
+              saved.ai_consent_at == schedule.ai_consent_at, saved.ai_consent_id == schedule.ai_consent_id else {
+            throw SupabaseBackupError.invalidRecord
+        }
+        return saved
+    }
+
     func saveHWMTSchedule(enabled: Bool, minute: Int, threshold: Int, consentVersion: Int? = nil) async -> Bool {
         guard !enabled || (consentVersion == AISharingConsent.version && aiSharingConsent?.journalServicesAccepted == true) else { hwmtScheduleStatus = "Review OpenAI sharing before enabling server analysis"; return false }
         guard let client, let owner = userID else { hwmtScheduleStatus = "Sign in to Supabase before saving a server schedule"; return false }
@@ -382,7 +423,7 @@ import Supabase
                       consent.owner == "account:" + owner.uuidString, consent.journalServicesAccepted else { return false }
             }
             let saved: HWMTBackendSchedule = try await client.rpc("set_hwmt_schedule_consent", params: Params(p_enabled: enabled, p_minute: minute,
-                p_zone: TimeZone.current.identifier, p_threshold: threshold, p_consent_version: consentVersion)).execute().value
+                p_zone: hwmtCurrentTimeZone(), p_threshold: threshold, p_consent_version: consentVersion)).execute().value
             try await requireOwner(owner, token: token)
             if enabled {
                 guard let consent, consent.generation == consentGeneration,

@@ -22,6 +22,19 @@ private final class PrivacyHTTP: URLProtocol {
     private static var pendingRefresh:PrivacyHTTP?
     private static var pendingCheckpoint:PrivacyHTTP?
     private static var pendingLogout:PrivacyHTTP?
+    static var zoneWrites: [[String: String]] = []
+    static var lastZoneURL: URL?
+    static var competingZoneRow: [String: Any]?
+    static var failZoneUpdate = false
+    static var loseZoneAcknowledgment = false
+    static var holdZoneUpdate = false
+    private static var pendingZoneUpdate: PrivacyHTTP?
+    private static var zoneReply: [[String: Any]] = []
+    static var zoneUpdatePending: Bool { pendingLock.lock(); defer { pendingLock.unlock() }; return pendingZoneUpdate != nil }
+    static func releaseZoneUpdate() {
+        pendingLock.lock(); let held = pendingZoneUpdate; let reply = zoneReply; pendingZoneUpdate = nil; pendingLock.unlock()
+        held?.respond(reply)
+    }
     static var layoutWrites = 0
     static var scheduleEnableRequests: [Bool] = []
     static var holdScheduleSave = false
@@ -79,6 +92,29 @@ private final class PrivacyHTTP: URLProtocol {
         if path.hasSuffix("/personal_layouts"), request.httpMethod != "GET" { Self.layoutWrites += 1 }
         if path.hasSuffix("/logout"), Self.holdLogout {
             Self.pendingLock.lock(); Self.pendingLogout = self; Self.pendingLock.unlock(); return
+        }
+        if path.hasSuffix("/hwmt_backend_settings"), request.httpMethod == "PATCH" {
+            let body = request.httpBody ?? request.httpBodyStream.map { stream -> Data in
+                stream.open(); defer { stream.close() }; var data = Data(); var bytes = [UInt8](repeating:0,count:1024)
+                while stream.hasBytesAvailable { let count = stream.read(&bytes,maxLength:bytes.count); if count <= 0 { break }; data.append(contentsOf:bytes.prefix(count)) }; return data
+            } ?? Data()
+            let changes = (try? JSONSerialization.jsonObject(with: body)) as? [String: String] ?? [:]
+            Self.zoneWrites.append(changes); Self.lastZoneURL = request.url
+            if Self.failZoneUpdate { respond(["message":"Synthetic offline zone update"], status:503); return }
+            let query = URLComponents(url:request.url!,resolvingAgainstBaseURL:false)?.queryItems ?? []
+            let zone = query.first { $0.name == "time_zone" }?.value
+            let stamp = query.first { $0.name == "updated_at" }?.value
+            if let competing = Self.competingZoneRow { Self.scheduleRows = [competing]; Self.competingZoneRow = nil }
+            var result: [[String: Any]] = []
+            if var row = Self.scheduleRows.first, zone == "eq." + (row["time_zone"] as? String ?? ""),
+               stamp == "eq." + (row["updated_at"] as? String ?? "") {
+                changes.forEach { row[$0.key] = $0.value }; Self.scheduleRows = [row]; result = [row]
+            }
+            if Self.loseZoneAcknowledgment { respond(["message":"Synthetic lost zone acknowledgment"],status:503); return }
+            if Self.holdZoneUpdate {
+                Self.pendingLock.lock(); Self.pendingZoneUpdate = self; Self.zoneReply = result; Self.pendingLock.unlock(); return
+            }
+            respond(result); return
         }
         if path.hasSuffix("/hwmt_backend_settings") {
             if Self.holdSchedule {
@@ -170,6 +206,9 @@ private final class PrivacyHTTP: URLProtocol {
     }
 
     private func fixture(diagnostics:AppDiagnostics = .shared) async throws -> (SupabaseClient,SupabaseBackup,ModelContainer,UserDefaults,URLSession,UUID) {
+        PrivacyHTTP.zoneWrites = []; PrivacyHTTP.lastZoneURL = nil; PrivacyHTTP.competingZoneRow = nil
+        PrivacyHTTP.failZoneUpdate = false; PrivacyHTTP.loseZoneAcknowledgment = false
+        PrivacyHTTP.holdZoneUpdate = false; PrivacyHTTP.releaseZoneUpdate()
         PrivacyHTTP.holdSchedule = false; PrivacyHTTP.releaseSchedule(); PrivacyHTTP.scheduleRows = []
         PrivacyHTTP.scheduleEnableRequests = []; PrivacyHTTP.layoutWrites = 0
         PrivacyHTTP.retirementIDs=[]; PrivacyHTTP.holdLogout=false; PrivacyHTTP.releaseLogout()
@@ -188,6 +227,118 @@ private final class PrivacyHTTP: URLProtocol {
         try approveCombinedServices(backup)
         return (client,backup,db,defaults,transport,owner)
     }
+    private func travelSchedule(enabled: Bool = true) -> [String: Any] {
+        var row: [String: Any] = ["enabled":enabled,"managed":true,"minute_of_day":1320,
+            "time_zone":"America/New_York","word_threshold":1500,"first_day":"2026-11-09",
+            "updated_at":"2026-11-26T12:00:00.123456+00:00"]
+        if enabled {
+            row["ai_consent_version"] = 1; row["ai_consent_at"] = "2026-11-26T12:00:00Z"
+            row["ai_consent_id"] = "77777777-7777-4777-8777-777777777777"
+        }
+        return row
+    }
+    func testTravelUpdatesOnlyZoneAndKeepsChosenClockConsentAndPausedState() async throws {
+        let (_,backup,db,_,transport,owner) = try await fixture()
+        defer { transport.invalidateAndCancel(); withExtendedLifetime(db) {} }
+        for enabled in [true,false] {
+            let original = travelSchedule(enabled:enabled); PrivacyHTTP.scheduleRows = [original]
+            backup.hwmtCurrentTimeZone = { "America/Los_Angeles" }
+            await backup.refreshHWMTBackend()
+            XCTAssertEqual(backup.hwmtSchedule?.time_zone,"America/Los_Angeles")
+            XCTAssertEqual(backup.hwmtSchedule?.minute_of_day,1320)
+            XCTAssertEqual(backup.hwmtSchedule?.enabled,enabled)
+            XCTAssertEqual(backup.hwmtSchedule?.word_threshold,1500)
+            XCTAssertEqual(backup.hwmtSchedule?.first_day,"2026-11-09")
+            XCTAssertEqual(backup.hwmtSchedule?.ai_consent_id,original["ai_consent_id"] as? String)
+            XCTAssertEqual(Set(PrivacyHTTP.zoneWrites.last!.keys),["time_zone","updated_at"])
+            let query = URLComponents(url:try XCTUnwrap(PrivacyHTTP.lastZoneURL),resolvingAgainstBaseURL:false)?.queryItems ?? []
+            XCTAssertEqual(query.first {$0.name == "user_id"}?.value,"eq." + owner.uuidString)
+            XCTAssertEqual(query.first {$0.name == "updated_at"}?.value,"eq." + (original["updated_at"] as! String))
+            let count = PrivacyHTTP.zoneWrites.count
+            await backup.refreshHWMTBackend(); XCTAssertEqual(PrivacyHTTP.zoneWrites.count,count)
+        }
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("set_hwmt_schedule_consent") })
+    }
+    func testTravelOfflineAndLostAcknowledgmentRetryWithoutReenablingOrDuplicating() async throws {
+        let (_,backup,db,_,transport,_) = try await fixture()
+        defer { transport.invalidateAndCancel(); withExtendedLifetime(db) {} }
+        PrivacyHTTP.scheduleRows = [travelSchedule()]; backup.hwmtCurrentTimeZone = {"Asia/Kathmandu"}
+        PrivacyHTTP.failZoneUpdate = true; await backup.refreshHWMTBackend()
+        XCTAssertEqual(PrivacyHTTP.scheduleRows.first?["time_zone"] as? String,"America/New_York")
+        PrivacyHTTP.failZoneUpdate = false; PrivacyHTTP.loseZoneAcknowledgment = true
+        await backup.refreshHWMTBackend()
+        XCTAssertEqual(PrivacyHTTP.scheduleRows.first?["time_zone"] as? String,"Asia/Kathmandu")
+        let writes = PrivacyHTTP.zoneWrites.count; PrivacyHTTP.loseZoneAcknowledgment = false
+        await backup.refreshHWMTBackend()
+        XCTAssertEqual(backup.hwmtSchedule?.time_zone,"Asia/Kathmandu")
+        XCTAssertEqual(PrivacyHTTP.zoneWrites.count,writes)
+        XCTAssertEqual(backup.hwmtSchedule?.minute_of_day,1320)
+    }
+    func testTravelMissingScheduleSameZoneAndDeniedConsentNeverWrite() async throws {
+        let (_,backup,db,_,transport,_) = try await fixture()
+        defer { transport.invalidateAndCancel(); withExtendedLifetime(db) {} }
+        backup.hwmtCurrentTimeZone = {"America/New_York"}; PrivacyHTTP.scheduleRows = [travelSchedule()]
+        await backup.refreshHWMTBackend(); XCTAssertTrue(PrivacyHTTP.zoneWrites.isEmpty)
+        PrivacyHTTP.scheduleRows = []; await backup.refreshHWMTBackend(); XCTAssertTrue(PrivacyHTTP.zoneWrites.isEmpty)
+        PrivacyHTTP.scheduleRows = [travelSchedule()]; backup.hwmtCurrentTimeZone = {"Europe/London"}
+        try backup.aiSharingConsent?.choose(false)
+        await backup.refreshHWMTBackend(); XCTAssertTrue(PrivacyHTTP.zoneWrites.isEmpty)
+    }
+    func testOrdinaryBackgroundSyncReportsTravelWithoutOpeningScheduleSettings() async throws {
+        let (_,backup,db,_,transport,_) = try await fixture()
+        defer { transport.invalidateAndCancel(); withExtendedLifetime(db) {} }
+        PrivacyHTTP.scheduleRows = [travelSchedule()]; backup.hwmtCurrentTimeZone = {"Asia/Kathmandu"}
+        await backup.sync(scope:.background)
+        XCTAssertEqual(backup.hwmtSchedule?.time_zone,"Asia/Kathmandu")
+        XCTAssertEqual(backup.hwmtSchedule?.minute_of_day,1320)
+        XCTAssertEqual(PrivacyHTTP.zoneWrites.count,1)
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("set_hwmt_schedule_consent") })
+    }
+
+    func testTravelConditionalUpdateCannotUndoAConcurrentChosenTimeChange() async throws {
+        let (_,backup,db,_,transport,_) = try await fixture()
+        defer { transport.invalidateAndCancel(); withExtendedLifetime(db) {} }
+        PrivacyHTTP.scheduleRows = [travelSchedule()]; backup.hwmtCurrentTimeZone = {"Asia/Kathmandu"}
+        var competing = travelSchedule(); competing["minute_of_day"] = 1275
+        competing["updated_at"] = "2026-11-26T12:01:00.000001+00:00"
+        PrivacyHTTP.competingZoneRow = competing
+        await backup.refreshHWMTBackend()
+        XCTAssertEqual(PrivacyHTTP.scheduleRows.first?["minute_of_day"] as? Int,1275)
+        XCTAssertEqual(PrivacyHTTP.scheduleRows.first?["time_zone"] as? String,"America/New_York")
+        await backup.refreshHWMTBackend()
+        XCTAssertEqual(backup.hwmtSchedule?.minute_of_day,1275)
+        XCTAssertEqual(backup.hwmtSchedule?.time_zone,"Asia/Kathmandu")
+    }
+    func testTravelSDKAccountSwitchDiscardsHeldZoneReply() async throws {
+        let (client,backup,db,_,transport,_) = try await fixture()
+        defer { PrivacyHTTP.holdZoneUpdate = false; PrivacyHTTP.releaseZoneUpdate(); transport.invalidateAndCancel(); withExtendedLifetime(db) {} }
+        PrivacyHTTP.scheduleRows = [travelSchedule()]; backup.hwmtCurrentTimeZone = {"Europe/London"}
+        PrivacyHTTP.holdZoneUpdate = true
+        let read = Task { await backup.refreshHWMTBackend() }
+        try await waitFor { PrivacyHTTP.zoneUpdatePending }
+        try await session(client,owner:UUID())
+        PrivacyHTTP.releaseZoneUpdate(); await read.value
+        XCTAssertFalse(backup.signedIn)
+        XCTAssertNil(backup.hwmtSchedule)
+        XCTAssertFalse(PrivacyHTTP.scheduleEnableRequests.contains(true))
+    }
+
+    func testTravelLateReplyCannotRestoreConsentOrOverwriteNewSchedule() async throws {
+        let (_,backup,db,_,transport,_) = try await fixture()
+        defer { PrivacyHTTP.holdZoneUpdate = false; PrivacyHTTP.releaseZoneUpdate(); transport.invalidateAndCancel(); withExtendedLifetime(db) {} }
+        PrivacyHTTP.scheduleRows = [travelSchedule()]; backup.hwmtCurrentTimeZone = {"Europe/London"}
+        PrivacyHTTP.holdZoneUpdate = true
+        let read = Task { await backup.refreshHWMTBackend() }
+        try await waitFor { PrivacyHTTP.zoneUpdatePending }
+        try backup.aiSharingConsent?.choose(false)
+        let stop = Task { await backup.stopJournalAI() }
+        try await waitFor { backup.hwmtSchedule?.enabled == false }
+        PrivacyHTTP.releaseZoneUpdate(); await read.value; _ = await stop.value
+        XCTAssertFalse(backup.aiSharingConsent?.journalServicesAccepted == true)
+        XCTAssertEqual(backup.hwmtSchedule?.enabled,false)
+        XCTAssertEqual(PrivacyHTTP.scheduleEnableRequests,[false])
+    }
+
     func testUnifiedApprovalRemembersAllServicesAndIsolatesAnotherAccount() async throws {
         let (client, backup, db, defaults, transport, owner) = try await fixture()
         defer { transport.invalidateAndCancel() }

@@ -216,3 +216,7 @@ sign-in and foreground. Only Apply and Undo queue writes. First creation
 uses insert and later replacements match the previously observed revision.
 A duplicate or uncertain response is checked against the stored revision. A cold background retry checks the previously verified cached account, the current Auth session and enrollment before using the layout endpoint.
 Reset saves the original settings. Journal entries have no dependency on this row.
+
+## HWMT time-zone metadata updates
+
+Travel reporting uses existing `hwmt_backend_settings` owner RLS/UPDATE grants and the schedule-validation trigger. The client PATCH includes only zone and modification timestamp, matching owner ID, previous zone and timestamp. It neither upserts a missing schedule nor changes consent/enabled/clock/source fields. Retry reads current metadata before another conditional update; journal/receipt relationships and deletion behavior are unchanged. No new table, migration, worker deployment or provider call is required. [Travel contract](HWMT_BACKEND.md#travel-time-zone-reporting).

@@ -198,6 +198,9 @@ struct AppRootView: View {
             Task { await voice.offline.scopeChanged(scope) }
         }
         .onOpenURL { url in Task { await supabase.handle(url) } }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+            Task { await supabase.refreshHWMTBackend() }
+        }
         .task {
             runtime.prepare(context: modelContext, persistence: persistence)
             await runtime.bootstrap()
