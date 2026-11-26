@@ -6,6 +6,9 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 ## Active
 
+The owner clarified that one combined consent is required for AI processing and cloud saving. Cloud-only saving without that consent is outside the product. The prior PR #47 cloud-only compatibility path was an agent interpretation, not an owner decision, and is removed. Legacy flags cannot substitute for the combined disclosure. Withdrawal preserves all existing data while blocking new phone requests/uploads and requesting acknowledged server withdrawal.
+
+
 | Decision | Reason / boundary |
 | --- | --- |
 | Invitation beta, public sign-up at launch | One email sign-in flow serves both enrollment stages. Installation invitations and app-account access are separate. Live public enrollment still requires its release checks and approval. [Requirements](../REQUIREMENTS.md#enrollment-and-sign-in). |
@@ -139,3 +142,11 @@ Owner requested removal of the obsolete Sheets integration. Supabase remains the
 The owner approved a behavior-preserving, dependency-ordered restructuring after whole-codebase assessment. Keep proven Live/audio/recall, storage codecs, profile, HWMT, gateway and dashboard boundaries. Centralize process lifecycle in JournalAppRuntime; separate account authority, cloud reads, checkpoint transport and snapshot storage behind the existing observable façade. Move closed-session completion into a workflow and share organizer dispatch/admission with typed jobs. Preserve source/receipt/schema/voice contracts.
 
 Use private state, immutable dependency injection and MainActor isolation where they prevent accidental ownership changes. Do not create packages, generic interfaces or new stores merely for separation. Cloud SDK access remains internal rather than an exclusive capability boundary. Separately durable ledger/network/SwiftData stages are not one atomic transaction. [Resulting architecture](ARCHITECTURE.md#workflow-ownership-after-restructuring), [implementation and verification](WORKFLOW_IMPLEMENTATION.md). This decision does not activate hosted services or change production data policy.
+
+## HWMT full-guide original-source decision
+
+The November 26 owner request adds optional Connection after the four areas and requires one backend model call containing full instructions plus original typed Journal/finalized Talk input. This supersedes four-fields-only intent for backend findings; it does not authorize other invented categories, journal rewriting or historical reconstruction. Preserve original typed Journal sources prospectively, separately from organized output. Local legacy HWMT retains its four-area request. Activation/compatibility gates live in [HWMT backend](HWMT_BACKEND.md).
+
+### First-use account and consent ordering
+
+The owner requires sign-in first, combined AI/cloud choice second, then journal access. Declining preserves account-bound local journaling; the remembered choice can change in Settings. This supersedes PR #47 head consent-before-authentication ordering and retains the combined-only policy (no cloud-only grant). Existing-account migration and operator access remain distinct. [Delivery](STATUS.md#customer-sign-in-flow).

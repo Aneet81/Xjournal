@@ -11,6 +11,47 @@ import SwiftData
         let entry=DailyEntry(date:Calendar.current.date(byAdding:.day,value:-1,to:.now)!)
         db.mainContext.insert(entry);try db.mainContext.save();return (db,entry)
     }
+    func testOriginalTypedWordsSurviveOrganizationAndCloudRoundTrip() async throws {
+        let (db, entry) = try fixture()
+        let words = "  I watered my plant.\nI watered my plant.  "
+        XCTAssertTrue(TypedJournalOrganization.save(words,section:.journal,entry:entry,owner:"owner",persist:{(try? db.mainContext.save()) != nil}))
+        XCTAssertTrue(TypedJournalOrganization.save("I felt calm.",section:.learned,entry:entry,owner:"owner",persist:{(try? db.mainContext.save()) != nil}))
+        let sources = try TypedJournalSource.load(entry.originalTypedSourcesData)
+        XCTAssertEqual(sources.map(\.text),[words])
+        XCTAssertEqual(Set(sources.map(\.id)).count,1)
+        let runner = TypedJournalOrganization()
+        await runner.pump(context:db.mainContext,sharingAllowed:{true},scope:{"owner"},stamp:{"lease"},idle:{true},organize:{_ in self.fields()},backup:{})
+        XCTAssertEqual(try TypedJournalSource.load(entry.originalTypedSourcesData),sources)
+        let snapshot = try JournalBackup(entry)
+        let copy = try JSONDecoder().decode(JournalBackup.self,from:JSONEncoder().encode(snapshot))
+        let restored = try ModelContainer(for:VoiceDatabase.schema,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        try copy.restore(restored.mainContext);try restored.mainContext.save()
+        let row = try XCTUnwrap(restored.mainContext.fetch(FetchDescriptor<DailyEntry>()).first)
+        XCTAssertEqual(try TypedJournalSource.load(row.originalTypedSourcesData),sources)
+    }
+
+    func testFailedTypedSaveDoesNotCommitOrDuplicateOriginalSource() throws {
+        let (db,entry) = try fixture()
+        defer { withExtendedLifetime(db) {} }
+        XCTAssertFalse(TypedJournalOrganization.save("I rested.",section:.journal,entry:entry,owner:"owner",persist:{false}))
+        XCTAssertNil(entry.originalTypedSourcesData)
+        XCTAssertTrue(TypedJournalOrganization.save("I rested.",section:.journal,entry:entry,owner:"owner",persist:{true}))
+        XCTAssertEqual(try TypedJournalSource.load(entry.originalTypedSourcesData).map(\.text),["I rested."])
+    }
+
+    func testYesterdaySavePreservesOriginalOnceAndRollsBackFailedSave() throws {
+        let (db,entry) = try fixture()
+        defer { withExtendedLifetime(db) {} }
+        entry.journal = "  I rested.\nI rested.  "
+        XCTAssertThrowsError(try TypedJournalOrganization.saveYesterdayJournal(entry:entry,owner:"owner",persist:{false}))
+        XCTAssertNil(entry.originalTypedSourcesData)
+        XCTAssertTrue(try TypedJournalOrganization.saveYesterdayJournal(entry:entry,owner:"owner",persist:{true}))
+        let originals = try TypedJournalSource.load(entry.originalTypedSourcesData)
+        XCTAssertEqual(originals.map(\.text),[entry.journal])
+        XCTAssertFalse(try TypedJournalOrganization.saveYesterdayJournal(entry:entry,owner:"owner",persist:{true}))
+        XCTAssertEqual(try TypedJournalSource.load(entry.originalTypedSourcesData),originals)
+    }
+
     func testDeniedSharingPreservesAttemptsAndGrantResumesPendingText() async throws {
         let (db, entry) = try fixture()
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -27,7 +68,7 @@ import SwiftData
         XCTAssertEqual(requests, 0)
         XCTAssertEqual(try TypedJournalOrganization.state(entry).jobs.first?.attempts, 0)
         XCTAssertEqual(entry.journal, "I watered my plant.")
-        try consent.choose(true)
+        try consent.choose(true, journalServices: true)
         await runner.pump(context: db.mainContext, sharingAllowed: { consent.allowed }, scope: { "owner" }, stamp: { "lease" }, idle: { true }, now: now.addingTimeInterval(1800), organize: { _ in requests += 1; return self.fields() }, backup: {})
         XCTAssertEqual(requests, 1)
         XCTAssertNil(entry.typedOrganizationData)

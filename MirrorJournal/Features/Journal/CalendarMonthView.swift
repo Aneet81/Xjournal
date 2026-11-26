@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CalendarMonthView: View {
+    @Environment(PersonalLayoutStore.self) private var layout
     let month: Date
     let selectedDate: Date?
     let ratings: [String: Int]
@@ -19,14 +20,14 @@ struct CalendarMonthView: View {
         VStack(spacing: 12) {
             HStack {
                 Button(action: onPreviousMonth) { Image(systemName: "chevron.left") }
-                    .accessibilityLabel("Previous month")
+                    .accessibilityLabel(layout.displayed.option("calendar.mode") == "week" ? "Previous week" : "Previous month")
                 Spacer()
                 Text(month.formatted(.dateTime.month(.wide).year()))
                     .font(.headline)
                 Spacer()
                 Button(action: onToday) { Text("Today").font(.subheadline) }
                 Button(action: onNextMonth) { Image(systemName: "chevron.right") }
-                    .accessibilityLabel("Next month")
+                    .accessibilityLabel(layout.displayed.option("calendar.mode") == "week" ? "Next week" : "Next month")
                     .disabled(!canShowNextMonth)
             }
 
@@ -63,7 +64,7 @@ struct CalendarMonthView: View {
                 Text(date.formatted(.dateTime.day()))
                     .font(.subheadline.weight(selected ? .bold : .regular))
                     .foregroundStyle(rating == .three ? Color.black : Color.primary)
-                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .frame(maxWidth: .infinity, minHeight: layout.displayed.option("calendar.size") == "large" ? 52 : 36)
                     .background(rating?.color.opacity(0.9) ?? Color.clear, in: RoundedRectangle(cornerRadius: 9))
                     .overlay {
                         if selected && rating == nil {
@@ -98,6 +99,10 @@ struct CalendarMonthView: View {
     }
 
     private var dateSlots: [Date?] {
+        if layout.displayed.option("calendar.mode") == "week",
+           let week = calendar.dateInterval(of: .weekOfYear, for: selectedDate ?? month) {
+            return (0..<7).map { calendar.date(byAdding: .day, value: $0, to: week.start) }
+        }
         let start = DateKeys.startOfMonth(for: month, calendar: calendar)
         guard let dayRange = calendar.range(of: .day, in: .month, for: start) else { return [] }
         let weekday = calendar.component(.weekday, from: start)

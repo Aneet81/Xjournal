@@ -42,19 +42,19 @@ import SwiftData
             guard value.version == 1, value.owner == owner else { throw HWMT.Failure.owner }
             return value
         }
-        return .init(owner: owner, legacy: .init(health: finding.health, wealth: finding.wealth, mood: finding.mood, time: finding.time))
+        return .init(owner: owner, legacy: .init(health: finding.health, wealth: finding.wealth, mood: finding.mood, time: finding.time, connection: finding.connection))
     }
     private func persist(_ value: HWMT.State, finding: AIFinding, context: ModelContext, at: Date) throws {
         let result = value.payload
         let previous = try finding.hwmtState.map { try JSONDecoder().decode(HWMT.State.self,from:$0) }
         if previous == value, finding.health == result.health, finding.wealth == result.wealth,
-           finding.mood == result.mood, finding.time == result.time {
+           finding.mood == result.mood, finding.time == result.time, finding.connection == result.connection {
             if context.hasChanges { do { try save(context) } catch { context.rollback(); throw error } }
             return
         }
         let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
         finding.hwmtState = try encoder.encode(value)
-        finding.health = result.health; finding.wealth = result.wealth; finding.mood = result.mood; finding.time = result.time
+        finding.health = result.health; finding.wealth = result.wealth; finding.mood = result.mood; finding.time = result.time; finding.connection = result.connection
         finding.createdAt = at
         do { try save(context) } catch { context.rollback(); throw error }
     }

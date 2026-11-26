@@ -10,6 +10,7 @@ final class AIFinding {
     var wealth: String
     var mood: String
     var time: String
+    var connection: String? = nil
     var pattern: String
     var helped: String
     var hurt: String
@@ -26,6 +27,7 @@ final class AIFinding {
         self.wealth = payload.wealth
         self.mood = payload.mood
         self.time = payload.time
+        self.connection = payload.connection
         self.pattern = payload.pattern
         self.helped = payload.helped
         self.hurt = payload.hurt

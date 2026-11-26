@@ -17,8 +17,9 @@ struct MirrorJournalApp: App {
             if let testID = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] {
                 let url = URL.documentsDirectory.appending(path: "ui-test-\(testID).store")
                 let loaded = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(url: url))
-                WakeUpLogging.install(container: loaded, canAccess: { true })
+                WakeUpLogging.install(container: loaded, canAccess: { !AccountUITestFixture.enabled || accountAccess.localJournalReady })
                 _container = State(initialValue: loaded)
+                if AccountUITestFixture.enabled { return }
                 let context = loaded.mainContext
                 if try context.fetchCount(FetchDescriptor<DailyEntry>()) == 0 {
                     let old = DailyEntry(date: Calendar.current.date(byAdding: .day, value: -3, to: .now)!)
@@ -113,7 +114,7 @@ struct MirrorJournalApp: App {
                 do { try HistoricalJournalImporter.importTransferIfPresent(container: loaded) }
                 catch { _documentImportError = State(initialValue: error.localizedDescription) }
             #endif
-            WakeUpLogging.install(container: loaded, canAccess: { accountAccess.journalAccessScope != nil })
+            WakeUpLogging.install(container: loaded, canAccess: { accountAccess.localJournalReady })
             _container = State(initialValue: loaded)
         } catch {
             _storageError = State(initialValue: error.localizedDescription)
@@ -132,7 +133,7 @@ struct MirrorJournalApp: App {
                     Button("Retry opening journal") {
                         do {
                             let loaded = try ModelContainer(for: VoiceDatabase.schema)
-                            WakeUpLogging.install(container: loaded, canAccess: { runtime.supabase.journalAccessScope != nil })
+                            WakeUpLogging.install(container: loaded, canAccess: { runtime.supabase.localJournalReady })
                             container = loaded
                             storageError = nil
                         } catch { storageError = error.localizedDescription }
@@ -141,6 +142,9 @@ struct MirrorJournalApp: App {
                 }
                 .padding()
             }
+        }
+        .backgroundTask(.appRefresh(JournalAppRuntime.layoutRefreshID)) {
+            await runtime.retryLayoutInBackground()
         }
         .backgroundTask(.appRefresh(NightlyBackup.identifier)) {
             await performNightlyBackup()

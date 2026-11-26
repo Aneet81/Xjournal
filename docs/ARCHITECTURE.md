@@ -34,10 +34,14 @@ Dashed gateway edges are implemented but require hosted activation/configuration
 | Live interaction | `LiveVoiceSession`, `LiveVoiceAudio`, `VoiceRecallCoordinator`, `VoiceLookupDelivery` | MainActor session/UI state; serial audio hardware executor; recall delivery cannot replace source capture. |
 | Session orchestration | `SessionCompletionWorkflow.run`, `VoiceJournalCoordinator`, `ConversationTurnCapture.sync`, `SessionTranscript` | Frozen session identity/day/revision and exact acknowledgment precede organization. |
 | Organized data | `FullTranscriptOrganizer`, `VoiceOrganizationRecovery.applyFull`, `JournalPersistence` | User narrative differs from both-speaker source; receipt prevents duplicate application. |
-| Manual/typed data | `TypedJournalOrganization`, `JournalOrganizationService`, `DailyEntry`, `DateEditPolicy` | Original addition and pending job save first; protect intervening manual edits. |
+| Manual/typed data | `TypedJournalOrganization`, `JournalOrganizationService`, `DailyEntry`, `DateEditPolicy` | Original Journal additions and pending job save first; `originalTypedSourcesData` survives organization and cloud roundtrip. Other manual fields retain their existing path; protect intervening manual edits. |
 | Cloud ownership/recovery | `SupabaseAccountSession`, `CloudJournalReader`, `CloudCheckpointSync`, `CloudSnapshotStore`, `SupabaseBackup` façade, existing snapshot codecs | Owner/generation guards around asynchronous work; restore does not prove recovery-file/audio coverage. |
 | AI access | `AISharingConsent`, `AIUsageTransport`, `AIRequestGateway`, `LiveAuthorizationRenewal` | Permission and account validity at dispatch/delivery; Release has no personal-key fallback. |
 | Context and findings | `PersonalProfileStore`, `SingleDayMemory`, `HWMTAnalysis`, `hwmt-runner` | Context is attributed evidence, not new journal facts; local/server analysis ownership remains explicit. |
+
+## Unified journal setup
+
+`AISharingConsentView` presents one disclosure, existing-record preview and local clock. `SupabaseBackup.enableJournalServices` coordinates the existing owner-checked schedule RPC, protected local permission and cloud enrollment. The accepted-disclosure marker survives interrupted setup without prematurely admitting phone AI. `stopJournalAI` invalidates local permission first and retains a server-withdrawal retry across reopen. The signed-in account’s combined consent gates snapshot, checkpoint, profile and layout uploads. A paused upload queue can resume only with valid combined consent. Withdrawal stops new phone AI and uploads immediately and queues server disable after any in-flight schedule enable. Existing records and read access remain intact. [Behavior and tests](AI_SHARING_CONSENT.md).
 
 ## Workflow ownership after restructuring
 
@@ -323,8 +327,30 @@ The gateway Auth adapter now requires a structured own-login RPC grant and caps 
 
 The app's filesystem-synchronized group previously treated the ignored owner archive as an implicit resource. Project Release settings now exclude raw data/document/recording formats across app-owned targets; the app explicitly retains ConversationGuide.txt. A post-build release wrapper checks approved resource inventory, required app/extension binaries, guide bytes and the pinned dependency privacy bundle. The wrapper runs after metadata/signing; final exported artifacts must also pass the standalone checker. Plain Xcode success alone is not distribution clearance. Release's bundled-import guard returns nil before resource lookup or store access; Debug personal import and the pure import/restore logic remain unchanged. [Contract and reproducible commands](RELEASE_RESOURCE_PRIVACY.md).
 
+## My UI
+
+`LayoutRequest` interprets supported wording locally. It evaluates chained instructions in order on a temporary layout, resolves “it” in the following instruction, and returns a single preview only when every step succeeds. `PersonalLayoutStore` holds an in-memory preview and atomically replaces one file per signed-in owner on Apply or Undo. Each file contains the applied layout, previous layout, revision and pending write ancestry. `AppRootView` binds the owner and retries through `SupabaseBackup.exchangeLayout` while active. On backgrounding, the runtime requests an iOS background refresh when a write is pending. iOS chooses whether and when to run it. The cloud exchange reads the owner’s revision and conditionally inserts or updates. Another device’s winning revision can be restored with the displaced local edit available through Undo. See [cloud contract](SUPABASE.md#personal-layout-candidate).
+
+| Control ID | Displayed control | Supported changes and underlying action |
+| --- | --- | --- |
+| voice, journal | Let’s Talk (waveform), Today’s Journal (calendar) | Opening tab, tab order, visibility and shared tab tint. End-to-journal navigation still uses the saved day. |
+| mic | Talk microphone (mic.fill), also “microphone” or “Talk button” | Color, static glow, horizontal alignment, visibility, placement. Both placements use the same Talk mic action, failure messages and retry controls backed by the voice coordinator and offline recording queue. |
+| calendar | Month heading, Today, previous and next arrows, date buttons | Week/month display, size, visibility and placement. Both placements use the root calendar selection and journal entries. Date rating colors are fixed. |
+| rating | Rate Your Day | Visibility and placement of the current-day control. Yesterday’s rating retains its original eligibility. |
+| journal.height | Journal | Full content height. Its plus button retains the journal addition action. |
+| learned, tomorrow, right, wrong | Learned, Tomorrow, Things I did right, Things I did wrong | Show, hide, add back and rename. Each can move between tabs or above or below another reflection card. Ordinal destinations follow the visible tab order. Text and manual edits still use the same journal fields. |
+
+Wake, Sleep, Rating, Study, Work, Reflection, history and all Settings destinations retain their existing actions. The calendar and Talk mic can move between tabs. Entry-bound text sections stay with the selected journal day.
 ## Lock Screen wake-up control
 
 `WakeUpControl` shares `LogWakeUpIntent` with the app. The intent explicitly allows locked execution and does not open the app; app-only `ForegroundContinuableIntent` conformance selects the app process. App initialization (and storage retry) binds `WakeUpBridge` to the already-open default ModelContainer. Missing binding or failed storage throws; there is no pending-import file or extension-side store.
 
 `WakeUpLogging` serializes fetch/write/save on MainActor without suspension, creates the local day when absent, preserves existing wake text, and updates the existing manual-edit version and cloud-dirty flag. `DailyEntry.wakeCapturedAt` retains the exact initial instant locally; ordinary `wakeUp` remains the displayed/cloud-backed value. This additive optional field is not included in cloud restoration. Notification submission follows successful save and permission checking; startup reminder cleanup preserves `wake-up.` identifiers. Settings requests authorization while unlocked and explains Lock Screen/Sleep Focus allowances. Store location and protection are unchanged. [Delivery and device gates](STATUS.md#lock-screen-wake-up-candidate).
+
+## Backend HWMT original-source contract
+
+`hwmt-runner/prompt.mjs` owns the complete analysis guide. `core.mjs` sends it on every single Responses request with exact original source strings; it validates user evidence, commits immutable batches and exposes optional Connection. `TypedJournalOrganization` captures new original Journal additions/snapshots; `SupabaseSnapshots` carries them as optional `typedSources`. `HWMTBatching`, findings restore/display and day-memory readers accept Connection. The old phone-only request explicitly keeps its four-area schema. Candidate SQL and activation constraints are in [HWMT backend](HWMT_BACKEND.md).
+
+### Account entry and first-use consent
+
+AppRootView gates personalized tabs on an admitted account and a recorded combined-service choice. AISharingConsent persists account-scoped agreement or local-only denial; SupabaseBackup coordinates setup and Settings changes. DailyEntry ownership uses the retained-store `supabase.localOwner` binding; OfflineRecording additionally stores its account scope. JournalAppRuntime wires consent synchronously at construction so cold wake intents cannot enter before the remembered choice is available. No SwiftData schema or retained-data conversion is introduced. [Delivery evidence](STATUS.md#customer-sign-in-flow).

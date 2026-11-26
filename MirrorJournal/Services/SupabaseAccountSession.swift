@@ -14,7 +14,7 @@ final class SupabaseAccountSession {
     private(set) var signOutRevision = UUID()
     private var aiConsentSuspended = false
     var aiSharingConsent: AISharingConsent? { didSet { bindAIConsent() } }
-    var aiSharingScope: String? { aiConsentSuspended ? nil : profileScope }
+    var aiSharingScope: String? { aiConsentSuspended || userID == nil ? nil : profileScope }
     private var approvalKey: String { "supabase.approved." + (userID?.uuidString ?? "none") }
     var onInvalidated: () -> Void = {}
     var onAccepted: () async -> Void = {}
@@ -27,6 +27,18 @@ final class SupabaseAccountSession {
         if let userID { return "account:" + userID.uuidString }
         return defaults.string(forKey: "supabase.localOwner") == nil ? "device" : nil
     }
+    var layoutOwner: UUID? {
+        Self.layoutOwner(verified: userID, cached: client?.auth.currentSession?.user.id,
+                         lastVerified: defaults.string(forKey: "myUI.verifiedOwner"),
+                         signedOut: defaults.bool(forKey: "offlineRecording.signedOut"))
+    }
+    static func layoutOwner(verified: UUID?, cached: UUID?, lastVerified: String?, signedOut: Bool) -> UUID? {
+        guard !signedOut else { return nil }
+        if let verified { return cached == verified ? verified : nil }
+        guard let cached, cached.uuidString == lastVerified else { return nil }
+        return cached
+    }
+
     var offlineRecordingScope: String? {
         guard !defaults.bool(forKey: "offlineRecording.signedOut") else { return nil }
         if let current = client?.auth.currentSession?.user.id {
@@ -36,7 +48,7 @@ final class SupabaseAccountSession {
             return "account:" + current.uuidString
         }
         guard userID == nil else { return nil }
-        return profileScope
+        return nil
     }
     /// Local journal access is independent of network availability, but explicit sign-out locks it.
     /// A cold offline launch may use only the cached SDK identity matching the bound store.
@@ -57,7 +69,11 @@ final class SupabaseAccountSession {
         return "device"
     }
     var memoryScope: String? { userID.map { $0.uuidString + generation.uuidString } }
-    var enabled: Bool { userID != nil && defaults.bool(forKey:approvalKey) }
+    var hasCombinedConsent: Bool {
+        guard let userID, let consent = aiSharingConsent else { return false }
+        return consent.owner == "account:" + userID.uuidString && consent.journalServicesApproved
+    }
+    var enabled: Bool { hasCombinedConsent && defaults.bool(forKey:approvalKey) }
 
     func configure() async {
         diagnostics.bindOwner(diagnosticsScope)
@@ -105,8 +121,10 @@ final class SupabaseAccountSession {
         guard generation == token else { throw SupabaseBackupError.differentOwner }
         guard owner, current.user.id == id,
               defaults.string(forKey:"supabase.localOwner").map({ $0 == id.uuidString }) ?? true else {
+            defaults.removeObject(forKey: "myUI.verifiedOwner")
             invalidateOwnerView(); throw SupabaseBackupError.differentOwner
         }
+        defaults.set(id.uuidString, forKey: "myUI.verifiedOwner")
         if explicitSignIn { defaults.removeObject(forKey: "offlineRecording.signedOut") }
         aiConsentSuspended=false
         // Bind retained local data before exposing journal access, independently of upload consent.
@@ -137,6 +155,7 @@ final class SupabaseAccountSession {
         try await accept(session.user.id, email: session.user.email, explicitSignIn: true)
     }
     func signOut() async {
+        defaults.removeObject(forKey: "myUI.verifiedOwner")
         defaults.set(true, forKey: "offlineRecording.signedOut")
         aiConsentSuspended = true; bindAIConsent()
         // Stop local authority before the SDK's remote logout awaits; never delete pending data.

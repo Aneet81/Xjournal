@@ -30,7 +30,7 @@ final class DateEditPolicyTests: XCTestCase {
         entry.bedtime = "11:45 PM"
         entry.rating = 4
 
-        let payload = JournalBackup(entry)
+        let payload = try JournalBackup(entry)
         XCTAssertEqual(payload.wakeUp, "8:30 AM")
         XCTAssertEqual(payload.studyHours, "2")
         XCTAssertEqual(payload.workHours, "7.5")

@@ -1,3 +1,4 @@
+import { OPENAI_PROJECT_ID, openAIHeaders } from "../_shared/openai-project.mjs";
 // Service-to-service only. Never accepts an account ID, prompt or arbitrary URL from a caller.
 // @ts-ignore pure module is also exercised by the offline Node harness.
 import { runOne } from './core.mjs';
@@ -9,14 +10,14 @@ Deno.serve(async request => {
   const secretKeys=JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS')??'{}');
   const admin=secretKeys.default??Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   const endpoint=Deno.env.get('SUPABASE_URL');
-  if(!key||!admin||!endpoint)return Response.json({state:'configuration_required'},{status:503});
+  if(!key||!admin||!endpoint||Deno.env.get('OPENAI_PROJECT_ID')!==OPENAI_PROJECT_ID)return Response.json({state:'configuration_required'},{status:503});
   async function rpc(name,params){
     const headers={'apikey':admin,'Content-Type':'application/json',...(!admin.startsWith('sb_secret_')?{Authorization:`Bearer ${admin}`}:{})};
     const r=await fetch(`${endpoint}/rest/v1/rpc/${name}`,{method:'POST',headers,body:JSON.stringify(params),signal:AbortSignal.timeout(15000)});
     if(!r.ok)throw new Error('database_request_failed');return await r.json();
   }
   async function respond(body,id){
-    const r=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{'Authorization':`Bearer ${key}`,'Content-Type':'application/json','X-Client-Request-Id':id},body:JSON.stringify(body),signal:AbortSignal.timeout(45000)});
+    const r=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{...openAIHeaders(key),'Content-Type':'application/json','X-Client-Request-Id':id},body:JSON.stringify(body),signal:AbortSignal.timeout(45000)});
     if(!r.ok)throw new Error('provider_http');const envelope=await r.json();
     if(envelope.status!=='completed')throw new Error('provider_incomplete');
     const content=(envelope.output??[]).flatMap(x=>x.content??[]);
@@ -24,5 +25,5 @@ Deno.serve(async request => {
     const text=content.find(x=>x.type==='output_text')?.text;
     if(typeof text!=='string')throw new Error('provider_output');return JSON.parse(text);
   }
-  try{return Response.json(await runOne({rpc,respond}));}catch{return Response.json({state:'worker_unavailable'},{status:503});}
+  try{return Response.json(await runOne({rpc,respond,now:undefined}));}catch{return Response.json({state:'worker_unavailable'},{status:503});}
 });

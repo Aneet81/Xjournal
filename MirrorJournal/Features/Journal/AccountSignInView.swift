@@ -6,6 +6,8 @@ struct AccountSignInView: View {
     @State private var email = ""
     @State private var code = ""
     @State private var requested = false
+    private enum Input: Hashable { case email, code }
+    @FocusState private var input: Input?
     private var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var validEmail: Bool { address.contains("@") && !address.contains(where: \.isWhitespace) }
 
@@ -20,7 +22,7 @@ struct AccountSignInView: View {
                     TextField("Email", text: $email)
                         .textInputAutocapitalization(.never).keyboardType(.emailAddress)
                         .textContentType(.emailAddress).autocorrectionDisabled()
-                        .accessibilityIdentifier("account-email")
+                        .accessibilityIdentifier("account-email").focused($input, equals: .email)
                     Button("Send sign-in email") {
                         Task { await backup.sendCode(address); requested = true }
                     }.disabled(!validEmail || !backup.configured || backup.isBusy)
@@ -28,7 +30,7 @@ struct AccountSignInView: View {
                 }
                 Section("Have an email code?") {
                     TextField("Email code", text: $code).keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode).accessibilityIdentifier("account-code")
+                        .textContentType(.oneTimeCode).accessibilityIdentifier("account-code").focused($input, equals: .code)
                     Button("Verify code") {
                         Task { await backup.verifyCode(code.trimmingCharacters(in: .whitespacesAndNewlines), email: address) }
                     }.disabled(!validEmail || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !backup.configured || backup.isBusy)
@@ -39,6 +41,8 @@ struct AccountSignInView: View {
                     Text("Beta access is by invitation. Your saved journal stays on this phone when you sign out.").font(.caption)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { input = nil } } }
             .navigationTitle("SELF TALK")
             .accessibilityIdentifier("account-sign-in")
         }

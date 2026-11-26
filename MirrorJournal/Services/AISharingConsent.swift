@@ -14,7 +14,7 @@ import Observation
     }
     static let shared = AISharingConsent(url: sharedURL)
     static func current() -> AISharingConsent { AISharingContext.consent ?? shared }
-    struct Record: Codable { let owner: String; let version: Int; let allowed: Bool; let at: Date }
+    struct Record: Codable { let owner: String; let version: Int; let allowed: Bool; let at: Date; var journalServicesVersion: Int? = nil }
     struct Lease: Equatable, Sendable { let owner: String; let generation: UUID }
     enum Failure: LocalizedError {
         case permission, storage, withdrawalUnconfirmed
@@ -61,13 +61,40 @@ import Observation
     }
     var allowed: Bool {
         guard storageReadable, let owner, !withdrawals.contains(owner), let record = records[owner] else { return false }
-        return record.owner == owner && record.version == Self.version && record.allowed
+        return record.owner == owner && record.version == Self.version && record.allowed && record.journalServicesVersion == 1
     }
-    func choose(_ allowed: Bool, at: Date = .now) throws {
+    var journalServicesAccepted: Bool {
+        guard storageReadable, let owner, let record = records[owner] else { return false }
+        return record.version == Self.version && record.journalServicesVersion == 1
+    }
+    /// Read the remembered account decision without granting dispatch authority on an offline launch.
+    func needsJournalServiceChoice(for scope: String) -> Bool {
+        guard storageReadable, let record = records[scope], record.owner == scope,
+              record.version == Self.version else { return true }
+        if record.journalServicesVersion == 1 {
+            return !record.allowed || withdrawals.contains(scope)
+        }
+        // An explicit denial remains local-only. Legacy AI-only grants need the combined disclosure.
+        return record.allowed
+    }
+
+    /// A cached, bound account can always save a denial offline; this can never enable sharing.
+    func chooseLocalOnly(for scope: String) throws {
+        guard scope.hasPrefix("account:"), UUID(uuidString: String(scope.dropFirst(8))) != nil,
+              owner == nil || owner == scope else { throw Failure.permission }
+        let previous = owner, previousSession = session
+        bind(scope, session: session)
+        defer { if previous == nil { bind(nil, session: previousSession) } }
+        try choose(false)
+    }
+
+    var journalServicesApproved: Bool { allowed && journalServicesAccepted }
+    func choose(_ allowed: Bool, at: Date = .now, journalServices: Bool = false) throws {
         guard storageReadable, let owner else { throw Failure.storage }
         generation = UUID() // Even revoke/re-allow must invalidate older in-flight work.
         var next = records
-        next[owner] = Record(owner: owner, version: Self.version, allowed: allowed, at: at)
+        next[owner] = Record(owner: owner, version: Self.version, allowed: allowed, at: at,
+            journalServicesVersion: journalServices ? 1 : nil)
         if !allowed { records = next }
         // Save a deny marker before touching an old approval. A failed final write stays denied on reopen.
         withdrawals.insert(owner)

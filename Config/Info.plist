@@ -15,7 +15,10 @@
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>journalvoice</string></array></dict></array>
   <key>NSSupportsLiveActivities</key><true/>
   <key>BGTaskSchedulerPermittedIdentifiers</key>
-  <array><string>com.aneet.mirrorjournal.nightly-backup</string></array>
+  <array>
+    <string>com.aneet.mirrorjournal.nightly-backup</string>
+    <string>com.aneet.mirrorjournal.layout-sync</string>
+  </array>
   <key>UIBackgroundModes</key>
   <array><string>fetch</string><string>audio</string></array>
   <key>CFBundleDisplayName</key>

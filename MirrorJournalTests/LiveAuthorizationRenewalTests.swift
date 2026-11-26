@@ -65,7 +65,7 @@ import XCTest
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let consent = AISharingConsent(url: folder.appending(path: "consent.json"))
-        consent.bind("device"); try consent.choose(true)
+        consent.bind("device"); try consent.choose(true, journalServices: true)
         let permission = try consent.requirePermission()
         var resume: CheckedContinuation<String, Never>?, sent = 0, failed = 0
         let renewal = LiveAuthorizationRenewal(scope: { "same-owner" },

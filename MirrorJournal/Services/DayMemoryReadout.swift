@@ -34,7 +34,7 @@ struct DayMemoryReadout: Equatable {
         guard has(#"\b(?:read|reread|recite|quote|verbatim)\b|\bword[ -]for[ -]word\b|\boriginal words\b|\bexact words\b|\bexact(?:ly)? (?:what (?:i|we)|did (?:i|we)) (?:write|wrote|said|recorded)\b|\bwhat (?:i|we) (?:wrote|recorded) exactly\b"#) else {return .discuss}
         if has(#"\ball (?:the )?sections\b|\bevery section\b"#) {return .read(fields.map {$0.0})}
         let matches=sections(in:question)
-        if matches.isEmpty && has(#"\b(?:transcript|conversation|health|wealth|mood|reflection)\b"#) {return .clarify}
+        if matches.isEmpty && has(#"\b(?:transcript|conversation|health|wealth|mood|connection|reflection)\b"#) {return .clarify}
         if matches.count>1 && has(#"\bor\b"#) {return .clarify}
         let refersBack=has(#"\bit\b|\b(?:this|that|same) section\b|\b(?:read|quote) (?:that|this)\b(?!\s+day)|^(?:please )?(?:read|quote) again[.!?]*$"#)
         return .read(matches.isEmpty ? [refersBack ? focus : "journal"] : matches)

@@ -9,7 +9,7 @@ struct AIUsageSettingsView: View {
     @State private var analysisTime = Calendar.current.date(bySettingHour: 23, minute: 59, second: 0, of: .now)!
     @State private var serverEnabled = true
     @State private var savesSchedule = false
-    @State private var reviewServerConsent = false
+    @Environment(AISharingConsent.self) private var consent
     @State private var snapshot: AIUsageLedger.Snapshot?
     var body: some View {
         Form {
@@ -24,18 +24,20 @@ struct AIUsageSettingsView: View {
             }
             Section("Automatic HWMT time") {
                 Toggle("Run on server", isOn: $serverEnabled)
-                Text("Server permission is separate from this phone. Disabling and saving withdraws it only after the server confirms; offline changes cannot stop an existing server job.").font(.caption).foregroundStyle(.secondary)
+                Text("Journal setup grants the permission once. Pausing this schedule takes effect after the server confirms. Stop AI and cloud saving in Journal setup withdraws the combined approval; offline server withdrawal stays pending.").font(.caption).foregroundStyle(.secondary)
                 DatePicker("Daily analysis", selection: $analysisTime, displayedComponents: .hourAndMinute)
                     .accessibilityIdentifier("hwmt-server-time")
                 Text("Runs automatically using conversations saved to your account, even with the app closed. After End, the word threshold still applies; at this time, shorter saved conversations are included. Network or server delays may shift completion. Uses OpenAI API credits.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("Time zone: " + (backup.hwmtSchedule?.time_zone ?? TimeZone.current.identifier)).font(.caption).foregroundStyle(.secondary)
                 Text(backup.hwmtScheduleStatus).font(.caption).foregroundStyle(.secondary)
-                Button(savesSchedule ? "Saving…" : "Save schedule") {
-                    if serverEnabled && backup.hwmtSchedule?.hasAIConsent != true { reviewServerConsent = true }
-                    else { saveSchedule(allow: serverEnabled) }
-                }.disabled(savesSchedule || (serverEnabled && (voice.hwmt.isRunning || voice.isActive || voice.isProcessing)))
-                .accessibilityIdentifier("save-hwmt-server-schedule")
+                if serverEnabled && !consent.journalServicesApproved {
+                    NavigationLink("Finish journal setup") { AISharingConsentView(initialMinute: Calendar.current.component(.hour, from: analysisTime) * 60 + Calendar.current.component(.minute, from: analysisTime)) }
+                } else {
+                    Button(savesSchedule ? "Saving…" : "Save schedule") { saveSchedule(allow: serverEnabled) }
+                        .disabled(savesSchedule || (serverEnabled && (voice.hwmt.isRunning || voice.isActive || voice.isProcessing)))
+                        .accessibilityIdentifier("save-hwmt-server-schedule")
+                }
             }
             if let snapshot {
                 if let warning = snapshot.warning { Text(warning).foregroundStyle(.red) }
@@ -76,12 +78,6 @@ struct AIUsageSettingsView: View {
                 Link("OpenAI usage dashboard", destination: URL(string: "https://platform.openai.com/usage")!)
                 Link("Current OpenAI pricing", destination: URL(string: "https://developers.openai.com/api/docs/pricing")!)
             }.font(.footnote)
-        }
-        .alert("Allow scheduled OpenAI sharing?", isPresented: $reviewServerConsent) {
-            Button("Allow OpenAI and save") { saveSchedule(allow: true) }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("Supabase will send your saved User/Assistant dialogue and prior HWMT findings to OpenAI for Health, Wealth, Mood and Time analysis, even with this phone closed. This can include sensitive personal information. No audio is sent by this runner. Disable and save to stop future server sharing; this cannot recall already-sent data. Uses paid API credits. OpenAI may retain data under its API data policies.")
         }
         .modifier(FeedbackToast())
         .navigationTitle("AI usage").navigationBarTitleDisplayMode(.inline)

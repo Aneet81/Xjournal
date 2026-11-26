@@ -1,3 +1,4 @@
+import BackgroundTasks
 import Foundation
 import Observation
 import SwiftData
@@ -8,6 +9,9 @@ import UIKit
 final class JournalAppRuntime {
     let consent: AISharingConsent
     let feedback = AppFeedback()
+    let layout: PersonalLayoutStore
+    static let layoutRefreshID = "com.aneet.mirrorjournal.layout-sync"
+
     let voice: VoiceJournalCoordinator
     private let organizer: JournalOrganizationService
     let profile: PersonalProfileStore
@@ -36,18 +40,28 @@ final class JournalAppRuntime {
     }
 
     init() {
-        consent = .shared; supabase = SupabaseBackup(); profile = PersonalProfileStore(); syntheticOverride = nil; startupSideEffects = true
+        layout = PersonalLayoutStore()
+        consent = .shared
+        #if DEBUG && targetEnvironment(simulator)
+        supabase = AccountUITestFixture.backup() ?? SupabaseBackup()
+        #else
+        supabase = SupabaseBackup()
+        #endif
+        profile = PersonalProfileStore(); syntheticOverride = nil; startupSideEffects = true
         let organizer = JournalOrganizationService()
         self.organizer = organizer
         voice = VoiceJournalCoordinator(organizationService: organizer)
+        supabase.aiSharingConsent = consent
     }
 
     #if DEBUG
     /// Isolated integration tests retain real orchestration while replacing external dependencies.
     init(voice: VoiceJournalCoordinator, supabase: SupabaseBackup, consent: AISharingConsent,
-         organizer: JournalOrganizationService, profile: PersonalProfileStore) {
+         organizer: JournalOrganizationService, profile: PersonalProfileStore, layout: PersonalLayoutStore? = nil) {
+        self.layout = layout ?? PersonalLayoutStore()
         self.voice = voice; self.supabase = supabase; self.consent = consent
         self.organizer = organizer; self.profile = profile; syntheticOverride = false; startupSideEffects = false
+        supabase.aiSharingConsent = consent
     }
     #endif
 
@@ -55,7 +69,12 @@ final class JournalAppRuntime {
         guard self.context == nil, !isPreview else { return }
         self.context = context; self.persistence = persistence
         let supabase = self.supabase, profile = self.profile
-        let token = { try await supabase.aiGatewayToken() }
+        let token = {
+            #if DEBUG && targetEnvironment(simulator)
+            if AccountUITestFixture.enabled { throw AIRequestGateway.Failure.unavailable }
+            #endif
+            return try await supabase.aiGatewayToken()
+        }
         let info = Bundle.main
         let testID = (info.object(forInfoDictionaryKey: "JournalHostedTalkTestID") as? String).flatMap(UUID.init(uuidString:))?.uuidString.lowercased()
         if let endpoints = LiveWebRTCSetup.hostedEndpoints(
@@ -96,7 +115,14 @@ final class JournalAppRuntime {
         guard let context else { return }
         let supabase = self.supabase, voice = self.voice
         await execution.initialize { [self] in
-            if isSynthetic { return true }
+            if isSynthetic {
+                #if DEBUG && targetEnvironment(simulator)
+                if AccountUITestFixture.enabled { await supabase.configure(context.container) }
+                do { try await prepareMicFailureFixture(context: context) }
+                catch { startupError = error.localizedDescription; return false }
+                #endif
+                return true
+            }
             AppDiagnostics.shared.bindOwner(supabase.diagnosticsScope)
             AppDiagnostics.shared.record(.appOpened,context:AppDiagnostics.shared.context())
             supabase.aiSharingConsent = consent
@@ -168,13 +194,41 @@ final class JournalAppRuntime {
         await typedOrganization.pump(context:context,sharingAllowed:{self.consent.allowed},scope:{self.supabase.profileScope},stamp:{self.supabase.memoryScope ?? self.supabase.profileScope},idle:{!self.voice.isActive && !self.voice.isProcessing && !self.voice.isFinalizing},organize:{try await self.organizer.organizeTyped($0, canStart: { self.voice.canOrganizeTyped })},backup:{await self.supabase.sync()})
     }
 
+    private var offlineTranscribe: (URL) async throws -> String = OfflineRecordingQueue.transcribe
+
+    #if DEBUG && targetEnvironment(simulator)
+    private func prepareMicFailureFixture(context: ModelContext) async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let id = env["JOURNAL_UI_TEST_ID"], UUID(uuidString: id) != nil,
+              let fixture = env["JOURNAL_MIC_FAILURE_FIXTURE"] else { return }
+        voice.offline.useConnectedFixture()
+        switch fixture {
+        case "start":
+            voice.webRTCSetup = nil
+            voice.startCredential = { nil }
+            consent.bind(supabase.aiSharingScope)
+            try consent.choose(true, journalServices: true)
+        case "transcription":
+            guard let scope = supabase.offlineRecordingScope else { return }
+            let job = OfflineRecording(owner: scope)
+            job.failures = 2
+            context.insert(job)
+            try context.save()
+            offlineTranscribe = { _ in throw URLError(.cannotDecodeContentData) }
+            await processOfflineRecordings()
+            offlineTranscribe = { _ in "Synthetic microphone retry succeeded." }
+        default: break
+        }
+    }
+    #endif
+
     func processOfflineRecordings(retry: Bool = false) async {
         guard let context, !voice.isActive, !voice.isProcessing else { return }
         let session = supabase.memoryScope
         await voice.offline.process(container: context.container, owner: { self.supabase.offlineRecordingScope },
                                     retry: retry, authorized: {
             self.supabase.memoryScope == session && self.supabase.offlineRecordingScope == self.supabase.profileScope
-        })
+        }, transcribe: offlineTranscribe)
     }
 
     func runOfflineRecovery() async {
@@ -251,7 +305,24 @@ final class JournalAppRuntime {
         await performDayEnd(background: true)
     }
 
+    private func requestLayoutRetry() {
+        guard layout.hasPendingWrite, startupSideEffects, !isSynthetic, !isPreview else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.layoutRefreshID)
+        request.earliestBeginDate = .now.addingTimeInterval(60)
+        // Foreground retry and durable pending state also cover unavailable background refresh.
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    func retryLayoutInBackground() async {
+        guard !isSynthetic, !isPreview, !Task.isCancelled else { return }
+        layout.bind(supabase.layoutOwner)
+        guard layout.hasPendingWrite else { return }
+        defer { requestLayoutRetry() }
+        try? await layout.synchronize(using: supabase.exchangeLayout)
+    }
+
     func enterBackground() {
+        requestLayoutRetry()
         AppDiagnostics.shared.record(.appBackground,context:AppDiagnostics.shared.context())
         UIApplication.shared.isIdleTimerDisabled = false
         if voice.live.state == .connecting { voice.live.cancelConnecting() }
