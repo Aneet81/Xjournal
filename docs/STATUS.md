@@ -572,3 +572,5 @@ On the iPhone Simulator the typed For Tomorrow move previewed inside Let’s Tal
 Verify that a single typed instruction can move a card, rename it by referring to “it”, and change another control. Preview, Apply and Undo should treat the whole request as one change. An unclear step must leave the saved layout intact.
 
 Ten layout tests passed, including group Cancel, Apply, Undo and rejection of a partly understood request. A separate Simulator test typed the combined move, rename and microphone color request, applied it, reopened the app and verified both the renamed card and the microphone color in Talk.
+
+SELF TALK 1.0 build 62, source `0000021`, was installed in place over build 61 after a fresh main-app idle check and launched on the owner’s iPhone. Release resources, signing, provisioning, app and widget entitlements, and embedded connection settings passed verification. Physical acceptance of My UI and on-phone timestamp and sync verification remain open.
