@@ -567,3 +567,8 @@ Build41 owner reports normal operation and successful saving in the requested no
 Finish when My UI opens on a single prompt, a typed request can move an existing reflection card into the first tab, preview shows the real destination, and applying, cancelling or reopening preserves journal content and existing microphone behavior.
 
 On the iPhone Simulator the typed For Tomorrow move previewed inside Let’s Talk, Cancel reversed it, and Apply survived relaunch. The same run passed microphone customization and Undo, hidden-tab recovery, and preservation of hidden reflection text. Physical acceptance of the conversational editor is pending.
+
+### Multi-step requests
+Verify that a single typed instruction can move a card, rename it by referring to “it”, and change another control. Preview, Apply and Undo should treat the whole request as one change. An unclear step must leave the saved layout intact.
+
+Ten layout tests passed, including group Cancel, Apply, Undo and rejection of a partly understood request. A separate Simulator test typed the combined move, rename and microphone color request, applied it, reopened the app and verified both the renamed card and the microphone color in Talk.

@@ -2,6 +2,43 @@ import Foundation
 
 enum LayoutRequest {
     static func parse(_ input: String, current: PersonalLayout) throws -> PersonalLayout {
+        let clauses = input.components(separatedBy: try NSRegularExpression(
+            pattern: #"(?i)\s*(?:[,;]\s*(?:and\s+then\s+|then\s+|and\s+)?|\band\s+then\b|\bthen\b|\band\b)\s*"#
+        ))
+        guard clauses.count > 1 else { return try single(input, current: current) }
+        var proposal = current
+        var subject: String?
+        for clause in clauses {
+            var command = clause.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            if let subject {
+                command = command.replacingOccurrences(of: #"\bit\b"#, with: subject, options: .regularExpression)
+            }
+            if command == "add a subtle effect", subject == "mic" {
+                proposal.glow = true
+                continue
+            }
+            let previous = proposal
+            do { proposal = try single(command, current: previous) }
+            catch { throw UnclearStep(step: clause) }
+            // Resolve the next reference from the action, even when it repeats an existing preference.
+            let baseline = (try? single(command, current: PersonalLayout())) ?? proposal
+            let keys = (proposal.settings ?? [:]).filter { previous.option($0.key) != $0.value }.map(\.key)
+            let affected = keys.isEmpty ? Array((baseline.settings ?? [:]).keys) : keys
+            let controls = Set(affected.compactMap { $0.split(separator: ".").first.map(String.init) })
+            if controls.count == 1, let control = controls.first {
+                subject = ["right": "things i did right", "wrong": "things i did wrong"][control] ?? control
+            } else if command.contains("mic") || command.contains("talk button") { subject = "mic" }
+            else { subject = nil }
+        }
+        return proposal
+    }
+
+    private struct UnclearStep: LocalizedError {
+        let step: String
+        var errorDescription: String? { "Could you rephrase this part: “" + step + "”? Your layout is still the same." }
+    }
+
+    private static func single(_ input: String, current: PersonalLayout) throws -> PersonalLayout {
         var words = input.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
         if words.first == "please" { words.removeFirst() }
         if words.last == "please" { words.removeLast() }
@@ -148,5 +185,20 @@ enum LayoutRequest {
             if words.contains("calendar") { return "For Calendar, try “Show only this week,” “Make the calendar bigger,” or “Put the calendar in Let’s Talk.”" }
             return "Which part of the app would you like to change, and where should it go?"
         }
+    }
+}
+
+
+private extension String {
+    func components(separatedBy expression: NSRegularExpression) -> [String] {
+        var start = startIndex
+        var result: [String] = []
+        for match in expression.matches(in: self, range: NSRange(startIndex..., in: self)) {
+            guard let range = Range(match.range, in: self) else { continue }
+            result.append(String(self[start..<range.lowerBound]))
+            start = range.upperBound
+        }
+        result.append(String(self[start...]))
+        return result
     }
 }

@@ -140,6 +140,22 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].exists)
     }
 
+    @MainActor func testMoveRenameAndStyleInOneRequest() {
+        let app = launch()
+        openMyUI(app)
+        let field = app.textFields.firstMatch
+        field.tap()
+        field.typeText("Move For Tomorrow to the first tab, rename it to Next Steps, then make my mic green")
+        app.buttons["Update my UI"].tap()
+        XCTAssertTrue(app.staticTexts["Next Steps"].waitForExistence(timeout: 6))
+        XCTAssertEqual(app.buttons["live-voice-toggle"].value as? String, "green")
+        app.buttons["Apply"].tap()
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Next Steps"].waitForExistence(timeout: 6))
+        XCTAssertEqual(app.buttons["live-voice-toggle"].value as? String, "green")
+    }
+
     @MainActor func testTomorrowMovesIntoTalkAfterPreviewAndReopen() {
         let app = launch()
         func requestMove(enterText: Bool) {

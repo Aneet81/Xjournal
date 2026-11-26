@@ -2,6 +2,29 @@ import XCTest
 @testable import MirrorJournal
 
 final class PersonalLayoutTests: XCTestCase {
+    @MainActor func testCompoundRequestIsOneReversibleChange() throws {
+        let store = PersonalLayoutStore(directory: .temporaryDirectory.appending(path: UUID().uuidString))
+        store.bind(UUID())
+        let initial = store.displayed
+        let request = "Move For Tomorrow to the first tab, rename it to Next Steps, then make my mic green and add a subtle effect"
+        let proposal = try LayoutRequest.parse(request, current: initial)
+        XCTAssertTrue(proposal.shows("tomorrow", in: .voice, original: .journal))
+        XCTAssertEqual(proposal.option("tomorrow.title"), "Next Steps")
+        XCTAssertEqual(proposal.micAccent, .green)
+        XCTAssertEqual(proposal.glow, true)
+        store.preview(proposal)
+        store.cancel()
+        XCTAssertEqual(store.displayed, initial)
+        store.preview(proposal)
+        store.apply()
+        XCTAssertEqual(store.displayed, proposal)
+        store.undo()
+        XCTAssertEqual(store.displayed, initial)
+        XCTAssertThrowsError(try LayoutRequest.parse("Hide Tomorrow and paint the stars", current: initial)) {
+            XCTAssertTrue($0.localizedDescription.contains("paint the stars"))
+        }
+    }
+
     func testMoveForTomorrowToFirstTabUsesCurrentOrder() throws {
         var layout = try LayoutRequest.parse("move the for tommorow to first tab..", current: PersonalLayout())
         XCTAssertTrue(layout.shows("tomorrow", in: .voice, original: .journal))
