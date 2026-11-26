@@ -30,6 +30,7 @@ enum CloudRecordContracts {
         var managed: Bool
         var minute_of_day: Int
         var time_zone: String
+        var updated_at: String?
         var word_threshold: Int
         var first_day: String
         var ai_consent_version: Int?

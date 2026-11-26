@@ -221,6 +221,10 @@ Reset saves the original settings. Journal entries have no dependency on this ro
 
 First-use consent follows admitted sign-in. Keep local only records an account-scoped denial and leaves the retained store pinned to `supabase.localOwner`; it does not authorize uploads or reassign rows. Offline recordings carry the same account scope explicitly. A remembered cached account can save a denial offline; enabling AI/cloud still requires online account checks and combined approval. [Delivery](STATUS.md#customer-sign-in-flow).
 
+## HWMT time-zone metadata updates
+
+Travel reporting uses existing `hwmt_backend_settings` owner RLS/UPDATE grants and the schedule-validation trigger. The client PATCH includes only zone and modification timestamp, matching owner ID, previous zone and timestamp. It neither upserts a missing schedule nor changes consent/enabled/clock/source fields. Retry reads current metadata before another conditional update; journal/receipt relationships and deletion behavior are unchanged. No new table, migration, worker deployment or provider call is required. [Travel contract](HWMT_BACKEND.md#travel-time-zone-reporting).
+
 ## Fairness and long-input job continuation
 
 The approved upgrade extends existing `hwmt_backend_jobs` (same owner/day/job stable key and existing Auth/journal/session relationships) with service-written `last_claimed_at` and optional `progress` JSON. The timestamp rotates owners by least recent attempt; it does not change user settings. Progress contains a stable plan digest, next/total piece numbers and partial AI result payload/ranges, not another original transcript. Original content remains in journal/session rows. Owner SELECT remains protected by job RLS; only the service worker checkpoints progress. The native app reads completed daily findings and does not mistake partial results for final output.

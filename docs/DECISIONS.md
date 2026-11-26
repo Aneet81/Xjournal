@@ -151,6 +151,10 @@ Use private state, immutable dependency injection and MainActor isolation where 
 
 The November 26 owner request adds optional Connection after the four areas and requires one backend model call containing full instructions plus original typed Journal/finalized Talk input. This supersedes four-fields-only intent for backend findings; it does not authorize other invented categories, journal rewriting or historical reconstruction. Preserve original typed Journal sources prospectively, separately from organized output. Local legacy HWMT retains its four-area request. Activation/compatibility gates live in [HWMT backend](HWMT_BACKEND.md).
 
+## Automatic travel time zone
+
+The owner requested automatic following of the current phone time zone while retaining the selected HWMT local run time. This supersedes the previous requirement to save the schedule again after travel. Use the existing metadata transport with stale-update and consent protection; no location permission or new backend service. Offline/suspended reporting delay and multiple-active-device ambiguity remain explicit limits. [Implementation](HWMT_BACKEND.md#travel-time-zone-reporting).
+
 ## Oversized HWMT input and fair scheduling
 
 The owner approved fixing cross-user scheduling and explicitly chose “Process oversized days in linked pieces, one AI call per piece.” This supersedes one-call-only intent for oversized input; normal input remains one call. Preserve original text, checkpoint confirmed pieces, isolate unpublished results and retain all earlier findings. Numeric evidence references remove the enum-size failure without weakening source/speaker validation. Use existing job/batch architecture; no new content table or automatic historical migration. Production SQL and worker activation require separate concrete approval.
