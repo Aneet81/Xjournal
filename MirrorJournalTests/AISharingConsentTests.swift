@@ -6,7 +6,7 @@ import SwiftData
     let folder = FileManager.default.temporaryDirectory.appending(path: "consent-synthetic-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let consent = AISharingConsent(url: folder.appending(path: "consent.json"))
-    consent.bind("device"); try consent.choose(true)
+    consent.bind("device"); try consent.choose(true, journalServices: true)
     return try await AISharingContext.$consent.withValue(consent) { try await action() }
 }
 
@@ -35,47 +35,47 @@ private final class ConsentHTTP: URLProtocol {
     func testFreshDeniedAndExplicitChoiceSurvivesReopen() throws {
         let s = store(); XCTAssertFalse(s.allowed); XCTAssertThrowsError(try s.requirePermission())
         try s.choose(false); XCTAssertFalse(store().allowed)
-        try s.choose(true); XCTAssertTrue(store().allowed)
+        try s.choose(true, journalServices: true); XCTAssertTrue(store().allowed)
         try s.choose(false); XCTAssertFalse(store().allowed)
         let data = try Data(contentsOf: url); XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("transcript"))
     }
     func testOwnerDeviceAndSignedOutSeparation() throws {
-        let s = store(); try s.choose(true)
+        let s = store(); try s.choose(true, journalServices: true)
         s.bind("account:88888888-8888-4888-8888-888888888888"); XCTAssertFalse(s.allowed)
         s.bind(nil); XCTAssertThrowsError(try s.requirePermission())
-        s.bind("device"); XCTAssertFalse(s.allowed); try s.choose(true)
+        s.bind("device"); XCTAssertFalse(s.allowed); try s.choose(true, journalServices: true)
         s.bind(owner); XCTAssertTrue(s.allowed)
         s.bind("malformed"); XCTAssertFalse(s.allowed)
     }
     func testRevokeReallowAndOwnerChangeInvalidateOldRequests() throws {
-        let s = store(); try s.choose(true); let old = try s.requirePermission()
+        let s = store(); try s.choose(true, journalServices: true); let old = try s.requirePermission()
         try s.choose(false); XCTAssertThrowsError(try s.validate(old))
-        try s.choose(true); XCTAssertThrowsError(try s.validate(old))
+        try s.choose(true, journalServices: true); XCTAssertThrowsError(try s.validate(old))
         let next = try s.requirePermission(); s.bind(nil); s.bind(owner); XCTAssertThrowsError(try s.validate(next))
     }
     func testSameOwnerNewLoginInvalidatesLeaseWithoutSwiftUIYield() throws {
-        let s = store(); s.bind(owner, session: "login-A"); try s.choose(true); let old = try s.requirePermission()
+        let s = store(); s.bind(owner, session: "login-A"); try s.choose(true, journalServices: true); let old = try s.requirePermission()
         s.bind(owner, session: "login-B"); XCTAssertTrue(s.allowed); XCTAssertThrowsError(try s.validate(old))
     }
     func testCorruptAndStaleVersionCannotAuthorize() throws {
-        let s = store(); try s.choose(true)
-        try Data("bad JSON".utf8).write(to: url); XCTAssertFalse(store().allowed); XCTAssertThrowsError(try store().choose(true))
+        let s = store(); try s.choose(true, journalServices: true)
+        try Data("bad JSON".utf8).write(to: url); XCTAssertFalse(store().allowed); XCTAssertThrowsError(try store().choose(true, journalServices: true))
         let record = AISharingConsent.Record(owner: owner, version: 0, allowed: true, at: .now)
         try JSONEncoder().encode([owner: record]).write(to: url); XCTAssertFalse(store().allowed)
     }
     func testPersistenceFailureDoesNotGrantAndRevocationFailsClosed() throws {
         let s = AISharingConsent(url: url, write: { _,_ in throw CocoaError(.fileWriteNoPermission) }); s.bind(owner)
-        XCTAssertThrowsError(try s.choose(true)); XCTAssertFalse(s.allowed)
-        let granted = store(); try granted.choose(true)
+        XCTAssertThrowsError(try s.choose(true, journalServices: true)); XCTAssertFalse(s.allowed)
+        let granted = store(); try granted.choose(true, journalServices: true)
         let blocked = AISharingConsent(url: url, write: { _,_ in throw CocoaError(.fileWriteNoPermission) }); blocked.bind(owner)
         XCTAssertTrue(blocked.allowed); XCTAssertThrowsError(try blocked.choose(false)); XCTAssertFalse(blocked.allowed); XCTAssertFalse(store().allowed)
     }
     func testFailedGrantAfterWritingMainRecordStillReopensDenied() throws {
         let s = AISharingConsent(url: url, write: { data,url in try data.write(to: url); throw CocoaError(.fileWriteUnknown) }); s.bind(owner)
-        XCTAssertThrowsError(try s.choose(true)); XCTAssertFalse(s.allowed); XCTAssertFalse(store().allowed)
+        XCTAssertThrowsError(try s.choose(true, journalServices: true)); XCTAssertFalse(s.allowed); XCTAssertFalse(store().allowed)
     }
     func testFailureToWriteEvenWithdrawalMarkerIsExplicitlyUnconfirmed() throws {
-        let s = store(); try s.choose(true)
+        let s = store(); try s.choose(true, journalServices: true)
         let unavailable = AISharingConsent(url: url, writeIntent: { _,_ in throw CocoaError(.fileWriteNoPermission) }); unavailable.bind(owner)
         do { try unavailable.choose(false); XCTFail("Persistence must not be claimed") }
         catch AISharingConsent.Failure.withdrawalUnconfirmed { }
@@ -95,23 +95,23 @@ private final class ConsentHTTP: URLProtocol {
         XCTAssertEqual(ConsentHTTP.requests, 0); let usage = await ledger.snapshot(); XCTAssertTrue(usage.records.isEmpty)
     }
     func testDirectFinalDispatchRejectsWithdrawnReallowedAndChangedOwnerLeases() async throws {
-        let s = store(); try s.choose(true)
+        let s = store(); try s.choose(true, journalServices: true)
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [ConsentHTTP.self]
         let client = URLSession(configuration: config); defer { client.invalidateAndCancel() }
         let request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
         for change in ["withdraw", "reallow", "owner"] {
-            s.bind(owner); try s.choose(true)
+            s.bind(owner); try s.choose(true, journalServices: true)
             let permission = try s.requirePermission()
             try s.validate(permission) // Earlier authorization passed; the final actor entry must recheck.
             if change == "owner" { s.bind(nil) }
-            else { try s.choose(false); if change == "reallow" { try s.choose(true) } }
+            else { try s.choose(false); if change == "reallow" { try s.choose(true, journalServices: true) } }
             do { _ = try await s.data(for: request, permission: permission, session: client); XCTFail("Stale direct request dispatched") }
             catch is AISharingConsent.Failure { }
         }
         XCTAssertEqual(ConsentHTTP.requests, 0)
     }
     func testRevokeWhileHTTPWaitsRejectsLateResult() async throws {
-        let s = store(); try s.choose(true)
+        let s = store(); try s.choose(true, journalServices: true)
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [ConsentHTTP.self]
         let client = URLSession(configuration: config); defer { client.invalidateAndCancel() }
         let ledger = AIUsageLedger(directory: folder.appending(path: "usage"))

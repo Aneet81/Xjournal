@@ -68,7 +68,7 @@ import SwiftData
         XCTAssertEqual(requests, 0)
         XCTAssertEqual(try TypedJournalOrganization.state(entry).jobs.first?.attempts, 0)
         XCTAssertEqual(entry.journal, "I watered my plant.")
-        try consent.choose(true)
+        try consent.choose(true, journalServices: true)
         await runner.pump(context: db.mainContext, sharingAllowed: { consent.allowed }, scope: { "owner" }, stamp: { "lease" }, idle: { true }, now: now.addingTimeInterval(1800), organize: { _ in requests += 1; return self.fields() }, backup: {})
         XCTAssertEqual(requests, 1)
         XCTAssertNil(entry.typedOrganizationData)

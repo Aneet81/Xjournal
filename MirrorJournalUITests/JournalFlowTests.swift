@@ -1,6 +1,228 @@
 import XCTest
 
 final class JournalFlowTests: XCTestCase {
+    @MainActor private func openMyUI(_ app: XCUIApplication) {
+        let link = app.buttons["My UI"]
+        for _ in 0..<3 {
+            if link.exists { break }
+            let gear = app.buttons["Settings"]
+            XCTAssertTrue(gear.waitForExistence(timeout: 5))
+            gear.tap()
+            if link.waitForExistence(timeout: 4) { break }
+        }
+        link.tap()
+        XCTAssertTrue(app.navigationBars["My UI"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testPersonalizeTalkMic() {
+        let app = launch()
+        let mic = app.buttons["live-voice-toggle"]
+        func editor() {
+            openMyUI(app)
+        }
+        editor()
+        app.textFields.firstMatch.tap()
+        app.textFields.firstMatch.typeText("Make my mic green")
+        app.buttons["Update my UI"].tap()
+        XCTAssertEqual(mic.value as? String, "green")
+        let proof = XCTAttachment(screenshot: app.screenshot())
+        proof.lifetime = .keepAlways
+        add(proof)
+        app.buttons["Apply"].tap()
+        editor()
+        app.textFields.firstMatch.tap()
+        app.textFields.firstMatch.typeText("Make my mic blue")
+        app.buttons["Update my UI"].tap()
+        app.buttons["Cancel"].tap()
+        XCTAssertEqual(mic.value as? String, "green")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(mic.waitForExistence(timeout: 8))
+        XCTAssertEqual(mic.value as? String, "green")
+        editor()
+        let undo = app.buttons["Undo last change"]
+        XCTAssertTrue(app.navigationBars["My UI"].waitForExistence(timeout: 5))
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 5), "Undo must be saved before leaving the editor.")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertNotEqual(mic.value as? String, "green")
+    }
+
+    #if targetEnvironment(simulator)
+    @MainActor private func launchMicFixture(_ fixture: String, journalOnly: Bool) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["JOURNAL_MIC_FAILURE_FIXTURE"] = fixture
+        app.launch()
+        if journalOnly {
+            for request in ["Move the mic to Journal", "Hide Talk"] {
+                if !app.buttons["Settings"].isHittable { app.tabBars.buttons["Let’s Talk"].tap() }
+                openMyUI(app)
+                app.textFields.firstMatch.tap()
+                app.textFields.firstMatch.typeText(request)
+                app.buttons["Update my UI"].tap()
+                app.buttons["Apply"].tap()
+            }
+            XCTAssertTrue(app.navigationBars["Today’s Journal"].exists)
+            XCTAssertFalse(app.tabBars.buttons["Let’s Talk"].exists)
+        }
+        return app
+    }
+
+    @MainActor private func checkFailedMicStart(in app: XCUIApplication) {
+        let mic = app.buttons["live-voice-toggle"]
+        XCTAssertEqual(mic.label, "Start conversation")
+        mic.tap()
+        XCTAssertTrue(app.staticTexts["Add your OpenAI key in Settings."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Retry saved conversation"].isHittable)
+    }
+
+    @MainActor func testJournalMicShowsStartFailureWithTalkHidden() {
+        checkFailedMicStart(in: launchMicFixture("start", journalOnly: true))
+    }
+
+    @MainActor func testDefaultTalkMicShowsStartFailure() {
+        checkFailedMicStart(in: launchMicFixture("start", journalOnly: false))
+    }
+
+    @MainActor func testJournalMicRetriesFailedTranscriptionWithTalkHidden() {
+        let app = launchMicFixture("transcription", journalOnly: true)
+        XCTAssertTrue(app.staticTexts["Transcription paused. Your recording is kept."].isHittable)
+        let retry = app.buttons["Retry offline transcription"]
+        retry.tap()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        let journal = app.staticTexts["read-journal-" + dateKey(.now)]
+        XCTAssertTrue(journal.label.contains("Synthetic microphone retry succeeded."))
+    }
+
+    #endif
+
+    @MainActor func testMovedControlsAndHiddenTabsRecovery() {
+        let app = launch()
+        #if targetEnvironment(simulator)
+        app.terminate()
+        app.resetAuthorizationStatus(for: .microphone)
+        app.launch()
+        #endif
+        func request(_ command: String) {
+            if !app.buttons["Settings"].isHittable { app.tabBars.buttons["Let’s Talk"].tap() }
+            openMyUI(app)
+            app.textFields.firstMatch.tap()
+            app.textFields.firstMatch.typeText(command)
+            app.buttons["Update my UI"].tap()
+            app.buttons["Apply"].tap()
+        }
+        request("Move the mic to Journal")
+        XCTAssertTrue(app.navigationBars["Today’s Journal"].exists)
+        XCTAssertTrue(app.buttons["live-voice-toggle"].exists)
+        #if targetEnvironment(simulator)
+        app.buttons["live-voice-toggle"].tap()
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        XCTAssertTrue(prompt.waitForExistence(timeout: 8))
+        prompt.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Don")).firstMatch.tap()
+        #endif
+        app.tabBars.buttons["Let’s Talk"].tap()
+        XCTAssertFalse(app.buttons["live-voice-toggle"].exists)
+        request("Put the calendar in Let’s Talk")
+        XCTAssertTrue(app.buttons["Previous month"].exists)
+        request("Hide Journal")
+        request("Hide Talk")
+        XCTAssertTrue(app.staticTexts["Both tabs are hidden"].exists)
+        app.buttons["Settings"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        XCTAssertTrue(app.buttons["AI sharing"].exists)
+        app.buttons["My UI"].tap()
+        app.buttons["Layout options"].tap()
+        app.buttons["Reset to original layout"].tap()
+        app.buttons["Apply"].tap()
+        XCTAssertTrue(app.buttons["live-voice-toggle"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].exists)
+    }
+
+    @MainActor func testMoveRenameAndStyleInOneRequest() {
+        let app = launch()
+        openMyUI(app)
+        let field = app.textFields.firstMatch
+        field.tap()
+        field.typeText("Move For Tomorrow to the first tab, rename it to Next Steps, then make my mic green")
+        app.buttons["Update my UI"].tap()
+        XCTAssertTrue(app.staticTexts["Next Steps"].waitForExistence(timeout: 6))
+        XCTAssertEqual(app.buttons["live-voice-toggle"].value as? String, "green")
+        app.buttons["Apply"].tap()
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Next Steps"].waitForExistence(timeout: 6))
+        XCTAssertEqual(app.buttons["live-voice-toggle"].value as? String, "green")
+    }
+
+    @MainActor func testTomorrowMovesIntoTalkAfterPreviewAndReopen() {
+        let app = launch()
+        func requestMove(enterText: Bool) {
+            openMyUI(app)
+            let field = app.textFields.firstMatch
+            if enterText {
+                field.tap()
+                field.typeText("move the for tommorow to first tab")
+            }
+            app.buttons["Update my UI"].tap()
+        }
+        requestMove(enterText: true)
+        XCTAssertTrue(app.tabBars.buttons["Let’s Talk"].isSelected)
+        XCTAssertTrue(app.staticTexts["Tomorrow"].exists)
+        app.buttons["Cancel"].tap()
+        XCTAssertFalse(app.staticTexts["Tomorrow"].exists)
+        requestMove(enterText: false)
+        app.buttons["Apply"].tap()
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Tomorrow"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["live-voice-toggle"].exists)
+    }
+
+    @MainActor func testHiddenReflectionCardRetainsItsSavedText() {
+        let app = launch(journal: true)
+        let day = dateKey(Calendar.current.date(byAdding: .day, value: -3, to: .now)!)
+        let card = app.staticTexts["read-things i did right-" + day]
+        func edit(_ command: String) {
+            app.tabBars.buttons["Let’s Talk"].tap()
+            openMyUI(app)
+            app.textFields.firstMatch.tap()
+            app.textFields.firstMatch.typeText(command)
+            app.buttons["Update my UI"].tap()
+            app.buttons["Apply"].tap()
+        }
+        if !app.tabBars.buttons["Today’s Journal"].isSelected { app.tabBars.buttons["Today’s Journal"].tap() }
+        app.buttons["day-" + day].tap()
+        XCTAssertEqual(card.label, "Historical success fixture")
+        edit("Hide Things I did right")
+        XCTAssertFalse(card.exists)
+        edit("Add Things I did right")
+        XCTAssertEqual(card.label, "Historical success fixture")
+    }
+
+    @MainActor func testMovedReflectionCardRetainsItsSavedText() {
+        let app = launch(journal: true)
+        let day = dateKey(Calendar.current.date(byAdding: .day, value: -3, to: .now)!)
+        let card = app.staticTexts["read-things i did right-" + day]
+        func edit(_ command: String) {
+            app.tabBars.buttons["Let’s Talk"].tap()
+            openMyUI(app)
+            app.textFields.firstMatch.tap()
+            app.textFields.firstMatch.typeText(command)
+            app.buttons["Update my UI"].tap()
+            app.buttons["Apply"].tap()
+        }
+        if !app.tabBars.buttons["Today’s Journal"].isSelected { app.tabBars.buttons["Today’s Journal"].tap() }
+        app.buttons["day-" + day].tap()
+        XCTAssertEqual(card.label, "Historical success fixture")
+        edit("Put my Things I did right card on the first tab")
+        XCTAssertTrue(app.tabBars.buttons["Let’s Talk"].isSelected)
+        XCTAssertEqual(card.label, "Historical success fixture")
+        edit("Move Things I did right to Journal")
+        XCTAssertEqual(card.label, "Historical success fixture")
+    }
+
     @MainActor func testWakeUpSetupAppearsInSettings() {
         let app = launch()
         defer { app.terminate() }
@@ -14,9 +236,11 @@ final class JournalFlowTests: XCTestCase {
     @MainActor func testTalkRequiresExplicitAIChoiceAndNotNowKeepsJournalUsable() {
         let app = launch()
         app.buttons["Enable AI conversations"].tap()
-        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["OpenAI on this phone"].exists)
+        XCTAssertTrue(app.navigationBars["Journal setup"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Sign in"].exists)
+        XCTAssertFalse(app.buttons["allow-ai-sharing"].exists)
         let proof = XCTAttachment(screenshot: app.screenshot()); proof.lifetime = .keepAlways; add(proof)
+        reveal(app.buttons["Not now"], in: app, upwards: true)
         app.buttons["Not now"].tap()
         XCTAssertTrue(app.buttons["live-voice-toggle"].exists)
         XCTAssertFalse(app.staticTexts["Connecting…"].exists)
@@ -45,53 +269,35 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["allow-ai-sharing"].exists)
         #endif
     }
-    @MainActor func testSettingsConsentPersistsAndWithdrawalSurvivesRelaunch() {
+    @MainActor func testUnifiedSetupRequiresAccountAndRemainsAvailableAfterRelaunch() {
         let app = launch()
-        let settings = app.buttons["Settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
-        guard app.navigationBars["Settings"].waitForExistence(timeout: 5) else { XCTFail("Settings navigation did not complete"); return }
-        let sharing = app.buttons["AI sharing"]
-        XCTAssertTrue(sharing.waitForExistence(timeout: 5))
-        sharing.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
-        XCTAssertTrue(app.navigationBars["AI sharing"].waitForExistence(timeout: 5))
-        let allow = app.buttons["allow-ai-sharing"]
-        XCTAssertTrue(allow.waitForExistence(timeout: 5))
-        reveal(allow, in: app, upwards: true)
-        allow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
-        // choose(true) dismisses only after its durable writes succeed.
-        guard app.navigationBars["Settings"].waitForExistence(timeout: 5) else {
-            XCTFail("Grant did not complete before relaunch: " + app.debugDescription); return
-        }
+        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
+        XCTAssertTrue(app.navigationBars["Journal setup"].waitForExistence(timeout:5))
+        XCTAssertFalse(app.buttons["allow-ai-sharing"].exists)
+        let signIn = app.buttons["Sign in"]
+        reveal(signIn,in:app,upwards:true); signIn.tap()
+        XCTAssertTrue(app.navigationBars["Supabase"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Send sign-in email"].exists)
         app.terminate(); app.launch()
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
-        guard app.navigationBars["Settings"].waitForExistence(timeout: 5) else { XCTFail("Settings navigation did not complete after relaunch"); return }
-        XCTAssertTrue(sharing.waitForExistence(timeout: 5))
-        sharing.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
-        XCTAssertTrue(app.navigationBars["AI sharing"].waitForExistence(timeout: 5))
-        let stop = app.buttons["stop-ai-sharing"]
-        guard stop.waitForExistence(timeout: 5) else { XCTFail("Persisted consent missing after acknowledged grant"); return }
-        reveal(stop, in: app, upwards: true)
-        stop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
-        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
-        app.terminate(); app.launch(); app.buttons["Enable AI conversations"].tap()
-        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout: 5))
+        app.buttons["Enable AI conversations"].tap()
+        XCTAssertTrue(app.navigationBars["Journal setup"].waitForExistence(timeout:5))
+        XCTAssertFalse(app.buttons["stop-ai-sharing"].exists)
+        app.terminate()
     }
-    @MainActor func testServerScheduleNeedsSeparateExplicitPermission() {
+    @MainActor func testServerScheduleRoutesToSingleSetupWithoutSecondConsentAlert() {
         let app = launch()
+        defer { app.terminate() }
         app.buttons["Settings"].tap(); app.buttons["AI usage"].tap()
-        XCTAssertTrue(app.navigationBars["AI usage"].waitForExistence(timeout: 5))
-        let save = app.buttons["save-hwmt-server-schedule"]; reveal(save, in: app, upwards: true); save.tap()
-        let review = app.alerts["Allow scheduled OpenAI sharing?"]
-        XCTAssertTrue(review.waitForExistence(timeout: 5))
-        XCTAssertTrue(review.buttons["Allow OpenAI and save"].exists)
-        review.buttons["Cancel"].tap()
-        XCTAssertFalse(review.exists)
+        XCTAssertTrue(app.navigationBars["AI usage"].waitForExistence(timeout:5))
+        let setup = app.buttons["Finish journal setup"]
+        reveal(setup,in:app,upwards:true); setup.tap()
+        XCTAssertTrue(app.navigationBars["Journal setup"].waitForExistence(timeout:5))
+        XCTAssertFalse(app.alerts["Allow scheduled OpenAI sharing?"].exists)
+        XCTAssertTrue(app.buttons["Sign in"].exists)
     }
 
     @MainActor
-    func testTypedYesterdayOrganizesAndUnratedControlDisappearsAfterSave() {
+    func testTypedYesterdayWaitsForAccountAndUnratedControlDisappearsAfterSave() {
         let app=XCUIApplication()
         app.launchEnvironment["JOURNAL_UI_TEST_ID"]=UUID().uuidString
         app.launchEnvironment["JOURNAL_TYPED_ORGANIZATION_PREVIEW"]="1"
@@ -108,14 +314,17 @@ final class JournalFlowTests: XCTestCase {
         app.buttons["save-journal-addition"].tap()
         XCTAssertTrue(app.staticTexts["Text saved · allow OpenAI sharing in Settings to organize"].waitForExistence(timeout:5))
         XCTAssertTrue(app.staticTexts["read-journal-"+yesterday].label.contains("My exact synthetic typed journal."))
-        app.buttons["Let’s Talk"].tap()
+        // Saving a journal can select its date asynchronously. Wait for that handoff before Settings.
+        for _ in 0..<3 {
+            app.tabBars.buttons["Let’s Talk"].tap()
+            if app.buttons["Settings"].waitForExistence(timeout:2) { break }
+        }
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout:5))
         app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
-        XCTAssertTrue(app.buttons["allow-ai-sharing"].waitForExistence(timeout:5))
-        app.buttons["allow-ai-sharing"].tap()
+        XCTAssertTrue(app.navigationBars["Journal setup"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Sign in"].exists)
+        XCTAssertFalse(app.buttons["allow-ai-sharing"].exists)
         app.buttons["Today’s Journal"].tap()
-        let learned=app.staticTexts["read-learned-"+yesterday]
-        let organized=XCTNSPredicateExpectation(predicate:NSPredicate(format:"label CONTAINS %@","Sorted synthetic lesson."),object:learned)
-        XCTAssertEqual(XCTWaiter.wait(for:[organized],timeout:10),.completed)
         XCTAssertTrue(app.staticTexts["read-journal-"+yesterday].label.contains("My exact synthetic typed journal."))
         reveal(rating,in:app,upwards:false);rating.tap()
         let gone=XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:rating)

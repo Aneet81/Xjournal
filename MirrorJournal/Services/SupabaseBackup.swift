@@ -38,6 +38,14 @@ import Supabase
     var memoryScope: String? { account.memoryScope }
     var enabled: Bool { account.enabled }
     var configured: Bool { client != nil }
+    var layoutOwner: UUID? {
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixture = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] {
+            return UUID(uuidString: fixture)
+        }
+        #endif
+        return account.layoutOwner
+    }
     var signedIn: Bool { userID != nil }
     private var retiredSessionIDs: Set<String> { checkpoints.retiredSessionIDs }
     private var generation: UUID { account.generation }
@@ -127,7 +135,10 @@ import Supabase
         }
         return "Backed up to Supabase"
     }
+    private var journalPreviewScope: String?
+    var journalPreviewReady: Bool { memoryScope != nil && journalPreviewScope == memoryScope }
     func preparePreview() {
+        journalPreviewScope = nil
         guard !isBusy, let container, signedIn else { return }
         do {
             try container.mainContext.save(); preview = try captureAvailable(container.mainContext)
@@ -136,23 +147,112 @@ import Supabase
                 try SupabaseRecord.make("session_conversations", session.conversationID.lowercased(), day: session.dayKey,
                     conversation: session.conversationID, value: StoredConversation(session))
             }
+            journalPreviewScope = memoryScope
             status = "Review before first upload"
         }
         catch { status=error.localizedDescription }
     }
-    func approveAndUpload() async {
-        guard !isBusy, !preview.isEmpty, let userID else { return }
-        let token=generation
-        do { try await requireOwner(userID, token:token) }
-        catch { status="Supabase: \(error.localizedDescription)"; return }
-        guard self.userID == userID, generation == token else { return }
-        defaults.set(userID.uuidString,forKey:"supabase.localOwner")
-        defaults.set(true,forKey:approvalKey)
-        preview=[]
-        await sync()
-        await syncTurnCheckpoints()
+    private(set) var journalSetupBusy = false
+    private(set) var journalSetupStatus: String?
+    private var withdrawalKey: String { "journalServices.withdrawal." + (userID?.uuidString ?? "none") }
+    var journalWithdrawalPending: Bool { defaults.bool(forKey: withdrawalKey) }
+    var canResumeJournalBackup: Bool { account.hasCombinedConsent }
+
+    func resumeJournalBackup() async {
+        guard account.hasCombinedConsent, !journalSetupBusy, let owner = userID,
+              let consent = aiSharingConsent else { return }
+        let token = generation
+        do {
+            let permission = try consent.requirePermission()
+            try await requireOwner(owner, token: token)
+            try consent.validate(permission)
+            guard account.hasCombinedConsent else { return }
+            defaults.set(true, forKey: approvalKey)
+            await sync()
+            await syncTurnCheckpoints()
+        } catch { status = "Cloud saving could not resume · reconnect and retry" }
     }
-    func pause() {diagnostics.record(.backupPaused,context:diagnostics.context()); defaults.set(false,forKey:approvalKey); status="Supabase backup paused · local journal kept" }
+
+    /// The combined disclosure is accepted once. Existing independent approvals never widen implicitly.
+    func enableJournalServices(minute: Int, threshold: Int) async -> Bool {
+        guard !journalSetupBusy, !isBusy, !journalWithdrawalPending, let owner = userID, let consent = aiSharingConsent else { return false }
+        guard enabled || journalPreviewReady else {
+            journalSetupStatus = "Existing records could not be previewed · reopen setup to retry"
+            return false
+        }
+        journalSetupBusy = true
+        defer {
+            journalSetupBusy = false
+            if userID == owner, journalWithdrawalPending {
+                Task {
+                    guard self.userID == owner else { return }
+                    _ = await self.stopJournalAI()
+                }
+            }
+        }
+        let token = generation
+        do {
+            try await requireOwner(owner, token: token)
+            // Persist the accepted disclosure separately from active phone permission.
+            if !consent.journalServicesAccepted { try consent.choose(false, journalServices: true) }
+            let choiceGeneration = consent.generation
+            guard await saveHWMTSchedule(enabled: true, minute: minute, threshold: threshold,
+                                         consentVersion: AISharingConsent.version) else {
+                journalSetupStatus = "Approval saved · schedule setup needs retry"
+                return false
+            }
+            try await requireOwner(owner, token: token)
+            guard consent.journalServicesAccepted, consent.generation == choiceGeneration else {
+                journalSetupStatus = "Setup stopped · server withdrawal pending"
+                return false
+            }
+            try consent.choose(true, journalServices: true)
+            defaults.set(owner.uuidString, forKey: "supabase.localOwner")
+            defaults.set(true, forKey: approvalKey)
+            defaults.removeObject(forKey: withdrawalKey)
+            preview = []
+            journalSetupStatus = "Voice, scheduled analysis and cloud saving enabled"
+            await sync()
+            await syncTurnCheckpoints()
+            return true
+        } catch {
+            journalSetupStatus = "Setup incomplete · server may be enabled; retry setup or stop AI"
+            return false
+        }
+    }
+
+    /// Local withdrawal takes effect before network work; the server acknowledgment stays explicit.
+    func stopJournalAI() async -> Bool {
+        guard let owner = userID, let consent = aiSharingConsent else { return false }
+        defaults.set(true, forKey: withdrawalKey)
+        defaults.set(false, forKey: approvalKey)
+        do { try consent.choose(false) }
+        catch {
+            journalSetupStatus = "Stopping AI needs retry · server stop is unconfirmed"
+            return false
+        }
+        guard !journalSetupBusy else {
+            journalSetupStatus = "AI and cloud saving stopped on this phone · server stop pending"
+            return false
+        }
+        journalSetupBusy = true
+        defer { journalSetupBusy = false }
+        let token = generation
+        guard await saveHWMTSchedule(enabled: false, minute: 0, threshold: 1200),
+              userID == owner, generation == token else {
+            journalSetupStatus = "AI and cloud saving stopped on this phone · server stop pending, reconnect and retry"
+            return false
+        }
+        defaults.removeObject(forKey: withdrawalKey)
+        journalSetupStatus = "AI and cloud saving stopped · saved journals kept"
+        return true
+    }
+
+    func pause() {
+        diagnostics.record(.backupPaused,context:diagnostics.context())
+        defaults.set(false,forKey:approvalKey)
+        status="Supabase backup paused · local journal kept"
+    }
     static func digest(_ record: SupabaseRecord) throws -> String { try CloudSnapshotStore.digest(record) }
     func journalIsAcknowledged(_ entry: DailyEntry) -> Bool {
         _ = receiptVersion // Observe persisted receipt changes in SwiftUI.
@@ -248,12 +348,22 @@ import Supabase
         }
     }
     func saveHWMTSchedule(enabled: Bool, minute: Int, threshold: Int, consentVersion: Int? = nil) async -> Bool {
-        guard !enabled || consentVersion == AISharingConsent.version else { hwmtScheduleStatus = "Review OpenAI sharing before enabling server analysis"; return false }
+        guard !enabled || (consentVersion == AISharingConsent.version && aiSharingConsent?.journalServicesAccepted == true) else { hwmtScheduleStatus = "Review OpenAI sharing before enabling server analysis"; return false }
         guard let client, let owner = userID else { hwmtScheduleStatus = "Sign in to Supabase before saving a server schedule"; return false }
         guard !hwmtScheduleSaveBusy, !enabled || (!isBusy && !hwmtScheduleBusy) else { hwmtScheduleStatus = "Wait for the current schedule change, then retry"; return false }
         hwmtScheduleSaveBusy = true
         hwmtScheduleRevision = UUID() // Reads begun before this mutation cannot restore old consent.
-        defer { hwmtScheduleSaveBusy = false }
+        let consent = aiSharingConsent
+        let consentGeneration = consent?.generation
+        defer {
+            hwmtScheduleSaveBusy = false
+            if enabled, userID == owner, journalWithdrawalPending, !journalSetupBusy {
+                Task {
+                    guard self.userID == owner else { return }
+                    _ = await self.stopJournalAI()
+                }
+            }
+        }
         let token = generation
         do {
             // Do not discard an uncommitted local model job during handover.
@@ -267,9 +377,17 @@ import Supabase
             }
             struct Params: Encodable { var p_enabled: Bool; var p_minute: Int; var p_zone: String; var p_threshold: Int; var p_consent_version: Int? }
             try await requireOwner(owner, token: token)
+            if enabled {
+                guard let consent, consent.generation == consentGeneration,
+                      consent.owner == "account:" + owner.uuidString, consent.journalServicesAccepted else { return false }
+            }
             let saved: HWMTBackendSchedule = try await client.rpc("set_hwmt_schedule_consent", params: Params(p_enabled: enabled, p_minute: minute,
                 p_zone: TimeZone.current.identifier, p_threshold: threshold, p_consent_version: consentVersion)).execute().value
             try await requireOwner(owner, token: token)
+            if enabled {
+                guard let consent, consent.generation == consentGeneration,
+                      consent.owner == "account:" + owner.uuidString, consent.journalServicesAccepted else { return false }
+            }
             guard saved.enabled == enabled, saved.managed,
                   enabled ? saved.hasAIConsent
                           : (saved.ai_consent_version == nil && saved.ai_consent_at == nil && saved.ai_consent_id == nil) else { throw SupabaseBackupError.invalidRecord }
@@ -517,5 +635,55 @@ import Supabase
             diagnostics.record(.journalBackupFailed,context:trace,failure:.category(error))
             if logout == signOutRevision, token == generation || userID == nil { status="Supabase: \(error.localizedDescription)" }
         }
+    }
+}
+
+struct LayoutCloudRow: Codable {
+    let user_id: UUID
+    let revision: UUID
+    let version: Int
+    let layout: PersonalLayout
+}
+
+extension SupabaseBackup {
+    private func requireLayoutOwner(_ owner: UUID, token: UUID, client: SupabaseClient) async throws {
+        if signedIn {
+            try await requireOwner(owner, token: token)
+            return
+        }
+        // Background refresh can authorize the cached session without running journal restore.
+        guard layoutOwner == owner, generation == token, !Task.isCancelled else { throw SupabaseBackupError.differentOwner }
+        let session = try await client.auth.session
+        guard session.user.id == owner else { throw SupabaseBackupError.differentOwner }
+        let enrolled: Bool = try await client.rpc("is_journal_owner").execute().value
+        guard enrolled, layoutOwner == owner, generation == token, !Task.isCancelled else {
+            throw SupabaseBackupError.differentOwner
+        }
+    }
+
+    func exchangeLayout(owner: UUID, pending: LayoutCloudRow?, bases: [UUID]) async throws -> LayoutCloudRow? {
+        let token = generation
+        guard !Task.isCancelled, let client else { throw SupabaseBackupError.differentOwner }
+        try await requireLayoutOwner(owner, token: token, client: client)
+        let table = client.from("personal_layouts")
+        let rows: [LayoutCloudRow] = try await table.select().eq("user_id", value: owner).limit(1).execute().value
+        guard !Task.isCancelled else { throw CancellationError() }
+        try await requireLayoutOwner(owner, token: token, client: client)
+        let current = rows.first
+        guard let pending, pending.user_id == owner else { return current }
+        // Layout reads remain available; every new cloud write requires the combined approval.
+        guard account.hasCombinedConsent else { return current }
+        if let current {
+            guard bases.contains(current.revision), current.revision != pending.revision else { return current }
+            struct Changes: Encodable {
+                let revision: UUID
+                let layout: PersonalLayout
+            }
+            let result: [LayoutCloudRow] = try await table.update(Changes(revision: pending.revision, layout: pending.layout))
+                .eq("user_id", value: owner).eq("revision", value: current.revision).select().execute().value
+            return result.first
+        }
+        let result: [LayoutCloudRow] = try await table.insert(pending).select().execute().value
+        return result.first
     }
 }

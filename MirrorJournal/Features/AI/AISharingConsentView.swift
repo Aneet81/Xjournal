@@ -2,35 +2,69 @@ import SwiftUI
 
 struct AISharingConsentView: View {
     @Environment(AISharingConsent.self) private var consent
+    @Environment(SupabaseBackup.self) private var backup
+    @Environment(VoiceJournalCoordinator.self) private var voice
     @Environment(\.dismiss) private var dismiss
-    @State private var error: String?
-    @State private var retryWithdrawal = false
+    @State private var analysisTime = Calendar.current.date(bySettingHour: 23, minute: 59, second: 0, of: .now)!
+    @AppStorage(HWMTAnalysis.thresholdKey) private var threshold = 1200
+    var initialMinute: Int? = nil
+
     var body: some View {
         Form {
-            Section("OpenAI on this phone") {
-                Text("Voice conversations stream your microphone audio to OpenAI. Journal organization, reflection and recall send conversation text and relevant saved journal or profile context, which may include sensitive personal information. OpenAI returns spoken replies and journal results.")
-                Text("This permission covers these AI features on this phone. You can still record a note on this phone, type or read your journal if you choose Not now. Microphone permission and Supabase backup approval are separate.")
-                Text("You can stop future sharing here. Data already sent cannot be recalled by this switch. OpenAI may retain data under its API data policies.")
-                Link("OpenAI API data policies", destination: URL(string: "https://developers.openai.com/api/docs/guides/your-data")!)
-                if consent.allowed {
-                    Button("Stop sharing from this phone", role: .destructive) { choose(false) }.accessibilityIdentifier("stop-ai-sharing")
+            Section("Voice journaling and cloud saving") {
+                Text("Supabase saves your journal, both speakers’ conversation text and findings privately in your account. Audio recordings stay on this phone.")
+                Text("OpenAI receives live microphone audio for voice chat and relevant conversation, journal and profile text for organization, recall and Health, Wealth, Mood and Time reflections. Scheduled analysis continues with your phone closed. This may include sensitive information and uses paid API credits.")
+                Text("Your approval is remembered for this account on this phone. Data already sent cannot be recalled. OpenAI may retain data under its API policies. Microphone access is an iPhone permission.").font(.footnote)
+                Link("OpenAI data policies", destination: URL(string: "https://developers.openai.com/api/docs/guides/your-data")!)
+                if backup.signedIn {
+                    DatePicker("Daily HWMT time", selection: $analysisTime, displayedComponents: .hourAndMinute)
+                    Text(TimeZone.current.identifier).font(.caption)
+                    Text("After End, \(threshold) new user words can trigger analysis earlier. At the selected time, shorter uploaded conversations are included.").font(.caption)
+                    if !backup.enabled && !backup.journalPreviewReady {
+                        Text("Existing records could not be previewed yet. Retry before enabling cloud saving.").font(.caption).foregroundStyle(.orange)
+                        Button("Retry preview") { backup.preparePreview() }.disabled(backup.isBusy || backup.journalSetupBusy)
+                    }
+                    if !backup.enabled && !backup.preview.isEmpty {
+                        DisclosureGroup("Existing records included in cloud saving") {
+                            Text("\(backup.preview.count) records")
+                            ForEach(Array(backup.preview.filter { $0.table == "journal_entries" }.prefix(3)), id: \.identity) { row in
+                                if let entry = try? row.decode(JournalBackup.self) {
+                                    Text(entry.dayKey).font(.headline)
+                                    Text(entry.journal).lineLimit(4)
+                                }
+                            }
+                        }
+                    }
+                    if backup.journalWithdrawalPending {
+                        Text("Server stop is pending. Reconnect and retry.").foregroundStyle(.orange)
+                        Button("Retry stopping AI") { Task { _ = await backup.stopJournalAI() } }
+                    } else {
+                        Button(consent.journalServicesAccepted ? "Save and finish setup" : "Agree and enable") {
+                            Task {
+                                let parts = Calendar.current.dateComponents([.hour, .minute], from: analysisTime)
+                                if await backup.enableJournalServices(minute: (parts.hour ?? 23) * 60 + (parts.minute ?? 59), threshold: threshold) { dismiss() }
+                            }
+                        }.accessibilityIdentifier("allow-ai-sharing")
+                        .disabled(backup.journalSetupBusy || voice.isActive || voice.isProcessing || (!backup.enabled && !backup.journalPreviewReady))
+                    }
+                    if consent.allowed || consent.journalServicesAccepted || backup.hwmtSchedule?.hasAIConsent == true {
+                        Button("Stop AI and cloud saving", role: .destructive) { Task { _ = await backup.stopJournalAI() } }
+                            .accessibilityIdentifier("stop-ai-sharing")
+                    }
+                    if let status = backup.journalSetupStatus { Text(status).font(.caption) }
                 } else {
-                    Button("Allow sharing with OpenAI") { choose(true) }
-                        .accessibilityIdentifier("allow-ai-sharing")
-                    Button("Not now") { dismiss() }
+                    Text("Sign in to connect your approval to your private journal account.")
+                    NavigationLink("Sign in") { SupabaseSettingsView() }
                 }
-                if retryWithdrawal { Button("Retry stopping sharing") { choose(false) } }
-                if let error { Text(error).font(.caption).foregroundStyle(.red) }
             }
-            Section("Scheduled analysis") {
-                Text("Server HWMT analysis is separate. Its permission and schedule are managed in Settings → AI usage and apply even when the phone is closed.").font(.footnote)
-            }
+            Button("Not now") { dismiss() }
         }
-        .navigationTitle("AI sharing").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
-    }
-    private func choose(_ allowed: Bool) {
-        do { try consent.choose(allowed); error = nil; retryWithdrawal = false; if allowed { dismiss() } }
-        catch { self.error = error.localizedDescription; retryWithdrawal = !allowed }
+        .navigationTitle("Journal setup").navigationBarTitleDisplayMode(.inline)
+        .task {
+            await backup.refreshHWMTBackend()
+            let minute = initialMinute ?? backup.hwmtSchedule?.minute_of_day ?? 1439
+            analysisTime = Calendar.current.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: .now) ?? .now
+            if !backup.enabled { backup.preparePreview() }
+        }
     }
 }

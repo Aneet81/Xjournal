@@ -39,6 +39,10 @@ Dashed gateway edges are implemented but require hosted activation/configuration
 | AI access | `AISharingConsent`, `AIUsageTransport`, `AIRequestGateway`, `LiveAuthorizationRenewal` | Permission and account validity at dispatch/delivery; Release has no personal-key fallback. |
 | Context and findings | `PersonalProfileStore`, `SingleDayMemory`, `HWMTAnalysis`, `hwmt-runner` | Context is attributed evidence, not new journal facts; local/server analysis ownership remains explicit. |
 
+## Unified journal setup
+
+`AISharingConsentView` presents one disclosure, existing-record preview and local clock. `SupabaseBackup.enableJournalServices` coordinates the existing owner-checked schedule RPC, protected local permission and cloud enrollment. The accepted-disclosure marker survives interrupted setup without prematurely admitting phone AI. `stopJournalAI` invalidates local permission first and retains a server-withdrawal retry across reopen. The signed-in account’s combined consent gates snapshot, checkpoint, profile and layout uploads. A paused upload queue can resume only with valid combined consent. Withdrawal stops new phone AI and uploads immediately and queues server disable after any in-flight schedule enable. Existing records and read access remain intact. [Behavior and tests](AI_SHARING_CONSENT.md).
+
 ## Workflow ownership after restructuring
 
 ```mermaid
@@ -323,6 +327,20 @@ The gateway Auth adapter now requires a structured own-login RPC grant and caps 
 
 The app's filesystem-synchronized group previously treated the ignored owner archive as an implicit resource. Project Release settings now exclude raw data/document/recording formats across app-owned targets; the app explicitly retains ConversationGuide.txt. A post-build release wrapper checks approved resource inventory, required app/extension binaries, guide bytes and the pinned dependency privacy bundle. The wrapper runs after metadata/signing; final exported artifacts must also pass the standalone checker. Plain Xcode success alone is not distribution clearance. Release's bundled-import guard returns nil before resource lookup or store access; Debug personal import and the pure import/restore logic remain unchanged. [Contract and reproducible commands](RELEASE_RESOURCE_PRIVACY.md).
 
+## My UI
+
+`LayoutRequest` interprets supported wording locally. It evaluates chained instructions in order on a temporary layout, resolves “it” in the following instruction, and returns a single preview only when every step succeeds. `PersonalLayoutStore` holds an in-memory preview and atomically replaces one file per signed-in owner on Apply or Undo. Each file contains the applied layout, previous layout, revision and pending write ancestry. `AppRootView` binds the owner and retries through `SupabaseBackup.exchangeLayout` while active. On backgrounding, the runtime requests an iOS background refresh when a write is pending. iOS chooses whether and when to run it. The cloud exchange reads the owner’s revision and conditionally inserts or updates. Another device’s winning revision can be restored with the displaced local edit available through Undo. See [cloud contract](SUPABASE.md#personal-layout-candidate).
+
+| Control ID | Displayed control | Supported changes and underlying action |
+| --- | --- | --- |
+| voice, journal | Let’s Talk (waveform), Today’s Journal (calendar) | Opening tab, tab order, visibility and shared tab tint. End-to-journal navigation still uses the saved day. |
+| mic | Talk microphone (mic.fill), also “microphone” or “Talk button” | Color, static glow, horizontal alignment, visibility, placement. Both placements use the same Talk mic action, failure messages and retry controls backed by the voice coordinator and offline recording queue. |
+| calendar | Month heading, Today, previous and next arrows, date buttons | Week/month display, size, visibility and placement. Both placements use the root calendar selection and journal entries. Date rating colors are fixed. |
+| rating | Rate Your Day | Visibility and placement of the current-day control. Yesterday’s rating retains its original eligibility. |
+| journal.height | Journal | Full content height. Its plus button retains the journal addition action. |
+| learned, tomorrow, right, wrong | Learned, Tomorrow, Things I did right, Things I did wrong | Show, hide, add back and rename. Each can move between tabs or above or below another reflection card. Ordinal destinations follow the visible tab order. Text and manual edits still use the same journal fields. |
+
+Wake, Sleep, Rating, Study, Work, Reflection, history and all Settings destinations retain their existing actions. The calendar and Talk mic can move between tabs. Entry-bound text sections stay with the selected journal day.
 ## Lock Screen wake-up control
 
 `WakeUpControl` shares `LogWakeUpIntent` with the app. The intent explicitly allows locked execution and does not open the app; app-only `ForegroundContinuableIntent` conformance selects the app process. App initialization (and storage retry) binds `WakeUpBridge` to the already-open default ModelContainer. Missing binding or failed storage throws; there is no pending-import file or extension-side store.

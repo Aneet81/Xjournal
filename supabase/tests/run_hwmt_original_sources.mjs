@@ -18,7 +18,7 @@ try {
  // Only its empty synthetic parent shapes and source-lock contract are needed here.
  await db.exec(`create schema journal_internal;
  create table journal_internal.account_deletions(user_id uuid primary key);
- create table journal_internal.day_deletions(user_id uuid,day_key date,deleted boolean,generation bigint,primary key(user_id,day_key));
+ create table journal_internal.day_deletions(user_id uuid,day_key date,deleted boolean,generation bigint,request_id uuid not null,primary key(user_id,day_key));
  alter table public.hwmt_backend_jobs add column deletion_generation bigint not null default 0;
  create function journal_internal.hwmt_lock_sources(p_owner uuid,p_day date) returns void language plpgsql security invoker set search_path='' as $$begin perform 1 from public.session_conversations where user_id=p_owner and day_key=p_day for share;end$$;
  create function public.hwmt_deletion_job_current(uuid,text,uuid,bigint) returns boolean language sql as $$select false$$;
