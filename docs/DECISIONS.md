@@ -36,6 +36,10 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 | Existing Keychain key retained for unconfigured personal Debug; Release requires authenticated server routing | The later credential checkpoint narrows the earlier direct-client acceptance to Debug. No bundled secrets or automatic provider/key changes. `store:false` is not zero retention. API usage is paid; local-only journaling survives missing keys. |
 | In-place upgrades without new phone-to-Mac snapshots; preserve data and flag cloud-coverage gaps | Owner supersedes routine pre-install Mac copies. Use existing Supabase acknowledgments with explicit unsynced/audio/local-only risk disclosure; no resets/uninstall or deletion of existing backups. [Device-update policy](DEVICE_UPDATE_POLICY.md). |
 
+## App administration direction
+
+The owner chose an app-level dashboard for counts, service status, usage/costs and user-access controls, keeping journals private. It has separate operator permission, not customer membership. The owner subsequently requested independent sign-in and administration PRs; this dashboard does not depend on the new native sign-in implementation. [Requirements](../REQUIREMENTS.md#app-level-administration).
+
 ## Historical daily append contract (November 4; raw daily projection superseded)
 
 Owner requires chronological, atomic, idempotent daily append. Keep one daily journal and one derived daily conversation record, with complete sessions and ordered user/GPT turns. Preserve raw capture pieces as recovery evidence rather than treating tiny pieces as the readable chat. New sessions add reflective text; retries do not duplicate it. Scalars remain one explicit value per date; later chronological reports/corrections win, with manual edits/clears protected. The earlier once-per-completed-day cadence is superseded by the owner-approved contextual HWMT decision below; no additional AI sections are added.

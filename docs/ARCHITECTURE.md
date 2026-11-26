@@ -22,11 +22,11 @@ flowchart LR
   Gateway -.-> Control[Local SQLite admission controls]
   Cron[Scheduled HWMT worker] --> DB
   Cron --> AI
-  Admin[Restricted account dashboard] --> Auth
+  Admin[App operator dashboard candidate] --> Auth
   Admin --> DB
 ```
 
-Dashed gateway edges are implemented but require hosted activation/configuration. The HWMT worker is a separate service, not the client gateway. The web dashboard reads only the signed-in account’s cloud metadata and cannot substitute for phone-local recovery. Its current `admin/app.js` uses the same `is_journal_owner` membership helper as native access, not a separate operator role; do not treat it as an implemented operator console. Deployment evidence and unknowns live in [Status](STATUS.md#current-delivery-baseline) and [the ordered follow-up](ARCHITECTURE_FOLLOW_UP.md).
+Dashed gateway edges are implemented but require hosted activation/configuration. The HWMT worker is a separate service, not the client gateway. The operator dashboard candidate uses distinct live-session/operator-authorized metadata RPCs; it does not read journal contents or substitute for phone-local recovery. The previously deployed personal overview used the customer membership helper. The new operator schema and dashboard require separate activation; see [operator contract](APP_ADMINISTRATION.md). Deployment evidence and unknowns live in [Status](STATUS.md#current-delivery-baseline) and [the ordered follow-up](ARCHITECTURE_FOLLOW_UP.md).
 
 | Responsibility | Entry points and dependencies | Boundary to preserve |
 | --- | --- | --- |
@@ -302,7 +302,7 @@ LiveVoiceView observes VoiceJournalCoordinator.sourceReviewNoticeKey instead of 
 
 ## Personal web overview
 
-`admin/` is a standalone static owner-authenticated read-only dashboard. It reuses current cloud tables without app/schema changes; metadata-only polling and tab-scoped Auth are independent of native capture. [Access, projections, tests and deployment](PERSONAL_DASHBOARD.md).
+`admin/` is the app-level operator dashboard candidate. The browser uses only metadata/account-access RPCs with a distinct operator/live-session gate, not direct content/table reads. Blocking membership pauses scheduled HWMT and the consent-aware worker also checks membership before dispatch; allowing does not resume schedules or grant AI consent. The schema candidate is not deployed. [Scope, limitations, verification and activation](APP_ADMINISTRATION.md); [original overview](PERSONAL_DASHBOARD.md).
 
 ## Server credential foundation (integrated source; hosted activation pending)
 

@@ -138,3 +138,8 @@ A retained cloud/source review hold must not occupy the Talk screen with a persi
 The “I’m up” bottom Lock Screen control uses the system hold gesture. Its App Intent may silently run the app process, but must not open an app screen or request device authentication. Capture the action-time instant and phone-local journal date, save directly to the existing SwiftData store offline, and preserve the first existing wake-up value on repeat holds. No deferred import counts as success. Keep the store location/protection unchanged; report locked-access failure before changing either.
 
 Offer an explicit time correction after successful wake-up logging in every mode and from Today’s Journal. Only the edit action can bring up the editor. A configured wake-up Focus filter uses a brief actionable checkmark and requests a refresh after ten seconds. Other modes use an actionable notification when authorized. Request notification permission during unlocked setup. Post the saved time only after a successful journal save; repeats confirm the retained time. Sleep Focus delivery, gesture duration, absence of unlock/UI, and alarm/Snooze interaction require physical acceptance. [Current status](docs/STATUS.md#lock-screen-wake-up-candidate).
+
+
+## App-level administration
+
+Build an app-level operator dashboard for user counts, service status, usage/cost information and user-access management, with explicit operator authorization separate from journal membership. Never load journal text, transcripts, audio or profile statements. Missing billing, online-device and relay telemetry must remain explicitly unavailable. This work is independently reviewable from the customer sign-in flow; beta account invitations and public enrollment are separate activation work.
