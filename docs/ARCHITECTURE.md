@@ -39,6 +39,10 @@ Dashed gateway edges are implemented but require hosted activation/configuration
 | AI access | `AISharingConsent`, `AIUsageTransport`, `AIRequestGateway`, `LiveAuthorizationRenewal` | Permission and account validity at dispatch/delivery; Release has no personal-key fallback. |
 | Context and findings | `PersonalProfileStore`, `SingleDayMemory`, `HWMTAnalysis`, `hwmt-runner` | Context is attributed evidence, not new journal facts; local/server analysis ownership remains explicit. |
 
+## Unified journal setup
+
+`AISharingConsentView` presents one disclosure, existing-record preview and local clock. `SupabaseBackup.enableJournalServices` coordinates the existing owner-checked schedule RPC, protected local permission and cloud enrollment. The accepted-disclosure marker survives interrupted setup without prematurely admitting phone AI. `stopJournalAI` invalidates local permission first and retains a server-withdrawal retry across reopen. Existing cloud resume and schedule pause stay independent. [Behavior and tests](AI_SHARING_CONSENT.md).
+
 ## Workflow ownership after restructuring
 
 ```mermaid

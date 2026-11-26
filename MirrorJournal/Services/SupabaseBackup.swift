@@ -135,7 +135,10 @@ import Supabase
         }
         return "Backed up to Supabase"
     }
+    private var journalPreviewScope: String?
+    var journalPreviewReady: Bool { memoryScope != nil && journalPreviewScope == memoryScope }
     func preparePreview() {
+        journalPreviewScope = nil
         guard !isBusy, let container, signedIn else { return }
         do {
             try container.mainContext.save(); preview = try captureAvailable(container.mainContext)
@@ -144,6 +147,7 @@ import Supabase
                 try SupabaseRecord.make("session_conversations", session.conversationID.lowercased(), day: session.dayKey,
                     conversation: session.conversationID, value: StoredConversation(session))
             }
+            journalPreviewScope = memoryScope
             status = "Review before first upload"
         }
         catch { status=error.localizedDescription }
@@ -160,6 +164,96 @@ import Supabase
         await sync()
         await syncTurnCheckpoints()
     }
+    private(set) var journalSetupBusy = false
+    private(set) var journalSetupStatus: String?
+    private var withdrawalKey: String { "journalServices.withdrawal." + (userID?.uuidString ?? "none") }
+    var journalWithdrawalPending: Bool { defaults.bool(forKey: withdrawalKey) }
+    private var journalBackupApprovalKey: String { "journalServices.backupApproved." + (userID?.uuidString ?? "none") }
+    var hasUnifiedBackupApproval: Bool { signedIn && defaults.bool(forKey: journalBackupApprovalKey) }
+
+    func resumeJournalBackup() async {
+        guard hasUnifiedBackupApproval, !journalSetupBusy, let owner = userID else { return }
+        let token = generation
+        do {
+            try await requireOwner(owner, token: token)
+            defaults.set(true, forKey: approvalKey)
+            await sync()
+            await syncTurnCheckpoints()
+        } catch { status = "Cloud saving could not resume · reconnect and retry" }
+    }
+
+    /// The combined disclosure is accepted once. Existing independent approvals never widen implicitly.
+    func enableJournalServices(minute: Int, threshold: Int) async -> Bool {
+        guard !journalSetupBusy, !isBusy, !journalWithdrawalPending, let owner = userID, let consent = aiSharingConsent else { return false }
+        guard enabled || journalPreviewReady else {
+            journalSetupStatus = "Existing records could not be previewed · reopen setup to retry"
+            return false
+        }
+        journalSetupBusy = true
+        defer {
+            journalSetupBusy = false
+            if userID == owner, journalWithdrawalPending {
+                Task { _ = await self.stopJournalAI() }
+            }
+        }
+        let token = generation
+        do {
+            try await requireOwner(owner, token: token)
+            // Persist the accepted disclosure separately from active phone permission.
+            if !consent.journalServicesAccepted { try consent.choose(false, journalServices: true) }
+            let choiceGeneration = consent.generation
+            guard await saveHWMTSchedule(enabled: true, minute: minute, threshold: threshold,
+                                         consentVersion: AISharingConsent.version) else {
+                journalSetupStatus = "Approval saved · schedule setup needs retry"
+                return false
+            }
+            try await requireOwner(owner, token: token)
+            guard consent.journalServicesAccepted, consent.generation == choiceGeneration else {
+                journalSetupStatus = "Setup stopped · server withdrawal pending"
+                return false
+            }
+            try consent.choose(true, journalServices: true)
+            defaults.set(owner.uuidString, forKey: "supabase.localOwner")
+            defaults.set(true, forKey: approvalKey)
+            defaults.set(true, forKey: journalBackupApprovalKey)
+            defaults.removeObject(forKey: withdrawalKey)
+            preview = []
+            journalSetupStatus = "Voice, scheduled analysis and cloud saving enabled"
+            await sync()
+            await syncTurnCheckpoints()
+            return true
+        } catch {
+            journalSetupStatus = "Setup incomplete · server may be enabled; retry setup or stop AI"
+            return false
+        }
+    }
+
+    /// Local withdrawal takes effect before network work; the server acknowledgment stays explicit.
+    func stopJournalAI() async -> Bool {
+        guard let owner = userID, let consent = aiSharingConsent else { return false }
+        defaults.set(true, forKey: withdrawalKey)
+        do { try consent.choose(false) }
+        catch {
+            journalSetupStatus = "Stopping AI needs retry · server stop is unconfirmed"
+            return false
+        }
+        guard !journalSetupBusy else {
+            journalSetupStatus = "Phone AI stopped · server stop pending"
+            return false
+        }
+        journalSetupBusy = true
+        defer { journalSetupBusy = false }
+        let token = generation
+        guard await saveHWMTSchedule(enabled: false, minute: 0, threshold: 1200),
+              userID == owner, generation == token else {
+            journalSetupStatus = "Phone AI stopped · server stop pending, reconnect and retry"
+            return false
+        }
+        defaults.removeObject(forKey: withdrawalKey)
+        journalSetupStatus = "AI stopped · cloud saving keeps your journal safe"
+        return true
+    }
+
     func pause() {diagnostics.record(.backupPaused,context:diagnostics.context()); defaults.set(false,forKey:approvalKey); status="Supabase backup paused · local journal kept" }
     static func digest(_ record: SupabaseRecord) throws -> String { try CloudSnapshotStore.digest(record) }
     func journalIsAcknowledged(_ entry: DailyEntry) -> Bool {

@@ -14,7 +14,7 @@ import Observation
     }
     static let shared = AISharingConsent(url: sharedURL)
     static func current() -> AISharingConsent { AISharingContext.consent ?? shared }
-    struct Record: Codable { let owner: String; let version: Int; let allowed: Bool; let at: Date }
+    struct Record: Codable { let owner: String; let version: Int; let allowed: Bool; let at: Date; var journalServicesVersion: Int? = nil }
     struct Lease: Equatable, Sendable { let owner: String; let generation: UUID }
     enum Failure: LocalizedError {
         case permission, storage, withdrawalUnconfirmed
@@ -63,11 +63,17 @@ import Observation
         guard storageReadable, let owner, !withdrawals.contains(owner), let record = records[owner] else { return false }
         return record.owner == owner && record.version == Self.version && record.allowed
     }
-    func choose(_ allowed: Bool, at: Date = .now) throws {
+    var journalServicesAccepted: Bool {
+        guard storageReadable, let owner, let record = records[owner] else { return false }
+        return record.version == Self.version && record.journalServicesVersion == 1
+    }
+    var journalServicesApproved: Bool { allowed && journalServicesAccepted }
+    func choose(_ allowed: Bool, at: Date = .now, journalServices: Bool = false) throws {
         guard storageReadable, let owner else { throw Failure.storage }
         generation = UUID() // Even revoke/re-allow must invalidate older in-flight work.
         var next = records
-        next[owner] = Record(owner: owner, version: Self.version, allowed: allowed, at: at)
+        next[owner] = Record(owner: owner, version: Self.version, allowed: allowed, at: at,
+            journalServicesVersion: journalServices ? 1 : nil)
         if !allowed { records = next }
         // Save a deny marker before touching an old approval. A failed final write stays denied on reopen.
         withdrawals.insert(owner)

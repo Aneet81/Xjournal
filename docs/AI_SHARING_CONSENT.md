@@ -2,7 +2,15 @@
 
 **Document purpose:** Explains phone and scheduled-backend AI-sharing permission, withdrawal, and their safety boundaries. Native code is integrated; server rollout and historical test evidence must be distinguished from current hosted operation.
 
-Native consent and combined gateway integration are in main. Original branch descriptions and test results below preserve their implementation provenance; server-consent migration/worker rollout and hosted acceptance remain separate. Earlier private-resource findings were addressed by integrated packaging gates, while final distribution-artifact and privacy acceptance remain required.
+The current task replaces repeated phone/server/backup approval screens with one account-bound Journal setup. [Outcome and finish checks](UNIFIED_APPROVAL.md), [delivery status](STATUS.md#unified-journal-approval).
+
+The disclosure covers Supabase storage, live microphone sharing, relevant journal/profile text, paid OpenAI processing and scheduled HWMT while closed. The screen includes existing-record preview and a clock defaulting to 23:59 in the current user time zone. Existing grants never become broader approval automatically. The protected consent record remembers the accepted disclosure separately from operational phone permission: network failure retains accepted setup with phone AI disabled. Retry finishes the existing schedule RPC and cloud enrollment. Other-account choices do not carry over.
+
+Stop invalidates local permission immediately, including during an in-flight setup, and records pending server withdrawal. An in-flight enable cannot finalize after that invalidation; server disable follows it serially. Reopen exposes unfinished setup/withdrawal; server stop remains unconfirmed until acknowledged. Previously approved cloud saving can resume independently without reactivating paused AI. Microphone authorization and narrower profile controls remain separate. No new table, provider or migration is introduced.
+
+## Historical separate-approval implementation
+
+The following records the original separate phone/server permission design and its dated evidence. It is retained for provenance; the current screen is described above.
 
 ## Engineering brief
 

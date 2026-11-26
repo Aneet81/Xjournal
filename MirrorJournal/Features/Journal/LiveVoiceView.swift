@@ -70,7 +70,7 @@ struct LiveVoiceView: View {
                     Button("Record on this phone", action: recordLocally)
                 }
                 if !consent.allowed && consent.owner != nil && voice.offline.connectionAvailable != false {
-                    Button("Enable AI conversations") { showAISharing = true }
+                    Button(runtime.supabase.journalWithdrawalPending ? "Finish stopping AI" : consent.journalServicesAccepted ? "Finish journal setup" : "Enable AI conversations") { showAISharing = true }
                 }
             }
             TalkMicFeedback()
