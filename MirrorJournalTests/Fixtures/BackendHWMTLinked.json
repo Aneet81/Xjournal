@@ -1,0 +1,241 @@
+{
+  "date": 817344000,
+  "createdAt": 817423200,
+  "hwmt": {
+    "version": 1,
+    "owner": "account:77777777-7777-4777-8777-777777777777",
+    "epoch": 0,
+    "displayEpoch": 0,
+    "enrolledSessions": [
+      "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+    ],
+    "legacy": {
+      "health": "",
+      "wealth": "",
+      "mood": "",
+      "time": ""
+    },
+    "batches": [
+      {
+        "id": "fa41fbe770787b66620fa9738dfb1d686560a636eddfa22faeb3a7bc0023ca90",
+        "day": "2026-11-26",
+        "owner": "account:77777777-7777-4777-8777-777777777777",
+        "epoch": 0,
+        "createdAt": 817423200,
+        "sourceRanges": [
+          {
+            "sessionID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+            "revision": 1,
+            "turnID": "backend-script:0",
+            "speaker": "user",
+            "startUTF8": 0,
+            "endUTF8": 2042,
+            "sha256": "08788a5b09b24269502911e808702471a1a1cb72d3c6a88ba881e139e87541a9",
+            "isNew": true,
+            "advances": true,
+            "origin": "gpt_live_caption"
+          }
+        ],
+        "userWords": 273,
+        "findings": [
+          {
+            "pillar": "health",
+            "text": "Synthetic linked reflection 0",
+            "evidence": [
+              {
+                "sourceID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA/backend-script:0/0-2042/08788a5b09b24269502911e808702471a1a1cb72d3c6a88ba881e139e87541a9",
+                "quote": "I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I "
+              }
+            ],
+            "replaces": [],
+            "id": "fa41fbe770787b66620fa9738dfb1d686560a636eddfa22faeb3a7bc0023ca90:0"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "chainID": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "previousBatchIDs": [],
+        "contextComplete": false
+      },
+      {
+        "id": "27e19b294d7cef51937a5914c7a2c24119f0897bc4e2abb80767b3172bb202fa",
+        "day": "2026-11-26",
+        "owner": "account:77777777-7777-4777-8777-777777777777",
+        "epoch": 0,
+        "createdAt": 817423200,
+        "sourceRanges": [
+          {
+            "sessionID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+            "revision": 1,
+            "turnID": "backend-script:0",
+            "speaker": "user",
+            "startUTF8": 2042,
+            "endUTF8": 4090,
+            "sha256": "de7e24235795a675914695c25d97ea8c53885541a3ab3dbc394fd72f13bca3b1",
+            "isNew": true,
+            "advances": true,
+            "origin": "gpt_live_caption"
+          }
+        ],
+        "userWords": 273,
+        "findings": [
+          {
+            "pillar": "health",
+            "text": "Synthetic linked reflection 1",
+            "evidence": [
+              {
+                "sourceID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA/backend-script:0/2042-4090/de7e24235795a675914695c25d97ea8c53885541a3ab3dbc394fd72f13bca3b1",
+                "quote": "walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. "
+              }
+            ],
+            "replaces": [],
+            "id": "27e19b294d7cef51937a5914c7a2c24119f0897bc4e2abb80767b3172bb202fa:0"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "chainID": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "previousBatchIDs": [
+          "fa41fbe770787b66620fa9738dfb1d686560a636eddfa22faeb3a7bc0023ca90"
+        ],
+        "contextComplete": false
+      },
+      {
+        "id": "ce402dfab7e9493e97565091b4987f9cd8aa6b4279f00de3253c574519d73948",
+        "day": "2026-11-26",
+        "owner": "account:77777777-7777-4777-8777-777777777777",
+        "epoch": 0,
+        "createdAt": 817423200,
+        "sourceRanges": [
+          {
+            "sessionID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+            "revision": 1,
+            "turnID": "backend-script:0",
+            "speaker": "user",
+            "startUTF8": 4090,
+            "endUTF8": 6138,
+            "sha256": "fc64efbcc9586346205dd5cfaa5b51f79bfe072b89dbb797127d3143212b8060",
+            "isNew": true,
+            "advances": true,
+            "origin": "gpt_live_caption"
+          }
+        ],
+        "userWords": 274,
+        "findings": [
+          {
+            "pillar": "health",
+            "text": "Synthetic linked reflection 2",
+            "evidence": [
+              {
+                "sourceID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA/backend-script:0/4090-6138/fc64efbcc9586346205dd5cfaa5b51f79bfe072b89dbb797127d3143212b8060",
+                "quote": "🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I w"
+              }
+            ],
+            "replaces": [],
+            "id": "ce402dfab7e9493e97565091b4987f9cd8aa6b4279f00de3253c574519d73948:0"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "chainID": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "previousBatchIDs": [
+          "fa41fbe770787b66620fa9738dfb1d686560a636eddfa22faeb3a7bc0023ca90",
+          "27e19b294d7cef51937a5914c7a2c24119f0897bc4e2abb80767b3172bb202fa"
+        ],
+        "contextComplete": false
+      },
+      {
+        "id": "5caf7c9e9c1919eeba8d1710e75a85526323314e1ff966ec92f8a45fe3f3849a",
+        "day": "2026-11-26",
+        "owner": "account:77777777-7777-4777-8777-777777777777",
+        "epoch": 0,
+        "createdAt": 817423200,
+        "sourceRanges": [
+          {
+            "sessionID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+            "revision": 1,
+            "turnID": "backend-script:0",
+            "speaker": "user",
+            "startUTF8": 6138,
+            "endUTF8": 8185,
+            "sha256": "fc1432a425b19a638a127dd931ac02deda22cb3e3700a9e697505f27f33007e9",
+            "isNew": true,
+            "advances": true,
+            "origin": "gpt_live_caption"
+          }
+        ],
+        "userWords": 272,
+        "findings": [
+          {
+            "pillar": "health",
+            "text": "Synthetic linked reflection 3",
+            "evidence": [
+              {
+                "sourceID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA/backend-script:0/6138-8185/fc1432a425b19a638a127dd931ac02deda22cb3e3700a9e697505f27f33007e9",
+                "quote": "alked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. "
+              }
+            ],
+            "replaces": [],
+            "id": "5caf7c9e9c1919eeba8d1710e75a85526323314e1ff966ec92f8a45fe3f3849a:0"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "chainID": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "previousBatchIDs": [
+          "fa41fbe770787b66620fa9738dfb1d686560a636eddfa22faeb3a7bc0023ca90",
+          "27e19b294d7cef51937a5914c7a2c24119f0897bc4e2abb80767b3172bb202fa",
+          "ce402dfab7e9493e97565091b4987f9cd8aa6b4279f00de3253c574519d73948"
+        ],
+        "contextComplete": false
+      },
+      {
+        "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "day": "2026-11-26",
+        "owner": "account:77777777-7777-4777-8777-777777777777",
+        "epoch": 0,
+        "createdAt": 817423200,
+        "sourceRanges": [
+          {
+            "sessionID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+            "revision": 1,
+            "turnID": "backend-script:0",
+            "speaker": "user",
+            "startUTF8": 8185,
+            "endUTF8": 9000,
+            "sha256": "c0468949941ff41279dc03876f3568a9cd5c00a5779b545d418634165d547aab",
+            "isNew": true,
+            "advances": true,
+            "origin": "gpt_live_caption"
+          }
+        ],
+        "userWords": 108,
+        "findings": [
+          {
+            "pillar": "health",
+            "text": "Synthetic linked reflection 4",
+            "evidence": [
+              {
+                "sourceID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA/backend-script:0/8185-9000/c0468949941ff41279dc03876f3568a9cd5c00a5779b545d418634165d547aab",
+                "quote": "🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 I walked. 🌳 "
+              }
+            ],
+            "replaces": [],
+            "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc:0"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "chainID": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "previousBatchIDs": [
+          "fa41fbe770787b66620fa9738dfb1d686560a636eddfa22faeb3a7bc0023ca90",
+          "27e19b294d7cef51937a5914c7a2c24119f0897bc4e2abb80767b3172bb202fa",
+          "ce402dfab7e9493e97565091b4987f9cd8aa6b4279f00de3253c574519d73948",
+          "5caf7c9e9c1919eeba8d1710e75a85526323314e1ff966ec92f8a45fe3f3849a"
+        ],
+        "contextComplete": false
+      }
+    ],
+    "heldJobs": [],
+    "reviewRequired": false
+  },
+  "health": "Synthetic linked reflection 0\n\nSynthetic linked reflection 1\n\nSynthetic linked reflection 2\n\nSynthetic linked reflection 3\n\nSynthetic linked reflection 4",
+  "wealth": "",
+  "mood": "",
+  "time": ""
+}

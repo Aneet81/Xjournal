@@ -145,3 +145,7 @@ Use private state, immutable dependency injection and MainActor isolation where 
 ## HWMT full-guide original-source decision
 
 The November 26 owner request adds optional Connection after the four areas and requires one backend model call containing full instructions plus original typed Journal/finalized Talk input. This supersedes four-fields-only intent for backend findings; it does not authorize other invented categories, journal rewriting or historical reconstruction. Preserve original typed Journal sources prospectively, separately from organized output. Local legacy HWMT retains its four-area request. Activation/compatibility gates live in [HWMT backend](HWMT_BACKEND.md).
+
+## Oversized HWMT input and fair scheduling
+
+The owner approved fixing cross-user scheduling and explicitly chose “Process oversized days in linked pieces, one AI call per piece.” This supersedes one-call-only intent for oversized input; normal input remains one call. Preserve original text, checkpoint confirmed pieces, isolate unpublished results and retain all earlier findings. Numeric evidence references remove the enum-size failure without weakening source/speaker validation. Use existing job/batch architecture; no new content table or automatic historical migration. Production SQL and worker activation require separate concrete approval.

@@ -216,3 +216,9 @@ sign-in and foreground. Only Apply and Undo queue writes. First creation
 uses insert and later replacements match the previously observed revision.
 A duplicate or uncertain response is checked against the stored revision. A cold background retry checks the previously verified cached account, the current Auth session and enrollment before using the layout endpoint.
 Reset saves the original settings. Journal entries have no dependency on this row.
+
+## Fairness and long-input job continuation — candidate design
+
+Extend existing `hwmt_backend_jobs` (same owner/day/job stable key and existing Auth/journal/session relationships) with service-written `last_claimed_at` and optional `progress` JSON. The timestamp rotates owners by least recent attempt; it does not change user settings. Progress contains a stable plan digest, next/total piece numbers and partial AI result payload/ranges, not another original transcript. Original content remains in journal/session rows. Owner SELECT remains protected by job RLS; only the service worker checkpoints progress. The native app reads completed daily findings and does not mistake partial results for final output.
+
+A service-only checkpoint requires the matching active lease, current consent/deletion/source/finding revisions, consecutive piece number and unchanged plan/prefix. Retry resumes frozen original sources; new additions wait for that job to finish. Finalization preserves every prior piece before atomically saving daily findings/job completion, then clears only redundant job progress. Account/day deletion already removes these child jobs before their journal parent, including progress; no new deletion relationship or data removal is introduced. Candidate deployment/rollback requires separate approval and preserves originals and partial results.
