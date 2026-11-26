@@ -233,6 +233,27 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Supabase"].exists)
     }
 
+    @MainActor func testSleepWakeSettingsShowsDefaultWindowsAndRemembersSave() {
+        let app = launch()
+        defer { app.terminate() }
+        app.buttons["Settings"].tap()
+        app.buttons["Sleep and wake times"].tap()
+        XCTAssertTrue(app.navigationBars["Sleep and wake times"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["sleep-window-summary"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["wake-window-summary"].exists)
+        app.buttons["Use defaults"].tap()
+        let sleep = app.staticTexts["sleep-window-summary"].label
+        let wake = app.staticTexts["wake-window-summary"].label
+        XCTAssertTrue(sleep.contains("8:00")); XCTAssertTrue(sleep.contains("3:00"))
+        app.buttons["Save"].tap()
+        XCTAssertEqual(app.staticTexts["sleep-wake-save-status"].label, "Saved")
+        app.terminate(); app.launch()
+        app.buttons["Settings"].tap(); app.buttons["Sleep and wake times"].tap()
+        XCTAssertEqual(app.staticTexts["sleep-window-summary"].label, sleep)
+        XCTAssertEqual(app.staticTexts["wake-window-summary"].label, wake)
+        let image = XCTAttachment(screenshot: app.screenshot()); image.name = "Sleep and wake ranges"; image.lifetime = .keepAlways; add(image)
+    }
+
     @MainActor func testTalkRequiresExplicitAIChoiceAndNotNowKeepsJournalUsable() {
         let app = launch()
         app.buttons["Enable AI conversations"].tap()

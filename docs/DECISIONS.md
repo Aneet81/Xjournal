@@ -145,3 +145,7 @@ Use private state, immutable dependency injection and MainActor isolation where 
 ## HWMT full-guide original-source decision
 
 The November 26 owner request adds optional Connection after the four areas and requires one backend model call containing full instructions plus original typed Journal/finalized Talk input. This supersedes four-fields-only intent for backend findings; it does not authorize other invented categories, journal rewriting or historical reconstruction. Preserve original typed Journal sources prospectively, separately from organized output. Local legacy HWMT retains its four-area request. Activation/compatibility gates live in [HWMT backend](HWMT_BACKEND.md).
+
+## One control for sleep and wake
+
+The owner chose one existing control whose actual tap time selects sleep or wake, with defaults sleep20:00–03:00 and wake03:00–20:00 in the phone's local time zone. After-midnight sleep belongs to the previous evening's journal. User-adjustable sleep/wake starts partition the day and remain account-specific local preferences. Preserve first values and repeat feedback; do not infer sleep from inactivity or add an AI call. The control label stays neutral because system refresh is not guaranteed at a clock boundary. Earlier wake-only/temporary-Edit control behavior is superseded for this candidate; the stable intent/widget identity is preserved. [Requirements](../REQUIREMENTS.md#lock-screen-wake-up-logging).

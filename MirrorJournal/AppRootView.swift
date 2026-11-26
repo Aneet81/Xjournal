@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 import UIKit
+import WidgetKit
 
 struct AppRootView: View {
     @Environment(\.modelContext) private var modelContext
@@ -170,7 +171,7 @@ struct AppRootView: View {
     var body: some View {
         personalizedTabs
         .sheet(isPresented: Binding(get: { WakeEditor.shared.day != nil }, set: { if !$0 { WakeEditor.shared.day = nil } })) {
-            if let day = WakeEditor.shared.day { WakeTimeEditorView(day: day, backup: supabase) }
+            if let day = WakeEditor.shared.day { WakeTimeEditorView(day: day, backup: supabase, kind: WakeEditor.shared.kind) }
         }
         .modifier(FeedbackToast())
         .onChange(of: voice.sourceReviewNoticeKey, initial: true) { _, key in
@@ -194,7 +195,9 @@ struct AppRootView: View {
             AppDiagnostics.shared.bindOwner(scope)
         }
         .onChange(of: supabase.memoryScope) { _, _ in voice.live.authorizationScopeChanged() }
-        .onChange(of: supabase.offlineRecordingScope) { _, scope in
+        .onChange(of: supabase.offlineRecordingScope, initial: true) { _, scope in
+            SleepWakeSchedule.activeScope = scope
+            if #available(iOS 18.0, *) { ControlCenter.shared.reloadControls(ofKind: WakeUpControlReceipt.kind) }
             Task { await voice.offline.scopeChanged(scope) }
         }
         .onOpenURL { url in Task { await supabase.handle(url) } }

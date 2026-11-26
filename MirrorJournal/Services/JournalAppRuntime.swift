@@ -45,6 +45,8 @@ final class JournalAppRuntime {
         let organizer = JournalOrganizationService()
         self.organizer = organizer
         voice = VoiceJournalCoordinator(organizationService: organizer)
+        let account = supabase
+        WakeUpBridge.scope = { [weak account] in account?.offlineRecordingScope }
     }
 
     #if DEBUG

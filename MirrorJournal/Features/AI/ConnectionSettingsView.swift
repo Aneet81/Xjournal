@@ -1,5 +1,6 @@
 import SwiftUI
 import UserNotifications
+import WidgetKit
 
 enum JournalSettingsRoute: Hashable { case settings, supabase, openAI, usage, profile, diagnostics, aiSharing, myUI }
 
@@ -8,12 +9,13 @@ struct ConnectionSettingsView: View {
     var body: some View {
         Form {
             NavigationLink("My UI", value: JournalSettingsRoute.myUI)
-            Section("Lock Screen wake-up") {
+            Section("Sleep / Wake") {
+                NavigationLink("Sleep and wake times") { SleepWakeSettingsView() }
                 Button("Enable wake-up confirmations") {
                     Task {
                         do {
                             let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-                            wakeSetupStatus = allowed ? "Add I’m up when customizing your Lock Screen. In iPhone Settings, allow Xjournal notifications on the Lock Screen and add Xjournal to Sleep Focus’s allowed apps." : "Allow notifications for Xjournal in iPhone Settings to see confirmations."
+                            wakeSetupStatus = allowed ? "Add Sleep / Wake when customizing your Lock Screen. In iPhone Settings, allow Xjournal notifications on the Lock Screen and add Xjournal to Sleep Focus’s allowed apps." : "Allow notifications for Xjournal in iPhone Settings to see confirmations."
                         } catch { wakeSetupStatus = "Notification permission could not be requested." }
                     }
                 }
@@ -83,6 +85,54 @@ struct MyUISettingsView: View {
                     } label: { Image(systemName: "ellipsis.circle") }
                     .accessibilityLabel("Layout options")
                 }
+            }
+        }
+    }
+}
+
+struct SleepWakeSettingsView: View {
+    @Environment(JournalAppRuntime.self) private var runtime
+    @State private var schedule = SleepWakeSchedule.standard
+    @State private var loadedScope: String?
+    @State private var message: String?
+    private var scope: String? { runtime.supabase.offlineRecordingScope }
+    private func clock(_ minute: Int) -> Date {
+        Calendar.current.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: .now) ?? .now
+    }
+    private func minute(_ date: Date) -> Int {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+    }
+    private func time(_ value: Int) -> String { clock(value).formatted(date: .omitted, time: .shortened) }
+    var body: some View {
+        Form {
+            if let scope, loadedScope == scope {
+                DatePicker("Usually sleep from", selection: Binding(get: { clock(schedule.sleepMinute) }, set: { schedule.sleepMinute = minute($0); message = nil }), displayedComponents: .hourAndMinute)
+                    .accessibilityIdentifier("sleep-window-start")
+                DatePicker("Usually wake from", selection: Binding(get: { clock(schedule.wakeMinute) }, set: { schedule.wakeMinute = minute($0); message = nil }), displayedComponents: .hourAndMinute)
+                    .accessibilityIdentifier("wake-window-start")
+                Text("Sleep: " + time(schedule.sleepMinute) + " – " + time(schedule.wakeMinute)).accessibilityIdentifier("sleep-window-summary")
+                Text("Wake: " + time(schedule.wakeMinute) + " – " + time(schedule.sleepMinute)).accessibilityIdentifier("wake-window-summary")
+                Text("Uses your phone’s local time. Bedtime belongs to the date its sleep window started. Existing times are kept on repeat taps.").font(.caption)
+                if !schedule.isValid { Text("Choose two different start times.").foregroundStyle(.red) }
+                Button("Save") {
+                    do {
+                        try schedule.save(scope: scope, defaults: SleepWakeSchedule.sharedDefaults)
+                        SleepWakeSchedule.activeScope = scope
+                        if #available(iOS 18.0, *) { ControlCenter.shared.reloadControls(ofKind: WakeUpControlReceipt.kind) }
+                        message = "Saved"
+                    } catch { message = "Times could not be saved. Try again." }
+                }.disabled(!schedule.isValid)
+                Button("Use defaults") { schedule = .standard; message = nil }
+                if let message { Text(message).accessibilityIdentifier("sleep-wake-save-status") }
+            } else { Text("Open your journal account to change its sleep and wake times.") }
+        }
+        .navigationTitle("Sleep and wake times").navigationBarTitleDisplayMode(.inline)
+        .task(id: scope) {
+            loadedScope = nil; message = nil
+            if let scope {
+                schedule = SleepWakeSchedule.load(scope: scope, defaults: SleepWakeSchedule.sharedDefaults)
+                loadedScope = scope
             }
         }
     }

@@ -13,7 +13,11 @@ import SwiftData
         let db = try store(), date = Date(timeIntervalSince1970: 1_800_000_000.125)
         let first = try WakeUpLogging.save(date: date, calendar: calendar, context: db.mainContext)
         let repeatSave = try WakeUpLogging.save(date: date.addingTimeInterval(120), calendar: calendar, context: db.mainContext)
-        XCTAssertEqual(first, repeatSave)
+        XCTAssertEqual(first.timestamp, repeatSave.timestamp)
+        XCTAssertEqual(first.displayTime, repeatSave.displayTime)
+        XCTAssertFalse(first.alreadySaved)
+        XCTAssertTrue(repeatSave.alreadySaved)
+        XCTAssertEqual(repeatSave.confirmationTitle, "Wake time already saved at " + first.displayTime)
         let entries = try db.mainContext.fetch(FetchDescriptor<DailyEntry>())
         XCTAssertEqual(entries.count, 1); XCTAssertEqual(entries.first?.wakeCapturedAt, date)
         XCTAssertEqual(entries.first?.wakeUp, first.displayTime)
@@ -24,28 +28,105 @@ import SwiftData
         try db.mainContext.save()
         XCTAssertTrue(try db.mainContext.fetch(FetchDescriptor<DailyEntry>()).isEmpty)
     }
-    func testConfirmationExpiresAfterTenSeconds() {
-        let published = Date(timeIntervalSince1970: 1000)
-        XCTAssertTrue(WakeUpControlReceipt.confirmationVisible(published: published, now: published.addingTimeInterval(9.9)))
-        XCTAssertFalse(WakeUpControlReceipt.confirmationVisible(published: published, now: published.addingTimeInterval(10)))
+    private func at(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
     }
-
-    func testControlReceiptExpiresAtLocalMidnight() throws {
-        let midnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 21)))
-        let before = WakeUpControlReceipt.dayStamp(for: midnight.addingTimeInterval(-1), calendar: calendar)
-        let after = WakeUpControlReceipt.dayStamp(for: midnight, calendar: calendar)
-        XCTAssertNotEqual(before, after)
-        XCTAssertEqual(after, WakeUpControlReceipt.dayStamp(for: midnight.addingTimeInterval(120), calendar: calendar))
+    private func at(_ hour: Int, _ minute: Int = 0) -> Date { at(2026,11,21,hour,minute) }
+    func testDefaultBoundariesUseLocalClockWithoutOverlap() {
+        let schedule = SleepWakeSchedule.standard
+        for (hour, minute, expected) in [(2,59,SleepWakeSchedule.Kind.sleep),(3,0,.wake),(19,59,.wake),(20,0,.sleep),(0,0,.sleep)] {
+            XCTAssertEqual(schedule.kind(at: at(hour, minute), calendar: calendar), expected)
+        }
+        var utc = calendar; utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        XCTAssertEqual(schedule.kind(at: at(19,59), calendar: utc), .sleep)
     }
-
-    func testLocalMidnightCreatesSeparateDays() throws {
+    func testSharedReceiptDistinguishesModeAccountRepeatAndNextSleepWindow() throws {
+        let schedule = SleepWakeSchedule.standard, date = at(23)
+        let receipt = WakeUpControlReceipt.Receipt(scope: "device", day: WakeUpControlReceipt.dayStamp(for: date, calendar: calendar), kind: .sleep, repeated: true)
+        let data = try JSONEncoder().encode(receipt)
+        XCTAssertEqual(WakeUpControlReceipt.state(for: data, date: date, calendar: calendar, scope: "device", schedule: schedule), .alreadySaved)
+        XCTAssertEqual(WakeUpControlReceipt.state(for: data, date: at(2026,11,22,1), calendar: calendar, scope: "device", schedule: schedule), .alreadySaved)
+        XCTAssertEqual(WakeUpControlReceipt.state(for: data, date: at(2026,11,22,3), calendar: calendar, scope: "device", schedule: schedule), .ready)
+        XCTAssertEqual(WakeUpControlReceipt.state(for: data, date: at(2026,11,22,20), calendar: calendar, scope: "device", schedule: schedule), .ready)
+        XCTAssertEqual(WakeUpControlReceipt.state(for: data, date: date, calendar: calendar, scope: "another", schedule: schedule), .ready)
+        XCTAssertEqual(WakeUpControlReceipt.state(for: Data("legacy".utf8), date: date, calendar: calendar, scope: "device", schedule: schedule), .ready)
+    }
+    func testMidnightSleepKeepsPreviousDayAndMorningGetsNewDay() throws {
         let db = try store()
-        let midnight = calendar.date(from: DateComponents(year: 2026, month: 11, day: 21))!
-        let before = try WakeUpLogging.save(date: midnight.addingTimeInterval(-1), calendar: calendar, context: db.mainContext)
-        let after = try WakeUpLogging.save(date: midnight, calendar: calendar, context: db.mainContext)
-        XCTAssertEqual(before.day, "2026-11-20"); XCTAssertEqual(after.day, "2026-11-21")
+        let first = try WakeUpLogging.save(date: at(23,59), calendar: calendar, context: db.mainContext)
+        let after = try WakeUpLogging.save(date: at(2026,11,22,0), calendar: calendar, context: db.mainContext)
+        XCTAssertEqual(first.day, "2026-11-21"); XCTAssertEqual(after.day, first.day)
+        XCTAssertTrue(after.alreadySaved); XCTAssertEqual(after.timestamp, first.timestamp)
+        let wake = try WakeUpLogging.save(date: at(2026,11,22,3), calendar: calendar, context: db.mainContext)
+        XCTAssertEqual(wake.day, "2026-11-22"); XCTAssertEqual(wake.kind, .wake)
+        XCTAssertFalse(wake.alreadySaved)
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 2)
     }
+    func testWakeAndSleepSaveIndependentlyOnOneJournalDayAndRoundTrip() throws {
+        let db = try store()
+        let wake = try WakeUpLogging.save(date: at(8,12), calendar: calendar, context: db.mainContext)
+        let sleep = try WakeUpLogging.save(date: at(23,17), calendar: calendar, context: db.mainContext)
+        let repeatSleep = try WakeUpLogging.save(date: at(2026,11,22,1), calendar: calendar, context: db.mainContext)
+        XCTAssertFalse(sleep.alreadySaved); XCTAssertTrue(repeatSleep.alreadySaved)
+        XCTAssertEqual(sleep.confirmationTitle, "Bedtime saved at 11:17 PM")
+        XCTAssertEqual(repeatSleep.confirmationTitle, "Sleep time already saved at 11:17 PM")
+        let entry = try XCTUnwrap(db.mainContext.fetch(FetchDescriptor<DailyEntry>()).first)
+        XCTAssertEqual(entry.wakeUp, wake.displayTime); XCTAssertEqual(entry.bedtime, sleep.displayTime)
+        XCTAssertEqual(entry.sleepCapturedAt, at(23,17)); XCTAssertEqual(entry.wakeCapturedAt, at(8,12))
+        XCTAssertEqual(try ManualJournalEdit.editVersions(entry)["wakeUp"], 1)
+        XCTAssertEqual(try ManualJournalEdit.editVersions(entry)["bedtime"], 1)
+        let cloud = try JournalBackup(entry)
+        XCTAssertEqual(cloud.bedtime, "11:17 PM"); XCTAssertEqual(cloud.wakeUp, "8:12 AM")
+        XCTAssertTrue(entry.needsCloudSync)
+    }
+    func testCustomRangesAndNightShiftUseSleepWindowStartDate() {
+        let schedule = SleepWakeSchedule(wakeMinute: 600, sleepMinute: 120)
+        XCTAssertEqual(schedule.kind(at: at(1,59), calendar: calendar), .wake)
+        XCTAssertEqual(schedule.kind(at: at(2), calendar: calendar), .sleep)
+        XCTAssertEqual(schedule.kind(at: at(9,59), calendar: calendar), .sleep)
+        XCTAssertEqual(schedule.kind(at: at(10), calendar: calendar), .wake)
+        XCTAssertEqual(DateKeys.dayKey(for: schedule.journalDate(at: at(3), calendar: calendar), calendar: calendar), "2026-11-21")
+    }
+    func testDSTAndYearBoundaryUseCalendarDayNotSeconds() {
+        let schedule = SleepWakeSchedule.standard
+        for (date, expected) in [(at(2026,3,8,1,59),"2026-03-07"),(at(2026,11,1,1,30),"2026-10-31"),(at(2027,1,1,1),"2026-12-31")] {
+            XCTAssertEqual(DateKeys.dayKey(for: schedule.journalDate(at: date, calendar: calendar), calendar: calendar), expected)
+        }
+        let fallSecond = at(2026,11,1,1,30).addingTimeInterval(3600)
+        XCTAssertEqual(schedule.kind(at: fallSecond, calendar: calendar), .sleep)
+        XCTAssertEqual(DateKeys.dayKey(for: schedule.journalDate(at: fallSecond, calendar: calendar), calendar: calendar), "2026-10-31")
+        XCTAssertEqual(schedule.kind(at: at(2026,3,8,3), calendar: calendar), .wake)
+    }
+    func testSchedulePersistsPerUserAndInvalidValuesDoNotReplaceSavedChoice() throws {
+        let name = "sleep-wake-tests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name)); defer { defaults.removePersistentDomain(forName: name) }
+        let schedule = SleepWakeSchedule(wakeMinute: 420, sleepMinute: 1320)
+        try schedule.save(scope: "account:A", defaults: defaults)
+        XCTAssertEqual(SleepWakeSchedule.load(scope: "account:A", defaults: UserDefaults(suiteName: name)), schedule)
+        XCTAssertEqual(SleepWakeSchedule.load(scope: "account:B", defaults: defaults), .standard)
+        XCTAssertThrowsError(try SleepWakeSchedule(wakeMinute: 420, sleepMinute: 420).save(scope: "account:A", defaults: defaults))
+        XCTAssertEqual(SleepWakeSchedule.load(scope: "account:A", defaults: defaults), schedule)
+        defaults.set(Data("broken".utf8), forKey: "sleepWake.schedule.account:B")
+        XCTAssertEqual(SleepWakeSchedule.load(scope: "account:B", defaults: defaults), .standard)
+    }
+    func testControlRequiresCurrentRuntimeAuthorityRatherThanCachedOwner() throws {
+        XCTAssertEqual(try WakeUpLogging.captureScope { "device" }, "device")
+        let id = UUID()
+        XCTAssertEqual(try WakeUpLogging.captureScope { "account:" + id.uuidString }, "account:" + id.uuidString)
+        XCTAssertThrowsError(try WakeUpLogging.captureScope { nil })
+        XCTAssertThrowsError(try WakeUpLogging.captureScope { "account:malformed" })
+    }
+    func testSleepFailureRestoresExistingWakeAndJournal() throws {
+        let db = try store(), date = at(23)
+        let entry = DailyEntry(date: date, calendar: calendar); entry.wakeUp = "8:12 AM"; entry.journal = "Synthetic prior journal"
+        db.mainContext.insert(entry); try db.mainContext.save()
+        let old = entry.manualEditVersionsData
+        XCTAssertThrowsError(try WakeUpLogging.save(date: date, calendar: calendar, context: db.mainContext, persist: { throw WakeUpUnavailable() }))
+        try db.mainContext.save()
+        XCTAssertEqual(entry.wakeUp, "8:12 AM"); XCTAssertEqual(entry.journal, "Synthetic prior journal")
+        XCTAssertEqual(entry.bedtime, ""); XCTAssertNil(entry.sleepCapturedAt); XCTAssertEqual(entry.manualEditVersionsData, old)
+    }
+
     func testNotificationFollowsSaveAndFailureNeverNotifies() async throws {
         let db = try store()
         var notified = false
@@ -104,7 +185,7 @@ import SwiftData
     }
 
     func testFailurePreservesExistingJournalAndEditMetadata() throws {
-        let db = try store(), date = Date.now
+        let db = try store(), date = at(8)
         let entry = DailyEntry(date: date, calendar: calendar)
         entry.journal = "Synthetic existing journal"
         _ = ManualJournalEdit.recordEdit("journal", entry: entry)
@@ -136,18 +217,59 @@ import SwiftData
     }
 
     func testExistingManualTimeIsPreserved() throws {
-        let db = try store(), date = Date.now
+        let db = try store(), date = at(8)
         let entry = DailyEntry(date: date, calendar: calendar)
         entry.wakeUp = "5:12 AM"; db.mainContext.insert(entry); try db.mainContext.save()
         let saved = try WakeUpLogging.save(date: date, calendar: calendar, context: db.mainContext)
         XCTAssertEqual(saved.displayTime, "5:12 AM")
         XCTAssertNil(saved.timestamp)
     }
+    func testConcurrentSleepCallsAcrossMidnightKeepOneBedtime() async throws {
+        let db = try store(), date = at(23,59)
+        var continuation: CheckedContinuation<Void, Never>?
+        let first = Task { @MainActor in
+            try await WakeUpLogging.record(date: date, calendar: calendar, context: db.mainContext) { _ in
+                await withCheckedContinuation { continuation = $0 }
+            }
+        }
+        while continuation == nil { await Task.yield() }
+        try await WakeUpLogging.record(date: at(2026,11,22,1), calendar: calendar, context: db.mainContext) { saved in
+            XCTAssertEqual(saved.kind, .sleep); XCTAssertEqual(saved.timestamp, date); XCTAssertTrue(saved.alreadySaved)
+        }
+        continuation?.resume(); try await first.value
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 1)
+    }
+    func testSleepReopenPreservesFirstInstantAndManualBedtime() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("sleep.store"), date = at(23,17)
+        do {
+            let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(url: url))
+            _ = try WakeUpLogging.save(date: date, calendar: calendar, context: db.mainContext)
+        }
+        let reopened = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(url: url))
+        let repeated = try WakeUpLogging.save(date: at(2026,11,22,1), calendar: calendar, context: reopened.mainContext)
+        XCTAssertTrue(repeated.alreadySaved); XCTAssertEqual(repeated.timestamp, date)
+        let entry = try XCTUnwrap(reopened.mainContext.fetch(FetchDescriptor<DailyEntry>()).first)
+        entry.bedtime = "10:30 PM"; try reopened.mainContext.save()
+        let manual = try WakeUpLogging.save(date: at(2026,11,22,2), calendar: calendar, context: reopened.mainContext)
+        XCTAssertEqual(manual.displayTime, "10:30 PM"); XCTAssertEqual(manual.timestamp, date)
+    }
+    func testBoundControlCannotSaveWhenRuntimeScopeIsUnavailable() async throws {
+        let db = try store()
+        let oldSave = WakeUpBridge.save, oldScope = WakeUpBridge.scope
+        defer { WakeUpBridge.save = oldSave; WakeUpBridge.scope = oldScope }
+        WakeUpBridge.scope = { nil }
+        WakeUpLogging.install(container: db)
+        do { try await WakeUpBridge.save?(at(23), calendar); XCTFail("Denied scope recorded a time") } catch { }
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 0)
+    }
     func testUpgradeFromPreWakeTimestampSchemaPreservesJournal() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("legacy.store"), date = Date.now
+        let url = directory.appendingPathComponent("legacy.store"), date = at(8)
         do {
             let schema = Schema([BeforeWakeControl.DailyEntry.self, AIFinding.self, JournalRecordingDraft.self,
                                  OfflineRecording.self, VoiceConversation.self, VoiceTranscriptFragment.self,
@@ -160,7 +282,7 @@ import SwiftData
         let upgraded = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(url: url))
         let prior = try XCTUnwrap(upgraded.mainContext.fetch(FetchDescriptor<DailyEntry>()).first)
         XCTAssertEqual(prior.journal, "Synthetic prior-version journal")
-        XCTAssertNil(prior.wakeCapturedAt)
+        XCTAssertNil(prior.wakeCapturedAt); XCTAssertNil(prior.sleepCapturedAt)
         _ = try WakeUpLogging.save(date: date, calendar: calendar, context: upgraded.mainContext)
         XCTAssertEqual(prior.wakeCapturedAt, date)
         XCTAssertEqual(prior.journal, "Synthetic prior-version journal")
