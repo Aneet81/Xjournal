@@ -29,6 +29,10 @@ try {
  const candidate=await fs.readFile(new URL('../operations/hwmt_original_sources.sql',import.meta.url),'utf8');
  await db.exec(candidate);
  await db.exec(await fs.readFile(new URL('hwmt_original_sources.sql',import.meta.url),'utf8'));
+ if(process.env.HWMT_TEST_CONTINUATIONS==='1') {
+  await db.exec(await fs.readFile(new URL('../operations/hwmt_fairness_capacity.sql',import.meta.url),'utf8'));
+  await db.exec(await fs.readFile(new URL('hwmt_fairness_capacity.sql',import.meta.url),'utf8'));
+ }
  const users=await db.query('select count(*)::int as n from auth.users');
  if(users.rows[0].n!==0)throw Error('Synthetic fixture survived rollback');
  console.log('PASS: typed-only claim, exact source, clock eligibility, lease exclusion, append/retry, source immutability, owner/service isolation, deletion guard, rollback');

@@ -349,8 +349,12 @@ Wake, Sleep, Rating, Study, Work, Reflection, history and all Settings destinati
 
 ## Backend HWMT original-source contract
 
-`hwmt-runner/prompt.mjs` owns the complete analysis guide. `core.mjs` sends it on every single Responses request with exact original source strings; it validates user evidence, commits immutable batches and exposes optional Connection. `TypedJournalOrganization` captures new original Journal additions/snapshots; `SupabaseSnapshots` carries them as optional `typedSources`. `HWMTBatching`, findings restore/display and day-memory readers accept Connection. The old phone-only request explicitly keeps its four-area schema. Candidate SQL and activation constraints are in [HWMT backend](HWMT_BACKEND.md).
+`hwmt-runner/prompt.mjs` owns the complete analysis guide. `core.mjs` sends it on every single Responses request with exact original source strings; it validates user evidence, commits immutable batches and exposes optional Connection. `TypedJournalOrganization` captures new original Journal additions/snapshots; `SupabaseSnapshots` carries them as optional `typedSources`. `HWMTBatching`, findings restore/display and day-memory readers accept Connection. The old phone-only request explicitly keeps its four-area schema. SQL, activation and rollback constraints are in [HWMT backend](HWMT_BACKEND.md).
 
-### Account entry and first-use consent
+## HWMT fairness/capacity
+
+The existing jobs table gains service-only checkpoint state and last-claim ordering. `claim_hwmt_backend` rotates owners and resumes frozen cohorts before new uploads. `core.runTick` bounds concurrency to four; each `runOne` performs one AI request for one complete input or one linked window. `pagination.mjs` partitions original UTF-8 bytes and projects compact numeric evidence references without changing persisted source IDs. `checkpoint_hwmt_backend` saves unpublished pieces under the same guards as finalization. `finish_hwmt_backend` preserves checkpointed prefix and publishes only the complete result. Existing native linked-batch restoration/disclosure needs no runtime change. [Contract and deployment bounds](HWMT_BACKEND.md#fair-scheduling-and-linked-capacity).
+
+## Account entry and first-use consent
 
 AppRootView gates personalized tabs on an admitted account and a recorded combined-service choice. AISharingConsent persists account-scoped agreement or local-only denial; SupabaseBackup coordinates setup and Settings changes. DailyEntry ownership uses the retained-store `supabase.localOwner` binding; OfflineRecording additionally stores its account scope. JournalAppRuntime wires consent synchronously at construction so cold wake intents cannot enter before the remembered choice is available. No SwiftData schema or retained-data conversion is introduced. [Delivery evidence](STATUS.md#customer-sign-in-flow).
