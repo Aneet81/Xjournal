@@ -6,6 +6,9 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 ## Active
 
+The owner clarified that one combined consent is required for AI processing and cloud saving. Cloud-only saving without that consent is outside the product. The prior PR #47 cloud-only compatibility path was an agent interpretation, not an owner decision, and is removed. Legacy flags cannot substitute for the combined disclosure. Withdrawal preserves all existing data while blocking new phone requests/uploads and requesting acknowledged server withdrawal.
+
+
 | Decision | Reason / boundary |
 | --- | --- |
 | Multiple users, each with their own account and private journal | November 26 owner direction replaces the personal-only product assumption. Existing experience and GPT voice remain. Personal archives and repairs are explicit migrations, not onboarding. Per-user isolation and consent apply to every workflow; membership does not grant operator access. [Requirements](../REQUIREMENTS.md#accounts-and-privacy), [remaining gates](STATUS.md#multi-user-direction-review). |

@@ -19,8 +19,10 @@ struct SupabaseSettingsView: View {
                     if backup.enabled {
                         Button("Sync now") { Task { await backup.sync() } }
                         Button("Pause Supabase backup") { backup.pause() }
+                    } else if backup.canResumeJournalBackup {
+                        Button("Resume cloud saving") { Task { await backup.resumeJournalBackup() } }
                     } else {
-                        Button("Review records to back up") { backup.preparePreview() }
+                        NavigationLink("Finish journal setup") { AISharingConsentView() }
                     }
                     Button("Review cloud restore") { Task { await backup.prepareRestore() } }
                     if backup.dayIdentityWarning != nil {
@@ -42,13 +44,6 @@ struct SupabaseSettingsView: View {
                         Button("Apply reviewed conversation dates") { Task { await backup.applyDayReview() } }
                             .disabled(review.candidates.isEmpty)
                         Button("Cancel date review") { backup.cancelDayReview() }
-                    }
-                }
-                if !backup.preview.isEmpty {
-                    Section("Upload preview") {
-                        preview(backup.preview)
-                        Text("Journals, four AI findings and both speakers’ transcripts. Audio stays on this phone. Existing matching IDs are reused; conflicting cloud records stop the upload.").font(.caption)
-                        Button("Approve upload and enable backup") { Task { await backup.approveAndUpload() } }
                     }
                 }
                 if !backup.restorePreview.isEmpty {

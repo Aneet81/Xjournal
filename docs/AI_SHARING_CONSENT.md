@@ -2,7 +2,19 @@
 
 **Document purpose:** Explains phone and scheduled-backend AI-sharing permission, withdrawal, and their safety boundaries. Native code is integrated; server rollout and historical test evidence must be distinguished from current hosted operation.
 
-Native consent and combined gateway integration are in main. Original branch descriptions and test results below preserve their implementation provenance; server-consent migration/worker rollout and hosted acceptance remain separate. Earlier private-resource findings were addressed by integrated packaging gates, while final distribution-artifact and privacy acceptance remain required.
+The current task replaces repeated phone/server/backup approval screens with one account-bound Journal setup. [Outcome and finish checks](UNIFIED_APPROVAL.md), [delivery status](STATUS.md#unified-journal-approval).
+
+The disclosure covers Supabase storage, live microphone sharing, relevant journal/profile text, paid OpenAI processing and scheduled HWMT while closed. The screen includes existing-record preview and a clock defaulting to 23:59 in the current user time zone. Existing grants never become broader approval automatically. The protected consent record remembers the accepted disclosure separately from operational phone permission: network failure retains accepted setup with phone AI disabled. Retry finishes the existing schedule RPC and cloud enrollment. Other-account choices do not carry over.
+
+One valid combined approval gates new phone AI requests and account-scoped cloud uploads. `AISharingConsent.allowed` requires the combined-disclosure marker; `SupabaseAccountSession.enabled` also requires the matching signed-in owner and upload-enable flag. Snapshot/profile/receipt and checkpoint dispatch recheck that gate. Layout reads remain available; layout writes require matching account-bound combined approval, preserving the existing separate layout-sync route. Old cloud flags, old narrow AI grants and account binding cannot authorize new writes. There is no cloud-only approval route.
+
+Stop immediately denies phone AI and new uploads and retains pending server withdrawal. Both initial setup and later direct schedule saves guard their consent generation before dispatch and after response; an in-flight enable is followed by serialized disable if withdrawal occurred. Resume of an operational cloud pause requires current combined permission and revalidates its lease after authentication. Existing records, recordings, receipts, pending jobs and local access are preserved. No table, migration, provider change or deletion is introduced.
+
+The existing backend still enforces its own acknowledged schedule grant. This client correction does not retroactively revoke an older server grant merely because the phone marker is missing. Remote withdrawal requires acknowledgment; new production rules across old clients would require a separately reviewed backend change. The former cloud-only path was an agent implementation mistake, explicitly rejected by the owner, and is removed from the current policy.
+
+## Historical separate-approval implementation
+
+The following records the original separate phone/server permission design and its dated evidence. It is retained for provenance; the current screen is described above.
 
 ## Engineering brief
 

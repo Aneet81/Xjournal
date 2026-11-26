@@ -337,6 +337,7 @@ final class VoiceJournalCoordinator {
         if !isActive { JournalVoiceActivity.removeStale() }
     }
 
+    var startCredential: () throws -> String? = AIRequestGateway.credential
     var webRTCSetup: LiveWebRTCSetup?
     var organizeHostedTalk: ((SessionTranscript) async throws -> FullJournalFields)?
 
@@ -355,7 +356,7 @@ final class VoiceJournalCoordinator {
             // Full session capture is now the only new-talk workflow; retain an existing upload pause.
             if savesTalks && !turnCapture.enabled { try turnCapture.setCanaryEnabled(true) }
             if savesTalks && legacyCaptions.needsRetry { error = "Older captions remain in local retry storage; retry them before relying on complete cloud/journal text." }
-            guard let key = try webRTCSetup == nil ? AIRequestGateway.credential() : "server-authenticated", !key.isEmpty else {
+            guard let key = try webRTCSetup == nil ? startCredential() : "server-authenticated", !key.isEmpty else {
                 throw JournalRecordingError.message("Add your OpenAI key in Settings.")
             }
             if let memoryRead {

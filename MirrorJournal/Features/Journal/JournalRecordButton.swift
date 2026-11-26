@@ -1,6 +1,15 @@
 import SwiftUI
 
 struct JournalRecordButton: View {
+    var accent = MicAccent.original
+    private var micColor: Color {
+        switch accent {
+        case .original: .primary
+        case .green: .green
+        case .blue: .blue
+        case .purple: .purple
+        }
+    }
     var isRecording = false
     var isBusy = false
     let action: () -> Void
@@ -22,7 +31,7 @@ struct JournalRecordButton: View {
                 } else {
                     Image(systemName: isRecording ? "stop.fill" : "mic.fill")
                         .font(.system(size: isRecording ? 25 : 30, weight: .semibold))
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(isRecording ? Color.primary : micColor)
                 }
             }.frame(width: 100, height: 100).contentShape(Circle())
         }

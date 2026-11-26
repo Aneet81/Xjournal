@@ -6,6 +6,8 @@
 
 Delivery state belongs to [Status](STATUS.md#hwmt-full-original-source-candidate). Read-only inspection on November 26 found worker v17 and consent/deletion-aware claim/finish functions deployed. The older v1/build18 narrative was historical and no longer described production. The full-original-source change below is a local candidate, not deployed. Closed-phone selected-time acceptance remains open.
 
+The combined native approval preserves an existing selected schedule; a new choice defaults to 23:59 in the user’s current time zone. [Approval contract](UNIFIED_APPROVAL.md).
+
 ## Full prompt and original sources
 
 Every eligible backend request uses one Responses call: the complete owner guide in `prompt.mjs` plus evidence/output safeguards in `instructions`; unchanged typed Journal additions and finalized speaker-labelled Talk scripts in `input`. Metadata and source IDs surround original text without rewriting it. Assistant dialogue is context only. Health, Wealth, Mood and Time remain the four areas; optional Connection adds one short linking paragraph per analysis, with the latest active paragraph displayed. Unsupported areas remain empty. Exact supporting evidence is still required for HWMT findings; this is separate from journal sentence organization.
