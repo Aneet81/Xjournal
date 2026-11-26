@@ -7,7 +7,6 @@ enum WakeUpDiagnostics {
 }
 
 @MainActor enum WakeUpBridge {
-    static var scope: (() -> String?)?
     static var save: ((Date, Calendar) async throws -> Void)?
 }
 

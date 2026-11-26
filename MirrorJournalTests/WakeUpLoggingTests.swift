@@ -258,10 +258,9 @@ import SwiftData
     }
     func testBoundControlCannotSaveWhenRuntimeScopeIsUnavailable() async throws {
         let db = try store()
-        let oldSave = WakeUpBridge.save, oldScope = WakeUpBridge.scope
-        defer { WakeUpBridge.save = oldSave; WakeUpBridge.scope = oldScope }
-        WakeUpBridge.scope = { nil }
-        WakeUpLogging.install(container: db)
+        let oldSave = WakeUpBridge.save
+        defer { WakeUpBridge.save = oldSave }
+        WakeUpLogging.install(container: db, canAccess: { true }, scope: { nil })
         do { try await WakeUpBridge.save?(at(23), calendar); XCTFail("Denied scope recorded a time") } catch { }
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 0)
     }

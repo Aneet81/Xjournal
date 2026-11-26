@@ -41,12 +41,17 @@ final class JournalAppRuntime {
 
     init() {
         layout = PersonalLayoutStore()
-        consent = .shared; supabase = SupabaseBackup(); profile = PersonalProfileStore(); syntheticOverride = nil; startupSideEffects = true
+        consent = .shared
+        #if DEBUG && targetEnvironment(simulator)
+        supabase = AccountUITestFixture.backup() ?? SupabaseBackup()
+        #else
+        supabase = SupabaseBackup()
+        #endif
+        profile = PersonalProfileStore(); syntheticOverride = nil; startupSideEffects = true
         let organizer = JournalOrganizationService()
         self.organizer = organizer
         voice = VoiceJournalCoordinator(organizationService: organizer)
-        let account = supabase
-        WakeUpBridge.scope = { [weak account] in account?.offlineRecordingScope }
+        supabase.aiSharingConsent = consent
     }
 
     #if DEBUG
@@ -56,6 +61,7 @@ final class JournalAppRuntime {
         self.layout = layout ?? PersonalLayoutStore()
         self.voice = voice; self.supabase = supabase; self.consent = consent
         self.organizer = organizer; self.profile = profile; syntheticOverride = false; startupSideEffects = false
+        supabase.aiSharingConsent = consent
     }
     #endif
 
@@ -63,7 +69,12 @@ final class JournalAppRuntime {
         guard self.context == nil, !isPreview else { return }
         self.context = context; self.persistence = persistence
         let supabase = self.supabase, profile = self.profile
-        let token = { try await supabase.aiGatewayToken() }
+        let token = {
+            #if DEBUG && targetEnvironment(simulator)
+            if AccountUITestFixture.enabled { throw AIRequestGateway.Failure.unavailable }
+            #endif
+            return try await supabase.aiGatewayToken()
+        }
         let info = Bundle.main
         let testID = (info.object(forInfoDictionaryKey: "JournalHostedTalkTestID") as? String).flatMap(UUID.init(uuidString:))?.uuidString.lowercased()
         if let endpoints = LiveWebRTCSetup.hostedEndpoints(
@@ -106,6 +117,7 @@ final class JournalAppRuntime {
         await execution.initialize { [self] in
             if isSynthetic {
                 #if DEBUG && targetEnvironment(simulator)
+                if AccountUITestFixture.enabled { await supabase.configure(context.container) }
                 do { try await prepareMicFailureFixture(context: context) }
                 catch { startupError = error.localizedDescription; return false }
                 #endif

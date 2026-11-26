@@ -11,7 +11,7 @@ struct ConnectionSettingsView: View {
             NavigationLink("My UI", value: JournalSettingsRoute.myUI)
             Section("Sleep / Wake") {
                 NavigationLink("Sleep and wake times") { SleepWakeSettingsView() }
-                Button("Enable wake-up confirmations") {
+                Button("Enable time confirmations") {
                     Task {
                         do {
                             let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
@@ -97,7 +97,9 @@ struct SleepWakeSettingsView: View {
     @State private var message: String?
     private var scope: String? { runtime.supabase.offlineRecordingScope }
     private func clock(_ minute: Int) -> Date {
-        Calendar.current.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: .now) ?? .now
+        // Use a stable reference day so a DST jump today cannot alter a configured wall-clock boundary.
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = .current
+        return calendar.date(from: DateComponents(year: 2001, month: 1, day: 15, hour: minute / 60, minute: minute % 60)) ?? .now
     }
     private func minute(_ date: Date) -> Int {
         let parts = Calendar.current.dateComponents([.hour, .minute], from: date)

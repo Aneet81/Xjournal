@@ -25,9 +25,11 @@ extension LogWakeUpIntent: ForegroundContinuableIntent {}
         }
     }
 
-    static func install(container: ModelContainer) {
+    static func install(container: ModelContainer, canAccess: @escaping @MainActor () -> Bool = { false },
+                        scope: @escaping @MainActor () -> String? = { nil }) {
         WakeUpBridge.save = { date, calendar in
-            let scope = try captureScope { WakeUpBridge.scope?() }
+            guard canAccess() else { throw WakeUpUnavailable() }
+            let scope = try captureScope(scope)
             SleepWakeSchedule.activeScope = scope
             let schedule = SleepWakeSchedule.load(scope: scope, defaults: SleepWakeSchedule.sharedDefaults)
             try await record(date: date, calendar: calendar, context: container.mainContext, schedule: schedule) { saved in

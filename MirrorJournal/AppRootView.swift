@@ -14,6 +14,7 @@ struct AppRootView: View {
     private var profile: PersonalProfileStore { runtime.profile }
     private var typedOrganization: TypedJournalOrganization { runtime.typedOrganization }
     private var supabase: SupabaseBackup { runtime.supabase }
+    @State private var checkingAccount = true
     @State private var settingsPath: [JournalSettingsRoute] = []
 
     private var layout: PersonalLayoutStore { runtime.layout }
@@ -168,10 +169,28 @@ struct AppRootView: View {
         }
     }
 
+    private var journalAccessible: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil,
+           ProcessInfo.processInfo.environment["JOURNAL_SIGN_IN_PREVIEW"] != "1" { return true }
+        #endif
+        return supabase.journalAccessScope != nil
+    }
+    private var needsServiceChoice: Bool {
+        guard let scope = supabase.journalAccessScope else { return false }
+        return consent.needsJournalServiceChoice(for: scope)
+    }
+
     var body: some View {
-        personalizedTabs
-        .sheet(isPresented: Binding(get: { WakeEditor.shared.day != nil }, set: { if !$0 { WakeEditor.shared.day = nil } })) {
-            if let day = WakeEditor.shared.day { WakeTimeEditorView(day: day, backup: supabase, kind: WakeEditor.shared.kind) }
+        Group {
+            if journalAccessible {
+                if needsServiceChoice { NavigationStack { AISharingConsentView(firstUse: true) } }
+                else { personalizedTabs }
+            } else if checkingAccount { ProgressView("Opening SELF TALK…") }
+            else { AccountSignInView() }
+        }
+        .sheet(isPresented: Binding(get: { journalAccessible && !needsServiceChoice && WakeEditor.shared.day != nil }, set: { if !$0 { WakeEditor.shared.day = nil } })) {
+            if journalAccessible, !needsServiceChoice, let day = WakeEditor.shared.day { WakeTimeEditorView(day: day, backup: supabase, kind: WakeEditor.shared.kind) }
         }
         .modifier(FeedbackToast())
         .onChange(of: voice.sourceReviewNoticeKey, initial: true) { _, key in
@@ -200,10 +219,16 @@ struct AppRootView: View {
             if #available(iOS 18.0, *) { ControlCenter.shared.reloadControls(ofKind: WakeUpControlReceipt.kind) }
             Task { await voice.offline.scopeChanged(scope) }
         }
+        .onChange(of: supabase.journalAccessScope) { _, scope in
+            guard scope == nil else { return }
+            settingsPath.removeAll(); journalPath.removeAll(); fallbackPath.removeAll()
+            WakeEditor.shared.day = nil; feedback.clear()
+        }
         .onOpenURL { url in Task { await supabase.handle(url) } }
         .task {
             runtime.prepare(context: modelContext, persistence: persistence)
             await runtime.bootstrap()
+            checkingAccount = false
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }

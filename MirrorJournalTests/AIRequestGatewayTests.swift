@@ -16,6 +16,18 @@ private final class GatewayHTTP: URLProtocol {
 
 @MainActor
 final class AIRequestGatewayTests: XCTestCase {
+    #if DEBUG && targetEnvironment(simulator)
+    func testSyntheticAccountHostRejectsProviderCredentialsAndDispatch() async throws {
+        let keys = ["JOURNAL_SYNTHETIC_AUTH", "JOURNAL_SIGN_IN_PREVIEW", "JOURNAL_UI_TEST_ID"]
+        let previous = keys.map { ProcessInfo.processInfo.environment[$0] }
+        defer { for (key, value) in zip(keys, previous) { if let value { setenv(key, value, 1) } else { unsetenv(key) } } }
+        setenv(keys[0], "1", 1); setenv(keys[1], "1", 1); setenv(keys[2], UUID().uuidString, 1)
+        XCTAssertTrue(AccountUITestFixture.enabled)
+        XCTAssertThrowsError(try AIRequestGateway.credential())
+        let request = try FullTranscriptOrganizer.request(transcript: "User: Synthetic.", key: "synthetic")
+        do { _ = try await AIRequestGateway.prepare(request, operation: "organization"); XCTFail("Synthetic host allowed AI dispatch") } catch {}
+    }
+    #endif
     func testUnconfiguredBuildTransportPolicy() async throws {
         XCTAssertNil(AIRequestGateway.shared)
         XCTAssertTrue(AIRequestGateway.configuredURL?.isEmpty != false)

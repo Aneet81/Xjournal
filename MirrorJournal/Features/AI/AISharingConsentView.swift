@@ -5,9 +5,11 @@ struct AISharingConsentView: View {
     @Environment(SupabaseBackup.self) private var backup
     @Environment(VoiceJournalCoordinator.self) private var voice
     @Environment(\.dismiss) private var dismiss
+    @State private var initializedTime = false
     @State private var analysisTime = Calendar.current.date(bySettingHour: 23, minute: 59, second: 0, of: .now)!
     @AppStorage(HWMTAnalysis.thresholdKey) private var threshold = 1200
     var initialMinute: Int? = nil
+    var firstUse = false
 
     var body: some View {
         Form {
@@ -45,26 +47,36 @@ struct AISharingConsentView: View {
                                 if await backup.enableJournalServices(minute: (parts.hour ?? 23) * 60 + (parts.minute ?? 59), threshold: threshold) { dismiss() }
                             }
                         }.accessibilityIdentifier("allow-ai-sharing")
-                        .disabled(backup.journalSetupBusy || voice.isActive || voice.isProcessing || (!backup.enabled && !backup.journalPreviewReady))
+                        .disabled(backup.journalSetupBusy || backup.journalScheduleBusy || voice.isActive || voice.isProcessing || (!backup.enabled && !backup.journalPreviewReady))
                     }
-                    if consent.allowed || consent.journalServicesAccepted || backup.hwmtSchedule?.hasAIConsent == true {
+                    if !firstUse && (consent.allowed || consent.journalServicesAccepted || backup.hwmtSchedule?.hasAIConsent == true) {
                         Button("Stop AI and cloud saving", role: .destructive) { Task { _ = await backup.stopJournalAI() } }
                             .accessibilityIdentifier("stop-ai-sharing")
                     }
-                    if let status = backup.journalSetupStatus { Text(status).font(.caption) }
                 } else {
                     Text("Sign in to connect your approval to your private journal account.")
                     NavigationLink("Sign in") { SupabaseSettingsView() }
                 }
             }
-            Button("Not now") { dismiss() }
+            Button("Keep local only") {
+                Task { if await backup.keepJournalLocal() { dismiss() } }
+            }.accessibilityIdentifier("keep-journal-local")
+            .disabled(voice.isActive || voice.isProcessing)
+            if !firstUse { Button("Not now") { dismiss() } }
+            if let status = backup.journalSetupStatus { Text(status).font(.caption) }
         }
+        .interactiveDismissDisabled(firstUse)
         .navigationTitle("Journal setup").navigationBarTitleDisplayMode(.inline)
-        .task {
-            await backup.refreshHWMTBackend()
-            let minute = initialMinute ?? backup.hwmtSchedule?.minute_of_day ?? 1439
-            analysisTime = Calendar.current.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: .now) ?? .now
-            if !backup.enabled { backup.preparePreview() }
+        .task(id: backup.isBusy ? nil : backup.memoryScope) {
+            guard !backup.isBusy, backup.signedIn else { return }
+            await backup.refreshJournalSetup()
+            guard !Task.isCancelled else { return }
+            if !initializedTime {
+                let minute = initialMinute ?? backup.hwmtSchedule?.minute_of_day ?? 1439
+                analysisTime = Calendar.current.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: .now) ?? .now
+                initializedTime = true
+            }
+            if !backup.enabled && !backup.journalPreviewReady { backup.preparePreview() }
         }
     }
 }

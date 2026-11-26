@@ -14,6 +14,9 @@ final class AIRequestGateway {
     static var shared: AIRequestGateway?
     nonisolated static var configuredURL: String? { Bundle.main.object(forInfoDictionaryKey: "JournalAIGatewayURL") as? String }
     nonisolated static func credential() throws -> String? {
+        #if DEBUG && targetEnvironment(simulator)
+        if AccountUITestFixture.enabled { throw Failure.unavailable }
+        #endif
         if let value = configuredURL, !value.isEmpty { return "server-authenticated" }
         #if DEBUG
         return try KeychainStore.readAPIKey()
@@ -76,6 +79,9 @@ final class AIRequestGateway {
         try Task.checkCancellation()
     }
     static func prepare(_ request: URLRequest, operation: String) async throws -> (URLRequest, AIRequestGateway?, Lease?) {
+        #if DEBUG && targetEnvironment(simulator)
+        if AccountUITestFixture.enabled { throw Failure.unavailable }
+        #endif
         if let shared {
             let lease = try await shared.prepare(request, operation: operation)
             return (lease.request, shared, lease)

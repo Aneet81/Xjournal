@@ -33,6 +33,11 @@ import Supabase
     private let defaults: UserDefaults
     private var approvalKey: String { "supabase.approved." + (userID?.uuidString ?? "none") }
     var profileScope: String? { account.profileScope }
+    var journalAccessScope: String? { account.journalAccessScope }
+    var localJournalReady: Bool {
+        guard let scope = journalAccessScope, let consent = aiSharingConsent else { return false }
+        return !consent.needsJournalServiceChoice(for: scope)
+    }
     var offlineRecordingScope: String? { account.offlineRecordingScope }
     var diagnosticsScope: String? { account.diagnosticsScope }
     var memoryScope: String? { account.memoryScope }
@@ -152,6 +157,7 @@ import Supabase
         }
         catch { status=error.localizedDescription }
     }
+    var journalScheduleBusy: Bool { hwmtScheduleBusy || hwmtScheduleSaveBusy }
     private(set) var journalSetupBusy = false
     private(set) var journalSetupStatus: String?
     private var withdrawalKey: String { "journalServices.withdrawal." + (userID?.uuidString ?? "none") }
@@ -190,9 +196,13 @@ import Supabase
                 }
             }
         }
-        let token = generation
+        let token = generation, initialConsentGeneration = consent.generation
         do {
             try await requireOwner(owner, token: token)
+            guard consent.generation == initialConsentGeneration, !journalWithdrawalPending else {
+                journalSetupStatus = "Setup stopped · your local-only choice is kept"
+                return false
+            }
             // Persist the accepted disclosure separately from active phone permission.
             if !consent.journalServicesAccepted { try consent.choose(false, journalServices: true) }
             let choiceGeneration = consent.generation
@@ -219,6 +229,19 @@ import Supabase
             journalSetupStatus = "Setup incomplete · server may be enabled; retry setup or stop AI"
             return false
         }
+    }
+
+    /// Remember local-only immediately, including offline return, without changing data ownership.
+    @discardableResult func keepJournalLocal() async -> Bool {
+        guard let scope = journalAccessScope, let consent = aiSharingConsent,
+              let owner = UUID(uuidString: String(scope.dropFirst(8))) else { return false }
+        do { try consent.chooseLocalOnly(for: scope) }
+        catch { journalSetupStatus = "Your choice could not be saved. Retry; sharing stays off."; return false }
+        defaults.set(false, forKey: "supabase.approved." + owner.uuidString)
+        defaults.set(true, forKey: "journalServices.withdrawal." + owner.uuidString)
+        journalSetupStatus = "Local-only journaling · saved work stays on this phone"
+        if signedIn { _ = await stopJournalAI() }
+        return true
     }
 
     /// Local withdrawal takes effect before network work; the server acknowledgment stays explicit.
@@ -271,6 +294,11 @@ import Supabase
     private var hwmtScheduleRevision = UUID()
     private var hwmtScheduleReadWaiters: [CheckedContinuation<Void, Never>] = []
 
+    /// Setup must join an admission refresh before reading its initial selected time.
+    func refreshJournalSetup() async {
+        await refreshHWMTBackend()
+        await waitForHWMTScheduleRead()
+    }
     private func waitForHWMTScheduleRead() async {
         guard hwmtScheduleBusy else { return }
         await withCheckedContinuation { hwmtScheduleReadWaiters.append($0) }
@@ -671,8 +699,8 @@ extension SupabaseBackup {
         try await requireLayoutOwner(owner, token: token, client: client)
         let current = rows.first
         guard let pending, pending.user_id == owner else { return current }
-        // Layout reads remain available; every new cloud write requires the combined approval.
-        guard account.hasCombinedConsent else { return current }
+        // No result leaves a consent-blocked local edit pending instead of restoring the old cloud row.
+        guard account.hasCombinedConsent else { return nil }
         if let current {
             guard bases.contains(current.revision), current.revision != pending.revision else { return current }
             struct Changes: Encodable {
