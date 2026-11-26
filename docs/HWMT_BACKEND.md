@@ -4,7 +4,7 @@
 
 ## Current stage
 
-Production worker21 is active with the approved original typed/Talk source path. Both short locked-phone tests completed, preserving one Talk batch and one typed acknowledgment, with the normal23:59 America/New_York schedule restored. [Status](STATUS.md#approved-hwmt-original-source-rollout) owns integration, deployment, installed build65 and remaining display/scale acceptance. The fairness/linked-capacity change below is an undeployed candidate. Automatic travel reporting remains a separate uninstalled candidate in PR53; production currently uses the last saved zone.
+Production worker22 uses approved original typed/Talk sources, fair owner rotation and checkpointed linked windows for oversized days. Normal inputs still use one model call. The original minute cron remains enabled; the owner's saved23:59 America/New_York schedule is unchanged. [Status](STATUS.md#hwmt-fairness-and-long-input-rollout) owns deployment and live proof; earlier short locked-phone tests remain historical evidence. Travel PR53 is separate and uninstalled; production uses the last saved zone.
 
 The combined native approval preserves an existing selected schedule; a new choice defaults to 23:59 in the user’s current time zone. [Approval contract](UNIFIED_APPROVAL.md).
 
@@ -22,7 +22,7 @@ Settings → AI usage has a daily local-clock picker, server-enable toggle and e
 
 A minute scheduler starts work near the selected time; network/provider latency affects completion. The phone need not be open. Data that has not reached Supabase cannot be analyzed remotely. The worker cannot know about an offline active conversation not yet represented in cloud. No reminder or notification is created. The existing 1,200-word floor is unchanged; backend ICU word segmentation and Foundation enumeration can differ for some languages.
 
-The new route is prospective from the activation day, not a paid historical sweep. It uses the canonical cloud session script and its recovery offset; no new caption/word rows are created. The fairness/capacity candidate replaces the old over-380,000-byte hold with lossless linked windows. Deployment status and explicit bounds are recorded below. The current phone-only runner retains its existing linked-batch behavior until backend handover. Existing locally analyzed/pending/review days are held for deliberate handover instead of being analyzed twice.
+The new route is prospective from the activation day, not a paid historical sweep. It uses the canonical cloud session script and its recovery offset; no new caption/word rows are created. Fairness/capacity processing replaces the old over-380,000-byte hold with lossless linked windows. Deployment status and explicit bounds are recorded below. The current phone-only runner retains its existing linked-batch behavior until backend handover. Existing locally analyzed/pending/review days are held for deliberate handover instead of being analyzed twice.
 
 ## Storage and relationships
 
@@ -67,7 +67,7 @@ The invoker RPCs need `service_role` SELECT on receipts; the additive migration 
 
 These changes require reviewed production migration **and** Edge worker deployment. Neither was performed for this review. Apply the migration first so existing leases are protected, then deploy the worker; inspect existing held jobs separately rather than automatically clearing source-review decisions. Rollback is to pause the runner and preserve jobs/results/receipts, not restore the known unsafe claim behavior. Physical closed-phone acceptance remains outstanding.
 
-## Fair scheduling and linked capacity — candidate
+## Fair scheduling and linked capacity
 
 `hwmt_fairness_capacity.sql` adds last-claim time and optional progress to existing private job rows. Claims rotate users by oldest attempt. Each server tick runs at most four independent claims concurrently; waiting work never invokes OpenAI, and one transport failure cannot cancel other users. A tick still has finite throughput; heavy demand can delay completion.
 
@@ -75,6 +75,6 @@ These changes require reviewed production migration **and** Edge worker deployme
 
 One call handles one piece. The service-only checkpoint freezes the source cohort, original plan digest, next piece and partial result in the job. It validates lease, consent, deletion, source/finding revision, consecutive progress and prior-piece prefix. Restart and lost acknowledgments resume the next confirmed piece; an unconfirmed paid call may repeat, so billing is not exactly once. New uploads wait for the frozen job. Changed sources/plans/results remain held; no silent restart or deletion. Finalization atomically retains the partial prefix, saves daily findings and completes the job, clearing only the redundant checkpoint copy. Partial results never replace the published daily result.
 
-Bounds remain explicit:380,000 serialized bytes per request,8 MiB of original text/20,000 dialogue runs per frozen job, and10,000 pieces maximum. Excessive metadata is held for review with originals/progress retained. Cross-window interpretation is less complete than full shared context; no unlimited-size or exact-completion-time promise. This is a candidate, not live behavior, until separately approved SQL and worker deployment.
+Bounds remain explicit:380,000 serialized bytes per request,8 MiB of original text/20,000 dialogue runs per frozen job, and10,000 pieces maximum. Excessive metadata is held for review with originals/progress retained. Cross-window interpretation is less complete than full shared context; no unlimited-size or exact-completion-time promise. The owner approved deployment; current delivery and proof are owned by [Status](STATUS.md#hwmt-fairness-and-long-input-rollout).
 
-Activation: pause/drain current cron, verify both live function fingerprints, apply the reviewed SQL transaction, deploy index/core/prompt/pagination with existing private authentication/project binding, then run hosted synthetic fairness/restart/parallel and real provider gates before resuming. The current app reads the existing batch format; no app runtime update is required. Rollback pauses processing and preserves sources/progress/results. Do not deploy an older worker/claim function or drop progress while continuations exist. No permanent source deletion is authorized.
+For a future reviewed activation: pause/drain current cron, verify both live function fingerprints, apply the reviewed SQL transaction, deploy index/core/prompt/pagination with existing private authentication/project binding, then run hosted synthetic fairness/restart/parallel and real provider gates before resuming. The current app reads the existing batch format; no app runtime update is required. Rollback pauses processing and preserves sources/progress/results. Do not deploy an older worker/claim function or drop progress while continuations exist. No permanent source deletion is authorized.
