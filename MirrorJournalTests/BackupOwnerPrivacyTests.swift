@@ -260,6 +260,39 @@ private final class PrivacyHTTP: URLProtocol {
         XCTAssertEqual(backup.hwmtSchedule?.minute_of_day, 617)
         XCTAssertEqual(PrivacyHTTP.scheduleEnableRequests, [true])
     }
+    func testManualSetupRetryConsumesRegistrationAndReopenPreservesPausedSchedule() async throws {
+        let (client, backup, db, defaults, transport, _) = try await fixture()
+        defer { PrivacyHTTP.failScheduleSave = false; transport.invalidateAndCancel() }
+        await backup.signOut()
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let consentURL = folder.appending(path: "consent.json")
+        backup.aiSharingConsent = AISharingConsent(url: consentURL)
+        backup.preparePreview()
+        await backup.beginRegistration(email: "synthetic@example.invalid", minute: 617, threshold: 1200)
+        PrivacyHTTP.failScheduleSave = true
+        await backup.verifyCode("123456", email: "synthetic@example.invalid")
+        XCTAssertTrue(backup.signedIn)
+        XCTAssertNotNil(backup.aiSharingConsent!.registrationApproval)
+        XCTAssertFalse(backup.enabled)
+
+        PrivacyHTTP.failScheduleSave = false
+        let completed = await backup.enableJournalServices(minute: 720, threshold: 1200)
+        XCTAssertTrue(completed, backup.journalSetupStatus ?? backup.status)
+        XCTAssertNil(backup.aiSharingConsent!.registrationApproval)
+        let paused = await backup.saveHWMTSchedule(enabled: false, minute: 800, threshold: 1200)
+        XCTAssertTrue(paused)
+        PrivacyHTTP.scheduleEnableRequests = []
+
+        let reopened = SupabaseBackup(defaults: defaults, client: client)
+        reopened.aiSharingConsent = AISharingConsent(url: consentURL)
+        XCTAssertNil(reopened.aiSharingConsent!.registrationApproval)
+        await reopened.configure(db)
+        XCTAssertTrue(reopened.signedIn)
+        XCTAssertTrue(PrivacyHTTP.scheduleEnableRequests.isEmpty)
+        XCTAssertEqual(reopened.hwmtSchedule?.enabled, false)
+        XCTAssertEqual(reopened.hwmtSchedule?.minute_of_day, 800)
+    }
     func testRegistrationDeclinedDuringAdmissionCannotFinishOrEnableServices() async throws {
         let (client, backup, db, defaults, transport, _) = try await fixture()
         defer { PrivacyHTTP.holdAdmission = false; PrivacyHTTP.releaseAdmission(); transport.invalidateAndCancel() }
@@ -487,6 +520,24 @@ private final class PrivacyHTTP: URLProtocol {
         XCTAssertFalse(reopened.canResumeJournalBackup)
         XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("sync_journal_records") || $0.hasSuffix("checkpoint_session_conversation") })
         XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<DailyEntry>()).first?.journal,entry.journal)
+    }
+
+    func testSetupCannotRegrantAfterWithdrawalDuringInitialAuth() async throws {
+        let (client, backup, _, _, transport, owner) = try await fixture()
+        defer { PrivacyHTTP.holdRefresh = false; PrivacyHTTP.releaseRefresh(); transport.invalidateAndCancel() }
+        backup.preparePreview()
+        try await session(client, owner: owner, expiresIn: 10)
+        PrivacyHTTP.holdRefresh = true
+        let setup = Task { await backup.enableJournalServices(minute: 617, threshold: 1200) }
+        try await waitFor { PrivacyHTTP.refreshPending }
+        _ = await backup.stopJournalAI()
+        PrivacyHTTP.holdRefresh = false; PrivacyHTTP.releaseRefresh()
+        let completed = await setup.value
+        XCTAssertFalse(completed)
+        try await waitFor { !backup.journalWithdrawalPending }
+        XCTAssertFalse(PrivacyHTTP.scheduleEnableRequests.contains(true))
+        XCTAssertFalse(backup.enabled)
+        XCTAssertFalse(backup.aiSharingConsent!.allowed)
     }
 
     func testDirectScheduleSaveCannotRegrantAfterWithdrawalDuringAuth() async throws {

@@ -51,6 +51,16 @@ private final class ConsentHTTP: URLProtocol {
         XCTAssertNil(consent.registrationApproval)
         XCTAssertNil(store().registrationApproval)
     }
+    func testLegacyDeviceApprovalCannotAuthorizeAIWithoutCombinedConsent() throws {
+        let consent = store()
+        consent.bind("device")
+        try consent.choose(true)
+        XCTAssertFalse(consent.allowed)
+        let reopened = AISharingConsent(url: url)
+        reopened.bind("device")
+        XCTAssertFalse(reopened.allowed)
+        XCTAssertThrowsError(try reopened.requirePermission())
+    }
     func testFreshDeniedAndExplicitChoiceSurvivesReopen() throws {
         let s = store(); XCTAssertFalse(s.allowed); XCTAssertThrowsError(try s.requirePermission())
         try s.choose(false); XCTAssertFalse(store().allowed)

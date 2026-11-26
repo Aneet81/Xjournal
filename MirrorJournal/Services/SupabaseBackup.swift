@@ -147,10 +147,7 @@ import Supabase
         do { try consent.choose(false, journalServices: true) }
         catch { journalSetupStatus = error.localizedDescription; return }
         preparePreview()
-        if await enableJournalServices(minute: approval.minute ?? 1439, threshold: approval.threshold ?? 1200) {
-            do { try consent.cancelRegistration() }
-            catch { journalSetupStatus = "Services enabled · setup confirmation needs retry" }
-        }
+        _ = await enableJournalServices(minute: approval.minute ?? 1439, threshold: approval.threshold ?? 1200)
     }
     func handle(_ url: URL) async {
         guard url.scheme == "journalvoice", url.host == "auth" else { return }
@@ -240,8 +237,13 @@ import Supabase
             }
         }
         let token = generation
+        let initialChoiceGeneration = consent.generation
         do {
             try await requireOwner(owner, token: token)
+            guard consent.generation == initialChoiceGeneration, !journalWithdrawalPending else {
+                journalSetupStatus = "Setup stopped · consent changed"
+                return false
+            }
             // Persist the accepted disclosure separately from active phone permission.
             if !consent.journalServicesAccepted { try consent.choose(false, journalServices: true) }
             let choiceGeneration = consent.generation
@@ -256,6 +258,12 @@ import Supabase
                 return false
             }
             try consent.choose(true, journalServices: true)
+            // Both automatic completion and the signed-in retry consume the matching approval.
+            // Finish this before yielding to sync, where the account or approval could change.
+            if let approval = consent.registrationApproval,
+               email.map(AISharingConsent.normalizedEmail) == approval.owner {
+                try consent.cancelRegistration()
+            }
             defaults.set(owner.uuidString, forKey: "supabase.localOwner")
             defaults.set(true, forKey: approvalKey)
             defaults.removeObject(forKey: withdrawalKey)
