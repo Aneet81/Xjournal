@@ -334,7 +334,7 @@ The app's filesystem-synchronized group previously treated the ignored owner arc
 | calendar | Month heading, Today, previous and next arrows, date buttons | Week/month display, size, visibility and placement. Both placements use the root calendar selection and journal entries. Date rating colors are fixed. |
 | rating | Rate Your Day | Visibility and placement of the current-day control. Yesterday’s rating retains its original eligibility. |
 | journal.height | Journal | Full content height. Its plus button retains the journal addition action. |
-| learned, tomorrow, right, wrong | Learned, Tomorrow, Things I did right, Things I did wrong | Show, hide, add back and rename. Each can move above or below another reflection card. Text and manual edits still use the same journal fields. |
+| learned, tomorrow, right, wrong | Learned, Tomorrow, Things I did right, Things I did wrong | Show, hide, add back and rename. Each can move between tabs or above or below another reflection card. Ordinal destinations follow the visible tab order. Text and manual edits still use the same journal fields. |
 
 Wake, Sleep, Rating, Study, Work, Reflection, history and all Settings destinations retain their existing actions. The calendar and Talk mic can move between tabs. Entry-bound text sections stay with the selected journal day.
 ## Lock Screen wake-up control

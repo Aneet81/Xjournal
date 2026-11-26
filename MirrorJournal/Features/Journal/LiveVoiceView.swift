@@ -31,9 +31,13 @@ struct LiveVoiceView: View {
         }
     }
 
+    private var showsReflections: Bool {
+        layout.displayed.cards.contains { layout.displayed.shows($0, in: .voice, original: .journal) }
+    }
+
     var body: some View {
         Group {
-            if layout.displayed.shows("calendar", in: .voice, original: .journal) {
+            if layout.displayed.shows("calendar", in: .voice, original: .journal) || showsReflections {
                 ScrollView { talkContent }
             } else { talkContent }
         }
@@ -70,6 +74,7 @@ struct LiveVoiceView: View {
                 }
             }
             TalkMicFeedback()
+            if showsReflections { TalkReflectionCards() }
             Spacer()
         }
         .padding(24).frame(maxWidth: .infinity)

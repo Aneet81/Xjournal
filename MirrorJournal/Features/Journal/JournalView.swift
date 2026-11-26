@@ -239,10 +239,36 @@ struct JournalCalendar: View {
     }
 }
 
+struct TalkReflectionCards: View {
+    @Environment(JournalCalendarSelection.self) private var selection
+    @Environment(PersonalLayoutStore.self) private var layout
+    @Query private var entries: [DailyEntry]
+    @State private var editing = false
+
+    var body: some View {
+        let day = DateKeys.dayKey(for: selection.date ?? .now)
+        if let entry = entries.first(where: { $0.dayKey == day }) {
+            InlineDayView(entry: entry, allowsEditing: editing, tab: .voice)
+            if DateEditPolicy.isEditable(dayKey: day) {
+                Button(editing ? "Done editing" : "Manual") { editing.toggle() }
+            }
+        } else {
+            ForEach(layout.displayed.cards.filter { layout.displayed.shows($0, in: .voice, original: .journal) }, id: \.self) { id in
+                VStack(alignment: .leading) {
+                    Text(layout.displayed.cardTitle(id, original: PersonalLayout.reflectionTitles[id] ?? id)).font(.headline)
+                    Text("No entry").foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding()
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+}
+
 private struct InlineDayView: View {
     @Environment(PersonalLayoutStore.self) private var layout
     @Bindable var entry: DailyEntry
     let allowsEditing: Bool
+    var tab: LayoutTab = .journal
     @Environment(\.modelContext) private var context
     @Environment(JournalPersistence.self) private var persistence
     @Environment(SupabaseBackup.self) private var backup
@@ -262,79 +288,81 @@ private struct InlineDayView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(entry.displayDate().formatted(date: .abbreviated, time: .omitted)).font(.headline)
-            HStack(alignment: .top, spacing: 5) {
-                time("Wake", field: "wake", path: \.wakeUp)
-                time("Sleep", field: "sleep", path: \.bedtime)
-                VStack(spacing: 4) {
-                    Text("Rating").font(.caption).foregroundStyle(.secondary)
-                    if editable {
-                        Button {
-                            showsRating.toggle()
-                            expandedTime = nil
-                        } label: {
+            if tab == .journal {
+                HStack(alignment: .top, spacing: 5) {
+                    time("Wake", field: "wake", path: \.wakeUp)
+                    time("Sleep", field: "sleep", path: \.bedtime)
+                    VStack(spacing: 4) {
+                        Text("Rating").font(.caption).foregroundStyle(.secondary)
+                        if editable {
+                            Button {
+                                showsRating.toggle()
+                                expandedTime = nil
+                            } label: {
+                                ratingValue
+                            }
+                            .buttonStyle(.plain).accessibilityIdentifier("inline-rating")
+                        } else {
                             ratingValue
                         }
-                        .buttonStyle(.plain).accessibilityIdentifier("inline-rating")
-                    } else {
-                        ratingValue
+                    }.frame(maxWidth: .infinity)
+                }
+                if let expandedTime {
+                    DatePicker("Time", selection: $timeDraft, displayedComponents: .hourAndMinute)
+                        .datePickerStyle(.wheel).labelsHidden().frame(height: 120).clipped()
+                    HStack {
+                        Button("Cancel") { self.expandedTime = nil; saveError = nil }
+                        Spacer()
+                        Button("Save") {
+                            if ManualJournalEdit.saveTime(EntryValueFormatter.timeString(from: timeDraft),
+                                wake: expandedTime == "wake", entry: entry, save: { persistence.save(context) }) {
+                                AppDiagnostics.shared.record(expandedTime == "wake" ? .wakeTimeSaved : .sleepTimeSaved, context: AppDiagnostics.shared.context())
+                                self.expandedTime = nil; saveError = nil
+                                feedback.show(.timeSaved)
+                                Task { await backup.sync() }
+                            } else { saveError = persistence.errorMessage ?? "This time could not be saved."; feedback.show(.saveFailed) }
+                        }.accessibilityIdentifier("save-time")
                     }
-                }.frame(maxWidth: .infinity)
-            }
-            if let expandedTime {
-                DatePicker("Time", selection: $timeDraft, displayedComponents: .hourAndMinute)
-                    .datePickerStyle(.wheel).labelsHidden().frame(height: 120).clipped()
-                HStack {
-                    Button("Cancel") { self.expandedTime = nil; saveError = nil }
-                    Spacer()
-                    Button("Save") {
-                        if ManualJournalEdit.saveTime(EntryValueFormatter.timeString(from: timeDraft),
-                            wake: expandedTime == "wake", entry: entry, save: { persistence.save(context) }) {
-                            AppDiagnostics.shared.record(expandedTime == "wake" ? .wakeTimeSaved : .sleepTimeSaved, context: AppDiagnostics.shared.context())
-                            self.expandedTime = nil; saveError = nil
-                            feedback.show(.timeSaved)
-                            Task { await backup.sync() }
-                        } else { saveError = persistence.errorMessage ?? "This time could not be saved."; feedback.show(.saveFailed) }
-                    }.accessibilityIdentifier("save-time")
                 }
-            }
-            if let saveError { Text(saveError).font(.caption).foregroundStyle(.red) }
-            if entry.typedOrganizationData != nil, (try? TypedJournalOrganization.state(entry)) == nil {
-                Text("Organization needs review · your text is saved").font(.caption).foregroundStyle(.secondary)
-            }
-            if let jobs=try? TypedJournalOrganization.state(entry).jobs, !jobs.isEmpty {
-                Text(jobs.contains(where:{$0.held}) ? "Text changed · organization kept for review" : (!consent.allowed ? "Text saved · allow OpenAI sharing in Settings to organize" : "Text saved · organization pending")).font(.caption).foregroundStyle(.secondary)
-                if jobs.contains(where:{!$0.held && $0.attempts>=3}), let owner=backup.profileScope {
-                    Button("Retry organization") {
-                        Task {
-                            do {try TypedJournalOrganization.retry(entry:entry,owner:owner,context:context);await pumpTypedOrganization()}
-                            catch {saveError="Couldn’t resume organization. Your text is saved."}
-                        }
-                    }.font(.caption).disabled(voice.isActive || voice.isProcessing)
+                if let saveError { Text(saveError).font(.caption).foregroundStyle(.red) }
+                if entry.typedOrganizationData != nil, (try? TypedJournalOrganization.state(entry)) == nil {
+                    Text("Organization needs review · your text is saved").font(.caption).foregroundStyle(.secondary)
                 }
-            }
+                if let jobs=try? TypedJournalOrganization.state(entry).jobs, !jobs.isEmpty {
+                    Text(jobs.contains(where:{$0.held}) ? "Text changed · organization kept for review" : (!consent.allowed ? "Text saved · allow OpenAI sharing in Settings to organize" : "Text saved · organization pending")).font(.caption).foregroundStyle(.secondary)
+                    if jobs.contains(where:{!$0.held && $0.attempts>=3}), let owner=backup.profileScope {
+                        Button("Retry organization") {
+                            Task {
+                                do {try TypedJournalOrganization.retry(entry:entry,owner:owner,context:context);await pumpTypedOrganization()}
+                                catch {saveError="Couldn’t resume organization. Your text is saved."}
+                            }
+                        }.font(.caption).disabled(voice.isActive || voice.isProcessing)
+                    }
+                }
 
-            if showsRating && editable {
-                Picker(
-                    "Rating",
-                    selection: Binding(
-                        get: { entry.rating ?? 0 },
-                        set: {
-                            guard DateEditPolicy.isEditable(dayKey: entry.dayKey) else { return }
-                            guard ManualJournalEdit.recordEdit("rating",entry:entry) else {return}
-                            entry.ratingNumber = nil
-                            entry.rating = $0 == 0 ? nil : $0
-                            changed()
-                        })
-                ) {
-                    Text("—").tag(0)
-                    ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
-                }.pickerStyle(.segmented).accessibilityIdentifier("rating-picker")
+                if showsRating && editable {
+                    Picker(
+                        "Rating",
+                        selection: Binding(
+                            get: { entry.rating ?? 0 },
+                            set: {
+                                guard DateEditPolicy.isEditable(dayKey: entry.dayKey) else { return }
+                                guard ManualJournalEdit.recordEdit("rating",entry:entry) else {return}
+                                entry.ratingNumber = nil
+                                entry.rating = $0 == 0 ? nil : $0
+                                changed()
+                            })
+                    ) {
+                        Text("—").tag(0)
+                        ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
+                    }.pickerStyle(.segmented).accessibilityIdentifier("rating-picker")
+                }
+                HStack(spacing: 5) {
+                    hours("Study", path: \.studyHours)
+                    hours("Work", path: \.workHours)
+                }
+                section("Journal", path: \.journal, height: layout.displayed.option("journal.height") == "full" ? nil : 220)
             }
-            HStack(spacing: 5) {
-                hours("Study", path: \.studyHours)
-                hours("Work", path: \.workHours)
-            }
-            section("Journal", path: \.journal, height: layout.displayed.option("journal.height") == "full" ? nil : 220)
             ForEach(cardRows, id: \.self) { row in
                 HStack(alignment: .top, spacing: 5) {
                     ForEach(row, id: \.self) { id in reflectionCard(id) }
@@ -411,7 +439,7 @@ private struct InlineDayView: View {
     }
 
     private var cardRows: [[String]] {
-        let visible = layout.displayed.cards.filter { layout.displayed.option($0 + ".visible") != "hidden" }
+        let visible = layout.displayed.cards.filter { layout.displayed.shows($0, in: tab, original: .journal) }
         return stride(from: 0, to: visible.count, by: 2).map { Array(visible[$0..<min($0 + 2, visible.count)]) }
     }
 

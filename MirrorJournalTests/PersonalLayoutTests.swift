@@ -2,6 +2,14 @@ import XCTest
 @testable import MirrorJournal
 
 final class PersonalLayoutTests: XCTestCase {
+    func testMoveForTomorrowToFirstTabUsesCurrentOrder() throws {
+        var layout = try LayoutRequest.parse("move the for tommorow to first tab..", current: PersonalLayout())
+        XCTAssertTrue(layout.shows("tomorrow", in: .voice, original: .journal))
+        layout.set("first", "journal")
+        layout = try LayoutRequest.parse("Please bring my For Tomorrow card onto the 1st tab", current: layout)
+        XCTAssertTrue(layout.shows("tomorrow", in: .journal, original: .journal))
+    }
+
     @MainActor func testConflictingDeviceEditKeepsWinnerAndCanUndoDisplacedRevision() async throws {
         let id = UUID()
         let first = PersonalLayoutStore(directory: .temporaryDirectory.appending(path: UUID().uuidString))

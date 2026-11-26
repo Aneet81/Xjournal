@@ -37,70 +37,53 @@ struct ConnectionSettingsView: View {
 struct MyUISettingsView: View {
     @Environment(PersonalLayoutStore.self) private var layout
     @State private var problem: String?
-    private struct Match {
-        let title: String
-        let icon: String?
-        let example: String
-    }
-    private var matches: [Match] {
-        let all = [Match(title: "Let’s Talk", icon: "waveform", example: "Open Talk first"),
-                   Match(title: "Today’s Journal", icon: "calendar", example: "Open Journal first"),
-                   Match(title: "Talk microphone", icon: "mic.fill", example: "Make my mic green"),
-                   Match(title: "Calendar", icon: "calendar", example: "Show only this week"),
-                   Match(title: "Learned", icon: nil, example: "Hide What I Learned Today"),
-                   Match(title: "Tomorrow", icon: nil, example: "Move Tomorrow above Learned")]
-        let tokens = layout.request.lowercased().split { !$0.isLetter }.filter { $0.count > 2 }
-        let found = all.filter { item in tokens.contains { item.title.lowercased().contains($0) } }
-        return found.isEmpty ? all : found
-    }
+    @FocusState private var composing: Bool
     var body: some View {
         @Bindable var layout = layout
-        Form {
+        VStack(spacing: 22) {
+            Spacer()
             if layout.available {
-                TextField("What would you like to change?", text: $layout.request, axis: .vertical)
-                Button("Update my UI") {
-                    do {
-                        let proposal = try LayoutRequest.parse(layout.request, current: layout.displayed)
-                        problem = nil
-                        layout.preview(proposal)
-                    } catch { problem = error.localizedDescription }
-                }.disabled(layout.request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if let problem {
-                    Text(problem)
-                    ForEach(matches, id: \.title) { match in
-                        Button {
-                            layout.request = match.example
-                            self.problem = nil
-                        } label: {
-                            if let icon = match.icon { Label(match.title, systemImage: icon) }
-                            else { Text(match.title) }
-                        }
+                Text("How would you like to change your app?")
+                    .font(.title2).multilineTextAlignment(.center)
+                HStack(alignment: .bottom) {
+                    TextField("Describe your change", text: $layout.request, axis: .vertical)
+                        .lineLimit(1...5).focused($composing).autocorrectionDisabled()
+                        .frame(minHeight: 44)
+                    Button {
+                        do {
+                            let proposal = try LayoutRequest.parse(layout.request, current: layout.displayed)
+                            problem = nil
+                            layout.preview(proposal)
+                        } catch { problem = error.localizedDescription }
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.largeTitle)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
+                    .accessibilityLabel("Update my UI")
+                    .disabled(layout.request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                if layout.canUndo { Button("Undo last change") { layout.undo() } }
-                Button("Reset to original layout") { layout.preview(PersonalLayout()) }
-                NavigationLink("Supported changes and examples") {
-                    List {
-                        Text("Make my mic green and add a subtle effect")
-                        Text("Set my microphone to purple")
-                        Text("Make the Talk button blue")
-                        Text("Open Journal first")
-                        Text("Hide Talk")
-                        Text("Put Journal first")
-                        Text("Move the mic to Journal")
-                        Text("Put the calendar in Let’s Talk")
-                        Text("Align the mic left")
-                        Text("Make my tabs purple")
-                        Text("Show only this week")
-                        Text("Make the calendar bigger")
-                        Text("Show my full journal")
-                        Text("Hide What I Learned Today")
-                        Text("Rename Learned to What I Learned Today")
-                        Text("Move Tomorrow above Learned")
-                        Text("Reset my UI")
-                    }.navigationTitle("Supported changes")
-                }
+                .padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 26))
+                if let problem { Text(problem).font(.callout).foregroundStyle(.secondary) }
             } else { Text("Sign in to personalize your layout.") }
-        }.navigationTitle("My UI")
+            Spacer()
+        }
+        .padding().navigationTitle("My UI").navigationBarTitleDisplayMode(.inline)
+        .onAppear { composing = layout.available }
+        .toolbar {
+            if layout.canUndo {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { layout.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .accessibilityLabel("Undo last change")
+                }
+            }
+            if layout.available {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Reset to original layout") { layout.preview(PersonalLayout()) }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("Layout options")
+                }
+            }
+        }
     }
 }

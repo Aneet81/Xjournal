@@ -98,7 +98,7 @@ final class PersonalLayoutStore {
         guard let draft else { return nil }
         let changed = Set((draft.settings ?? [:]).keys).filter { draft.option($0) != record.applied.option($0) }
         if changed.contains("opening") { return draft.opening }
-        for (id, original): (String, LayoutTab) in [("mic", .voice), ("calendar", .journal), ("rating", .voice)] {
+        for (id, original): (String, LayoutTab) in [("mic", .voice), ("calendar", .journal), ("rating", .voice)] + PersonalLayout.defaultCards.map({ ($0, LayoutTab.journal) }) {
             if changed.contains(where: { $0.hasPrefix(id + ".") }) || (id == "mic" && draft.micAccent != record.applied.micAccent) {
                 let tab = draft.option(id + ".tab").flatMap(LayoutTab.init) ?? original
                 return draft.tabs.contains(tab) ? tab : draft.opening
@@ -176,6 +176,7 @@ extension PersonalLayout {
     mutating func set(_ key: String, _ value: String) {
         settings = (settings ?? [:]).merging([key: value]) { _, new in new }
     }
+    static let reflectionTitles = ["learned": "Learned", "tomorrow": "Tomorrow", "right": "Things I did right", "wrong": "Things I did wrong"]
     static let defaultCards = ["learned", "tomorrow", "right", "wrong"]
     var cards: [String] {
         let proposed = option("cards.order")?.split(separator: ",").map(String.init) ?? []

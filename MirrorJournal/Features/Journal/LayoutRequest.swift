@@ -9,6 +9,7 @@ enum LayoutRequest {
         if ["reset", "reset my ui", "restore original layout"].contains(text) { return PersonalLayout() }
         let targets = ["mic", "microphone", "talk button"]
         var layout = current
+        if let moved = moveComponent(words, current: current) { return moved }
         if let control = parseControl(text, current: layout) { return control }
         for target in targets {
             for accent in MicAccent.allCases {
@@ -28,6 +29,45 @@ enum LayoutRequest {
             }
         }
         throw Unsupported(words: Set(words))
+    }
+
+    private static func moveComponent(_ words: [String], current: PersonalLayout) -> PersonalLayout? {
+        guard let verb = words.firstIndex(where: { ["move", "put", "place", "bring", "shift"].contains($0) }),
+              let divider = words.indices.first(where: { $0 > verb && ["to", "in", "into", "on", "onto"].contains(words[$0]) }) else { return nil }
+        let fillers = ["the", "my", "card", "section", "tab", "please"]
+        func phrase(_ slice: ArraySlice<String>) -> String {
+            slice.filter { !fillers.contains($0) }.joined(separator: " ")
+        }
+        let target = phrase(words[(verb + 1)..<divider])
+        let destination = phrase(words[(divider + 1)...])
+        let tab: LayoutTab?
+        switch destination {
+        case "first", "1st": tab = current.tabs.first
+        case "second", "2nd": tab = current.tabs.dropFirst().first
+        case "talk", "lets talk", "let s talk": tab = .voice
+        case "journal", "today s journal", "todays journal": tab = .journal
+        default: return nil
+        }
+        let aliases = ["tomorrow": "tomorrow", "for tomorrow": "tomorrow",
+                       "learned": "learned", "what i learned today": "learned",
+                       "things i did right": "right", "things i did wrong": "wrong",
+                       "mic": "mic", "microphone": "mic", "talk button": "mic", "calendar": "calendar", "rating": "rating"]
+        var names = aliases.map { (name: $0.key, id: $0.value) }
+        for id in PersonalLayout.defaultCards {
+            if let title = current.option(id + ".title") {
+                names.append((title.lowercased(), id))
+            }
+        }
+        let exact = names.filter { $0.name == target }
+        let candidates = exact.isEmpty ? names.filter {
+            // Allow a missing, extra or transposed letter in a longer card name.
+            target.count >= 5 && $0.name.count >= 5 && target.difference(from: $0.name).count <= 2
+        } : exact
+        let ids = Set(candidates.map(\.id))
+        guard ids.count == 1, let id = ids.first, let tab else { return nil }
+        var result = current
+        result.set(id + ".tab", tab.rawValue)
+        return result
     }
 
     private static func parseControl(_ text: String, current: PersonalLayout) -> PersonalLayout? {
@@ -106,7 +146,7 @@ enum LayoutRequest {
                 return "Choose original, green, blue, or purple for the Talk microphone. Try “Make my mic green” or “Move the mic to Journal.”"
             }
             if words.contains("calendar") { return "For Calendar, try “Show only this week,” “Make the calendar bigger,” or “Put the calendar in Let’s Talk.”" }
-            return "Choose a control from the matches below, or open Supported changes and examples."
+            return "Which part of the app would you like to change, and where should it go?"
         }
     }
 }
