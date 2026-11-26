@@ -57,7 +57,7 @@ export async function prepare(claim) {
   if(state.owner.toLowerCase()!==`account:${job.user_id}`)throw new Held('owner_mismatch');
   const prior=state.batches.filter(b=>b.epoch===state.displayEpoch).flatMap(b=>b.findings);
   const replaced=new Set(prior.flatMap(x=>x.replaces)); const active=prior.filter(x=>!replaced.has(x.id));
-  const evidence={type:'object',additionalProperties:false,properties:{sourceID:{type:'string'},quote:{type:'string'}},required:['sourceID','quote']};
+  const evidence={type:'object',additionalProperties:false,properties:{sourceID:{type:'string',enum:excerpts.filter(x=>x.source.speaker==='user').map(x=>x.sourceID)}},required:['sourceID']};
   const item={type:'object',additionalProperties:false,properties:{pillar:{type:'string',enum:['health','wealth','mood','time','connection']},text:{type:'string'},evidence:{type:'array',items:evidence},replaces:{type:'array',items:{type:'string'}}},required:['pillar','text','evidence','replaces']};
   const body={model:'gpt-6-luna',store:false,reasoning:{effort:'low'},max_output_tokens:3000,
     instructions:HWMT_SYSTEM_PROMPT+'\n\n'+HWMT_RESPONSE_RULES,
@@ -70,12 +70,16 @@ export function commit(claim, prepared, answer, date=new Date()) {
   if(!answer||!Array.isArray(answer.findings)||answer.findings.length>16)throw new Held('invalid_output');
   const findings=answer.findings.map((f,i)=>{
     if(!['health','wealth','mood','time','connection'].includes(f.pillar)||typeof f.text!=='string'||!f.text.trim()||encoder.encode(f.text).length>2000||!Array.isArray(f.evidence)||!f.evidence.length||f.evidence.length>8||!Array.isArray(f.replaces))throw new Held('invalid_output');
-    for(const e of f.evidence) {
+    const resolvedEvidence=f.evidence.map(e=>{
       const x=prepared.excerpts.find(x=>x.sourceID===e.sourceID);
-      if(!x||x.source.speaker!=='user'||typeof e.quote!=='string'||!e.quote.trim()||!x.text.includes(e.quote))throw new Held('invalid_evidence');
-    }
+      if(!x)throw new Held(`invalid_evidence_${f.pillar}_unknown_source`);
+      if(x.source.speaker!=='user')throw new Held(`invalid_evidence_${f.pillar}_assistant_source`);
+      if(e.quote!==undefined && (typeof e.quote!=='string'||!e.quote.trim()))throw new Held(`invalid_evidence_${f.pillar}_missing_quote`);
+      if(e.quote!==undefined && !x.text.includes(e.quote))throw new Held(`invalid_evidence_${f.pillar}_quote_mismatch`);
+      return {sourceID:x.sourceID,quote:e.quote??x.text};
+    });
     if(new Set(f.replaces).size!==f.replaces.length||f.replaces.some(id=>!prepared.active.some(p=>p.id===id&&p.pillar===f.pillar)))throw new Held('invalid_replacement');
-    return {...f,id:`${claim.job.id}:${i}`};
+    return {...f,evidence:resolvedEvidence,id:`${claim.job.id}:${i}`};
   });
   if(findings.filter(f=>f.pillar==='connection').length>1)throw new Held('invalid_connection');
   const state=structuredClone(prepared.state);

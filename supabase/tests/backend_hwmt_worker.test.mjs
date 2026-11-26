@@ -72,3 +72,46 @@ test('typed threshold, mixed accumulation, invalid typed IDs and one Connection 
  const mixed=make(false);mixed.sessions[0].payload.transcript='User: '+ 'spoken '.repeat(600);mixed.typedJournal=[{id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',text:'typed '.repeat(600),createdAt:12}];
  assert.equal((await prepare(mixed)).words,1200);assert.equal((await prepare(mixed)).eligible,true);
 });
+
+test('evidence failures identify rule and section without storing source words',async()=>{
+ const c=make(),p=await prepare(c);
+ for(const [sourceID,quote,reason] of [
+  ['unknown','I walked','unknown_source'],
+  [p.excerpts[1].sourceID,'Did that help?','assistant_source'],
+  [p.excerpts[0].sourceID,'','missing_quote'],
+  [p.excerpts[0].sourceID,'I never said this.','quote_mismatch']]) {
+  assert.throws(()=>commit(c,p,{findings:[{pillar:'health',text:'Synthetic.',evidence:[{sourceID,quote}],replaces:[]}]}),{message:'invalid_evidence_health_'+reason});
+  assert.equal(p.state.batches.length,0);
+ }
+});
+
+test('strict model schema permits only actual user evidence references',async()=>{
+ const p=await prepare(make());
+ const allowed=p.body.text.format.schema.properties.findings.items.properties.evidence.items.properties.sourceID.enum;
+ assert.deepEqual(allowed,p.excerpts.filter(x=>x.source.speaker==='user').map(x=>x.sourceID));
+ assert(!allowed.includes(p.excerpts[1].sourceID));
+ assert(!allowed.includes('unknown'));
+});
+
+test('model selects user passages and server copies exact evidence without another call',async()=>{
+ const c=make();c.sessions[0].payload.transcript='User: I walked.  I walked.\nI felt calm — really calm.\nAssistant: Good.';
+ const p=await prepare(c);const user=p.excerpts[0];
+ const schema=p.body.text.format.schema.properties.findings.items.properties.evidence.items;
+ assert.deepEqual(schema.required,['sourceID']);assert.equal(schema.properties.quote,undefined);
+ const answer={findings:[{pillar:'mood',text:'The user reported feeling calm.',evidence:[{sourceID:user.sourceID}],replaces:[]}]};
+ const one=commit(c,p,answer);const two=commit(c,p,answer);
+ assert.equal(one.hwmt.batches[0].findings[0].evidence[0].quote,user.text);
+ assert.equal(two.hwmt.batches.length,1);assert.equal(p.state.batches.length,0);
+ assert.throws(()=>commit(c,p,{findings:[{...answer.findings[0],evidence:[{sourceID:p.excerpts[1].sourceID}]}]}),/assistant_source/);
+});
+
+test('one provider call saves selected original evidence through normal worker path',async()=>{
+ const c=make(),p=await prepare(c);let calls=0,saved;
+ const result=await runOne({rpc:async(name,args)=>{
+  if(name==='claim_hwmt_backend')return c;
+  if(name==='finish_hwmt_backend')saved=args;
+  return true;
+ },respond:async()=>{calls++;return {findings:[{pillar:'health',text:'A walk was reported.',evidence:[{sourceID:p.excerpts[0].sourceID}],replaces:[]}]};}});
+ assert.equal(calls,1);assert.equal(result.state,'complete');
+ assert.equal(saved.p_payload.hwmt.batches[0].findings[0].evidence[0].quote,p.excerpts[0].text);
+});
