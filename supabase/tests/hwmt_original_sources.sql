@@ -1,4 +1,4 @@
--- Synthetic disposable-database tests only. No provider or hosted data.
+-- Synthetic rollback-only database tests. No provider call or persistent user data.
 begin;
 insert into auth.users(id,email,email_confirmed_at) values('77777777-7777-4777-8777-777777777777','hwmt-typed@example.invalid',now());
 insert into journal_private.owner_emails values('hwmt-typed@example.invalid');
@@ -29,7 +29,7 @@ do $$declare c jsonb; c2 jsonb; p jsonb; j public.hwmt_backend_jobs;begin
   update public.journal_entries set payload=payload-'typedSources' where user_id='77777777-7777-4777-8777-777777777777';
   raise exception 'Old client stripped original source';
  exception when check_violation then null;end;
- insert into journal_internal.day_deletions(user_id,day_key,deleted,generation) values('77777777-7777-4777-8777-777777777777',current_date,true,1);
+ insert into journal_internal.day_deletions(user_id,day_key,deleted,generation,request_id) values('77777777-7777-4777-8777-777777777777',current_date,true,1,gen_random_uuid());
  if public.hwmt_deletion_job_current('77777777-7777-4777-8777-777777777777',c2#>>'{job,id}',(c2#>>'{job,lease}')::uuid,0) then raise exception 'Deletion boundary bypassed';end if;
  if public.finish_hwmt_backend('77777777-7777-4777-8777-777777777777',c2#>>'{job,id}',(c2#>>'{job,lease}')::uuid,'complete',p) then raise exception 'Deleted day completed';end if;
 end $$;

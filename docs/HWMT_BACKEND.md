@@ -4,7 +4,7 @@
 
 ## Current stage
 
-Delivery state belongs to [Status](STATUS.md#hwmt-full-original-source-candidate). Read-only inspection on November 26 found worker v17 and consent/deletion-aware claim/finish functions deployed. The older v1/build18 narrative was historical and no longer described production. The full-original-source change below is a local candidate, not deployed. Closed-phone selected-time acceptance remains open.
+Delivery state belongs to [Status](STATUS.md#hwmt-full-original-source-candidate). Read-only inspection on November 26 found worker v17 and consent/deletion-aware claim/finish functions deployed. The older v1/build18 narrative was historical and no longer described production. The original-source SQL and worker v18 are now deployed under explicit owner approval; delivery/acceptance details are in Status. Closed-phone selected-time acceptance remains open.
 
 The combined native approval preserves an existing selected schedule; a new choice defaults to 23:59 in the user’s current time zone. [Approval contract](UNIFIED_APPROVAL.md).
 
@@ -14,7 +14,7 @@ Every eligible backend request uses one Responses call: the complete owner guide
 
 Original typed Journal additions are saved with their organization job, backed up in `journal_entries.payload.typedSources`, and restored unchanged. Explicit yesterday Save captures its persisted snapshot once per saved version. Other manual-field entries are not independently enrolled as typed Journal sources. Old organized journals cannot prove original input and are not silently backfilled. The client must be updated before the backend emits Connection; older clients cannot validate that result kind. The phone-only legacy HWMT request retains its existing four-area schema/prompt.
 
-The reviewed candidate `supabase/operations/hwmt_original_sources.sql` extends the actual hosted privacy baseline, checks its function fingerprints, preserves consent/deletion/source-revision guards, and adds only typed-source receipts to existing jobs. It is deliberately outside automatic migrations: do not deploy it to a baseline that fails preflight. Sources are immutable, ordered additions; new additions after a lease are processed later. Existing Talk-only fingerprints remain unchanged. Source/finding changes still hold unsafe results instead of overwriting them.
+The reviewed candidate `supabase/operations/hwmt_original_sources.sql` extends the actual hosted privacy baseline, checks its function fingerprints, preserves consent/deletion/source-revision guards, and adds only typed-source receipts to existing jobs. It remains outside automatic migrations and was applied through the reviewed deployment; do not reapply or deploy it to a baseline that fails preflight. Sources are immutable, ordered additions; new additions after a lease are processed later. Existing Talk-only fingerprints remain unchanged. Source/finding changes still hold unsafe results instead of overwriting them.
 
 ## Runtime and user control
 
