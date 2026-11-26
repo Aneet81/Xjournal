@@ -69,6 +69,12 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         result.mainContext.autosaveEnabled = false
         return result
     }
+    private func approveCombinedServices(_ backup: SupabaseBackup) throws {
+        guard backup.signedIn else { return }
+        let consent = AISharingConsent(url:try directory().appending(path:"consent.json"))
+        backup.aiSharingConsent = consent
+        try consent.choose(true,journalServices:true)
+    }
     private func defaults(_ owner: UUID) throws -> UserDefaults {
         let name = "journal.native." + UUID().uuidString; suites.append(name)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -107,7 +113,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
             let sdk = client(fixture, storageURL: directory.appending(path: "auth.json"))
             try await authorize(sdk, fixture: fixture)
             let backup = SupabaseBackup(defaults: settings, client: sdk)
-            await backup.configure(try database())
+            await backup.configure(try database()); try approveCombinedServices(backup)
             XCTAssertEqual(backup.layoutOwner, fixture.ownerID)
             return backup
         }
@@ -167,7 +173,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let fixture=try fixture(),folder=try directory(),db=try database()
         let sdk=client(fixture,storageURL:folder.appending(path:"profile-auth.json"));try await authorize(sdk,fixture:fixture)
         let settings=try defaults(fixture.ownerID),backup=SupabaseBackup(defaults:settings,client:sdk)
-        await backup.configure(db)
+        await backup.configure(db); try approveCombinedServices(backup)
         let local=PersonalProfileStore(directory:folder.appending(path:"profile"))
         local.configure(container:db,scope:{backup.profileScope});backup.profile=local
         try local.setAutomaticEnabled(false)
@@ -182,10 +188,10 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         XCTAssertEqual(try SupabaseRecord(table:"profile_decisions",record_key:"profile",payload:stored.payload).decode(PersonalProfileStore.DecisionBackup.self),initial)
         // Lose the local acknowledgement, reopen, and retry without advancing cloud revision.
         settings.removeObject(forKey:"supabase.receipts."+fixture.ownerID.uuidString)
-        let reopened=SupabaseBackup(defaults:settings,client:sdk);reopened.profile=local;await reopened.configure(db);await reopened.sync()
+        let reopened=SupabaseBackup(defaults:settings,client:sdk);reopened.profile=local;await reopened.configure(db); try approveCombinedServices(reopened);await reopened.sync()
         stored=try await read();XCTAssertEqual(stored.revision,1)
         let freshDB=try database(),freshSettings=try defaults(fixture.ownerID)
-        let fresh=SupabaseBackup(defaults:freshSettings,client:sdk);await fresh.configure(freshDB)
+        let fresh=SupabaseBackup(defaults:freshSettings,client:sdk);await fresh.configure(freshDB); try approveCombinedServices(fresh)
         let restored=PersonalProfileStore(directory:folder.appending(path:"restored-profile"))
         restored.configure(container:freshDB,scope:{fresh.profileScope});fresh.profile=restored
         await fresh.restoreProfileDecisions();XCTAssertEqual(try restored.decisionBackup(),initial)
@@ -209,7 +215,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let authURL = folder.appending(path: "topic-auth.json")
         let sdk = client(fixture, storageURL: authURL); try await authorize(sdk, fixture: fixture)
         let backup = SupabaseBackup(defaults: try defaults(fixture.ownerID), client: sdk)
-        await backup.configure(db)
+        await backup.configure(db); try approveCombinedServices(backup)
         XCTAssertTrue(backup.signedIn)
         struct Key: Decodable { let record_key: String }
         let rows: [Key] = try await sdk.from("journal_entries").select("record_key")
@@ -249,7 +255,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         XCTAssertEqual(result, repeated); XCTAssertEqual(beforeRepeat, afterRepeat)
         let reloadedSDK = client(fixture, storageURL: authURL)
         let reloadedBackup = SupabaseBackup(defaults: try defaults(fixture.ownerID), client: reloadedSDK)
-        await reloadedBackup.configure(try database())
+        await reloadedBackup.configure(try database()); try approveCombinedServices(reloadedBackup)
         let reloadedDays = try await reloadedBackup.searchTopicDays(query)
         XCTAssertEqual(reloadedDays, days)
         let fullDay = try await reloadedBackup.readDayMemory(separate.dayKey)
@@ -306,7 +312,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         _ = try XCTUnwrap(before.first)
         try capture.completeTranscriptRecovery(sessionID: id, append: .init(operationID: UUID(), text: "Recovered synthetic words. Recovered synthetic words."))
         let expected = try capture.transcriptPackage(sessionID: id)
-        let backup = SupabaseBackup(defaults: try defaults(f.ownerID), client: sdk); backup.turnCapture = capture; await backup.configure(db)
+        let backup = SupabaseBackup(defaults: try defaults(f.ownerID), client: sdk); backup.turnCapture = capture; await backup.configure(db); try approveCombinedServices(backup)
         await backup.syncTurnCheckpoints()
         XCTAssertFalse(capture.hasServerRecoveryHold(sessionID: id), backup.status)
         XCTAssertTrue(capture.transcriptAcknowledged(sessionID: id, revision: expected.revision), capture.syncError ?? "Missing exact acknowledgment")
@@ -326,7 +332,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         try await authorize(sdk, fixture: fixture)
         let settings = try defaults(fixture.ownerID), captureFolder = folder.appending(path: "capture")
         var capture = ConversationTurnCapture(enabled: true, directory: captureFolder)
-        let backup = SupabaseBackup(defaults: settings, client: sdk); backup.turnCapture = capture; await backup.configure(db)
+        let backup = SupabaseBackup(defaults: settings, client: sdk); backup.turnCapture = capture; await backup.configure(db); try approveCombinedServices(backup)
         let date = Date.now, talk = VoiceConversation(date: date); talk.isJournalSession = true
         db.mainContext.insert(talk); try db.mainContext.save()
         let day = try VoiceConversationStore.resolveDayKey(for: talk, context: db.mainContext)
@@ -458,7 +464,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let backup = SupabaseBackup(defaults: defaults, client: sdk)
         let captureFolder = folder.appending(path: "capture")
         let capture = ConversationTurnCapture(enabled: true, directory: captureFolder)
-        backup.turnCapture = capture; await backup.configure(db)
+        backup.turnCapture = capture; await backup.configure(db); try approveCombinedServices(backup)
         XCTAssertTrue(backup.enabled); XCTAssertTrue(backup.signedIn)
         let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-04-12T16:00:00Z"))
         let talk = VoiceConversation(date: date); talk.isJournalSession = true
@@ -530,7 +536,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
     func testNarrowDayReviewUsesRealSDKDespiteUnrelatedFullRestoreConflict() async throws {
         let fixture = try fixture(), folder = try directory(), db = try database()
         let sdk = client(fixture, storageURL: folder.appending(path: "auth.json")); try await authorize(sdk, fixture: fixture)
-        let backup = SupabaseBackup(defaults: try defaults(fixture.ownerID), client: sdk); await backup.configure(db)
+        let backup = SupabaseBackup(defaults: try defaults(fixture.ownerID), client: sdk); await backup.configure(db); try approveCombinedServices(backup)
         struct Key: Decodable { var record_key: String }
         let existing: [Key] = try await sdk.from("journal_entries").select("record_key")
             .eq("user_id", value: fixture.ownerID.uuidString).execute().value
@@ -602,7 +608,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
             let defaults = try defaults(fixture.ownerID)
             let captureURL = folder.appending(path: "capture")
             let capture = ConversationTurnCapture(enabled: true, directory: captureURL)
-            let backup = SupabaseBackup(defaults: defaults, client: sdk); backup.turnCapture = capture; await backup.configure(db)
+            let backup = SupabaseBackup(defaults: defaults, client: sdk); backup.turnCapture = capture; await backup.configure(db); try approveCombinedServices(backup)
             var date = try XCTUnwrap(ISO8601DateFormatter().date(from: racing ? "1997-02-03T16:00:00Z" : "1998-02-03T16:00:00Z"))
             if racing {
                 struct Key: Decodable { var record_key: String }
@@ -764,7 +770,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
             let reopened = ConversationTurnCapture(enabled: true, directory: captureURL)
             XCTAssertNil(reopened.localError); XCTAssertEqual(reopened.snapshots.first, repaired); XCTAssertFalse(reopened.hasPending)
             let next = SupabaseBackup(defaults: defaults, client: client(fixture, storageURL: storageURL))
-            next.turnCapture = reopened; await next.configure(db); await next.syncTurnCheckpoints()
+            next.turnCapture = reopened; await next.configure(db); try approveCombinedServices(next); await next.syncTurnCheckpoints()
             let after = try await checkpointRequests(fixture); XCTAssertEqual(after, before)
             XCTAssertEqual(reopened.snapshots.first, repaired)
             if let later {
@@ -865,7 +871,7 @@ private final class NativeAuthStorage: AuthLocalStorage, @unchecked Sendable {
         let sdk=client(fixture,storageURL:folder.appending(path:"two-sessions-auth.json"));try await authorize(sdk,fixture:fixture)
         let prefs=try defaults(fixture.ownerID),outbox=folder.appending(path:"two-session-capture")
         var capture=ConversationTurnCapture(enabled:true,directory:outbox)
-        let backup=SupabaseBackup(defaults:prefs,client:sdk);backup.turnCapture=capture;await backup.configure(db)
+        let backup=SupabaseBackup(defaults:prefs,client:sdk);backup.turnCapture=capture;await backup.configure(db); try approveCombinedServices(backup)
         let date=try XCTUnwrap(ISO8601DateFormatter().date(from:"2026-03-18T12:00:00Z"))
         let talk=VoiceConversation(date:date);talk.isJournalSession=true;db.mainContext.insert(talk);try db.mainContext.save()
         let day=try VoiceConversationStore.resolveDayKey(for:talk,context:db.mainContext)

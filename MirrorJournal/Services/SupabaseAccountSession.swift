@@ -56,7 +56,11 @@ final class SupabaseAccountSession {
         return "device"
     }
     var memoryScope: String? { userID.map { $0.uuidString + generation.uuidString } }
-    var enabled: Bool { userID != nil && defaults.bool(forKey:approvalKey) }
+    var hasCombinedConsent: Bool {
+        guard let userID, let consent = aiSharingConsent else { return false }
+        return consent.owner == "account:" + userID.uuidString && consent.journalServicesApproved
+    }
+    var enabled: Bool { hasCombinedConsent && defaults.bool(forKey:approvalKey) }
 
     func configure() async {
         diagnostics.bindOwner(diagnosticsScope)

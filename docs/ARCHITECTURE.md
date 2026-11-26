@@ -41,7 +41,7 @@ Dashed gateway edges are implemented but require hosted activation/configuration
 
 ## Unified journal setup
 
-`AISharingConsentView` presents one disclosure, existing-record preview and local clock. `SupabaseBackup.enableJournalServices` coordinates the existing owner-checked schedule RPC, protected local permission and cloud enrollment. The accepted-disclosure marker survives interrupted setup without prematurely admitting phone AI. `stopJournalAI` invalidates local permission first and retains a server-withdrawal retry across reopen. Existing cloud resume and schedule pause stay independent. [Behavior and tests](AI_SHARING_CONSENT.md).
+`AISharingConsentView` presents one disclosure, existing-record preview and local clock. `SupabaseBackup.enableJournalServices` coordinates the existing owner-checked schedule RPC, protected local permission and cloud enrollment. The accepted-disclosure marker survives interrupted setup without prematurely admitting phone AI. `stopJournalAI` invalidates local permission first and retains a server-withdrawal retry across reopen. The signed-in account’s combined consent gates snapshot, checkpoint, profile and layout uploads. A paused upload queue can resume only with valid combined consent. Withdrawal stops new phone AI and uploads immediately and queues server disable after any in-flight schedule enable. Existing records and read access remain intact. [Behavior and tests](AI_SHARING_CONSENT.md).
 
 ## Workflow ownership after restructuring
 

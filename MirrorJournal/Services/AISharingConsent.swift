@@ -61,7 +61,7 @@ import Observation
     }
     var allowed: Bool {
         guard storageReadable, let owner, !withdrawals.contains(owner), let record = records[owner] else { return false }
-        return record.owner == owner && record.version == Self.version && record.allowed
+        return record.owner == owner && record.version == Self.version && record.allowed && record.journalServicesVersion == 1
     }
     var journalServicesAccepted: Bool {
         guard storageReadable, let owner, let record = records[owner] else { return false }

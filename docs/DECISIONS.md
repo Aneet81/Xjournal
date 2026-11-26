@@ -6,6 +6,9 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 ## Active
 
+The owner clarified that one combined consent is required for AI processing and cloud saving. Cloud-only saving without that consent is outside the product. The prior PR #47 cloud-only compatibility path was an agent interpretation, not an owner decision, and is removed. Legacy flags cannot substitute for the combined disclosure. Withdrawal preserves all existing data while blocking new phone requests/uploads and requesting acknowledged server withdrawal.
+
+
 | Decision | Reason / boundary |
 | --- | --- |
 | Automatically organize new typed additions after saving their original wording; yesterday rating appears while unrated | November 12 supersedes the earlier AI-free typed-save decision. Original destination text stays saved, existing manual values/edits are protected, and organization uses the existing model separately from voice. November 11 existing journal is explicitly approved for one enrollment, not a general historical scan. [Recovery](ORGANIZATION_RECOVERY.md#typed-additions). |

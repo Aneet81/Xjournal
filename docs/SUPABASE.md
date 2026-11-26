@@ -58,7 +58,7 @@ This is **not end-to-end encryption**: project administrators retain database ac
 
 ## First upload and restoration
 
-In **Settings → Supabase**, sign in with the owner email → Review records to back up → inspect counts and three sample days → Approve upload and enable backup. No journal upload happens merely from signing in. Original DOCX/JSON/store backups stay intact and ignored by Git.
+Sign in with the owner email, then use **Settings → AI sharing → Journal setup** to inspect the existing-record preview and approve AI processing plus cloud saving together. No journal upload happens merely from signing in. Original DOCX/JSON/store backups stay intact and ignored by Git.
 
 Each bounded batch (50 records) is a transaction through `sync_journal_records`. Stable keys prevent duplicate days/events. Identical payload retries return the same revision. Changed payloads must supply the last acknowledged server revision; stale or unknown conflicting copies stop with an error. Parent tables precede children. Partial network progress is safe to resume; there is no claim of one global transaction for the entire archive. Successful server receipts are independent of retained legacy Sheets fields.
 

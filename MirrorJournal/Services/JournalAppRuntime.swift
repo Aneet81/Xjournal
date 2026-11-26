@@ -191,7 +191,7 @@ final class JournalAppRuntime {
             voice.webRTCSetup = nil
             voice.startCredential = { nil }
             consent.bind(supabase.aiSharingScope)
-            try consent.choose(true)
+            try consent.choose(true, journalServices: true)
         case "transcription":
             guard let scope = supabase.offlineRecordingScope else { return }
             let job = OfflineRecording(owner: scope)

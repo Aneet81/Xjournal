@@ -48,7 +48,7 @@ struct AISharingConsentView: View {
                         .disabled(backup.journalSetupBusy || voice.isActive || voice.isProcessing || (!backup.enabled && !backup.journalPreviewReady))
                     }
                     if consent.allowed || consent.journalServicesAccepted || backup.hwmtSchedule?.hasAIConsent == true {
-                        Button("Stop AI processing", role: .destructive) { Task { _ = await backup.stopJournalAI() } }
+                        Button("Stop AI and cloud saving", role: .destructive) { Task { _ = await backup.stopJournalAI() } }
                             .accessibilityIdentifier("stop-ai-sharing")
                     }
                     if let status = backup.journalSetupStatus { Text(status).font(.caption) }
