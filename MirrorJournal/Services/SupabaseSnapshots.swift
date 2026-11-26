@@ -34,6 +34,7 @@ struct SupabaseRecord: Codable, Equatable {
 }
 
 struct JournalBackup: Codable, Equatable {
+    var typedSources: [TypedJournalSource]? = nil
     var wakeEditedAt: Date? = nil
     var sleepEditedAt: Date? = nil
     var dayKey: String
@@ -43,7 +44,9 @@ struct JournalBackup: Codable, Equatable {
     var didWrong: String; var bedtime: String; var rating: Int?
     var ratingNumber: Double? = nil
     var updatedAt: Date; var archiveImportVersion: Int
-    init(_ e: DailyEntry) {
+    init(_ e: DailyEntry) throws {
+        let sources = try TypedJournalSource.load(e.originalTypedSourcesData)
+        typedSources = sources.isEmpty ? nil : sources
         wakeEditedAt=e.wakeEditedAt; sleepEditedAt=e.sleepEditedAt
         dayKey=e.dayKey; date=e.date; wakeUp=e.wakeUp; studyHours=e.studyHours; workHours=e.workHours
         didRight=e.didRight; learned=e.learned; forTomorrow=e.forTomorrow; journal=e.journal
@@ -53,6 +56,8 @@ struct JournalBackup: Codable, Equatable {
         guard DateKeys.isValidDayKey(dayKey), date.timeIntervalSinceReferenceDate.isFinite, rating == nil || (0...5).contains(rating!) else { throw SupabaseBackupError.invalidRecord }
         guard ratingNumber.map({ $0.isFinite }) ?? true else { throw SupabaseBackupError.invalidRecord }
         let e=DailyEntry(date: date, calendar: calendar)
+        e.originalTypedSourcesData = try typedSources.map { try JSONEncoder().encode($0) }
+        _ = try TypedJournalSource.load(e.originalTypedSourcesData)
         e.dayKey=dayKey; e.date=date // Preserve both explicit identity and original absolute source timestamp.
         e.wakeEditedAt=wakeEditedAt; e.sleepEditedAt=sleepEditedAt
         e.wakeUp=wakeUp; e.studyHours=studyHours; e.workHours=workHours; e.didRight=didRight
@@ -62,10 +67,12 @@ struct JournalBackup: Codable, Equatable {
     }
 }
 struct FindingBackup: Codable {
+    var connection: String? = nil
     var health: String; var wealth: String; var mood: String; var time: String
     var date: Date; var createdAt: Date; var sourceUpdatedAt: Date?
     var hwmt: HWMT.State? = nil
     init(_ f: AIFinding) throws {
+        connection=f.connection
         health=f.health; wealth=f.wealth; mood=f.mood; time=f.time; date=f.date; createdAt=f.createdAt; sourceUpdatedAt=f.sourceUpdatedAt
         if let data=f.hwmtState {
             var value=try JSONDecoder().decode(HWMT.State.self,from:data)
@@ -176,7 +183,7 @@ struct ContributionBackup: Codable {
                   record.day_key == value.dayKey, record.conversation_key == nil else { throw SupabaseBackupError.invalidRecord }
         case "daily_findings":
             let value = try record.decode(FindingBackup.self)
-            if let state=value.hwmt { try HWMT.validateBackup(state, day:record.record_key, payload:.init(health:value.health,wealth:value.wealth,mood:value.mood,time:value.time)) }
+            if let state=value.hwmt { try HWMT.validateBackup(state, day:record.record_key, payload:.init(health:value.health,wealth:value.wealth,mood:value.mood,time:value.time,connection:value.connection)) }
             guard DateKeys.isValidDayKey(record.record_key), record.day_key == record.record_key,
                   record.conversation_key == nil else { throw SupabaseBackupError.invalidRecord }
         case "conversations":
@@ -360,7 +367,7 @@ struct ContributionBackup: Codable {
                     try d.restore(c, calendar: calendar)
                 case "daily_findings":
                     let d=try r.decode(FindingBackup.self)
-                    let f=AIFinding(dayKey:r.record_key,date:d.date,payload:FindingPayload(health:d.health,wealth:d.wealth,mood:d.mood,time:d.time))
+                    let f=AIFinding(dayKey:r.record_key,date:d.date,payload:FindingPayload(health:d.health,wealth:d.wealth,mood:d.mood,time:d.time,connection:d.connection))
                     f.createdAt=d.createdAt; f.sourceUpdatedAt=d.sourceUpdatedAt
                     if let hwmt=d.hwmt { f.hwmtState=try JSONEncoder().encode(hwmt) }; c.insert(f)
                 case "conversations":

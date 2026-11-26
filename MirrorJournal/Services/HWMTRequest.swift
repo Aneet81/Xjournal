@@ -7,7 +7,7 @@ enum HWMTRequest {
         let evidence: [String: Any] = ["type": "object", "additionalProperties": false,
             "properties": ["sourceID": ["type": "string"], "quote": ["type": "string"]], "required": ["sourceID", "quote"]]
         let claim: [String: Any] = ["type": "object", "additionalProperties": false,
-            "properties": ["pillar": ["type": "string", "enum": HWMT.Pillar.allCases.map(\.rawValue)], "text": ["type": "string"],
+            "properties": ["pillar": ["type": "string", "enum": [HWMT.Pillar.health, .wealth, .mood, .time].map(\.rawValue)], "text": ["type": "string"],
                            "evidence": ["type": "array", "items": evidence], "replaces": ["type": "array", "items": ["type": "string"]]],
             "required": ["pillar", "text", "evidence", "replaces"]]
         let context = job.excerpts.map { e in

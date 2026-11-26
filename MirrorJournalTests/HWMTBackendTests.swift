@@ -18,6 +18,25 @@ import SwiftData
         XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<AIFinding>()).first?.health, result.health)
     }
 
+    func testActualTypedWorkerConnectionRestoresAndIsAvailableToDayRecall() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "BackendHWMTConnection", withExtension: "json"))
+        let data = try Data(contentsOf: url)
+        let result = try JSONDecoder().decode(FindingBackup.self, from: data)
+        let state = try XCTUnwrap(result.hwmt)
+        let payload = FindingPayload(health:result.health,wealth:result.wealth,mood:result.mood,time:result.time,connection:result.connection)
+        try HWMT.validateBackup(state,day:"2026-11-26",payload:payload)
+        XCTAssertEqual(state.batches.first?.sourceRanges.first?.origin,"typed_journal")
+        XCTAssertEqual(state.payload.connection,result.connection)
+        let record = try SupabaseRecord.make("daily_findings","2026-11-26",day:"2026-11-26",value:result)
+        let db = try ModelContainer(for:VoiceDatabase.schema,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let parent = DailyEntry(date:try XCTUnwrap(DateKeys.date(forDayKey:"2026-11-26")))
+        db.mainContext.insert(parent);try db.mainContext.save()
+        try SupabaseSnapshots.restore([record],container:db)
+        XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<AIFinding>()).first?.connection,result.connection)
+        let memory = DayMemory(day:"2026-11-26",records:[record],issues:[])
+        XCTAssertTrue(memory.sources().0.contains { $0.kind == "AI interpretation" && $0.text == result.connection })
+    }
+
     func testProductionAnalyzerWaitsForServerOwnershipAndKeepsHandoverAcrossReopen() async throws {
         let name = "backend-gate-test-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!

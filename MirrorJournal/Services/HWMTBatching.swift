@@ -3,7 +3,7 @@ import CryptoKit
 
 /// Versioned source links, never a replacement for the original speaker-labelled dialogue.
 enum HWMT {
-    enum Pillar: String, Codable, CaseIterable { case health, wealth, mood, time }
+    enum Pillar: String, Codable, CaseIterable { case health, wealth, mood, time, connection }
     struct Source: Codable, Equatable {
         var sessionID: String; var revision: Int; var turnID: String; var speaker: String
         var startUTF8: Int; var endUTF8: Int; var sha256: String; var isNew: Bool
@@ -51,7 +51,8 @@ enum HWMT {
                 ([old] + claims.filter { $0.pillar == p }.map(\.text)).filter { !$0.isEmpty }.joined(separator: "\n\n")
             }
             return .init(health: value(.health, legacy.health), wealth: value(.wealth, legacy.wealth),
-                         mood: value(.mood, legacy.mood), time: value(.time, legacy.time))
+                         mood: value(.mood, legacy.mood), time: value(.time, legacy.time),
+                         connection: claims.last(where: { $0.pillar == .connection })?.text ?? legacy.connection)
         }
     }
     enum Failure: LocalizedError {
@@ -227,7 +228,7 @@ enum HWMT {
                   Set(batch.sourceRanges.map(\.id)).count == batch.sourceRanges.count else { throw Failure.invalidAnswer }
             for ref in batch.sourceRanges {
                 guard UUID(uuidString: ref.sessionID) != nil, ref.revision > 0, !ref.turnID.isEmpty,
-                      ["user", "assistant"].contains(ref.speaker), ["gpt_live_caption","alternative_live_caption","confirmed_recovered_audio"].contains(ref.origin), ref.startUTF8 >= 0, ref.endUTF8 > ref.startUTF8,
+                      ["user", "assistant"].contains(ref.speaker), ["gpt_live_caption","alternative_live_caption","confirmed_recovered_audio","typed_journal"].contains(ref.origin), ref.startUTF8 >= 0, ref.endUTF8 > ref.startUTF8,
                       ref.sha256.count == 64 else { throw Failure.invalidAnswer }
             }
             for claim in batch.findings {

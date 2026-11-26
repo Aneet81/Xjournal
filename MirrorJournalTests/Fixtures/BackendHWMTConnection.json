@@ -1,0 +1,89 @@
+{
+  "date": 817560000,
+  "createdAt": 817387200,
+  "hwmt": {
+    "version": 1,
+    "owner": "account:77777777-7777-4777-8777-777777777777",
+    "epoch": 0,
+    "displayEpoch": 0,
+    "enrolledSessions": [],
+    "legacy": {
+      "health": "",
+      "wealth": "",
+      "mood": "",
+      "time": ""
+    },
+    "batches": [
+      {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "day": "2026-11-26",
+        "owner": "account:77777777-7777-4777-8777-777777777777",
+        "epoch": 0,
+        "createdAt": 817387200,
+        "sourceRanges": [
+          {
+            "sessionID": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "revision": 1,
+            "turnID": "typed-journal",
+            "speaker": "user",
+            "startUTF8": 0,
+            "endUTF8": 62,
+            "sha256": "d92b30c4033140b659d055f3c0f3c712bf2909d0db626b744b676a95d74b09fb",
+            "isNew": true,
+            "advances": true,
+            "origin": "typed_journal"
+          }
+        ],
+        "userWords": 12,
+        "findings": [
+          {
+            "pillar": "time",
+            "text": "Work ran late.",
+            "evidence": [
+              {
+                "sourceID": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/typed-journal/0-62/d92b30c4033140b659d055f3c0f3c712bf2909d0db626b744b676a95d74b09fb",
+                "quote": "I worked late, so I ordered dinner and worried about the cost."
+              }
+            ],
+            "replaces": [],
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:0"
+          },
+          {
+            "pillar": "wealth",
+            "text": "Dinner cost was a concern.",
+            "evidence": [
+              {
+                "sourceID": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/typed-journal/0-62/d92b30c4033140b659d055f3c0f3c712bf2909d0db626b744b676a95d74b09fb",
+                "quote": "I worked late, so I ordered dinner and worried about the cost."
+              }
+            ],
+            "replaces": [],
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1"
+          },
+          {
+            "pillar": "connection",
+            "text": "Working late led to ordering dinner, and the cost caused worry.",
+            "evidence": [
+              {
+                "sourceID": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/typed-journal/0-62/d92b30c4033140b659d055f3c0f3c712bf2909d0db626b744b676a95d74b09fb",
+                "quote": "I worked late, so I ordered dinner and worried about the cost."
+              }
+            ],
+            "replaces": [],
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:2"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "previousBatchIDs": [],
+        "contextComplete": true
+      }
+    ],
+    "heldJobs": [],
+    "reviewRequired": false
+  },
+  "health": "",
+  "wealth": "Dinner cost was a concern.",
+  "mood": "",
+  "time": "Work ran late.",
+  "connection": "Working late led to ordering dinner, and the cost caused worry."
+}
