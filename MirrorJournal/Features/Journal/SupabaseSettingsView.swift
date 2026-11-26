@@ -19,9 +19,10 @@ struct SupabaseSettingsView: View {
                     if backup.enabled {
                         Button("Sync now") { Task { await backup.sync() } }
                         Button("Pause Supabase backup") { backup.pause() }
-                    } else if backup.hasUnifiedBackupApproval {
+                    } else if backup.hasCloudBackupApproval {
                         Button("Resume cloud saving") { Task { await backup.resumeJournalBackup() } }
                     } else {
+                        Button("Review cloud saving only") { backup.preparePreview() }
                         NavigationLink("Finish journal setup") { AISharingConsentView() }
                     }
                     Button("Review cloud restore") { Task { await backup.prepareRestore() } }
@@ -46,11 +47,12 @@ struct SupabaseSettingsView: View {
                         Button("Cancel date review") { backup.cancelDayReview() }
                     }
                 }
-                if !backup.preview.isEmpty {
-                    Section("Upload preview") {
+                if backup.journalPreviewReady && !backup.hasCloudBackupApproval {
+                    Section("Cloud saving preview") {
                         preview(backup.preview)
                         Text("Journals, four AI findings and both speakers’ transcripts. Audio stays on this phone. Existing matching IDs are reused; conflicting cloud records stop the upload.").font(.caption)
-                        NavigationLink("Finish journal setup") { AISharingConsentView() }
+                        Text("Cloud saving alone does not enable OpenAI or scheduled analysis.").font(.caption)
+                        Button("Enable cloud saving only") { Task { await backup.approveAndUpload() } }
                     }
                 }
                 if !backup.restorePreview.isEmpty {

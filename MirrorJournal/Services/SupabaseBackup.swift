@@ -153,13 +153,14 @@ import Supabase
         catch { status=error.localizedDescription }
     }
     func approveAndUpload() async {
-        guard !isBusy, !preview.isEmpty, let userID else { return }
+        guard !isBusy, journalPreviewReady, let userID else { return }
         let token=generation
         do { try await requireOwner(userID, token:token) }
         catch { status="Supabase: \(error.localizedDescription)"; return }
         guard self.userID == userID, generation == token else { return }
         defaults.set(userID.uuidString,forKey:"supabase.localOwner")
         defaults.set(true,forKey:approvalKey)
+        defaults.set(true,forKey:journalBackupApprovalKey)
         preview=[]
         await sync()
         await syncTurnCheckpoints()
@@ -169,10 +170,11 @@ import Supabase
     private var withdrawalKey: String { "journalServices.withdrawal." + (userID?.uuidString ?? "none") }
     var journalWithdrawalPending: Bool { defaults.bool(forKey: withdrawalKey) }
     private var journalBackupApprovalKey: String { "journalServices.backupApproved." + (userID?.uuidString ?? "none") }
-    var hasUnifiedBackupApproval: Bool { signedIn && defaults.bool(forKey: journalBackupApprovalKey) }
+    // This marker records only cloud-saving approval, including pre-unified installations.
+    var hasCloudBackupApproval: Bool { signedIn && (enabled || defaults.bool(forKey: journalBackupApprovalKey)) }
 
     func resumeJournalBackup() async {
-        guard hasUnifiedBackupApproval, !journalSetupBusy, let owner = userID else { return }
+        guard hasCloudBackupApproval, !journalSetupBusy, let owner = userID else { return }
         let token = generation
         do {
             try await requireOwner(owner, token: token)
@@ -254,7 +256,13 @@ import Supabase
         return true
     }
 
-    func pause() {diagnostics.record(.backupPaused,context:diagnostics.context()); defaults.set(false,forKey:approvalKey); status="Supabase backup paused · local journal kept" }
+    func pause() {
+        // Preserve an existing legacy approval before its enabled flag is cleared.
+        if enabled { defaults.set(true, forKey: journalBackupApprovalKey) }
+        diagnostics.record(.backupPaused,context:diagnostics.context())
+        defaults.set(false,forKey:approvalKey)
+        status="Supabase backup paused · local journal kept"
+    }
     static func digest(_ record: SupabaseRecord) throws -> String { try CloudSnapshotStore.digest(record) }
     func journalIsAcknowledged(_ entry: DailyEntry) -> Bool {
         _ = receiptVersion // Observe persisted receipt changes in SwiftUI.

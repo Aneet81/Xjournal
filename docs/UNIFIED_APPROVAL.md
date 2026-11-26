@@ -16,3 +16,9 @@ The owner selected 23:59 as the default in the user’s current time zone when n
 - Preserve source dialogue, journals, existing receipts, account isolation, all other active task checks and current GPT voice. No backend migration or destructive operation is part of this implementation.
 
 Task linkage: continues the consent portion of invited-beta-privacy-recovery. The separate reinstall recovery and relay-failure acceptance tasks remain open.
+
+Legacy backup compatibility follow-up
+
+- Preserve a legacy active backup approval when pausing, including across relaunch. Resume cloud saving without granting phone AI or scheduled HWMT.
+- An already-paused legacy installation with no surviving historical-approval marker can review and enable cloud saving alone. A restored account binding is not itself permission to upload.
+- Keep these checks in the existing PR; the closed-phone HWMT test remains open.

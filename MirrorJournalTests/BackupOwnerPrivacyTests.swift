@@ -289,6 +289,48 @@ private final class PrivacyHTTP: URLProtocol {
         XCTAssertFalse(backup.enabled)
     }
 
+    func testLegacyBackupPauseAndReopenCanResumeWithoutAnyAIGrant() async throws {
+        let (client, backup, db, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        defaults.set(owner.uuidString, forKey: "supabase.localOwner")
+        defaults.set(true, forKey: "supabase.approved." + owner.uuidString)
+        let folder = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let url = folder.appending(path:"consent.json")
+        let consent = AISharingConsent(url:url); backup.aiSharingConsent = consent
+        try consent.choose(false)
+        backup.pause()
+        XCTAssertFalse(backup.enabled)
+        let reopened = SupabaseBackup(defaults:defaults,client:client)
+        reopened.aiSharingConsent = AISharingConsent(url:url); await reopened.configure(db)
+        await reopened.resumeJournalBackup()
+        XCTAssertTrue(reopened.enabled)
+        XCTAssertFalse(reopened.aiSharingConsent?.allowed == true)
+        XCTAssertFalse(reopened.aiSharingConsent?.journalServicesAccepted == true)
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("set_hwmt_schedule_consent") })
+    }
+
+    func testAlreadyPausedLegacyBackupCanApproveEmptyCloudPreviewWithoutAI() async throws {
+        let (_, backup, _, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        defaults.set(owner.uuidString, forKey:"supabase.localOwner")
+        defaults.set(false, forKey:"supabase.approved." + owner.uuidString)
+        let folder = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let consent = AISharingConsent(url:folder.appending(path:"consent.json")); backup.aiSharingConsent = consent
+        try consent.choose(false)
+        // Account binding alone must not bypass the explicit cloud-only review.
+        await backup.resumeJournalBackup()
+        XCTAssertFalse(backup.enabled)
+        backup.preparePreview()
+        XCTAssertTrue(backup.journalPreviewReady)
+        await backup.approveAndUpload()
+        XCTAssertTrue(backup.enabled)
+        XCTAssertFalse(consent.allowed)
+        XCTAssertFalse(consent.journalServicesAccepted)
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("set_hwmt_schedule_consent") })
+    }
+
     func testOldPhonePermissionDoesNotBecomeCombinedApproval() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
         defer { try? FileManager.default.removeItem(at:folder) }
