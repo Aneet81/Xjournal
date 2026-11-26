@@ -8,8 +8,6 @@ At the beginning of each new task, and after context compaction, read ENGINEERIN
 
 SELF TALK is being built for multiple users, each with their own account and private journal. Apply [Accounts and privacy](REQUIREMENTS.md#accounts-and-privacy) to every change. Treat existing personal history, private archives, test-account exceptions and the product owner's phone as migration or verification cases, never defaults for other users. In storage code, “owner” means the record's user, not the product owner. Preserve account isolation, per-user consent and recovery across asynchronous work. Customer membership must not imply operator/admin access. Check the [current gaps](docs/STATUS.md#multi-user-direction-review) before claiming multi-user readiness.
 
-Protection of real user data does not freeze development. Proceed with authorized code changes, removal of obsolete source code, documentation updates and tests using clearly isolated synthetic data. Historical personal-import approvals and no-deletion notes apply to their named data/actions; they do not require repeating old migrations or asking again for routine work. If a real data operation is necessary, identify the exact affected records and finish independent development before requesting its concrete approval. Existing production, merge and real-data deletion gates still apply.
-
 ## Repository and privacy rules
 
 - Canonical repository: `git@github.com:Aneet81/Xjournal.git` (private).
