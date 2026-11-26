@@ -2,6 +2,10 @@
 
 **Document purpose:** Records current integration, delivery evidence, unresolved gaps, and blockers. Historical sections retain what was known at each stage; they do not supersede the current delivery baseline.
 
+## Cancelled: demo recording cleanup (PR #37)
+
+The owner cancelled demo recording cleanup and closed PR #37. This is intentionally abandoned work, not an unfinished task, release blocker, recommended next step or pending deletion approval. Do not recommend, remind about, reopen or resume recording cleanup or PR #37 unless the owner explicitly requests it again. Earlier cleanup proposals, tests and feature-build installations are historical evidence only and do not authorize further work. This decision does not change ordinary recording retention or recovery behavior and does not authorize deleting any data.
+
 ## Current delivery baseline
 
 [PR #30](https://github.com/Aneet81/Xjournal/pull/30) merged as `41cf382` on November 16. [PR #31](https://github.com/Aneet81/Xjournal/pull/31) (reviewed head `70807c3`) merged as `05246a5`. PR #29 merged as `a4b6435` with the same source tree as `c513626`. PR #28 integrated the voice/typed stack, and #17–#21 and #26–#27 were closed or superseded. The work from #4 and #5 landed through #11. The prompt guide (#32), documentation audit (#33), storage instruction cleanup (#34), and Codex response guide (#35) subsequently merged. This section owns current integration and delivery status. Record the exact reviewed source with test evidence in its owning document.
