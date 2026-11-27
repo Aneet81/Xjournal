@@ -11,7 +11,7 @@ const talkID = "00000000-0000-0000-0000-000000000003"
 const active = () => ({ owner, sessionID: "00000000-0000-0000-0000-000000000002", expiresAt: Date.now() + 60000 })
 const key = "test-server-only-key"
 
-function setup({ providerEnabled = true, testAttemptID = providerEnabled === true ? attemptID : undefined, testHeader = testAttemptID, openAIKey = key, userStatus = 200, approved = true, grant = active(), refreshedGrant = grant, providerStatus = 201, providerAnswer, permit = async () => true, armClose = async () => {}, now, retainSetup, onProvider } = {}) {
+function setup({ providerEnabled = true, testAttemptID = providerEnabled === true ? attemptID : undefined, testHeader = testAttemptID, openAIKey = key, userStatus = 200, approved = true, grant = active(), refreshedGrant = grant, providerStatus = 201, providerAnswer, permit = async () => true, armClose = async () => {}, now, retainSetup, onProvider, daily } = {}) {
   const calls = []
   const logged = []
   let checks = 0
@@ -19,7 +19,7 @@ function setup({ providerEnabled = true, testAttemptID = providerEnabled === tru
     supabaseURL: "https://example.supabase.co",
     publishableKey: "test-anon",
     providerEnabled: providerEnabled ?? undefined, testAttemptID, permit, armClose, now, retainSetup,
-    openAIKey,
+    openAIKey, ...daily,
     logParameter: name => logged.push(name),
     async fetcher(url, options) {
       url = String(url)
@@ -332,4 +332,86 @@ test("the disabled hosted verification can claim setup once without OpenAI", asy
   assert.equal((await request()).status, 409)
   assert.deepEqual([...claims], ["setup", "ready"])
   assert.ok(calls.every(call => !call.url.includes("api.openai.com")))
+})
+
+test("daily setup withholds SDP and closes the known provider session when registration fails", async () => {
+  const closed = []
+  const dailyQuota = {
+    isReady: async () => true,
+    reserve: async (grantedOwner, _signal, id) => {
+      assert.equal(grantedOwner, owner)
+      assert.equal(id, talkID)
+      return { id, deadline: Date.now() + 60000 }
+    },
+    supervise: async () => { throw Error("mock supervisor offline") },
+    settle: () => assert.fail("Unknown provider usage must stay reserved"),
+  }
+  const mock = setup({ testHeader: null, daily: {
+    dailyOwner: owner, dailyQuota, testAttemptID: undefined, permit: undefined, armClose: undefined,
+    closeUnarmed: async id => closed.push(id),
+  } })
+  const result = await mock.request()
+  assert.equal(result.status, 502)
+  assert.deepEqual(await result.json(), { error: "Voice cutoff registration failed" })
+  assert.deepEqual(closed, ["live_test"])
+})
+
+test("daily setup releases a short reservation before provider dispatch", async () => {
+  const released = []
+  const dailyQuota = {
+    isReady: async () => true,
+    reserve: async () => ({ id: talkID, deadline: Date.now() + 20000 }),
+    settle: async (id, seconds) => released.push([id, seconds]),
+  }
+  const mock = setup({ testHeader: null, daily: {
+    dailyOwner: owner, dailyQuota, testAttemptID: undefined, permit: undefined, armClose: undefined,
+    closeUnarmed: () => assert.fail("No provider call was started"),
+  }, onProvider: () => assert.fail("Short reservation must not dispatch") })
+  assert.equal((await mock.request()).status, 429)
+  assert.deepEqual(released, [[talkID, 0]])
+})
+
+test("an unavailable daily worker blocks reservation and provider dispatch", async () => {
+  for (const enabled of [true, false]) {
+    const mock = setup({ testHeader: null, providerEnabled: enabled, daily: {
+      dailyOwner: owner, testAttemptID: undefined, permit: undefined, armClose: undefined,
+      dailyQuota: {
+        isReady: async () => false,
+        reserve: () => assert.fail("An offline worker cannot consume quota"),
+      },
+      closeUnarmed: () => assert.fail("No provider session was started"),
+    }, onProvider: () => assert.fail("An offline worker cannot reach OpenAI") })
+    const response = await mock.request()
+    assert.equal(response.status, 503)
+    assert.deepEqual(await response.json(), enabled
+      ? { code: "cutoff_unavailable" }
+      : { code: "openai_disabled", accessVerified: true, cutoffReady: false })
+  }
+})
+
+test("unlimited owner setup claims once and uses no cutoff or daily quota", async () => {
+  let claimed = false, dispatched = 0
+  const mock = setup({ testHeader: null, daily: {
+    dailyOwner: owner, testAttemptID: undefined, permit: undefined, armClose: undefined,
+    ownerClaim: async (granted, id) => {
+      assert.equal(granted, owner)
+      assert.equal(id, talkID)
+      if (claimed) return false
+      claimed = true
+      return true
+    },
+    closeUnarmed: () => assert.fail("A valid owner call must not be closed by setup"),
+  }, now: () => 120_000 * (dispatched + 1), onProvider: () => dispatched++ })
+  assert.equal((await mock.request()).status, 201)
+  assert.equal((await mock.request()).status, 409)
+  assert.equal(dispatched, 1)
+})
+
+test("unlimited owner mode rejects a different approved account", async () => {
+  const mock = setup({ testHeader: null, daily: {
+    dailyOwner: talkID, testAttemptID: undefined, permit: undefined, armClose: undefined,
+    ownerClaim: () => assert.fail("Other accounts cannot claim"),
+    closeUnarmed: () => assert.fail("No call should start"),
+  }, onProvider: () => assert.fail("Other accounts cannot reach OpenAI") })
+  assert.equal((await mock.request()).status, 403)
 })
