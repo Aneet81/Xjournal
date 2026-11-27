@@ -54,6 +54,41 @@ import SwiftData
         XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 0)
     }
 
+    func testDiskFullMessageDistinguishesPartialAudioFromNoAudio() {
+        let error = NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileWriteOutOfSpace.rawValue)
+        XCTAssertEqual(OfflineRecordingQueue.captureFailureMessage(error, hasAudio: true),
+                       "Storage is full. The audio saved so far will be checked.")
+        XCTAssertEqual(OfflineRecordingQueue.captureFailureMessage(error, hasAudio: false),
+                       "Storage is full. Free some space before recording again.")
+    }
+
+    func testRecoveryDefersResultWhileAnotherRecordingIsOpening() async throws {
+        let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let job = OfflineRecording(owner: "account:test")
+        db.mainContext.insert(job)
+        try db.mainContext.save()
+        let queue = OfflineRecordingQueue()
+        var permission: CheckedContinuation<Bool, Never>?
+        var opening: Task<Void, Never>?
+        await queue.process(container: db, owner: { job.owner }, connected: { true }) { _ in
+            opening = Task {
+                await queue.start(context: db.mainContext, scope: { job.owner }, permission: {
+                    await withCheckedContinuation { permission = $0 }
+                })
+            }
+            while permission == nil { await Task.yield() }
+            return "Recovered voice note."
+        }
+        XCTAssertFalse(job.applied)
+        XCTAssertEqual(job.failures, 0)
+        await queue.stop()
+        permission?.resume(returning: false)
+        await opening?.value
+        await queue.process(container: db, owner: { job.owner }, connected: { true }) { _ in "Recovered voice note." }
+        XCTAssertTrue(job.applied)
+        XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<DailyEntry>()), 1)
+    }
+
     func testReconnectAfterReopenAppendsOnceToLockedDayWithoutReplacingEdits() async throws {
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

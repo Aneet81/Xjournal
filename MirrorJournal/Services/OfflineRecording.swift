@@ -1,4 +1,5 @@
 import AVFoundation
+import Foundation
 import Network
 import Observation
 import Speech
@@ -89,7 +90,7 @@ final class OfflineRecordingQueue {
             if self.audio === audio { await stop(interrupted: true) }
         } catch {
             guard self.audio === audio else { return }
-            await stop(interrupted: true)
+            await stop(interrupted: true, failure: error)
         }
     }
 
@@ -99,7 +100,7 @@ final class OfflineRecordingQueue {
         message = nil
     }
 
-    func stop(interrupted: Bool = false) async {
+    func stop(interrupted: Bool = false, failure: Error? = nil) async {
         startToken = nil
         guard let audio else {
             if closing { return }
@@ -114,11 +115,33 @@ final class OfflineRecordingQueue {
         }
         closing = false
         active = false
-        guard audio.capturedFrames > 0 else {
+        let hasAudio = audio.capturedFrames > 0
+        if let failure {
+            message = Self.captureFailureMessage(failure, hasAudio: hasAudio)
+            return
+        }
+        guard hasAudio else {
             message = "No microphone audio was saved. Check microphone access and try again."
             return
         }
         message = interrupted ? "Recording interrupted. Saved audio will be checked." : "Recording saved on this phone. Waiting to add it to your journal."
+    }
+
+    static func captureFailureMessage(_ error: Error, hasAudio: Bool) -> String {
+        let failure = error as NSError
+        let cause = failure.userInfo[NSUnderlyingErrorKey] as? NSError
+        let diskFull = [failure, cause].compactMap { $0 }.contains {
+            ($0.domain == NSCocoaErrorDomain && $0.code == CocoaError.fileWriteOutOfSpace.rawValue) ||
+            ($0.domain == NSPOSIXErrorDomain && $0.code == Int(ENOSPC))
+        }
+        if diskFull {
+            return hasAudio
+                ? "Storage is full. The audio saved so far will be checked."
+                : "Storage is full. Free some space before recording again."
+        }
+        return hasAudio
+            ? "Recording interrupted. Saved audio will be checked."
+            : "Recording stopped before any audio was saved. Try recording again."
     }
 
     static func append(_ text: String, job: OfflineRecording, context: ModelContext) throws {
@@ -170,7 +193,7 @@ final class OfflineRecordingQueue {
                         throw JournalRecordingError.message("No speech recognized.")
                     }
                 } catch {
-                    guard authorized(), reachable(), !Task.isCancelled, owner() == scope else { return }
+                    guard authorized(), reachable(), !active, !Task.isCancelled, owner() == scope else { return }
                     job.failures += 1
                     job.nextAttempt = Date.now.addingTimeInterval(job.failures == 1 ? 30 : 120)
                     try context.save()
@@ -178,7 +201,7 @@ final class OfflineRecordingQueue {
                     message = held ? "Transcription paused. Your recording is kept." : "Transcription will retry."
                     continue
                 }
-                guard authorized(), owner() == scope, !Task.isCancelled else { return }
+                guard authorized(), owner() == scope, !active, !Task.isCancelled else { return }
                 // Fetch the latest editable entry only after transcription has returned.
                 try Self.append(text, job: job, context: context)
                 message = "Recording added to " + job.dayKey
