@@ -4,7 +4,7 @@ import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {PGlite}=await import(pathToFileURL(process.env.PGLITE_MODULE).href);
 const db=new PGlite();
-const candidate='20261127024045_verified_email_admission.sql';
+const candidate='20261127031714_verified_email_admission.sql';
 const a='11111111-1111-4111-8111-111111111111', b='22222222-2222-4222-8222-222222222222';
 const scalar=async sql=>(await db.query(sql)).rows[0].v;
 const user=async id=>db.exec(`reset role;set role authenticated;select set_config('request.jwt.claims','${JSON.stringify({sub:id,role:'authenticated',user_metadata:{admin:true,email_verified:true}})}',false);`);
