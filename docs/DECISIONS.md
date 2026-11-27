@@ -6,6 +6,10 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 ## Active
 
+### Recording cleanup cancelled by owner
+
+The owner explicitly cancelled the demo recording cleanup associated with PR #37. Closing the PR represents a decision to abandon that work, not evidence of a missing feature that Codex should complete. Do not recommend, remind about, reopen or resume recording cleanup or PR #37 unless the owner explicitly asks again. Earlier deletion approvals and cleanup delivery proposals are superseded. Existing ordinary retention/recovery rules remain unchanged; this documentation change deletes no recordings or journals. See [current status](STATUS.md#cancelled-demo-recording-cleanup-pr-37).
+
 The owner clarified that one combined consent is required for AI processing and cloud saving. Cloud-only saving without that consent is outside the product. The prior PR #47 cloud-only compatibility path was an agent interpretation, not an owner decision, and is removed. Legacy flags cannot substitute for the combined disclosure. Withdrawal preserves all existing data while blocking new phone requests/uploads and requesting acknowledged server withdrawal.
 
 
@@ -150,6 +154,14 @@ The November 26 owner request adds optional Connection after the four areas and 
 ## One control for sleep and wake
 
 The owner chose one existing control whose actual tap time selects sleep or wake, with defaults sleep20:00–03:00 and wake03:00–20:00 in the phone's local time zone. After-midnight sleep belongs to the previous evening's journal. User-adjustable sleep/wake starts partition the day and remain account-specific local preferences. Preserve first values and repeat feedback; do not infer sleep from inactivity or add an AI call. The control label stays neutral because system refresh is not guaranteed at a clock boundary. Earlier wake-only/temporary-Edit control behavior is superseded for this candidate; the stable intent/widget identity is preserved. [Requirements](../REQUIREMENTS.md#lock-screen-wake-up-logging).
+
+## Automatic travel time zone
+
+The owner requested automatic following of the current phone time zone while retaining the selected HWMT local run time. This supersedes the previous requirement to save the schedule again after travel. Use the existing metadata transport with stale-update and consent protection; no location permission or new backend service. Offline/suspended reporting delay and multiple-active-device ambiguity remain explicit limits. [Implementation](HWMT_BACKEND.md#travel-time-zone-reporting).
+
+## Oversized HWMT input and fair scheduling
+
+The owner approved fixing cross-user scheduling and explicitly chose “Process oversized days in linked pieces, one AI call per piece.” This supersedes one-call-only intent for oversized input; normal input remains one call. Preserve original text, checkpoint confirmed pieces, isolate unpublished results and retain all earlier findings. Numeric evidence references remove the enum-size failure without weakening source/speaker validation. Use existing job/batch architecture; no new content table or automatic historical migration. Production SQL and worker activation require separate concrete approval.
 
 ## First-use account and consent ordering
 

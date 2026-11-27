@@ -225,6 +225,9 @@ struct AppRootView: View {
             WakeEditor.shared.day = nil; feedback.clear()
         }
         .onOpenURL { url in Task { await supabase.handle(url) } }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+            Task { await supabase.refreshHWMTBackend() }
+        }
         .task {
             runtime.prepare(context: modelContext, persistence: persistence)
             await runtime.bootstrap()

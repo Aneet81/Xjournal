@@ -37,6 +37,31 @@ import SwiftData
         XCTAssertTrue(memory.sources().0.contains { $0.kind == "AI interpretation" && $0.text == result.connection })
     }
 
+    func testLinkedBackendWindowsDecodeAndRestoreWithAllSourceRanges() throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"BackendHWMTLinked",withExtension:"json"))
+        let finding = try JSONDecoder().decode(FindingBackup.self,from:Data(contentsOf:url))
+        let state = try XCTUnwrap(finding.hwmt)
+        let payload = FindingPayload(health:finding.health,wealth:finding.wealth,mood:finding.mood,time:finding.time,connection:finding.connection)
+        try HWMT.validateBackup(state,day:"2026-11-26",payload:payload)
+        XCTAssertGreaterThan(state.batches.count,1)
+        XCTAssertEqual(state.batches.reduce(0){$0+$1.userWords},1200)
+        XCTAssertTrue(state.batches.allSatisfy { !$0.contextComplete && $0.chainID == String(repeating:"c",count:64) })
+        for (index,batch) in state.batches.enumerated() {
+            XCTAssertEqual(batch.previousBatchIDs,state.batches.prefix(index).map(\.id))
+        }
+        let ranges = state.batches.flatMap(\.sourceRanges).filter { $0.speaker == "user" }
+        XCTAssertEqual(ranges.first?.startUTF8,0)
+        for index in ranges.indices.dropFirst() { XCTAssertEqual(ranges[index].startUTF8,ranges[index-1].endUTF8) }
+        XCTAssertEqual(ranges.last?.endUTF8,String(repeating:"I walked. 🌳 ",count:600).utf8.count)
+        let db = try ModelContainer(for:VoiceDatabase.schema,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let record = try SupabaseRecord.make("daily_findings","2026-11-26",day:"2026-11-26",value:finding)
+        try SupabaseSnapshots.restore([record],container:db)
+        let restored = try XCTUnwrap(db.mainContext.fetch(FetchDescriptor<AIFinding>()).first)
+        XCTAssertEqual(restored.health,finding.health)
+        let decoded = try JSONDecoder().decode(HWMT.State.self,from:try XCTUnwrap(restored.hwmtState))
+        XCTAssertEqual(decoded.batches,state.batches)
+    }
+
     func testProductionAnalyzerWaitsForServerOwnershipAndKeepsHandoverAcrossReopen() async throws {
         let name = "backend-gate-test-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
