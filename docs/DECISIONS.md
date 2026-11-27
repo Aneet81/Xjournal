@@ -6,6 +6,10 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 ## Active
 
+### Verified email replaces manual customer approval
+
+The owner explicitly rejected having to approve each new customer and chose public registration directly. Confirming an email through Supabase Auth is sufficient identity confirmation for customer admission; verified active users still receive only their own journal and must separately grant combined AI/cloud consent. This supersedes the invitation-first account policy. TestFlight installation invitations remain unrelated. The old list remains restricted to the legacy dashboard and rollback; operator access remains separate. Code approval does not authorize production migration, public Auth configuration, deployment or merge. [Contract](VERIFIED_EMAIL_ENROLLMENT.md), [delivery](STATUS.md#verified-email-enrollment).
+
 ### Recording cleanup cancelled by owner
 
 The owner explicitly cancelled the demo recording cleanup associated with PR #37. Closing the PR represents a decision to abandon that work, not evidence of a missing feature that Codex should complete. Do not recommend, remind about, reopen or resume recording cleanup or PR #37 unless the owner explicitly asks again. Earlier deletion approvals and cleanup delivery proposals are superseded. Existing ordinary retention/recovery rules remain unchanged; this documentation change deletes no recordings or journals. See [current status](STATUS.md#cancelled-demo-recording-cleanup-pr-37).

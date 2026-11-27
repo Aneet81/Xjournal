@@ -56,7 +56,7 @@ struct SupabaseSettingsView: View {
             } else {
                 Section("Sign in") {
                     TextField("Email",text:$email).textInputAutocapitalization(.never).keyboardType(.emailAddress).autocorrectionDisabled()
-                    Button("Send sign-in email") { Task { await backup.sendCode(email) } }.disabled(!backup.configured || !email.contains("@"))
+                    Button("Continue with email") { Task { await backup.sendCode(email) } }.disabled(!backup.configured || !email.contains("@"))
                     TextField("Email code (if provided)",text:$code).keyboardType(.numberPad).textContentType(.oneTimeCode)
                     Button("Verify code") { Task { await backup.verifyCode(code,email:email) } }.disabled(code.isEmpty)
                 }

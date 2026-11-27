@@ -45,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.endswith('/verify'):
             return self.reply({'access_token': token(), 'token_type': 'bearer', 'expires_in': 3600, 'refresh_token': 'synthetic-refresh', 'user': user()})
         if path.endswith('/logout'): return self.reply({})
-        if path.endswith('/rpc/is_journal_owner'):
+        if path.endswith('/rpc/is_legacy_dashboard_user'):
             requests.append({'operation': 'owner_gate'}); return self.reply(controls().get('owner', True))
         return self.reply({'error': 'unexpected_mutation'}, 400)
     def do_GET(self):

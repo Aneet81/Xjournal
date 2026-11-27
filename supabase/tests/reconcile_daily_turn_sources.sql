@@ -1,8 +1,9 @@
+-- The denied identity is unverified; verified unlisted customers are covered by run_verified_email_admission.mjs.
 -- Synthetic-only explicit reconciliation tests; every fixture is rolled back.
 begin;
 insert into auth.users(id,email,email_confirmed_at) values
  ('33333333-3333-4333-8333-333333333333','reconciliation-owner@example.invalid',now()),
- ('44444444-4444-4444-8444-444444444444','reconciliation-other@example.invalid',now());
+ ('44444444-4444-4444-8444-444444444444','reconciliation-other@example.invalid',null);
 insert into journal_private.owner_emails values('reconciliation-owner@example.invalid');
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"33333333-3333-4333-8333-333333333333","role":"authenticated"}',true);

@@ -26,7 +26,7 @@ flowchart LR
   Admin --> DB
 ```
 
-Dashed gateway edges are implemented but require hosted activation/configuration. The HWMT worker is a separate service, not the client gateway. The web dashboard reads only the signed-in account’s cloud metadata and cannot substitute for phone-local recovery. Its current `admin/app.js` uses the same `is_journal_owner` membership helper as native access, not a separate operator role; do not treat it as an implemented operator console. Deployment evidence and unknowns live in [Status](STATUS.md#current-delivery-baseline) and [the ordered follow-up](ARCHITECTURE_FOLLOW_UP.md).
+Dashed gateway edges are implemented but require hosted activation/configuration. The HWMT worker is a separate service, not the client gateway. The web dashboard reads only the signed-in account’s cloud metadata and cannot substitute for phone-local recovery. Its candidate `admin/app.js` uses a separate `is_legacy_dashboard_user` gate retaining its old restricted audience; this is not an operator role or an implemented operator console. Hosted deployment may still use the older shared gate until the approved rollout. Deployment evidence and unknowns live in [Status](STATUS.md#current-delivery-baseline) and [the ordered follow-up](ARCHITECTURE_FOLLOW_UP.md).
 
 | Responsibility | Entry points and dependencies | Boundary to preserve |
 | --- | --- | --- |
@@ -364,3 +364,7 @@ The existing jobs table gains service-only checkpoint state and last-claim order
 ## Account entry and first-use consent
 
 AppRootView gates personalized tabs on an admitted account and a recorded combined-service choice. AISharingConsent persists account-scoped agreement or local-only denial; SupabaseBackup coordinates setup and Settings changes. DailyEntry ownership uses the retained-store `supabase.localOwner` binding; OfflineRecording additionally stores its account scope. JournalAppRuntime wires consent synchronously at construction so cold wake intents cannot enter before the remembered choice is available. No SwiftData schema or retained-data conversion is introduced. [Delivery evidence](STATUS.md#customer-sign-in-flow).
+
+### Verified-email customer admission
+
+The candidate retains SupabaseAccountSession’s existing account acceptance and is_journal_owner compatibility RPC, but changes the private server helper to verified active Auth identities without manual customer approval. Existing tenant predicates, local-store pin, consent generations and SDK session checks remain. The legacy dashboard uses a separate restricted is_legacy_dashboard_user RPC; widening customer admission never grants operator roles or cross-user journal access. The retained owner_emails table serves that old dashboard audience and rollback, not customer enrollment. [Contract and verification](VERIFIED_EMAIL_ENROLLMENT.md); [delivery](STATUS.md#verified-email-enrollment).
