@@ -17,7 +17,7 @@ struct MirrorJournalApp: App {
             if let testID = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] {
                 let url = URL.documentsDirectory.appending(path: "ui-test-\(testID).store")
                 let loaded = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(url: url))
-                WakeUpLogging.install(container: loaded, canAccess: { !AccountUITestFixture.enabled || accountAccess.localJournalReady })
+                WakeUpLogging.install(container: loaded, canAccess: { !AccountUITestFixture.enabled || accountAccess.localJournalReady }, scope: { accountAccess.offlineRecordingScope })
                 _container = State(initialValue: loaded)
                 if AccountUITestFixture.enabled { return }
                 let context = loaded.mainContext
@@ -114,7 +114,7 @@ struct MirrorJournalApp: App {
                 do { try HistoricalJournalImporter.importTransferIfPresent(container: loaded) }
                 catch { _documentImportError = State(initialValue: error.localizedDescription) }
             #endif
-            WakeUpLogging.install(container: loaded, canAccess: { accountAccess.localJournalReady })
+            WakeUpLogging.install(container: loaded, canAccess: { accountAccess.localJournalReady }, scope: { accountAccess.offlineRecordingScope })
             _container = State(initialValue: loaded)
         } catch {
             _storageError = State(initialValue: error.localizedDescription)
@@ -133,7 +133,7 @@ struct MirrorJournalApp: App {
                     Button("Retry opening journal") {
                         do {
                             let loaded = try ModelContainer(for: VoiceDatabase.schema)
-                            WakeUpLogging.install(container: loaded, canAccess: { runtime.supabase.localJournalReady })
+                            WakeUpLogging.install(container: loaded, canAccess: { runtime.supabase.localJournalReady }, scope: { runtime.supabase.offlineRecordingScope })
                             container = loaded
                             storageError = nil
                         } catch { storageError = error.localizedDescription }

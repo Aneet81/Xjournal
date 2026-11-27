@@ -437,7 +437,7 @@ private final class PrivacyHTTP: URLProtocol {
     func testWakeUpBridgeCannotWriteWhileSignedOut() async throws {
         let (_, backup, db, _, transport, _) = try await fixture()
         defer { transport.invalidateAndCancel() }
-        WakeUpLogging.install(container: db, canAccess: { backup.journalAccessScope != nil })
+        WakeUpLogging.install(container: db, canAccess: { backup.journalAccessScope != nil }, scope: { backup.offlineRecordingScope })
         await backup.signOut()
         let save = try XCTUnwrap(WakeUpBridge.save)
         do { try await save(.now, .current); XCTFail("Signed-out wake action wrote a journal") } catch {}

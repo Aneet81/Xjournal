@@ -34,7 +34,8 @@ final class JournalFlowTests: XCTestCase {
         let email = app.textFields["account-email"]
         XCTAssertTrue(email.waitForExistence(timeout: 8))
         XCTAssertFalse(app.tabBars.buttons["Today’s Journal"].exists)
-        focus(email, in: app); email.typeText("tester@example.invalid")
+        focus(email, in: app)
+        for character in "tester@example.invalid" { email.typeText(String(character)) }
         XCTAssertEqual(email.value as? String, "tester@example.invalid", app.debugDescription)
         app.buttons["Done"].tap()
         app.buttons["Send sign-in email"].tap()
@@ -54,7 +55,7 @@ final class JournalFlowTests: XCTestCase {
         defer { app.terminate() }
         signInSyntheticAccount(app)
         reveal(app.buttons["keep-journal-local"], in: app, upwards: true)
-        app.buttons["keep-journal-local"].tap()
+        app.buttons["keep-journal-local"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
         XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].waitForExistence(timeout: 8))
         app.terminate(); app.launch()
         XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].waitForExistence(timeout: 8))
@@ -315,8 +316,33 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
         let capture = XCTAttachment(screenshot: app.screenshot()); capture.name = "Account settings navigation"; capture.lifetime = .keepAlways; add(capture)
-        XCTAssertTrue(app.buttons["Enable wake-up confirmations"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Enable time confirmations"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Supabase"].exists)
+    }
+
+    @MainActor func testSleepWakeSettingsShowsDefaultWindowsAndRemembersSave() {
+        let app = launchAccountFlow(id: UUID().uuidString)
+        defer { app.terminate() }
+        signInSyntheticAccount(app)
+        reveal(app.buttons["keep-journal-local"], in: app, upwards: true)
+        app.buttons["keep-journal-local"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+        XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].waitForExistence(timeout: 8))
+        app.buttons["Settings"].tap()
+        app.buttons["Sleep and wake times"].tap()
+        XCTAssertTrue(app.navigationBars["Sleep and wake times"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["sleep-window-summary"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["wake-window-summary"].exists)
+        app.buttons["Use defaults"].tap()
+        let sleep = app.staticTexts["sleep-window-summary"].label
+        let wake = app.staticTexts["wake-window-summary"].label
+        XCTAssertTrue(sleep.contains("8:00")); XCTAssertTrue(sleep.contains("3:00"))
+        app.buttons["Save"].tap()
+        XCTAssertEqual(app.staticTexts["sleep-wake-save-status"].label, "Saved")
+        app.terminate(); app.launch()
+        app.buttons["Settings"].tap(); app.buttons["Sleep and wake times"].tap()
+        XCTAssertEqual(app.staticTexts["sleep-window-summary"].label, sleep)
+        XCTAssertEqual(app.staticTexts["wake-window-summary"].label, wake)
+        let image = XCTAttachment(screenshot: app.screenshot()); image.name = "Sleep and wake ranges"; image.lifetime = .keepAlways; add(image)
     }
 
     @MainActor func testTalkRequiresExplicitAIChoiceAndNotNowKeepsJournalUsable() {
