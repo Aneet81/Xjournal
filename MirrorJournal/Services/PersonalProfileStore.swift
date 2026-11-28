@@ -469,7 +469,7 @@ enum PersonalProfileError: LocalizedError {
             let tokenizer=NLTokenizer(unit:.sentence)
             let oldest = DateKeys.dayKey(for: first, calendar: calendar)
             let db = ModelContext(container); db.autosaveEnabled = false
-            var request = FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey >= oldest && $0.dayKey < today })
+            var request = FetchDescriptor<DailyEntry>(predicate: #Predicate { !$0.documentImportCloudHold && $0.dayKey >= oldest && $0.dayKey < today })
             request.includePendingChanges = false; request.fetchLimit = 100
             let entries = try db.fetch(request)
             var records: [TalkHistorySample.Record] = []
@@ -532,7 +532,7 @@ enum PersonalProfileError: LocalizedError {
     func readTalkJournal(day: String) throws -> DayMemory? {
         guard accessible, archive.owner == scope(), let container, DateKeys.isValidDayKey(day) else { return nil }
         let db = ModelContext(container); db.autosaveEnabled = false
-        var query = FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == day })
+        var query = FetchDescriptor<DailyEntry>(predicate: #Predicate { !$0.documentImportCloudHold && $0.dayKey == day })
         query.includePendingChanges = false; query.fetchLimit = 2
         let rows = try db.fetch(query)
         guard rows.count == 1, let row = rows.first else { return nil }
@@ -549,7 +549,7 @@ enum PersonalProfileError: LocalizedError {
             historyArchiveBuilds += 1
             let tokenizer=NLTokenizer(unit:.sentence)
             let db = ModelContext(container); db.autosaveEnabled = false
-            var query = FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey < today }, sortBy: [SortDescriptor(\.dayKey)])
+            var query = FetchDescriptor<DailyEntry>(predicate: #Predicate { !$0.documentImportCloudHold && $0.dayKey < today }, sortBy: [SortDescriptor(\.dayKey)])
             query.includePendingChanges = false; query.fetchLimit = 10001
             let rows = try db.fetch(query)
             guard rows.count <= 10000 else {

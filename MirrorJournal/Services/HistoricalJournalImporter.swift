@@ -18,10 +18,12 @@ struct HistoricalJournalBatch: Codable {
     struct Snapshot: Codable, Equatable {
         var fields: [String: String]
         var rating: Int?
+        var ratingNumber: Double? = nil
 
         @MainActor init(_ entry: DailyEntry) {
             fields = HistoricalJournalImporter.paths.mapValues { entry[keyPath: $0] }
             rating = entry.rating
+            ratingNumber = entry.ratingNumber
         }
 
         init(fields: [String: String], rating: Int? = nil) {
@@ -53,6 +55,13 @@ enum HistoricalJournalImporter {
             (2000...Calendar.current.component(.year, from: now)).contains(batch.year) else {
             throw failure("Unsupported journal import.")
         }
+        return try applyReviewed(batch.entries, batchID: batch.batchID, container: container, now: now, year: batch.year)
+    }
+
+    /// Customer importer reuses baseline validation/atomic saving. Identity is checked by its coordinator.
+    static func applyReviewed(_ rows: [HistoricalJournalBatch.Row], batchID: String, container: ModelContainer,
+                              now: Date = .now, year: Int? = nil, sourceIDs: [String: [String]] = [:], holdCloud: Bool = false) throws -> HistoricalJournalImportReport {
+        guard rows.count <= 2500 else { throw failure("Import at most 2,500 entries at a time.") }
         let context = ModelContext(container)
         context.autosaveEnabled = false
         let existing = try context.fetch(FetchDescriptor<DailyEntry>())
@@ -69,15 +78,16 @@ enum HistoricalJournalImporter {
         formatter.isLenient = false
 
         // Validate every row/baseline before any mutation, including on a replay after a crash.
-        for row in batch.entries {
-            guard row.date.hasPrefix("\(batch.year)-"), let date = formatter.date(from: row.date),
+        for row in rows {
+            guard (year.map { row.date.hasPrefix("\($0)-") } ?? true), let date = formatter.date(from: row.date),
                 formatter.string(from: date) == row.date, !DateEditPolicy.isFuture(date, now: now),
                 seen.insert(row.date).inserted else { throw failure("Invalid or duplicate import date: \(row.date).") }
             dates[row.date] = date
             try validate(row.desired)
             if let expected = row.expected { try validate(expected) }
             let actual = byDay[row.date].map { HistoricalJournalBatch.Snapshot($0) }
-            guard actual == row.desired || actual == row.expected else {
+            let legacyReplay = sourceIDs[row.date] == nil && actual == row.desired
+            guard legacyReplay || actual == row.expected else {
                 throw failure("The entry for \(row.date) changed. Nothing was imported; review it again.")
             }
         }
@@ -85,7 +95,7 @@ enum HistoricalJournalImporter {
         var updated = 0
         var unchanged = 0
         do {
-            for row in batch.entries {
+            for row in rows {
                 if let entry = byDay[row.date], HistoricalJournalBatch.Snapshot(entry) == row.desired {
                     unchanged += 1
                     continue
@@ -99,6 +109,12 @@ enum HistoricalJournalImporter {
                 }
                 for (name, path) in paths { entry[keyPath: path] = row.desired.fields[name]! }
                 entry.rating = row.desired.rating
+                entry.ratingNumber = row.desired.ratingNumber
+                if let ids = sourceIDs[row.date] {
+                    let old = try entry.documentImportSourceIDsData.map { try JSONDecoder().decode([String].self, from: $0) } ?? []
+                    entry.documentImportSourceIDsData = try JSONEncoder().encode(Array(Set(old + ids)).sorted())
+                }
+                if holdCloud { entry.documentImportCloudHold = true }
                 entry.updatedAt = now
                 entry.needsCloudSync = true
             }
@@ -107,7 +123,7 @@ enum HistoricalJournalImporter {
             context.rollback()
             throw error
         }
-        return .init(batchID: batch.batchID, inserted: inserted, updated: updated, unchanged: unchanged, dates: batch.entries.map(\.date).sorted())
+        return .init(batchID: batchID, inserted: inserted, updated: updated, unchanged: unchanged, dates: rows.map(\.date).sorted())
     }
 
     private static func validate(_ value: HistoricalJournalBatch.Snapshot) throws {

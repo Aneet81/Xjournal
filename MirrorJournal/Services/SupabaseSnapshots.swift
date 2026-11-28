@@ -135,6 +135,7 @@ struct ContributionBackup: Codable {
         var records: [SupabaseRecord] = []
         if selection.includesJournal {
             for e in try context.fetch(FetchDescriptor<DailyEntry>(sortBy: [SortDescriptor(\.date)])) {
+                if selection == .activeBackup && e.documentImportCloudHold { continue }
                 records.append(try .make("journal_entries", e.dayKey, day: e.dayKey, value: JournalBackup(e)))
             }
             for f in try context.fetch(FetchDescriptor<AIFinding>()) {

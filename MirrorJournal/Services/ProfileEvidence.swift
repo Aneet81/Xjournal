@@ -30,7 +30,7 @@ struct ProfileDayEvidence {
         let db = ModelContext(container); db.autosaveEnabled = false
         let keys = Array(Set(days))
         guard keys.count <= 74 else { throw PersonalProfileError.boundedRead }
-        let entries = try db.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { keys.contains($0.dayKey) }))
+        let entries = try db.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { !$0.documentImportCloudHold && keys.contains($0.dayKey) }))
         guard !keys.isEmpty else { return [:] }
         var unknownRequest = FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.isJournalSession && $0.journalDayKey == nil })
         unknownRequest.fetchLimit = 201

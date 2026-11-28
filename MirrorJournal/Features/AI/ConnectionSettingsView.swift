@@ -2,13 +2,14 @@ import SwiftUI
 import UserNotifications
 import WidgetKit
 
-enum JournalSettingsRoute: Hashable { case settings, supabase, openAI, usage, profile, diagnostics, aiSharing, myUI }
+enum JournalSettingsRoute: Hashable { case settings, journalImport, supabase, openAI, usage, profile, diagnostics, aiSharing, myUI }
 
 struct ConnectionSettingsView: View {
     @State private var wakeSetupStatus = ""
     var body: some View {
         Form {
             NavigationLink("My UI", value: JournalSettingsRoute.myUI)
+            NavigationLink("Import journals", value: JournalSettingsRoute.journalImport)
             Section("Sleep / Wake") {
                 NavigationLink("Sleep and wake times") { SleepWakeSettingsView() }
                 Button("Enable time confirmations") {

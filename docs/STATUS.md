@@ -20,6 +20,16 @@ Gateway/native consent/account code and release-resource/privacy work are integr
 
 The owner subsequently confirmed that a Talk and typed text both remained visible after closing and reopening the iPhone app. Build identity and cloud acknowledgment for that observation were not checked.
 
+## Phone journal-file uploader
+
+The owner approved a phone uploader first, adding actual journal entries locally and deferring backend connection. Candidate branch `codex/phone-journal-uploader` is based on refreshed main `7b6d10f`. Settings → Import journals supports PDF (including on-device scanned-page recognition), Word `.docx`, text and RTF, conservative date review, selected-entry confirmation, per-file progress/errors, optional generic notification and protected reopen/resume state. It reuses the reviewed historical save safeguards; the older operator transfer remains separate.
+
+Saved imported dates carry local source receipts and a whole-day cloud/AI hold. Existing dates default excluded; explicit appends preserve fields/ratings but hold that entire date, including later edits. Normal dates retain existing sync. Temporary original copies are removed after save/discard; completed reports clear copied text. Unfinished copies expire after seven days on the next import-screen open. [Detailed contract](JOURNAL_IMPORT.md).
+
+Synthetic Simulator verification passes 142 native tests across importer, historical save, account/backup, profile and typed organization, including the local AI/cloud hold. Both final UI tests pass real picker cancellation plus production extraction/review/date correction/save/reopen/text display; captured extraction/completion screens were visually reviewed. After the last temporary-copy cleanup change, all 16 importer tests pass again. The password-PDF fixture initially lacked complete encryption options; the corrected encrypted fixture and reader check pass. [Evidence](VERIFICATION.md#phone-journal-file-uploader).
+
+No hosted service, migration, key, worker or scheduler was changed; no real journal file was used. Not installed on the physical phone. Independent review is pending because this side conversation prohibits reviewer agents. Physical Files-provider/notification acceptance, installation and merge remain separate gates. Backend release of the import holds is outside this phase; the existing production embedding pipeline remains unchanged.
+
 ## Journal embedding pipeline
 
 [PR #62](https://github.com/Aneet81/Xjournal/pull/62), branch `codex/journal-embedding-pipeline`, merged into main as `bf19967` on November 27 after explicit owner approval. Fresh fetch confirms its source tree exactly matches approved head `96390e5`, retaining the PR #60/#61 baseline and reviewed/deployed implementation `c46da5c`. Main documentation checks pass. Owner-approved scope: all daily sections, automatic text updates, linked chunks and pipeline only. The owner subsequently explicitly approved the database addition, worker deployment/activation and synthetic verification within $0.05, with historical catch-up off. Production is enabled as described below; the merge made no new backend deployment, database change or app installation.

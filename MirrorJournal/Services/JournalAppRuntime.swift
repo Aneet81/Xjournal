@@ -16,6 +16,7 @@ final class JournalAppRuntime {
     private let organizer: JournalOrganizationService
     let profile: PersonalProfileStore
     let typedOrganization = TypedJournalOrganization()
+    let documentImports = JournalImportCoordinator()
     let supabase: SupabaseBackup
     private let syntheticOverride: Bool?
     private let startupSideEffects: Bool
@@ -68,6 +69,14 @@ final class JournalAppRuntime {
     func prepare(context: ModelContext, persistence: JournalPersistence) {
         guard self.context == nil, !isPreview else { return }
         self.context = context; self.persistence = persistence
+        documentImports.configure(container: context.container, owner: { [supabase] in
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.environment["JOURNAL_IMPORT_PREVIEW"] == "1", ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil {
+                return "account:synthetic-import-ui-" + (ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] ?? "")
+            }
+            #endif
+            return supabase.journalAccessScope
+        })
         let supabase = self.supabase, profile = self.profile
         let token = {
             #if DEBUG && targetEnvironment(simulator)

@@ -179,7 +179,7 @@ import SwiftData
         running=true;failed=false; defer {running=false}
         do {
             let entries=try context.fetch(FetchDescriptor<DailyEntry>(predicate:#Predicate {$0.typedOrganizationData != nil},sortBy:[SortDescriptor(\.dayKey)]))
-            for entry in entries {
+            for entry in entries where !entry.documentImportCloudHold {
                 do {
                 while idle(), scope()==owner, stamp()==lease {
                     var state=try Self.state(entry)
@@ -212,7 +212,7 @@ import SwiftData
                         try Self.store(state,in:entry)
                         do {try persist(context)} catch {entry.typedOrganizationData=prior;throw error}
                     }
-                    guard idle(),scope()==owner,stamp()==lease else {return}
+                    guard !entry.documentImportCloudHold,idle(),scope()==owner,stamp()==lease else {return}
                     do {try apply(id:id,entry:entry,context:context,now:now)}
                     catch Failure.changedSource {
                         var heldState=try Self.state(entry)
