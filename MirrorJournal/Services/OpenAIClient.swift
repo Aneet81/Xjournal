@@ -22,13 +22,14 @@ enum OpenAIClient {
         apiKey: String,
         session: URLSession = .shared
     ) async throws -> FindingPayload {
+        guard !today.documentImportCloudHold else { throw JournalDocumentError.message("Imported entries stay on this phone until cloud processing is connected.") }
         var request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
         let priorContext = history
-            .filter { $0.date < today.date && !$0.labeledText.isEmpty }
+            .filter { !$0.documentImportCloudHold && $0.date < today.date && !$0.labeledText.isEmpty }
             .suffix(7)
             .map { "Date \($0.dayKey), rating \($0.hasRating ? $0.ratingText : "unrated"):\n\($0.labeledText)" }
             .joined(separator: "\n\n")

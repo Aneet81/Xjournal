@@ -8,7 +8,7 @@ import SwiftData
     /// Revision/clock/status columns only. No journal-body read or regex parsing on Talk startup.
     static func headers(container: ModelContainer, today: String) throws -> [String: Header] {
         let c=ModelContext(container);c.autosaveEnabled=false
-        var entries=FetchDescriptor<DailyEntry>();entries.includePendingChanges=false;entries.fetchLimit=10001
+        var entries=FetchDescriptor<DailyEntry>(predicate:#Predicate{!$0.documentImportCloudHold});entries.includePendingChanges=false;entries.fetchLimit=10001
         entries.propertiesToFetch=[\.dayKey,\.updatedAt,\.wakeUp,\.bedtime,\.archiveImportVersion]
         let rows=try c.fetch(entries);guard rows.count<=10000 else {throw PersonalProfileError.boundedRead}
         var talks=FetchDescriptor<VoiceConversation>(predicate:#Predicate{$0.isJournalSession});talks.includePendingChanges=false;talks.fetchLimit=5001
@@ -38,7 +38,7 @@ import SwiftData
         guard days.count<=32 else {throw PersonalProfileError.boundedRead}
         let c=ModelContext(container);c.autosaveEnabled=false
         let keys=Array(Set(days))
-        var query=FetchDescriptor<DailyEntry>(predicate:#Predicate{keys.contains($0.dayKey)});query.includePendingChanges=false
+        var query=FetchDescriptor<DailyEntry>(predicate:#Predicate{!$0.documentImportCloudHold && keys.contains($0.dayKey)});query.includePendingChanges=false
         let entries=try c.fetch(query)
         var result:[PersonalTiming.Input]=[]
         for e in entries {

@@ -368,3 +368,9 @@ AppRootView gates personalized tabs on an admitted account and a recorded combin
 ## Derived journal embeddings
 
 The embedding pipeline is server-owned: successful `journal_entries` saves mark/enqueue owner/day work, a dedicated Edge worker produces linked passages through OpenAI, and private jobs/chunks retain retry progress independently of native persistence. The queue follows existing HWMT lease conventions but has separate state and scheduling. Content fingerprints, grant/lease checks and privacy locks reject stale results. No native retrieval path consumes vectors yet. [Workflow, boundaries and rollback](EMBEDDINGS.md); [current delivery](STATUS.md#journal-embedding-pipeline).
+
+## Phone journal-file uploader
+
+`JournalAppRuntime.documentImports` owns `JournalImportCoordinator`; Settings routes to `JournalImportView`. `JournalDocumentReader` isolates PDFKit/Vision, bounded DOCX XML/ZIP and text/RTF parsing on an actor. `JournalImportDraft` owns conservative date boundaries and account-scoped protected disk recovery. No provider dependency or network extraction service is added.
+
+The customer flow reuses `HistoricalJournalImporter.applyReviewed` for baseline checks and one atomic journal/source-receipt/cloud-hold save. The older Debug transfer path retains its reviewed-year contract; its Mac extraction script remains operator-only, not the phone UI. `DailyEntry` has additive local hold/source-ID fields. Active cloud capture, Talk context/local journal lookup, profile/timing evidence and typed organization respect the hold; full restore conflict capture remains lossless. [Contract](JOURNAL_IMPORT.md), [delivery](STATUS.md#phone-journal-file-uploader).

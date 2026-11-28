@@ -41,6 +41,11 @@ struct JournalView: View {
                         DayRatingControl(dayKey:day)
                     }
                     if let entry = selectedEntry, showsDayContent {
+                        if entry.documentImportCloudHold {
+                            Label("Imported · saved on this phone", systemImage: "iphone")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("import-local-only-status")
+                        }
                         InlineDayView(entry: entry, allowsEditing: showsManualInput)
                             .id(entry.dayKey + (showsManualInput ? "-edit" : "-read"))
                     } else if selectedEntry == nil, let selectedDate {

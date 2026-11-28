@@ -59,6 +59,7 @@ struct AppRootView: View {
     @ViewBuilder private func destination(_ route: JournalSettingsRoute) -> some View {
         switch route {
         case .settings: ConnectionSettingsView()
+        case .journalImport: JournalImportView()
         case .myUI: MyUISettingsView()
         case .supabase: SupabaseSettingsView()
         case .openAI: APIKeySheet()
@@ -205,6 +206,7 @@ struct AppRootView: View {
         }
         .environment(runtime)
         .environment(feedback)
+        .onChange(of: supabase.memoryScope) { _, _ in runtime.documentImports.bind(force: true) }
         .onChange(of: scenePhase) { _, phase in if phase != .active { feedback.clear() } }
         .environment(voice)
         .environment(typedOrganization)

@@ -24,6 +24,9 @@ final class DailyEntry {
     // Original typed additions remain separate from organized fields and survive cloud restoration.
     var originalTypedSourcesData: Data? = nil
     var manualEditVersionsData: Data? = nil
+    // Phone-only import phase: imported text must not enter cloud/AI until backend connection is approved.
+    var documentImportCloudHold: Bool = false
+    var documentImportSourceIDsData: Data? = nil
     var ratingNumber: Double? = nil
     var ratingText: String {
         if let number = ratingNumber {

@@ -398,7 +398,7 @@ final class VoiceJournalCoordinator {
                 if webRTCSetup == nil { audioURL = Self.audioDirectory.appending(path: conversation.audioName) }
             }
             let dayKey = try current.map { try VoiceConversationStore.resolveDayKey(for: $0, context: context) } ?? DateKeys.dayKey(for: .now)
-            let today = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { $0.dayKey == dayKey }))
+            let today = try context.fetch(FetchDescriptor<DailyEntry>(predicate: #Predicate { !$0.documentImportCloudHold && $0.dayKey == dayKey }))
                 .first
             let calendar = Calendar.current
             live.diagnosticSessionID = current?.id
@@ -443,7 +443,7 @@ final class VoiceJournalCoordinator {
         let days = RecentJournalContext.window(today: dayKey, calendar: calendar)
         guard let oldest = days.last else { return "" }
         var request = FetchDescriptor<DailyEntry>(
-            predicate: #Predicate { $0.dayKey >= oldest && $0.dayKey < dayKey },
+            predicate: #Predicate { !$0.documentImportCloudHold && $0.dayKey >= oldest && $0.dayKey < dayKey },
             sortBy: [SortDescriptor(\.dayKey, order: .reverse)])
         request.fetchLimit = 7
         let readContext = ModelContext(context.container)
