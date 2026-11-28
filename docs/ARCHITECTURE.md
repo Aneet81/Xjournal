@@ -364,3 +364,7 @@ The existing jobs table gains service-only checkpoint state and last-claim order
 ## Account entry and first-use consent
 
 AppRootView gates personalized tabs on an admitted account and a recorded combined-service choice. AISharingConsent persists account-scoped agreement or local-only denial; SupabaseBackup coordinates setup and Settings changes. DailyEntry ownership uses the retained-store `supabase.localOwner` binding; OfflineRecording additionally stores its account scope. JournalAppRuntime wires consent synchronously at construction so cold wake intents cannot enter before the remembered choice is available. No SwiftData schema or retained-data conversion is introduced. [Delivery evidence](STATUS.md#customer-sign-in-flow).
+
+## Derived journal embeddings
+
+The embedding pipeline is server-owned: successful `journal_entries` saves mark/enqueue owner/day work, a dedicated Edge worker produces linked passages through OpenAI, and private jobs/chunks retain retry progress independently of native persistence. The queue follows existing HWMT lease conventions but has separate state and scheduling. Content fingerprints, grant/lease checks and privacy locks reject stale results. No native retrieval path consumes vectors yet. [Workflow, boundaries and rollback](EMBEDDINGS.md); [current delivery](STATUS.md#journal-embedding-pipeline).
