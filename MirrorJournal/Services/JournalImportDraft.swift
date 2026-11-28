@@ -48,6 +48,7 @@ enum JournalImportDates {
     static func heading(_ line: String) -> (matched: Bool, day: String?) {
         let value = String(line.split(separator: "\t", omittingEmptySubsequences: false).first ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "#:"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.count <= 64 else { return (false, nil) }
         if value.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil { return (true, value) }
         if value.range(of: #"^\d{1,2}[/.-]\d{1,2}[/.-]\d{4}$"#, options: .regularExpression) != nil {

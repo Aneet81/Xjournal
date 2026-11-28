@@ -2,6 +2,7 @@ import XCTest
 import SwiftData
 import PDFKit
 import UIKit
+import UserNotifications
 @testable import MirrorJournal
 
 @MainActor
@@ -13,8 +14,8 @@ final class JournalImportTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         return url
     }
-    private func controller(_ db: ModelContainer, root: URL, owner: @escaping () -> String? = { "account:test-owner" }) -> JournalImportCoordinator {
-        let value = JournalImportCoordinator(); value.configure(container: db, owner: owner); value.bind(root: root); return value
+    private func controller(_ db: ModelContainer, root: URL, owner: @escaping () -> String? = { "account:test-owner" }, notifications: JournalImportNotifications? = nil) -> JournalImportCoordinator {
+        let value = JournalImportCoordinator(notifications: notifications); value.configure(container: db, owner: owner); value.bind(root: root); return value
     }
     private func wait(_ value: JournalImportCoordinator) async throws {
         for _ in 0..<300 {
@@ -250,6 +251,98 @@ final class JournalImportTests: XCTestCase {
         let context = ModelContext(db), ordinary = DailyEntry(date: DateKeys.date(forDayKey: "2024-01-01")!)
         ordinary.journal = "Ordinary entry"; context.insert(ordinary); try context.save()
         XCTAssertEqual(try SupabaseSnapshots.captureWithDayHolds(context, selection: .activeBackup).records.filter { $0.table == "journal_entries" }.count, 1)
+    }
+    func testMarkdownDateHeadingsKeepSeparateDays() {
+        let file = JournalImportDraft.File(name: "synthetic.txt", ext: "txt", fingerprint: "source")
+        let entries = JournalImportDates.extract([.init(number: 1, text: "2024-11-26\nFirst day.\n# 2024-11-27\nSecond day.\n## 2024-11-28\nThird day.")], file: file)
+        XCTAssertEqual(entries.map(\.date), ["2024-11-26", "2024-11-27", "2024-11-28"])
+        XCTAssertEqual(entries.count, 3)
+        XCTAssertFalse(entries[0].text.contains("Second day"))
+        XCTAssertFalse(entries[1].text.contains("Third day"))
+    }
+    func testNotificationPermissionCannotApplyToReplacementImport() async throws {
+        let directory = try root(), db = try store()
+        var permission: CheckedContinuation<Bool, Error>?
+        var posted: [UNNotificationRequest] = []
+        let client = JournalImportNotifications(request: { try await withCheckedThrowingContinuation { permission = $0 } },
+                                                add: { posted.append($0) }, remove: { _ in })
+        let value = controller(db, root: directory, notifications: client)
+        let originalID = value.draft?.id
+        let task = Task { await value.requestNotification() }
+        for _ in 0..<100 where permission == nil { await Task.yield() }
+        let suspended = try XCTUnwrap(permission)
+        value.discard()
+        XCTAssertNotEqual(value.draft?.id, originalID)
+        suspended.resume(returning: true); await task.value
+        XCTAssertFalse(try XCTUnwrap(value.draft).notifyWhenReady)
+        XCTAssertNil(value.notificationStatus)
+        XCTAssertTrue(posted.isEmpty)
+    }
+    func testNotificationPermissionCannotCrossSameOwnerRebinding() async throws {
+        let directory = try root(), db = try store()
+        var permission: CheckedContinuation<Bool, Error>?
+        let client = JournalImportNotifications(request: { try await withCheckedThrowingContinuation { permission = $0 } },
+                                                add: { _ in XCTFail("Stale permission posted") }, remove: { _ in })
+        let value = controller(db, root: directory, notifications: client)
+        let originalID = value.draft?.id
+        try JournalImportDisk(root: directory, owner: "account:test-owner").save(try XCTUnwrap(value.draft))
+        let task = Task { await value.requestNotification() }
+        for _ in 0..<100 where permission == nil { await Task.yield() }
+        let suspended = try XCTUnwrap(permission)
+        value.bind(root: directory, force: true)
+        XCTAssertEqual(value.draft?.id, originalID, "A new binding can reopen the very same draft")
+        suspended.resume(returning: true); await task.value
+        XCTAssertFalse(try XCTUnwrap(value.draft).notifyWhenReady)
+        XCTAssertNil(value.notificationStatus)
+    }
+    func testNotificationIsGenericAndPermissionDenialLeavesImportUsable() async throws {
+        let directory = try root(), db = try store(), file = directory.appending(path: "private-source.txt")
+        try "2024-11-27\nPrivate synthetic journal marker.".write(to: file, atomically: true, encoding: .utf8)
+        var allowed = false
+        var posted: [UNNotificationRequest] = []
+        let client = JournalImportNotifications(request: { allowed }, add: { posted.append($0) }, remove: { _ in })
+        let value = controller(db, root: directory.appending(path: "state"), notifications: client)
+        value.choose([file]); try await wait(value)
+        await value.requestNotification()
+        XCTAssertTrue(posted.isEmpty); XCTAssertTrue(value.canSave)
+        XCTAssertFalse(try XCTUnwrap(value.draft).notifyWhenReady)
+        allowed = true; await value.requestNotification()
+        let notification = try XCTUnwrap(posted.first)
+        XCTAssertEqual(notification.content.title, "Journal import ready")
+        XCTAssertEqual(notification.content.body, "Open Xjournal to review your import.")
+        XCTAssertTrue(notification.content.userInfo.isEmpty)
+        XCTAssertFalse(notification.content.body.contains("private-source"))
+        XCTAssertTrue(value.canSave)
+    }
+    func testLateNotificationDeliveryIsRemovedAfterDiscard() async throws {
+        let directory = try root(), db = try store(), file = directory.appending(path: "source.txt")
+        try "2024-11-27\nSynthetic entry.".write(to: file, atomically: true, encoding: .utf8)
+        var delivery: CheckedContinuation<Void, Error>?
+        var postedID: String?
+        var removed: [String] = []
+        let client = JournalImportNotifications(request: { true }, add: { request in
+            postedID = request.identifier
+            try await withCheckedThrowingContinuation { delivery = $0 }
+        }, remove: { removed.append(contentsOf: $0) })
+        let value = controller(db, root: directory.appending(path: "state"), notifications: client)
+        value.choose([file]); try await wait(value)
+        let task = Task { await value.requestNotification() }
+        for _ in 0..<100 where delivery == nil { await Task.yield() }
+        let suspended = try XCTUnwrap(delivery)
+        value.discard(); let removedBeforeDelivery = removed.count
+        suspended.resume(); await task.value
+        XCTAssertGreaterThan(removed.count, removedBeforeDelivery)
+        XCTAssertEqual(removed.last, postedID)
+        XCTAssertNil(value.notificationStatus)
+    }
+    func testNotificationDeliveryFailureKeepsReviewAndSaveAvailable() async throws {
+        let directory = try root(), db = try store(), file = directory.appending(path: "source.txt")
+        try "2024-11-27\nSynthetic entry.".write(to: file, atomically: true, encoding: .utf8)
+        let client = JournalImportNotifications(request: { true }, add: { _ in throw CocoaError(.fileWriteUnknown) }, remove: { _ in })
+        let value = controller(db, root: directory.appending(path: "state"), notifications: client)
+        value.choose([file]); try await wait(value); await value.requestNotification()
+        XCTAssertTrue(value.canSave)
+        XCTAssertTrue(value.notificationStatus?.contains("could not be delivered") == true)
     }
     private static let wordFixture = "UEsDBBQAAAAIAMmre10p261ZjAAAANAAAAARAAAAd29yZC9kb2N1bWVudC54bWxtj8EKwjAQRH8l9N5uGkQhxN78Bs8xjW0lyYZNSurf2wgiiJc3DDPLsKrIEc3qbchs8y4kWc7NnHOUAMnM1uvUYbRhz+5IXufd0gQFaYyExqa0hMk7EJwfweslNIMq8objs2qsoIo8CC4Obd+34qSg+kp6M/5WL5s2mV33DfbAlYJ23Z8b+OzA94fhBVBLAQIUAxQAAAAIAMmre10p261ZjAAAANAAAAARAAAAAAAAAAAAAACAAQAAAAB3b3JkL2RvY3VtZW50LnhtbFBLBQYAAAAAAQABAD8AAAC7AAAAAAA="
 }

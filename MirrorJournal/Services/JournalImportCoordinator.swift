@@ -3,6 +3,22 @@ import Observation
 import SwiftData
 import UserNotifications
 
+/// Platform delivery is injectable so delayed permission/delivery can be checked without system prompts.
+@MainActor
+struct JournalImportNotifications {
+    var request: () async throws -> Bool
+    var add: (UNNotificationRequest) async throws -> Void
+    var remove: ([String]) -> Void
+    static var live: Self {
+        .init(request: { try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) },
+              add: { try await UNUserNotificationCenter.current().add($0) },
+              remove: {
+                  UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: $0)
+                  UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: $0)
+              })
+    }
+}
+
 @MainActor @Observable
 final class JournalImportCoordinator {
     private(set) var draft: JournalImportDraft?
@@ -16,6 +32,9 @@ final class JournalImportCoordinator {
     private let reader = JournalDocumentReader()
     private var loadFailed = false
     private var operationID: UUID?
+    private var bindingID = UUID()
+    private let notifications: JournalImportNotifications
+    init(notifications: JournalImportNotifications? = nil) { self.notifications = notifications ?? .live }
     var currentOwner: String? { owner() }
     var visible: Bool { draft?.owner == owner() && owner() != nil }
     var phase: JournalImportDraft.Phase { visible ? draft?.phase ?? .empty : .empty }
@@ -30,8 +49,9 @@ final class JournalImportCoordinator {
     }
     func bind(root: URL? = nil, force: Bool = false) {
         guard force || draft?.owner != owner() || disk == nil else { return }
+        bindingID = UUID()
         task?.cancel(); task = nil; operationID = nil; isBusy = false
-        if let id = notificationID { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id]); UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id]) }
+        if let id = notificationID { notifications.remove([id]) }
         draft = nil; disk = nil; problem = nil; loadFailed = false; notificationStatus = nil
         guard let scope = owner() else { return }
         let store = root.map { JournalImportDisk(root: $0, owner: scope) } ?? JournalImportDisk(owner: scope)
@@ -229,34 +249,46 @@ final class JournalImportCoordinator {
         guard !isBusy, let disk else { return }
         do {
             try disk.discardTemporaryImport()
+            if let id = notificationID { notifications.remove([id]) }
             guard let scope = owner() else { return }
-            draft = JournalImportDraft(owner: scope); loadFailed = false; problem = nil
+            draft = JournalImportDraft(owner: scope); loadFailed = false; problem = nil; notificationStatus = nil
             try persist()
         } catch { problem = "Temporary files could not be removed. Retry before starting another import." }
     }
     func clearProblem() { problem = nil }
     func selectionFailed() { problem = "Files could not be selected. Try choosing them again." }
     private var notificationID: String? { draft.map { "journal-import-" + JournalImportDraft.fingerprint(Data($0.owner.utf8)) + "-" + $0.id.uuidString } }
+    private func notificationIsCurrent(scope: String, draftID: UUID, binding: UUID) -> Bool {
+        owner() == scope && draft?.owner == scope && draft?.id == draftID && bindingID == binding
+    }
     func requestNotification() async {
-        guard visible, let scope = owner() else { return }
+        guard visible, let scope = owner(), let draftID = draft?.id else { return }
+        let binding = bindingID
         do {
-            let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-            guard owner() == scope else { return }
+            let allowed = try await notifications.request()
+            guard notificationIsCurrent(scope: scope, draftID: draftID, binding: binding) else { return }
             draft?.notifyWhenReady = allowed
-            if allowed && phase == .review { await notifyReady(scope: scope) }
             notificationStatus = allowed ? "We’ll notify you when this import is ready to review. Reading pauses if iOS suspends the app." : "Notifications are off. You can still check progress here."
             try persist()
-        } catch { notificationStatus = "Notifications could not be enabled. Progress remains available here." }
+            if allowed && phase == .review { await notifyReady(scope: scope) }
+        } catch {
+            guard notificationIsCurrent(scope: scope, draftID: draftID, binding: binding) else { return }
+            notificationStatus = "Notifications could not be enabled. Progress remains available here."
+        }
     }
     private func notifyReady(scope: String) async {
-        guard owner() == scope, draft?.notifyWhenReady == true, !entries.isEmpty, let id = notificationID else { return }
+        guard owner() == scope, draft?.notifyWhenReady == true, !entries.isEmpty, let id = notificationID, let draftID = draft?.id else { return }
+        let binding = bindingID
         let content = UNMutableNotificationContent()
         content.title = "Journal import ready"
         content.body = "Open Xjournal to review your import."
-        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
-        if owner() != scope {
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+        do { try await notifications.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) }
+        catch {
+            guard notificationIsCurrent(scope: scope, draftID: draftID, binding: binding) else { return }
+            notificationStatus = "The notification could not be delivered. Your import is ready to review here."
+        }
+        if !notificationIsCurrent(scope: scope, draftID: draftID, binding: binding) {
+            notifications.remove([id])
         }
     }
 }
