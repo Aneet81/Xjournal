@@ -235,7 +235,7 @@ A service-only checkpoint requires the matching active lease, current consent/de
 
 The approved pipeline indexes all displayed daily journal sections, including rating, from `journal_entries.payload`; excludes original typed-source arrays, conversations, findings and internal metadata. Source text is deterministic, section-labelled and split into linked passages. It is a derived index, never the journal authority. Delivery evidence and catch-up approval remain in [Status](STATUS.md#journal-embedding-pipeline).
 
-Planned tables in unexposed `journal_internal` (documented before creation):
+Implemented tables in unexposed `journal_internal` (relationships documented before creation):
 
 | Table | Purpose, owner and stable key | Relationships, readers/writers, retry and deletion |
 | --- | --- | --- |
