@@ -15,7 +15,9 @@ try {
  create function auth.uid() returns uuid language sql stable as $$select (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid$$;
  create function auth.jwt() returns jsonb language sql stable as $$select nullif(current_setting('request.jwt.claims',true),'')::jsonb$$;
  grant usage on schema auth,public to anon,authenticated,service_role;`);
- for(const file of (await fs.readdir(root)).filter(x=>x.endsWith('.sql')&&!x.endsWith('_retire_legacy_voice_storage.sql')&&x!==candidate).sort())await db.exec(await fs.readFile(new URL(file,root),'utf8'));
+ // pgvector is exercised with this admission migration by run_journal_embeddings.py on real disposable PostgreSQL.
+ // Keep this WASM helper focused on admission/rollback; PGlite does not bundle vector.
+ for(const file of (await fs.readdir(root)).filter(x=>x.endsWith('.sql')&&!x.endsWith('_retire_legacy_voice_storage.sql')&&x!==candidate&&!x.endsWith('_journal_embedding_pipeline.sql')).sort())await db.exec(await fs.readFile(new URL(file,root),'utf8'));
  await db.exec(`insert into auth.users(id,email,email_confirmed_at) values('${a}','existing@example.invalid',now()),('${b}','new@example.invalid',null);
  insert into journal_private.owner_emails values('existing@example.invalid');`);
  await user(a);await db.exec(`insert into public.journal_entries(user_id,record_key,day_key,payload) values('${a}','2000-01-01','2000-01-01','{"journal":"Synthetic A"}');`);await db.exec('reset role');

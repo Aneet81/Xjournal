@@ -40,9 +40,15 @@ end $$;
 select set_config('request.jwt.claims','{"sub":"cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd","role":"authenticated"}',true);
 do $$ begin
  if exists(select 1 from public.journal_entries) then raise exception 'Other account read resurrected row'; end if;
- begin perform public.retired_voice_session_ids(); raise exception 'Other account accessed retirement API';
- exception when insufficient_privilege then null; end;
+ -- A confirmed customer may call its own API, but must not inherit another user's retired IDs.
+ if public.retired_voice_session_ids()<>'[]'::jsonb then raise exception 'Other account read retired session IDs';end if;
 end $$;
+reset role;
+update auth.users set email_confirmed_at=null where id='cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
+set local role authenticated;
+do $$begin
+ begin perform public.retired_voice_session_ids();raise exception 'Unconfirmed account accessed retirement API';exception when insufficient_privilege then null;end;
+end$$;
 reset role;
 rollback;
 select 'PASS: owner DELETE denied; parent FK protects findings; stale receipt conflicts; zero-revision create can recreate absent journal; retries unique; retirement and owner isolation preserved' as verification;

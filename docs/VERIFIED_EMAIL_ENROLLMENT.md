@@ -12,6 +12,8 @@ No table, journal, recording, account, allowlist row, consent, policy or stored 
 
 ## Synthetic verification
 
+The refreshed PR also tests this admission policy together with main’s embedding pipeline on real disposable PostgreSQL. Confirmed customers retain isolated journals, signup alone cannot authorize embedding, and consented service processing stays owner-scoped. The WASM admission-only suite excludes pgvector; it does not replace that full-chain database check. [Refresh evidence](VERIFICATION.md#pr59-signupembedding-refresh).
+
 Run `PGLITE_MODULE=/absolute/path/to/pglite/dist/index.js node supabase/tests/run_verified_email_admission.mjs` against an isolated in-memory database. It applies the real migrations and verifies confirmed unlisted admission, unverified/missing/anonymous/banned/deleted rejection, two verified users’ journal isolation, unchanged policy definitions, no implicit AI/dashboard grants, transaction rollback and deployment rollback without journal changes. No network or real identity/content is used.
 
 The existing SQL suites’ inadmissible-user fixtures now use unconfirmed identities. Their approved A/B cross-user cases remain confirmed; the new suite specifically verifies confirmed users outside the historical list. `node scripts/test_dashboard_admission.mjs` executes the actual dashboard authorization code with DOM/Auth seams and proves missing/denied separate gates never load metadata. Existing native account/consent UI tests retain the same production path with simple email wording.

@@ -170,3 +170,7 @@ The owner approved fixing cross-user scheduling and explicitly chose “Process 
 ## First-use account and consent ordering
 
 The owner requires sign-in first, combined AI/cloud choice second, then journal access. Declining preserves account-bound local journaling; the remembered choice can change in Settings. This supersedes PR #47 head consent-before-authentication ordering and retains the combined-only policy (no cloud-only grant). Existing-account migration and operator access remain distinct. [Delivery](STATUS.md#customer-sign-in-flow).
+
+## Daily journal embedding scope
+
+The owner approved all displayed daily journal sections, automatic updates on text changes, linked chunks and pipeline-only delivery. Historical catch-up remains off pending scope/cost review. Use OpenAI `text-embedding-3-small` with explicit float output and default 1,536 dimensions; preserve saved journals independently of embedding failures. A journal-specific durable jobs queue follows existing backend lease conventions; adopting pgmq/webhooks is not necessary for this first pipeline. The dedicated secret's actual name is `OPENAI_EMBEDDING`. [Contract and rationale](EMBEDDINGS.md); [delivery](STATUS.md#journal-embedding-pipeline).

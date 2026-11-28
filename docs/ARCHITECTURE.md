@@ -368,3 +368,7 @@ AppRootView gates personalized tabs on an admitted account and a recorded combin
 ### Verified-email customer admission
 
 The candidate retains SupabaseAccountSession’s existing account acceptance and is_journal_owner compatibility RPC, but changes the private server helper to verified active Auth identities without manual customer approval. Existing tenant predicates, local-store pin, consent generations and SDK session checks remain. The legacy dashboard uses a separate restricted is_legacy_dashboard_user RPC; widening customer admission never grants operator roles or cross-user journal access. The retained owner_emails table serves that old dashboard audience and rollback, not customer enrollment. [Contract and verification](VERIFIED_EMAIL_ENROLLMENT.md); [delivery](STATUS.md#verified-email-enrollment).
+
+## Derived journal embeddings
+
+The embedding pipeline is server-owned: successful `journal_entries` saves mark/enqueue owner/day work, a dedicated Edge worker produces linked passages through OpenAI, and private jobs/chunks retain retry progress independently of native persistence. The queue follows existing HWMT lease conventions but has separate state and scheduling. Content fingerprints, grant/lease checks and privacy locks reject stale results. No native retrieval path consumes vectors yet. [Workflow, boundaries and rollback](EMBEDDINGS.md); [current delivery](STATUS.md#journal-embedding-pipeline).
