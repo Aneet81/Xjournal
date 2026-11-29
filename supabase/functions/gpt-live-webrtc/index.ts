@@ -1,3 +1,4 @@
+import { requireOpenAIProject } from "../_shared/openai-project.mjs"
 import { createHandler } from "./handler.mjs"
 
 import { attachTalkSideband } from "./sideband.ts"
@@ -5,6 +6,7 @@ import { attachTalkSideband } from "./sideband.ts"
 declare const EdgeRuntime: { waitUntil(promise: Promise<void>): void }
 
 const providerEnabled = Deno.env.get("XJOURNAL_TALK_OPENAI_ENABLED") === "1"
+if (providerEnabled) requireOpenAIProject(Deno.env.get("OPENAI_PROJECT_ID"))
 const supabaseURL = Deno.env.get("SUPABASE_URL")
 const openAIKey = providerEnabled ? Deno.env.get("OPENAI_API_KEY") : undefined
 const retainSetup = typeof EdgeRuntime === "undefined" ? undefined : (promise: Promise<void>) => EdgeRuntime.waitUntil(promise)

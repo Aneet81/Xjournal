@@ -28,12 +28,19 @@ final class AIRequestGatewayTests: XCTestCase {
         do { _ = try await AIRequestGateway.prepare(request, operation: "organization"); XCTFail("Synthetic host allowed AI dispatch") } catch {}
     }
     #endif
-    func testUnconfiguredBuildTransportPolicy() async throws {
+    func testPackagedServiceStillRequiresAuthorizedRuntimeBeforeDispatch() async throws {
         XCTAssertNil(AIRequestGateway.shared)
-        XCTAssertTrue(AIRequestGateway.configuredURL?.isEmpty != false)
         let request=try FullTranscriptOrganizer.request(transcript:"User: Synthetic.",key:"synthetic")
-        XCTAssertThrowsError(try AIRequestGateway.credential())
-        do { _ = try await AIRequestGateway.prepare(request,operation:"organization");XCTFail("Unconfigured build allowed direct provider access") } catch {}
+        if AIRequestGateway.configuredURL == nil {
+            XCTAssertThrowsError(try AIRequestGateway.credential())
+        } else {
+            XCTAssertEqual(try AIRequestGateway.credential(), "server-authenticated")
+            XCTAssertNotNil(LiveWebRTCSetup.hostedEndpoints(
+                setup: Bundle.main.object(forInfoDictionaryKey: "JournalWebRTCSetupURL") as? String,
+                organization: Bundle.main.object(forInfoDictionaryKey: "JournalTalkOrganizationURL") as? String,
+                project: AIRequestGateway.configuredURL))
+        }
+        do { _ = try await AIRequestGateway.prepare(request,operation:"organization");XCTFail("Build settings bypassed runtime account authorization") } catch {}
     }
     func testHostedTalkOrganizerSendsOnlyAcknowledgedIdentityAndUsesExistingDecoder() async throws {
         let origin = "https://synthetic.supabase.co"

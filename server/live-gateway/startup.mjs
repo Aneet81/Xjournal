@@ -1,8 +1,10 @@
+import {requireOpenAIProject} from '../../supabase/functions/_shared/openai-project.mjs';
 import {ControlStore} from './control-store.mjs';
 import {createLiveGateway} from './gateway.mjs';
 import {ownerAuthenticator} from './auth.mjs';
 import path from 'node:path';
 export function startupConfiguration(env) {
+ requireOpenAIProject(env.OPENAI_PROJECT_ID);
  if(env.LIVE_GATEWAY_ENABLED!=='1'||env.GATEWAY_RENEWABLE_AUTH_ENABLED!=='1')throw Error('Gateway disabled');
  const host=env.BIND_HOST??'127.0.0.1',port=Number(env.PORT??8787);
  if(!['127.0.0.1','::1','localhost'].includes(host)||!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid local bind');

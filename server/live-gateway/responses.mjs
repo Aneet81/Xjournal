@@ -1,7 +1,8 @@
+import {openAIHeaders} from '../../supabase/functions/_shared/openai-project.mjs';
 import { sameTalkAccess } from '../../supabase/functions/_shared/talk-access.mjs';
 import {randomUUID} from 'node:crypto';
 import {identify} from './identity.mjs';
-import { validResponseRequest } from '../../supabase/functions/_shared/ai-request.mjs';
+import { validResponseRequest, validRequestID } from '../../supabase/functions/_shared/ai-request.mjs';
 export { validResponseRequest };
 export function responseHandler({authenticate,openAIKey,fetcher=fetch,maxBody=2*1024*1024,maxReply=4*1024*1024,timeoutMs=300000,maxRequests=4,controlStore}) {
  const active=new Set(),owners=new Set();let draining=false;
@@ -32,8 +33,8 @@ export function responseHandler({authenticate,openAIKey,fetcher=fetch,maxBody=2*
    if(!validResponseRequest(body,operation)){reply(400);return;}
    if(controller.signal.aborted)return;
    const requestID=req.headers['x-client-request-id'];
-   if(requestID!==undefined&&(typeof requestID!=='string'||!/^[0-9a-f-]{36}$/i.test(requestID))){reply(400);return;}
-   const headers={Authorization:`Bearer ${openAIKey}`,'Content-Type':'application/json'};
+   if(requestID!==undefined&&!validRequestID(requestID)){reply(400);return;}
+   const headers={...openAIHeaders(openAIKey),'Content-Type':'application/json'};
    if(requestID)headers['X-Client-Request-Id']=requestID;
    if(controlStore){
     const acquiring=controlStore.acquire(owner,'http',randomUUID()).then(result=>{acquiredLease=result;if(finished&&result)void controlStore.release(result.id,owner).catch(()=>{});return result;});

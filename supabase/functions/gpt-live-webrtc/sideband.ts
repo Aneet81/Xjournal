@@ -1,9 +1,10 @@
+import { openAIHeaders } from "../_shared/openai-project.mjs"
 import WebSocket from "npm:ws@8.22.2"
 
 export async function attachTalkSideband(sessionID: string, key: string) {
   const url = "wss://api.openai.com/v1/live/sessions/" + encodeURIComponent(sessionID) + "/attach"
   const socket = new WebSocket(url, {
-    headers: { Authorization: "Bearer " + key },
+    headers: openAIHeaders(key),
     handshakeTimeout: 5000, maxPayload: 1024 * 1024, perMessageDeflate: false,
   })
   let confirmed = false

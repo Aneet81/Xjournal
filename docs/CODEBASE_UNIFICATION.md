@@ -12,7 +12,7 @@ This is one existing app/project with the existing runtime and service boundarie
 
 - One session organizer in `JournalOrganizationService`, shared with typed admission. Recording filenames identify recovery evidence only; they no longer choose organizers.
 - One server Talk setup and one organizer handler. No owner UUID restriction, one-test permit, daily quota or timed test cutoff selects execution. Durable setup claims and completed organizer results still prevent replay/duplicate dispatch.
-- One server text transport, `journal-ai`, with the same operation contract used by the retained Node adapter. Every build uses account JWTs and server-held provider keys; there is no personal Debug fallback or key-entry screen.
+- One server text transport, `journal-ai`, with the same operation contract used by the retained Node adapter. Deployed URL/schema variants remain compatibility inputs to the same authenticated, lease-coordinated handler; the app has no legacy organization writer. Every build uses account JWTs and server-held provider keys; there is no personal Debug fallback or key-entry screen.
 - One account/session/exact-consent admission helper across Edge and Node, including renewal. Consent replacement, expiry, sign-out and late responses remain fenced.
 - New analysis belongs to the existing server worker. `HWMTAnalysis` only drains frozen enrolled sources, pending continuations and explicit retained replacements. Superseded private audit jobs remain local and survive cloud refresh without entering uploads.
 - Unused carousel/dictation, whole-day recorder/review and manual-analysis screens and exclusive clients are removed. Shared audio conversion/segment helpers and all stored models remain. Startup no longer executes private archive imports, historical transfer/repair, existing-day enrollment, key provisioning or one-off probes.
@@ -41,6 +41,10 @@ The existing attempt row gains a retryable marker. A definite provider rejection
 5. Prepare the existing app identity in place, pass the Release resource gate, give advance installation notice and combine necessary physical acceptance into one focused test. Preserve current owner acceptance as historical evidence; local tests do not establish phone/audio behavior.
 
 Rollback stops new AI/scheduling while retaining the additive RPCs/metadata required by pending handovers and existing source/result/receipt records. Never drop a pending transition, downgrade stored transcripts, delete journals/audio, reset an installation or create a new project as a rollback shortcut. The older transport remains available until an equivalent microphone-recovery implementation is verified.
+
+## Expanded dependency audit
+
+The owner clarified that this includes runtime independence from the owner’s account/phone/Mac/private network, not only removal of mode selectors. [End-to-end audit and unresolved gates](UNIFICATION_AUDIT.md) records the reachable workflow traces, live source/SQL comparison, unfinished branch review, provider/project preservation, request-coordination repair and release configuration preflight. Both additive unification migrations and compatible server rollout require separate approval. Default artifact verification now requires canonical shared public service configuration; synthetic CI explicitly uses `--privacy-only` and does not certify distribution.
 
 ## Documentation review
 

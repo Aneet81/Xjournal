@@ -1,3 +1,4 @@
+import {OPENAI_PROJECT_ID} from '../../supabase/functions/_shared/openai-project.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -8,7 +9,7 @@ import {once} from 'node:events';
 import {startupConfiguration,startConfiguredGateway} from './startup.mjs';
 import {createLiveGateway} from './gateway.mjs';
 const policy={leaseMs:60000,windowMs:3600000,maxLive:1,maxHTTP:1,maxOwnerStarts:10,maxGlobalStarts:10,maxOwnerLiveMs:120000,maxGlobalLiveMs:120000};
-function configuration(file){return {LIVE_GATEWAY_ENABLED:'1',GATEWAY_RENEWABLE_AUTH_ENABLED:'1',OPENAI_API_KEY:'synthetic-server-secret',SUPABASE_URL:'https://synthetic.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_synthetic',GATEWAY_CONTROL_PATH:file,GATEWAY_CONTROL_POLICY:JSON.stringify(policy)};}
+function configuration(file){return {OPENAI_PROJECT_ID,LIVE_GATEWAY_ENABLED:'1',GATEWAY_RENEWABLE_AUTH_ENABLED:'1',OPENAI_API_KEY:'synthetic-server-secret',SUPABASE_URL:'https://synthetic.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_synthetic',GATEWAY_CONTROL_PATH:file,GATEWAY_CONTROL_POLICY:JSON.stringify(policy)};}
 async function freePort(){const s=http.createServer();s.listen(0,'127.0.0.1');await once(s,'listening');const port=s.address().port;await new Promise(r=>s.close(r));return port;}
 test('startup is disabled by default and requires explicit protected policy and local bind',()=>{
  for(const env of [{},{...configuration('/tmp/synthetic.sqlite'),GATEWAY_RENEWABLE_AUTH_ENABLED:undefined},{...configuration('/tmp/synthetic.sqlite'),GATEWAY_CONTROL_POLICY:undefined},{...configuration('/tmp/synthetic.sqlite'),BIND_HOST:'0.0.0.0'},{...configuration('/tmp/synthetic.sqlite'),GATEWAY_CONTROL_PATH:'relative'},{...configuration('/tmp/synthetic.sqlite'),GATEWAY_CONTROL_POLICY:JSON.stringify({...policy,leaseMs:1000})}])assert.throws(()=>startupConfiguration(env));

@@ -66,6 +66,22 @@ class ReleaseArtifactTests(unittest.TestCase):
                     self.assertNotIn(value, str(caught.exception))
         info.write_bytes(plistlib.dumps({**metadata, 'JournalAIGatewayURL': 'https://api.example.com'}))
         self.assertGreater(m.validate(self.app, self.guide), 0)
+    def testDistributionRequiresOneCanonicalHostedConfiguration(self):
+        info = self.app / 'Info.plist'
+        original = plistlib.loads(info.read_bytes())
+        with self.assertRaises(m.Rejected): m.validate_services(self.app)
+        origin = 'https://shared-fixture.supabase.co'
+        configured = {**original, 'SUPABASE_URL': origin, 'SUPABASE_PUBLISHABLE_KEY': 'sb_publishable_synthetic',
+            'JournalWebRTCSetupURL': origin + '/functions/v1/gpt-live-webrtc',
+            'JournalTalkOrganizationURL': origin + '/functions/v1/organize-talk'}
+        info.write_bytes(plistlib.dumps(configured)); m.validate_services(self.app)
+        for key, value in [('SUPABASE_PUBLISHABLE_KEY', 'sk-synthetic-secret'),
+                           ('JournalAIGatewayURL', 'https://developer.example.ts.net'),
+                           ('JournalWebRTCSetupURL', 'https://other.supabase.co/functions/v1/gpt-live-webrtc'),
+                           ('JournalTalkOrganizationURL', ''), ('SUPABASE_URL', '')]:
+            info.write_bytes(plistlib.dumps({**configured, key: value}))
+            with self.assertRaises(m.Rejected): m.validate_services(self.app)
+
     def testApprovedAppGuideExtensionAndMetadata(self):
         (self.app / 'Metadata.appintents').mkdir()
         (self.app / 'Metadata.appintents/version.json').write_text('{}')

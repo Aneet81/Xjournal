@@ -1,3 +1,4 @@
+import { openAIHeaders } from "../_shared/openai-project.mjs"
 import { instructions } from "./instructions.mjs"
 import { createOrganizationAdmission } from "./admission.mjs"
 import { json, readBounded } from "../_shared/http.mjs"
@@ -90,7 +91,7 @@ export function createHandler(options) {
       signal.throwIfAborted()
       const result = await fetcher("https://api.openai.com/v1/responses", {
         method: "POST", redirect: "error", signal,
-        headers: { Authorization: "Bearer " + openAIKey, "Content-Type": "application/json" },
+        headers: { ...openAIHeaders(openAIKey), "Content-Type": "application/json" },
         body: JSON.stringify({
           model: "gpt-6-luna", store: false, instructions, max_output_tokens: reservation.outputTokenCap,
           input: transcript.transcript, text: { format },

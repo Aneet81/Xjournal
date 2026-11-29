@@ -1,3 +1,4 @@
+import {openAIHeaders} from '../../supabase/functions/_shared/openai-project.mjs';
 import { sameTalkAccess } from '../../supabase/functions/_shared/talk-access.mjs';
 import http from 'node:http';
 import {identify} from './identity.mjs';
@@ -24,7 +25,7 @@ export function createLiveGateway({authenticate,openAIKey,connectUpstream,
   responsesFetch,controlStore, maxConnections=16,maxPending=16,maxPayload=1024*1024,maxBuffer=4*1024*1024,handshakeMs=5000,startMs=10000,heartbeatMs=30000,heartbeatTimeoutMs=10000,closeMs=2000,shutdownMs=30000}={}) {
   if(typeof authenticate!=='function' || !openAIKey || ![maxConnections,maxPending,maxPayload,maxBuffer,handshakeMs,startMs,heartbeatMs,heartbeatTimeoutMs,closeMs,shutdownMs].every(x=>Number.isSafeInteger(x)&&x>0)) throw Error('Invalid gateway configuration');
   const dial=connectUpstream ?? (()=>new WebSocket('wss://api.openai.com/v1/live/sessions',{
-    headers:{Authorization:`Bearer ${openAIKey}`},maxPayload,perMessageDeflate:false,handshakeTimeout:handshakeMs}));
+    headers:{...openAIHeaders(openAIKey)},maxPayload,perMessageDeflate:false,handshakeTimeout:handshakeMs}));
   const wss=new WebSocketServer({noServer:true,maxPayload,perMessageDeflate:false});
   const owners=new Set(),pairs=new Set(),pending=new Map();let stopping=false,shutdownPromise;const drainWaiters=new Set();
   const handleResponse=responseHandler({authenticate,openAIKey,fetcher:responsesFetch,controlStore});

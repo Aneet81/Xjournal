@@ -41,7 +41,7 @@ class WorkflowContractTests(unittest.TestCase):
     def test_unsigned_compilation_and_existing_privacy_gates(self):
         self.assertIn('test -f scripts/verify_release_artifact.py', self.text)
         self.assertIn('test -f scripts/test_privacy_manifest.py', self.text)
-        self.assertIn('python3 scripts/verify_release_artifact.py --bundle', self.text)
+        self.assertIn('python3 scripts/verify_release_artifact.py --privacy-only --bundle', self.text)
         commands = '\n'.join(s.get('run', '') for s in self.workflow['jobs']['prepare']['steps'])
         builds = [line for line in commands.splitlines() if line.strip().startswith('xcodebuild ') and '-resolvePackageDependencies' not in line and '-version' not in line and '-showsdks' not in line]
         self.assertEqual(len(builds), 2)

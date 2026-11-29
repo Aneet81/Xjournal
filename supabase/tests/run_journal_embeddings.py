@@ -30,7 +30,7 @@ try:
    if sql('select 1').strip()=='1':break
   except RuntimeError:time.sleep(.1)
  else:raise RuntimeError('Owned server did not start')
- sql("create role anon;create role authenticated;create role service_role bypassrls;create schema extensions;create schema auth;create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);create function auth.uid() returns uuid language sql stable as $$select (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid$$;create function auth.jwt() returns jsonb language sql stable as $$select nullif(current_setting('request.jwt.claims',true),'')::jsonb$$;grant usage on schema auth,public to anon,authenticated,service_role;")
+ sql("create role anon;create role authenticated;create role service_role bypassrls;create schema extensions;create schema auth;create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id),not_after timestamptz);create function auth.uid() returns uuid language sql stable as $$select (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid$$;create function auth.jwt() returns jsonb language sql stable as $$select nullif(current_setting('request.jwt.claims',true),'')::jsonb$$;grant usage on schema auth,public to anon,authenticated,service_role;")
  for file in sorted((root/'supabase/migrations').glob('*.sql')):
   if file.name.endswith('_journal_embedding_pipeline.sql'):
    # Existing hosted privacy baseline is not tracked in the migration directory. Empty shapes only.
@@ -43,7 +43,7 @@ try:
  sql((root/'supabase/operations/hwmt_fairness_capacity.sql').read_text())
  print('PASS deployed HWMT source and fairness definitions on synthetic privacy baseline')
  print(sql((root/'supabase/tests/journal_embeddings.sql').read_text()).strip())
- for name in ['ai_sharing_consent.sql','entry_deletion_boundaries.sql','verified_email_embeddings.sql','unified_workflow_recovery.sql']:
+ for name in ['ai_sharing_consent.sql','entry_deletion_boundaries.sql','verified_email_embeddings.sql','unified_workflow_recovery.sql','shared_text_request_admission.sql']:
   sql((root/'supabase/tests'/name).read_text());print('PASS existing regression '+name)
  print(sql("select 'PASS service claim/reconcile access' where true;set role service_role;select public.reconcile_journal_embeddings();select public.claim_journal_embedding();reset role;"))
  print(sql("do $$begin if exists(select 1 from auth.users) or exists(select 1 from public.journal_entries) then raise exception 'Fixture survived rollback';end if;end$$;"))
@@ -58,6 +58,13 @@ try:
  lease=jobs[0]['lease']
  sql("update public.journal_entries set payload='{\"journal\":\"Edited during provider work\"}',revision=revision+1;")
  if sql("set role service_role;select public.journal_embedding_current('33333333-3333-4333-8333-333333333333','2000-01-01','"+lease+"');").strip()!='f':raise RuntimeError('Late concurrent source admitted')
+ # Real competing shared text acquisitions use the same per-user durable row.
+ sql("insert into auth.sessions values('44444444-4444-4444-8444-444444444444','33333333-3333-4333-8333-333333333333',null);")
+ def text_claim(_):
+  return sql("set role service_role;begin;select public.acquire_journal_ai_request('33333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444',(select ai_consent_id from public.hwmt_backend_settings where user_id='33333333-3333-4333-8333-333333333333'));select pg_sleep(0.2);commit;").strip()
+ with ThreadPoolExecutor(max_workers=2) as pool:text_claims=list(pool.map(text_claim,range(2)))
+ if sum(bool(result) for result in text_claims)!=1:raise RuntimeError('Concurrent text requests duplicated admission')
+ print('PASS two concurrent shared text request acquisitions')
  # Exclusive pause waits for an already-admitted shared-lock transaction to finish.
  gate=subprocess.Popen([str(binary/'psql'),'-XqAt','-v','ON_ERROR_STOP=1'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
  gate.stdin.write("begin;select pg_advisory_xact_lock_shared(hashtextextended('xjournal_privacy_writes',0));select pg_sleep(0.7);commit;");gate.stdin.close()

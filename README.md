@@ -21,3 +21,5 @@ See [Verification](docs/VERIFICATION.md) for test commands, device checks and ba
 Supabase setup, privacy, migration and first-upload instructions: [docs/SUPABASE.md](docs/SUPABASE.md).
 
 Session saving uses one plain speaker-labelled transcript per Talk, separate from the organized daily journal. Local caption evidence supports recovery; cloud fragment uploads are obsolete. See [contract](docs/TURN_CAPTURE_STAGE.md), [retirement plan](docs/LEGACY_SESSION_RETIREMENT.md) and [actual status](docs/STATUS.md).
+
+The shared implementation candidate and its deployment boundaries are documented in the [runtime dependency audit](docs/UNIFICATION_AUDIT.md). Public service endpoints derive from one Supabase configuration for both app builds. The release verifier rejects empty/private or mismatched service configuration by default; synthetic `--privacy-only` checks do not certify a usable release.

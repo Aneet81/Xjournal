@@ -1,3 +1,4 @@
+import { openAIHeaders } from "../_shared/openai-project.mjs"
 import { json, readBounded } from "../_shared/http.mjs"
 import { checkTalkAccess, sameTalkAccess, uuidPattern, validBearer } from "../_shared/talk-access.mjs"
 
@@ -99,7 +100,7 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
       const pending = (async () => {
         const result = await fetcher(openaiSessionURL, {
           method: "POST", redirect: "error", signal: providerSignal,
-          headers: { Authorization: `Bearer ${openAIKey}`, "Content-Type": "application/json" },
+          headers: { ...openAIHeaders(openAIKey), "Content-Type": "application/json" },
           body: JSON.stringify({
             transport: { type: "webrtc", sdp: offer },
             session: {
