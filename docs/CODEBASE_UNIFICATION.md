@@ -34,6 +34,8 @@ The existing attempt row gains a retryable marker. A definite provider rejection
 
 ## Delivery sequence and rollback
 
+Use the [PR66 rollout and recovery plan](PR66_ROLLOUT_PLAN.md) for the exact current order, supervision/long-text prerequisites, backup evidence, abort conditions and approval manifest. The sequence below summarizes the boundaries; it is not permission to deploy.
+
 1. Verify the PR #59 dependency and current hosted migration identities. Do not replay an already-applied signup or Talk schema.
 2. Review the additive recovery migration and backup/rollback against the actual hosted definitions. Local harnesses include both the tracked chain and the separately deployed source/fairness worker definitions.
 3. Obtain separate explicit approval for that migration and for the concrete function/relay deployment. Deploy compatible server source before installing a client that requires `journal-ai`.
