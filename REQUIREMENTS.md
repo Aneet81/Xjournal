@@ -8,6 +8,8 @@
 
 All accounts use the same maintained workflows. Remove owner/test/daily admission modes and account-specific implementations; a future roles/permissions system is separate work. Preserve user ownership, consent, local-only choices and recovery. Compatibility readers and temporary draining of already-saved jobs preserve data rather than introducing alternative product modes.
 
+Voice policy: the owner selected a10-minute daily allowance per signed-in account and a five-hour daily shared allowance, retaining the existing UTC-day reset. Enforce one server reservation/settlement policy across all accounts, preserve uncertain outcomes and recovery, and do not imply a hard provider billing cutoff during outages. Source/deployment status remains in [Status](docs/STATUS.md#railway-and-selected-voice-policy).
+
 - Build ordinary features for every user, not for a named person, personal email, fixed journal history or the developer's phone. “Owner” in data contracts means the user who owns that record; “product owner” means the person directing development. These are different roles.
 - Each account owns its journals, recordings, transcripts, findings, profile, consent, pending work and backup/restore state. Authenticate cloud operations and enforce account isolation on the server; client filters alone are insufficient. Delayed work from one account must never read, display, upload or apply into another account.
 - Signing out or changing accounts must not expose the previous user's journal or private context. Preserve unsynced work without assigning it to the next account. The current single-store implementation does not yet satisfy this shared-phone requirement; track the gap in [Status](docs/STATUS.md#multi-user-direction-review).

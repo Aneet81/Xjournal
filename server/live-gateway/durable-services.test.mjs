@@ -60,8 +60,8 @@ function channel(id,{confirm=true}={}) {
   dispose(){ended=true;wake?.();wake=null},drop(){ended=true;wake?.();wake=null},
  }
 }
-function callFixture({armFails=false,confirm=true,terminalFailures=0,loseTerminalAck=false,providerFailures=0}={}) {
- const c={user_id:owner,talk_id:talk,session_id:session,consent_id:consent,controller,claim,setup_claim:claim,state:'starting'}
+function callFixture({armFails=false,confirm=true,terminalFailures=0,loseTerminalAck=false,providerFailures=0,voiceDeadline,deadlineClock}={}) {
+ const c={user_id:owner,talk_id:talk,session_id:session,consent_id:consent,controller,claim,setup_claim:claim,state:'starting',voice_reservation:claim,voice_deadline:voiceDeadline??new Date(Date.now()+600000).toISOString()}
  let record=null,paid=0,attached=0,authority=true,orphan=null;const peers=[]
  const rpc=async(name,p)=>{
   if(name==='touch_journal_service')return null
@@ -73,13 +73,13 @@ function callFixture({armFails=false,confirm=true,terminalFailures=0,loseTermina
    if(record.claim!==p.p_claim||record.state==='closed')return false
    if(p.p_action==='provider'){if(providerFailures-->0)throw Error('Provider write failed before commit');record.provider_id=p.p_provider}
    if(p.p_action==='open'&&armFails)return false
-   if(['open','closing','closed','unknown'].includes(p.p_action))record.state=p.p_action
+   if(['open','closing','closed','unknown','rejected'].includes(p.p_action))record.state=p.p_action
    if(p.p_action==='closed'){record.seconds=p.p_seconds;record.final=p.p_seconds!==undefined}
    return true
   }
   assert.fail(name)
  }
- const supervisor=createCallSupervisor({rpc,key:'synthetic',id:controller,kind:'supervisor',hostGroup:'host-a',closeMs:10,
+ const supervisor=createCallSupervisor({rpc,key:'synthetic',id:controller,kind:'supervisor',hostGroup:'host-a',closeMs:10,deadlineClock,
   attach:async id=>{attached++;const peer=channel(id,{confirm});peers.push(peer);return peer},
   fetcher:async()=>{assert.equal(record.state,'starting');paid++;return Response.json({session:{id:'live_synthetic'},transport:{type:'webrtc',sdp:'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'}},{status:201})}})
  const request={grant:{owner,sessionID:session,consentID:consent},talkID:talk,payload:{session:{model:'gpt-live-1',store:false}},clientLease:true}
@@ -154,4 +154,19 @@ test('graceful shutdown waits past close timeout for retained terminal persisten
  let stopped=false;const stop=f.supervisor.shutdown().then(()=>stopped=true)
  await new Promise(r=>setTimeout(r,30));assert.equal(stopped,false);assert.equal(f.supervisor.activeCount,1)
  await stop;assert.equal(f.record.state,'closed');assert.equal(f.record.final,true);assert.equal(f.supervisor.activeCount,0)
+})
+
+test('reserved allowance deadline closes the original provider without waiting for another client pulse',async()=>{
+ let fire,delay,cleared=false
+ const deadlineClock={now:()=>0,setTimeout:(f,ms)=>{fire=f;delay=ms;return 'budget'},clearTimeout:h=>{if(h==='budget')cleared=true}}
+ const f=callFixture({voiceDeadline:new Date(600000).toISOString(),deadlineClock})
+ await f.supervisor.setup(f.request);assert.equal(delay,600000);assert.equal(f.paid,1)
+ fire();await new Promise(r=>setImmediate(r))
+ assert.equal(f.record.state,'closed');assert.equal(f.paid,1);assert.equal(cleared,true)
+})
+
+test('missing allowance schema cannot silently start an unlimited provider call',async()=>{
+ const f=callFixture();const rpc=async(name,p)=>{const result=await f.rpc(name,p);if(name==='begin_journal_call'){delete result.voice_reservation;delete result.voice_deadline}return result}
+ const supervisor=createCallSupervisor({rpc,key:'synthetic',kind:'supervisor',hostGroup:'a',fetcher:()=>assert.fail('Paid call without allowance'),attach:()=>assert.fail('Attach without allowance')})
+ await assert.rejects(supervisor.setup(f.request));assert.equal(f.record.state,'rejected');assert.equal(f.paid,0)
 })

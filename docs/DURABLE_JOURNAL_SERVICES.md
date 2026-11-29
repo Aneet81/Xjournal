@@ -35,3 +35,7 @@ Build from repository root using `server/live-gateway/Dockerfile`; the root `.do
 Deploy the reviewed four Edge bundles (`journal-work`, `journal-ai`, `organize-talk`, `gpt-live-webrtc`) and managed primary/watchdog together under maintenance. The database `journal_private.service_control.allow_new` defaults false: applying schema alone cannot enable paid work. Enable only in a separately approved acceptance window with both hosts healthy, then perform real provider/old-and-new-client/device acceptance before general release. Retain HWMT/embedding workers, schedules, journals and existing receipts.
 
 Rollback denies new admission, retains queue/control/results and lets existing supervised calls drain. Keep polling/recovery available. Do not revert to old inline paid handlers or delete uncertainty fences. Recover by compatible fix-forward, or approved isolated backup restore plus selective reconciliation; never reset the app or production database.
+
+## Railway and chosen allowance
+
+The owner selected Railway and600/18,000 voice seconds per UTC day. [Prepared hosting/policy contract](RAILWAY_PREPARATION.md) adds the shared reservation linkage, expiry timer/SQL checks, global anomalous-usage hold and fourth unapplied migration. All accounts share this path. Backup-risk acceptance permits continued implementation without a new backup; production/deletion actions retain their concrete approval gates. No Railway apply or deployment occurred.

@@ -3,15 +3,16 @@ import {openAIHeaders} from '../../supabase/functions/_shared/openai-project.mjs
 import {readBounded} from '../../supabase/functions/_shared/http.mjs'
 
 const sdp=value=>typeof value==='string'&&/^v=0\r?\n/.test(value)&&/^m=audio [1-9]\d* /m.test(value)&&!value.includes('\0')
-export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID(),kind='supervisor',hostGroup,closeMs=15000}) {
+export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID(),kind='supervisor',hostGroup,closeMs=15000,deadlineClock={now:Date.now,setTimeout,clearTimeout}}) {
  const active=new Map();let draining=false,pending=0
  const identity=c=>({p_owner:c.user_id,p_talk:c.talk_id,p_claim:c.claim})
  const update=(c,action,extra={})=>rpc('update_journal_call',{...identity(c),p_action:action,...extra})
  function monitor(c,firstPeer) {
+  let budgetTimer
   const identityKey=c.user_id+':'+c.talk_id
   let peer=firstPeer,confirmed=false,resolveFinal,closing,disposed=false,terminal,saving=false
   const final=new Promise(resolve=>resolveFinal=resolve)
-  const dispose=()=>{if(disposed)return;disposed=true;peer?.dispose();active.delete(identityKey)}
+  const dispose=()=>{if(disposed)return;disposed=true;deadlineClock.clearTimeout(budgetTimer);peer?.dispose();active.delete(identityKey)}
   const persistTerminal=async()=>{
    if(!terminal||saving||disposed)return
    saving=true
@@ -62,6 +63,7 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
    }catch{await close()}
   }}
   active.set(identityKey,record);observe(peer)
+  if(c.voice_deadline)budgetTimer=deadlineClock.setTimeout(()=>{void close()},Math.max(0,Date.parse(c.voice_deadline)-deadlineClock.now()))
   return record
  }
  async function prepareSetup({grant,talkID,payload,clientLease=false}) {
@@ -69,6 +71,9 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
   const c=await rpc('begin_journal_call',{p_owner:grant.owner,p_talk:talkID,p_session:grant.sessionID,p_consent:grant.consentID,
    p_controller:id,p_hash:createHash('sha256').update(JSON.stringify(payload)).digest('hex'),p_client_lease:clientLease})
   if(!c)throw Error('Call identity already reserved')
+  if(typeof c.voice_reservation!=='string'||!Number.isFinite(Date.parse(c.voice_deadline))||Date.parse(c.voice_deadline)<=deadlineClock.now()){
+   await update(c,'rejected');throw Error('Voice allowance was not reserved')
+  }
   let known,tracking
   try {
    const signal=AbortSignal.timeout(20000)
