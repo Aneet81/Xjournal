@@ -22,13 +22,13 @@ export function validEvent(bytes,started) {
 // Local candidate, not a public release gateway. No database writes,
 // recording, arbitrary destination, model substitution or automatic reconnect/replay.
 export function createLiveGateway({authenticate,openAIKey,connectUpstream,
-  responsesFetch,controlStore, maxConnections=16,maxPending=16,maxPayload=1024*1024,maxBuffer=4*1024*1024,handshakeMs=5000,startMs=10000,heartbeatMs=30000,heartbeatTimeoutMs=10000,closeMs=2000,shutdownMs=30000}={}) {
+  respond,controlStore, maxConnections=16,maxPending=16,maxPayload=1024*1024,maxBuffer=4*1024*1024,handshakeMs=5000,startMs=10000,heartbeatMs=30000,heartbeatTimeoutMs=10000,closeMs=2000,shutdownMs=30000}={}) {
   if(typeof authenticate!=='function' || !openAIKey || ![maxConnections,maxPending,maxPayload,maxBuffer,handshakeMs,startMs,heartbeatMs,heartbeatTimeoutMs,closeMs,shutdownMs].every(x=>Number.isSafeInteger(x)&&x>0)) throw Error('Invalid gateway configuration');
   const dial=connectUpstream ?? (()=>new WebSocket('wss://api.openai.com/v1/live/sessions',{
     headers:{...openAIHeaders(openAIKey)},maxPayload,perMessageDeflate:false,handshakeTimeout:handshakeMs}));
   const wss=new WebSocketServer({noServer:true,maxPayload,perMessageDeflate:false});
   const owners=new Set(),pairs=new Set(),pending=new Map();let stopping=false,shutdownPromise;const drainWaiters=new Set();
-  const handleResponse=responseHandler({authenticate,openAIKey,fetcher:responsesFetch,controlStore});
+  const handleResponse=responseHandler({authenticate,respond,controlStore});
   const server=http.createServer(handleResponse);
   server.headersTimeout=10000;server.requestTimeout=300000;server.keepAliveTimeout=5000;server.maxHeadersCount=32;
   const reject=(socket,status)=>{if(!socket.destroyed&&!socket.writableEnded){socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);}};

@@ -1,3 +1,4 @@
+import { supervisorClient } from "../_shared/supervisor-client.mjs"
 import { requireOpenAIProject } from "../_shared/openai-project.mjs"
 import { createHandler } from "./handler.mjs"
 
@@ -40,5 +41,6 @@ Deno.serve(createHandler({
   supabaseURL,
   publishableKey: Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? Deno.env.get("SUPABASE_ANON_KEY"),
   providerEnabled, openAIKey, retainSetup, claimSetup,
+  createSession: providerEnabled ? supervisorClient({ url: Deno.env.get("JOURNAL_SUPERVISOR_URL"), secret: Deno.env.get("JOURNAL_SERVICE_SECRET") }) : undefined,
   closeUnarmed: providerEnabled ? closeUnarmed : undefined,
 }))

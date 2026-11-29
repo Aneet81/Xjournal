@@ -21,9 +21,18 @@ private final class VoiceExtractionStub: URLProtocol {
                 data.append(contentsOf: buffer.prefix(count))
             }
         }
-        if let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { Self.requests.append(body) }
+        let wire = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let submitting = wire["action"] as? String == "submit"
+        let id = wire["id"] as? String ?? "invalid"
+        if submitting {
+            Self.requests.append(wire["body"] as? [String: Any] ?? [:])
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 202, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: ["id": id, "state": "queued"]))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let reply = Self.replies.isEmpty ? ["status": "incomplete"] : Self.replies.removeFirst()
-        let bytes = try! JSONSerialization.data(withJSONObject: reply)
+        let bytes = try! JSONSerialization.data(withJSONObject: ["id": id, "state": "complete", "result": reply])
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: bytes)
         client?.urlProtocolDidFinishLoading(self)

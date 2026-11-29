@@ -5,11 +5,24 @@ private final class GatewayHTTP: URLProtocol {
     static var handler: ((GatewayHTTP) -> Void)?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() { Self.handler?(self) }
+    private(set) var wire: [String: Any] = [:]
+    override func startLoading() {
+        var body = request.httpBody ?? Data()
+        if body.isEmpty, let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }; var bytes = [UInt8](repeating: 0, count: 2048)
+            while stream.hasBytesAvailable { let n = stream.read(&bytes, maxLength: bytes.count); if n <= 0 { break }; body.append(contentsOf: bytes.prefix(n)) }
+        }
+        wire = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        Self.handler?(self)
+    }
     override func stopLoading() {}
     func complete(body: Data = Data(#"{"id":"synthetic-paid-response","status":"completed","usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120},"output":[]}"#.utf8)) {
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: body)
+        let submitting = wire["action"] as? String == "submit"
+        let id = wire["id"] as? String ?? "invalid"
+        let result = (try? JSONSerialization.jsonObject(with: body)) ?? [:]
+        let envelope: [String: Any] = submitting ? ["id": id, "state": "queued"] : ["id": id, "state": "complete", "result": result]
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: submitting ? 202 : 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: envelope))
         client?.urlProtocolDidFinishLoading(self)
     }
 }
@@ -61,24 +74,17 @@ final class AIRequestGatewayTests: XCTestCase {
         defer { session.invalidateAndCancel(); GatewayHTTP.handler = nil }
         GatewayHTTP.handler = { protocolRequest in
             let request = protocolRequest.request
-            XCTAssertEqual(request.url?.absoluteString, origin + "/functions/v1/organize-talk")
+            XCTAssertEqual(request.url?.absoluteString, origin + "/functions/v1/journal-work")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic.session.jwt")
             XCTAssertEqual(request.value(forHTTPHeaderField: "apikey"), "synthetic-publishable")
-            var body = request.httpBody ?? Data()
-            if body.isEmpty, let stream = request.httpBodyStream {
-                stream.open()
-                defer { stream.close() }
-                var buffer = [UInt8](repeating: 0, count: 1024)
-                while true {
-                    let count = stream.read(&buffer, maxLength: buffer.count)
-                    if count <= 0 { break }
-                    body.append(contentsOf: buffer.prefix(count))
-                }
-            }
-            let sent = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
-            XCTAssertEqual(Set(sent?.keys.map { $0 } ?? []), ["sessionID", "revision"])
-            XCTAssertEqual(sent?["sessionID"] as? String, package.conversationID)
-            XCTAssertEqual(sent?["revision"] as? Int, package.revision)
+            let sent: [String: Any]? = protocolRequest.wire
+            if sent?["action"] as? String == "poll" { protocolRequest.complete(body: reply); return }
+            XCTAssertEqual(Set(sent?.keys.map { $0 } ?? []), ["action", "id", "operation", "body"])
+            XCTAssertEqual(sent?["operation"] as? String, "talkOrganization")
+            let source = sent?["body"] as? [String: Any]
+            XCTAssertEqual(Set(source?.keys.map { $0 } ?? []), ["sessionID", "revision"])
+            XCTAssertEqual(source?["sessionID"] as? String, package.conversationID)
+            XCTAssertEqual(source?["revision"] as? Int, package.revision)
             protocolRequest.complete(body: reply)
         }
         let result = try await withSyntheticAIConsent {
@@ -101,7 +107,7 @@ final class AIRequestGatewayTests: XCTestCase {
             Task { @MainActor in
                 XCTAssertEqual(protocolRequest.request.url?.host, "synthetic.example")
                 XCTAssertEqual(protocolRequest.request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic.session.jwt")
-                scope = nil
+                if protocolRequest.wire["action"] as? String == "poll" { scope = nil }
                 protocolRequest.complete()
             }
         }
@@ -145,7 +151,7 @@ final class AIRequestGatewayTests: XCTestCase {
             try await AIUsageTransport.data(for: request, operation: .organization, model: .luna, session: session, ledger: ledger)
         }
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertEqual(dispatches, 1)
+        XCTAssertEqual(dispatches, 2)
     }
     func testFinalGatewayDispatchChecksOriginatingConsentLease() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

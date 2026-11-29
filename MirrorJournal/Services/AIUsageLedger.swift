@@ -167,6 +167,7 @@ enum AIUsageContext {
     @TaskLocal static var ledger: AIUsageLedger = .shared
     typealias Route = @MainActor @Sendable (URLRequest, String) async throws -> (URLRequest, AIRequestGateway?, AIRequestGateway.Lease?)
     @TaskLocal static var route: Route?
+    @TaskLocal static var requestID: String?
 }
 
 /// Accounts for one explicit URLSession request; never retries or changes its request/response.

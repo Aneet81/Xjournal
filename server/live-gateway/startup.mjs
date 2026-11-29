@@ -20,7 +20,9 @@ export async function startConfiguredGateway(env,{makeStore=(file,p)=>new Contro
   const config=startupConfiguration(env);
   const authenticate=makeAuthenticator({supabaseURL:env.SUPABASE_URL,publishableKey:env.SUPABASE_PUBLISHABLE_KEY});
   store=makeStore(config.file,config.policy);await store.call('flush'); // Validate protected DB/policy before listening.
-  gateway=makeGateway({authenticate,openAIKey:env.OPENAI_API_KEY,controlStore:store});
+  const respond=({operation,bytes,authorization,requestID,signal})=>fetch(new URL('/functions/v1/journal-ai/'+operation,env.SUPABASE_URL),{
+   method:'POST',redirect:'error',signal,headers:{Authorization:authorization,apikey:env.SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json',...(requestID?{'X-Client-Request-Id':requestID}:{})},body:bytes});
+  gateway=makeGateway({authenticate,openAIKey:env.OPENAI_API_KEY,controlStore:store,respond});
   await new Promise((resolve,reject)=>{
    const failed=()=>reject(Error('Local bind unavailable'));gateway.server.once('error',failed);
    gateway.server.listen(config.port,config.host,()=>{gateway.server.off('error',failed);resolve();});

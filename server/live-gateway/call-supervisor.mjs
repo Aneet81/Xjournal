@@ -1,0 +1,125 @@
+import {randomUUID,createHash} from 'node:crypto'
+import {openAIHeaders} from '../../supabase/functions/_shared/openai-project.mjs'
+import {readBounded} from '../../supabase/functions/_shared/http.mjs'
+
+const sdp=value=>typeof value==='string'&&/^v=0\r?\n/.test(value)&&/^m=audio [1-9]\d* /m.test(value)&&!value.includes('\0')
+export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID(),kind='supervisor',hostGroup,closeMs=15000}) {
+ const active=new Map();let draining=false,pending=0
+ const identity=c=>({p_owner:c.user_id,p_talk:c.talk_id,p_claim:c.claim})
+ const update=(c,action,extra={})=>rpc('update_journal_call',{...identity(c),p_action:action,...extra})
+ function monitor(c,firstPeer) {
+  const identityKey=c.user_id+':'+c.talk_id
+  let peer=firstPeer,confirmed=false,resolveFinal,closing,disposed=false,terminal,saving=false
+  const final=new Promise(resolve=>resolveFinal=resolve)
+  const dispose=()=>{if(disposed)return;disposed=true;peer?.dispose();active.delete(identityKey)}
+  const persistTerminal=async()=>{
+   if(!terminal||saving||disposed)return
+   saving=true
+   try {
+    const saved=await rpc('record_journal_call_terminal',{p_owner:c.user_id,p_talk:c.talk_id,p_provider:c.provider_id,p_setup:c.setup_claim,...terminal})
+    // False means this immutable provider record was removed/replaced, never permission to recreate it.
+    confirmed=saved===true;resolveFinal(confirmed);dispose()
+   }catch{/* Keep sanitized terminal metadata in the monitor; tick/close retry persistence. */}
+   finally{saving=false}
+  }
+  const observe=channel=>{void (async()=>{
+   try {
+    for await(const event of channel.events) {
+     if(event.sessionID!==c.provider_id)continue
+     if(event.type==='session.closed') {
+      terminal=event.seconds===undefined?{}:{p_seconds:event.seconds}
+      channel.dispose();await persistTerminal();return
+     }
+     if(event.type==='session.usage.updated'&&event.seconds!==undefined)await update(c,'usage',{p_seconds:event.seconds})
+    }
+   }catch{/* Metadata/control failure uses the same unconfirmed close path. */}
+   if(!confirmed&&!disposed)void close()
+  })()}
+  const close=()=>disposed?Promise.resolve(confirmed):closing??=(async()=>{
+   if(terminal){await persistTerminal()}
+   await update(c,'closing').catch(()=>false)
+   let retry
+   try {
+    retry=setInterval(()=>{void persistTerminal()},250)
+    try {if(!terminal)await peer.closeSession()}
+    catch {
+     peer.dispose();peer=await attach(c.provider_id,key);observe(peer);await peer.closeSession()
+    }
+    let timer
+    await Promise.race([final,new Promise(resolve=>timer=setTimeout(resolve,closeMs))]);clearTimeout(timer)
+   }catch{/* Keep unknown outcomes durable; never recreate a call. */}
+   clearInterval(retry)
+   if(!confirmed&&!terminal)await update(c,'unknown').catch(()=>false)
+   if(!terminal||confirmed)dispose()
+   return confirmed
+  })()
+  const record={c,close,dispose,async tick(){
+   if(terminal){await persistTerminal();return}
+   try {
+    const state=await rpc('journal_call_state',identity(c))
+    if(state?.state==='closed'){dispose();return}
+    if(!state?.valid||state.state==='closing'||await update(c,'touch')!==true)await close()
+   }catch{await close()}
+  }}
+  active.set(identityKey,record);observe(peer)
+  return record
+ }
+ async function prepareSetup({grant,talkID,payload,clientLease=false}) {
+  if(draining||kind!=='supervisor')throw Error('Call admission paused')
+  const c=await rpc('begin_journal_call',{p_owner:grant.owner,p_talk:talkID,p_session:grant.sessionID,p_consent:grant.consentID,
+   p_controller:id,p_hash:createHash('sha256').update(JSON.stringify(payload)).digest('hex'),p_client_lease:clientLease})
+  if(!c)throw Error('Call identity already reserved')
+  let known,tracking
+  try {
+   const signal=AbortSignal.timeout(20000)
+   const r=await fetcher('https://api.openai.com/v1/live/sessions',{method:'POST',redirect:'error',signal,
+    headers:{...openAIHeaders(key),'Content-Type':'application/json'},body:JSON.stringify(payload)})
+   if(r.status!==201){await r.body?.cancel().catch(()=>{});await update(c,'rejected');throw Error('Call setup rejected')}
+   const answer=JSON.parse(await readBounded(r.body,signal,65536))
+   const provider=answer.session?.id
+   if(typeof provider!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(provider))throw Error('Unknown provider call')
+   known={...c,provider_id:provider}
+   if(await update(c,'provider',{p_provider:provider})!==true)throw Error('Call state unavailable')
+   const peer=await attach(provider,key)
+   tracking=monitor(known,peer)
+   if(draining||answer.transport?.type!=='webrtc'||!sdp(answer.transport.sdp)||await update(c,'open')!==true)throw Error('Call control unavailable')
+   return {session:{id:provider},transport:answer.transport,supervised:true}
+  }catch{
+   if(known){
+    if(!tracking)try{tracking=monitor(known,await attach(known.provider_id,key))}catch{}
+    if(tracking)await tracking.close()
+   }
+   await update(c,'unknown').catch(()=>false)
+   throw Error('Call setup unavailable; reserved state retained')
+  }
+ }
+ async function setup(input) {
+  if(draining||active.size+pending>=16)throw Error('Call capacity unavailable')
+  pending++
+  try{return await prepareSetup(input)}finally{pending--}
+ }
+ async function tick() {
+  await rpc('touch_journal_service',{p_id:id,p_kind:kind,p_host:hostGroup})
+  await Promise.allSettled([...active.values()].map(c=>c.tick()))
+  if(kind==='watchdog') {
+   const c=await rpc('claim_orphan_journal_call',{p_controller:id})
+   if(c?.provider_id) {
+    try{await monitor(c,await attach(c.provider_id,key)).close()}
+    catch{await update(c,'unknown').catch(()=>false)}
+   }
+  }
+ }
+ return {id,setup,tick,get activeCount(){return active.size},
+  closeTalk(owner,talk){return active.get(owner+':'+talk)?.close()},
+  async shutdown(){
+   draining=true
+   // A graceful stop must not discard a known terminal fact during a database outage.
+   while(pending>0)await new Promise(resolve=>setTimeout(resolve,100))
+   await Promise.allSettled([...active.values()].map(c=>c.close()))
+   while(active.size){
+    await Promise.allSettled([...active.values()].map(c=>c.tick()))
+    if(active.size)await new Promise(resolve=>setTimeout(resolve,250))
+   }
+  },
+ }
+}

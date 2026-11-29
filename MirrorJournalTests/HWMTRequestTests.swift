@@ -5,12 +5,23 @@ private final class HWMTHTTP: URLProtocol {
     static var response: [String: Any] = [:]
     static var status = 200
     static var observed: URLRequest?
+    static var submitted: [String: Any] = [:]
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        Self.observed=request
-        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:Self.status,httpVersion:nil,headerFields:["Content-Type":"application/json"])!,cacheStoragePolicy:.notAllowed)
-        client?.urlProtocol(self,didLoad:try! JSONSerialization.data(withJSONObject:Self.response))
+        var data = request.httpBody ?? Data()
+        if data.isEmpty, let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }; var buffer = [UInt8](repeating: 0, count: 2048)
+            while stream.hasBytesAvailable { let count = stream.read(&buffer, maxLength: buffer.count); if count <= 0 { break }; data.append(contentsOf: buffer.prefix(count)) }
+        }
+        let wire = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let submitting = wire["action"] as? String == "submit"
+        let id = wire["id"] as? String ?? "invalid"
+        if submitting { Self.observed = request; Self.submitted = wire }
+        let status = Self.status == 200 && submitting ? 202 : Self.status
+        let body: [String: Any] = Self.status != 200 ? Self.response : submitting ? ["id": id, "state": "queued"] : ["id": id, "state": "complete", "result": Self.response]
+        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:status,httpVersion:nil,headerFields:["Content-Type":"application/json"])!,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didLoad:try! JSONSerialization.data(withJSONObject:body))
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
@@ -29,7 +40,7 @@ private final class HWMTHTTP: URLProtocol {
         HWMTHTTP.status=200;HWMTHTTP.response=["id":"hwmt-synthetic-response","status":"completed","usage":["input_tokens":123,"output_tokens":45,"total_tokens":168],"output":[["type":"message","content":[["type":"output_text","text":text]]]]]
         let actual=try await withSyntheticAIConsent { try await HWMTRequest.analyze(job,apiKey:"synthetic-test-key",session:session) }
         XCTAssertEqual(actual,answer)
-        let request=try XCTUnwrap(HWMTHTTP.observed);XCTAssertEqual(request.timeoutInterval,45);XCTAssertEqual(request.value(forHTTPHeaderField:"X-Client-Request-Id"),job.id)
+        let request=try XCTUnwrap(HWMTHTTP.observed);XCTAssertEqual(request.timeoutInterval,25);XCTAssertEqual(HWMTHTTP.submitted["id"] as? String,job.id)
         let body=try HWMTRequest.body(job);let json=try XCTUnwrap(JSONSerialization.jsonObject(with:body) as? [String:Any])
         XCTAssertEqual(json["model"] as? String,"gpt-6-luna");XCTAssertEqual(json["store"] as? Bool,false);XCTAssertEqual(json["max_output_tokens"] as? Int,3000)
     }

@@ -1,10 +1,9 @@
-import {openAIHeaders} from '../../supabase/functions/_shared/openai-project.mjs';
 import { sameTalkAccess } from '../../supabase/functions/_shared/talk-access.mjs';
 import {randomUUID} from 'node:crypto';
 import {identify} from './identity.mjs';
 import { validResponseRequest, validRequestID } from '../../supabase/functions/_shared/ai-request.mjs';
 export { validResponseRequest };
-export function responseHandler({authenticate,openAIKey,fetcher=fetch,maxBody=2*1024*1024,maxReply=4*1024*1024,timeoutMs=300000,maxRequests=4,controlStore}) {
+export function responseHandler({authenticate,respond,maxBody=2*1024*1024,maxReply=4*1024*1024,timeoutMs=300000,maxRequests=4,controlStore}) {
  const active=new Set(),owners=new Set();let draining=false;
  const handler=async(req,res)=>{
   const reply=(status,data)=>{if(!res.destroyed&&!res.writableEnded){if(status===413||status===504)res.once('finish',()=>req.socket.destroy());res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(data??'{"error":{"message":"Request unavailable"}}');}};
@@ -34,8 +33,6 @@ export function responseHandler({authenticate,openAIKey,fetcher=fetch,maxBody=2*
    if(controller.signal.aborted)return;
    const requestID=req.headers['x-client-request-id'];
    if(requestID!==undefined&&!validRequestID(requestID)){reply(400);return;}
-   const headers={...openAIHeaders(openAIKey),'Content-Type':'application/json'};
-   if(requestID)headers['X-Client-Request-Id']=requestID;
    if(controlStore){
     const acquiring=controlStore.acquire(owner,'http',randomUUID()).then(result=>{acquiredLease=result;if(finished&&result)void controlStore.release(result.id,owner).catch(()=>{});return result;});
     lease=await bounded(acquiring);if(!lease){reply(429);return;}
@@ -55,7 +52,8 @@ export function responseHandler({authenticate,openAIKey,fetcher=fetch,maxBody=2*
    }
    if(grant.expiresAt<=Date.now()){reply(401);return;}
    // No retry: uncertain paid outcomes remain explicit client retry decisions.
-   const upstream=await bounded(fetcher('https://api.openai.com/v1/responses',{method:'POST',headers,body:bytes,signal:controller.signal,redirect:'error'}));
+   if(typeof respond!=='function'){reply(503);return;}
+   const upstream=await bounded(respond({operation,bytes,authorization:req.headers.authorization,requestID,signal:controller.signal}));
    if(!upstream.ok){await bounded(upstream.body?.cancel());reply(upstream.status===429?429:502);return;}
    const parts=[];let total=0;
    const output=upstream.body[Symbol.asyncIterator]();

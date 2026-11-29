@@ -87,6 +87,9 @@ final class AIRequestGateway {
     func data(for lease: Lease, session: URLSession, permission: @MainActor () throws -> Void = {}) async throws -> (Data, URLResponse) {
         try validate(lease)
         try permission()
+        if let path = lease.request.url?.path, path.hasSuffix("/journal-ai") || path.hasSuffix("/organize-talk") {
+            return try await DurableJournalRequest.data(for: lease, gateway: self, session: session, permission: permission)
+        }
         return try await session.data(for: lease.request)
     }
     func validate(_ lease: Lease) throws {

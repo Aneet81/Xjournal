@@ -51,3 +51,7 @@ The owner clarified that this includes runtime independence from the owner’s a
 ## Documentation review
 
 Reviewed connected Requirements, Architecture, Decisions, Status, Verification, AI-sharing consent/usage, credential routing, session capture, organization recovery, backend HWMT, privacy/backup and release-resource contracts. Source behavior and delivery evidence are kept separate. Old dated build/test observations are historical; they do not grant production deployment, migration, merge or installation approval.
+
+## Shared service continuation
+
+The source now routes current and retained text endpoints into one durable queue, and WebRTC setup into the shared managed supervisor with independent watchdog. [Contracts, privacy/deletion boundaries, shutdown and recovery limits](DURABLE_JOURNAL_SERVICES.md). This changes neither GPT voice nor journal/receipt application. [Delivery and acceptance](STATUS.md#shared-call-supervision-and-durable-requests) remain separate from implementation.

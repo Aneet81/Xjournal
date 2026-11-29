@@ -1,10 +1,8 @@
-import { openAIHeaders } from "../_shared/openai-project.mjs"
 import { json, readBounded } from "../_shared/http.mjs"
 import { checkTalkAccess, sameTalkAccess, uuidPattern, validBearer } from "../_shared/talk-access.mjs"
 
 const limit = 64 * 1024
 const maximumRequestTime = 25_000
-const openaiSessionURL = "https://api.openai.com/v1/live/sessions"
 
 function validSDP(sdp) {
   return typeof sdp === "string" && /^v=0\r?\n/.test(sdp) &&
@@ -30,14 +28,14 @@ const safeParameterNames = new Set([
 ])
 
 export function createHandler({ supabaseURL, publishableKey, openAIKey, providerEnabled = false,
-  claimSetup, closeUnarmed, retainSetup, fetcher = fetch, logParameter = console.warn }) {
+  claimSetup, closeUnarmed, retainSetup, createSession, fetcher = fetch, logParameter = console.warn }) {
   const base = new URL(supabaseURL)
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)
   // The managed Edge runtime can address its own gateway by this internal Docker name.
   const localGateway = base.hostname === "kong"
   if (!(base.protocol === "https:" || (base.protocol === "http:" && (loopback || localGateway))) ||
       base.username || base.password || base.search || base.hash || base.pathname !== "/" ||
-      !publishableKey || (providerEnabled === true && (!openAIKey || !claimSetup || !closeUnarmed))) {
+      !publishableKey || (providerEnabled === true && (!openAIKey || !claimSetup || !closeUnarmed || typeof createSession !== "function"))) {
     throw new Error("Invalid GPT-Live server configuration")
   }
   return async function handle(request) {
@@ -98,10 +96,9 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
       // Keep reading the provider reply after a client disconnect so a known session can still be closed.
       const providerSignal = AbortSignal.timeout(maximumRequestTime)
       const pending = (async () => {
-        const result = await fetcher(openaiSessionURL, {
-          method: "POST", redirect: "error", signal: providerSignal,
-          headers: { ...openAIHeaders(openAIKey), "Content-Type": "application/json" },
-          body: JSON.stringify({
+        const result = await createSession({
+          grant: ready.grant, talkID, clientLease: request.headers.get("X-Journal-Supervision") === "1",
+          payload: {
             transport: { type: "webrtc", sdp: offer },
             session: {
               model: "gpt-live-1", store: false,
@@ -124,8 +121,8 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
                 },
               },
             },
-          }),
-        })
+          },
+        }, providerSignal)
         if (result.status !== 201) {
           if (result.status === 400) {
             const payload = JSON.parse(await readBounded(result.body, providerSignal, limit))
@@ -139,7 +136,7 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
           return json(502, { error: "Invalid voice session answer" })
         }
         // A disconnected caller must not leave a newly created paid session running.
-        if (signal.aborted || answer?.transport?.type !== "webrtc" || !validSDP(answer.transport.sdp)) {
+        if (signal.aborted || answer.supervised !== true || answer?.transport?.type !== "webrtc" || !validSDP(answer.transport.sdp)) {
           await closeUnarmed(answer.session.id)
           return json(502, { error: "Invalid voice session answer" })
         }
@@ -148,7 +145,7 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
           await closeUnarmed(answer.session.id)
           return json(403, { error: "Talk access changed" })
         }
-        return json(201, { session: { id: answer.session.id }, transport: { type: "webrtc", sdp: answer.transport.sdp } })
+        return json(201, { session: { id: answer.session.id }, transport: { type: "webrtc", sdp: answer.transport.sdp }, ...(request.headers.get("X-Journal-Supervision") === "1" ? { supervision: { talkID, intervalSeconds: 15 } } : {}) })
       })()
       retainSetup?.(pending.then(() => {}, () => {}))
       return await pending

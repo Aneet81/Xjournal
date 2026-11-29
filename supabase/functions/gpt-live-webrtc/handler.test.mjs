@@ -15,7 +15,7 @@ function setup({ providerEnabled = true, openAIKey = key, userStatus = 200, appr
   const calls = []
   const logged = []
   let checks = 0
-  const handler = createHandler({
+  const config = {
     supabaseURL: "https://example.supabase.co",
     publishableKey: "test-anon",
     providerEnabled: providerEnabled ?? undefined, claimSetup, closeUnarmed, retainSetup,
@@ -33,11 +33,15 @@ function setup({ providerEnabled = true, openAIKey = key, userStatus = 200, appr
       assert.equal(url, "https://api.openai.com/v1/live/sessions")
       await onProvider?.(options)
       return Response.json(providerAnswer ?? {
-        session: { id: "live_test", unexpected: key },
+        supervised: true, session: { id: "live_test", unexpected: key },
         transport: { type: "webrtc", sdp, unexpected: key },
       }, { status: providerStatus })
     },
+  }
+  config.createSession = async ({payload},signal) => config.fetcher("https://api.openai.com/v1/live/sessions", {
+    method: "POST", redirect: "error", signal, headers: { Authorization: "Bearer " + openAIKey, "Content-Type": "application/json" }, body: JSON.stringify(payload),
   })
+  const handler = createHandler(config)
   const request = (authorization = bearer, offer = JSON.stringify({ sdp, talkID, instructions: "", input: [{ content: [{ text: "" }] }] }), contentType = "application/json", signal) => handler(new Request("http://localhost/call", {
     signal,
     method: "POST",
@@ -149,7 +153,7 @@ test("cancelling a stalled offer never dispatches to OpenAI", async () => {
     supabaseURL: "https://example.supabase.co",
     publishableKey: "test-anon",
     providerEnabled: true, claimSetup: async () => true, closeUnarmed: async () => {},
-    openAIKey: key,
+    openAIKey: key, createSession: async () => assert.fail("Unexpected paid setup"),
     fetcher: async url => {
       checks++
       if (String(url).endsWith("/hwmt_backend_settings?select=ai_consent_version%2Cai_consent_id&user_id=eq." + owner)) return Response.json([{ ai_consent_version: 1, ai_consent_id: "77777777-7777-4777-8777-777777777777" }])
@@ -240,6 +244,7 @@ test("all accounts use one setup path without a test marker or account-specific 
       supabaseURL: "https://example.supabase.co", publishableKey: "synthetic", providerEnabled: true,
       openAIKey: key, claimSetup: async (account, talk) => { assert.equal(account, id); assert.equal(talk, talkID); return ++claims === 1 },
       closeUnarmed: async () => assert.fail("Valid session was closed"),
+      createSession: async () => Response.json({supervised:true,session:{id:"live_test"},transport:{type:"webrtc",sdp}},{status:201}),
       fetcher: async url => {
         const path = new URL(url).pathname
         if (path.endsWith("/user")) return Response.json({ id, email_confirmed_at: "yes" })

@@ -125,6 +125,7 @@ extension LiveWebRTCConnection: RTCPeerConnectionDelegate {
 @MainActor
 struct LiveWebRTCSetup {
     let makeTransport: () -> any LiveWebRTCTransport
+    var pulse: ((String, Bool) async throws -> Bool)? = nil
     let exchange: (String, [String: Any], () throws -> Void) async throws -> String
 
     static func hostedEndpoints(setup: String?, organization: String?, project: String?) -> (setup: URL, project: URL)? {
@@ -142,7 +143,21 @@ struct LiveWebRTCSetup {
         guard url.scheme == "https", url.host != nil, url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil,
               url.path == "/functions/v1/gpt-live-webrtc" else { return nil }
-        return Self(makeTransport: { LiveWebRTCConnection() }) { sdp, prompt, validate in
+        return Self(makeTransport: { LiveWebRTCConnection() }, pulse: { talkID, close in
+            var request = URLRequest(url: url.deletingLastPathComponent().appending(path: "journal-work"), timeoutInterval: 10)
+            request.httpMethod = "POST"
+            request.setValue("Bearer " + (try await authorize()), forHTTPHeaderField: "Authorization")
+            request.setValue(publishableKey, forHTTPHeaderField: "apikey")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["action": "pulse", "talkID": talkID, "close": close])
+            let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
+            let (data, response) = try await session.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode
+            if status == 401 || status == 403 { return false }
+            guard status == 200, let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw URLError(.badServerResponse) }
+            return ["open", "closing"].contains(value["state"] as? String ?? "")
+        }) { sdp, prompt, validate in
             let token = try await authorize()
             try validate()
             var request = URLRequest(url: url, timeoutInterval: 25)
@@ -150,6 +165,7 @@ struct LiveWebRTCSetup {
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             request.setValue(publishableKey, forHTTPHeaderField: "apikey")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("1", forHTTPHeaderField: "X-Journal-Supervision")
             var payload: [String: Any] = [
                 "sdp": sdp, "instructions": prompt["instructions"] ?? "", "input": prompt["input"] ?? [],
             ]
@@ -157,15 +173,28 @@ struct LiveWebRTCSetup {
             request.httpBody = try JSONSerialization.data(withJSONObject: payload)
             let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
             defer { session.finishTasksAndInvalidate() }
+            var preflight = request
+            preflight.url = url.deletingLastPathComponent().appending(path: "journal-work")
+            preflight.httpBody = try JSONSerialization.data(withJSONObject: ["action": "capabilities"])
+            let (readiness, readyResponse) = try await session.data(for: preflight)
+            try validate()
+            guard (readyResponse as? HTTPURLResponse)?.statusCode == 200,
+                  let ready = try JSONSerialization.jsonObject(with: readiness) as? [String: Any],
+                  ready["durableWork"] as? Int == 1, ready["supervisedCalls"] as? Int == 1,
+                  ready["allowNew"] as? Bool == true else { throw VoiceInputError.message("The shared call service is not ready. Your saved work is kept.") }
             let (data, response) = try await session.data(for: request)
             try validate()
             struct Answer: Decodable {
                 struct Transport: Decodable { let type: String; let sdp: String }
+                struct Supervision: Decodable { let talkID: String; let intervalSeconds: Int }
                 let transport: Transport
+                let supervision: Supervision
             }
             guard (response as? HTTPURLResponse)?.statusCode == 201, data.count <= 65_536,
                   let answer = try? JSONDecoder().decode(Answer.self, from: data),
-                  answer.transport.type == "webrtc", !answer.transport.sdp.isEmpty
+                  answer.transport.type == "webrtc", !answer.transport.sdp.isEmpty,
+                  answer.supervision.talkID.lowercased() == (prompt["talkID"] as? String)?.lowercased(),
+                  answer.supervision.intervalSeconds == 15
             else { throw VoiceInputError.message("WebRTC setup was rejected. Check the setup service and signed-in account.") }
             return answer.transport.sdp
         }

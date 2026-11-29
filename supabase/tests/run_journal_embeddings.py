@@ -43,7 +43,7 @@ try:
  sql((root/'supabase/operations/hwmt_fairness_capacity.sql').read_text())
  print('PASS deployed HWMT source and fairness definitions on synthetic privacy baseline')
  print(sql((root/'supabase/tests/journal_embeddings.sql').read_text()).strip())
- for name in ['ai_sharing_consent.sql','entry_deletion_boundaries.sql','verified_email_embeddings.sql','unified_workflow_recovery.sql','shared_text_request_admission.sql']:
+ for name in ['ai_sharing_consent.sql','entry_deletion_boundaries.sql','verified_email_embeddings.sql','unified_workflow_recovery.sql','shared_text_request_admission.sql','durable_journal_services.sql']:
   sql((root/'supabase/tests'/name).read_text());print('PASS existing regression '+name)
  print(sql("select 'PASS service claim/reconcile access' where true;set role service_role;select public.reconcile_journal_embeddings();select public.claim_journal_embedding();reset role;"))
  print(sql("do $$begin if exists(select 1 from auth.users) or exists(select 1 from public.journal_entries) then raise exception 'Fixture survived rollback';end if;end$$;"))
@@ -74,6 +74,11 @@ try:
  gate.wait(timeout=5)
  if gate.returncode or elapsed<.3:raise RuntimeError('Pause failed to drain shared checkpoint')
  print('PASS two concurrent service claims, late-source rejection and serialized pause')
+ integration_env=dict(env,JOURNAL_DISPOSABLE_SQL='1',JOURNAL_DISPOSABLE_DIR=str(work),PSQL_BINARY=str(binary/'psql'),JOURNAL_LONG_TEST_MS=os.environ.get('JOURNAL_LONG_TEST_MS','0'))
+ integration=subprocess.run(['node','--test',str(root/'server/live-gateway/durable-services.integration.test.mjs')],capture_output=True,text=True,env=integration_env,timeout=230)
+ (work/'durable-integration.log').write_text(integration.stdout+integration.stderr)
+ if integration.returncode:raise RuntimeError('Durable service integration failed: '+integration.stdout[-3000:]+integration.stderr[-1000:])
+ print('PASS real SQL/Edge/worker/call-watchdog integration with synthetic provider; long wait ms='+integration_env['JOURNAL_LONG_TEST_MS'])
  (work/'report.json').write_text(json.dumps({'status':'passed','port':port,'providerCalls':0,'hostedChanges':False},indent=2))
 finally:
  if process and process.poll() is None:

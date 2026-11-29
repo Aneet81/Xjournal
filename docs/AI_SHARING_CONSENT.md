@@ -70,3 +70,7 @@ First use asks for this combined choice after sign-in and before journal access.
 ## Retained-work handover
 
 The unification candidate records combined server consent with scheduling paused when older phone analysis remains. After the same accepted disclosure is durably acknowledged, phone AI and approved cloud saving can resume while retained jobs drain. The schedule is explicitly shown as waiting for recovery, not running. New jobs are never created by that phone drainer. Exact snapshot receipts and a source-revision manifest precede atomic server ownership; local admission is frozen during completion, and an uncertain acknowledgment blocks it until a fresh server read. Stop AI clears the pending handover and consent, including replay after a lost acknowledgment. See [backend contract](SUPABASE.md#account-ownership-and-enrollment) and [delivery](STATUS.md#codebase-unification).
+
+## Shared service continuation
+
+The source now routes current and retained text endpoints into one durable queue, and WebRTC setup into the shared managed supervisor with independent watchdog. [Contracts, privacy/deletion boundaries, shutdown and recovery limits](DURABLE_JOURNAL_SERVICES.md). This changes neither GPT voice nor journal/receipt application. [Delivery and acceptance](STATUS.md#shared-call-supervision-and-durable-requests) remain separate from implementation.

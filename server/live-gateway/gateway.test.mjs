@@ -9,7 +9,11 @@ import http from 'node:http';
 import WebSocket,{WebSocketServer} from 'ws';
 import {createLiveGateway,validEvent} from './gateway.mjs';
 import {ownerAuthenticator} from './auth.mjs';
-import {responseHandler,validResponseRequest} from './responses.mjs';
+import {responseHandler as sharedResponseHandler,validResponseRequest} from './responses.mjs';
+// Mock only the external shared text connector; production forwards to the durable Edge adapter.
+const mockResponder=fetcher=>({bytes,requestID,signal})=>fetcher('https://api.openai.com/v1/responses',{
+ method:'POST',redirect:'error',signal,body:bytes,headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json',...(requestID?{'X-Client-Request-Id':requestID}:{})}});
+function responseHandler(options){return sharedResponseHandler({...options,respond:mockResponder(options.fetcher??(async()=>assert.fail('Unexpected text dispatch')))})}
 const jwt='synthetic.client.jwt',key='synthetic-server-provider-secret';
 const owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const start={type:'session.start',event_id:'start-original',session:{model:'gpt-live-1',store:false,instructions:'Synthetic guide.',input:[],audio:{format:{type:'audio/pcm',rate:24000},output:{voice:'meridian'}},delegation:{type:'client',acknowledgement_delay_ms:800}}};
@@ -19,7 +23,7 @@ async function fixture(t,options={}){
   const received=[],headers=[],connections=[],upstreams=[];
   wss.on('connection',(socket,request)=>{headers.push(request.headers);connections.push(socket);socket.on('message',data=>{received.push(data.toString());socket.send(data.toString());});});
   let dials=0;
-  const gateway=createLiveGateway({shutdownMs:20,authenticate:async auth=>auth===`Bearer ${jwt}`?owner:null,openAIKey:key,
+  const gateway=createLiveGateway({respond:mockResponder(options.responsesFetch??(async()=>assert.fail('Unexpected text dispatch'))),shutdownMs:20,authenticate:async auth=>auth===`Bearer ${jwt}`?owner:null,openAIKey:key,
     connectUpstream:secret=>{dials++;const ws=new WebSocket(url,{headers:{Authorization:`Bearer ${secret}`}});upstreams.push(ws);return ws;},...options});
   const base=await listen(gateway.server);
   t.after(async()=>{await gateway.shutdown();for(const c of wss.clients)c.terminate();await new Promise(resolve=>wss.close(resolve));await new Promise(resolve=>provider.close(resolve));});

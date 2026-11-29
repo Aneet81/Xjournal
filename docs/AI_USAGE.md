@@ -35,3 +35,7 @@ Synthetic accounting/request-boundary tests and a Settings Simulator check estab
 ## Synthetic verification isolation
 
 DEBUG app hosts with `JOURNAL_UI_TEST_ID` use `AIUsage/UITests/<id>/usage.json`, matching the profile/recovery namespace pattern. Explicit injected directories keep their exact path. The unit-only scheme supplies a synthetic host environment; UI tests supply a new identifier per launch. This prevents mocked requests from appearing as normal Simulator usage. Normal builds without the test identifier and Release builds retain the original storage path; no existing usage history was migrated or deleted.
+
+## Shared service continuation
+
+The source now routes current and retained text endpoints into one durable queue, and WebRTC setup into the shared managed supervisor with independent watchdog. [Contracts, privacy/deletion boundaries, shutdown and recovery limits](DURABLE_JOURNAL_SERVICES.md). This changes neither GPT voice nor journal/receipt application. [Delivery and acceptance](STATUS.md#shared-call-supervision-and-durable-requests) remain separate from implementation.
