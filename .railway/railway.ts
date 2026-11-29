@@ -14,6 +14,7 @@ export default defineRailway((ctx) => {
       healthcheckTimeout: 60, sleepApplication: false, restartPolicyType: "ON_FAILURE",
       restartPolicyMaxRetries: 10, overlapSeconds: 0, drainingSeconds: 900,
       multiRegionConfig: { [region]: { numReplicas: 1 } }, preDeployCommand: [],
+      limitOverride: { containers: { cpu: 1, memoryBytes: 536870912 } },
     },
     env: {
       JOURNAL_SERVICE_ENABLED: "1", JOURNAL_SERVICE_KIND: kind,

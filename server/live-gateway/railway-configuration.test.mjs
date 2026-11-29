@@ -22,6 +22,7 @@ test('pinned Railway SDK evaluates the actual two-region shared-service definiti
  for(const s of graph.resources){
   assert.equal(s.build.builder,'DOCKERFILE');assert.equal(s.build.dockerfilePath,'server/live-gateway/Dockerfile')
   assert.equal(s.deploy.healthcheckPath,'/healthz');assert.equal(s.deploy.sleepApplication,false)
+  assert.deepEqual(s.deploy.limitOverride,{containers:{cpu:1,memoryBytes:536870912}})
   assert.equal(s.deploy.drainingSeconds,900);assert.deepEqual(s.deploy.preDeployCommand,[])
   const regions=Object.keys(s.deploy.multiRegionConfig);assert.equal(regions.length,1);domains.push(regions[0])
   assert.equal(s.variables.SUPABASE_SERVICE_ROLE_KEY.type,'sharedReference')

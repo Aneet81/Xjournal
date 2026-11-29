@@ -11,5 +11,5 @@ Deno.serve(createHandler({
   rpc,
   supabaseURL: Deno.env.get("SUPABASE_URL"),
   publishableKey: Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? Deno.env.get("SUPABASE_ANON_KEY"),
-  providerEnabled, openAIKey: providerEnabled ? Deno.env.get("OPENAI_API_KEY") : undefined,
+  providerEnabled,
 }))
