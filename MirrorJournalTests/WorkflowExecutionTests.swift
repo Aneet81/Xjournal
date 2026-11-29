@@ -122,4 +122,14 @@ import XCTest
         await execution.perform { calls += 1 }
         XCTAssertEqual(calls, 2)
     }
+    #if DEBUG && targetEnvironment(simulator)
+    func testMalformedUITestMarkerCannotFallThroughToTheRealJournalStore() throws {
+        let key = "JOURNAL_UI_TEST_ID", previous = ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"]
+        defer { if let previous { setenv(key, previous, 1) } else { unsetenv(key) } }
+        setenv(key, "invalid-test-id", 1)
+        XCTAssertNil(JournalUITestFixture.id)
+        XCTAssertThrowsError(try JournalUITestFixture.makeContainer(accountAccess: SupabaseBackup()))
+    }
+    #endif
+
 }

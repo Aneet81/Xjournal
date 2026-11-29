@@ -1,7 +1,8 @@
+-- The denied identity is unverified; verified unlisted customers are covered by run_verified_email_admission.mjs.
 begin;
 insert into auth.users(id,email,email_confirmed_at) values
  ('11111111-1111-4111-8111-111111111111','profile-owner-test@example.invalid',now()),
- ('22222222-2222-4222-8222-222222222222','profile-other-test@example.invalid',now());
+ ('22222222-2222-4222-8222-222222222222','profile-other-test@example.invalid',null);
 insert into journal_private.owner_emails values ('profile-owner-test@example.invalid');
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}',true);

@@ -2,6 +2,10 @@
 
 **Document purpose:** Explains the scheduled backend HWMT worker, tables, ownership handover, and deployment/pause procedure. It separates the recorded baseline deployment from newer undeployed readiness and consent changes.
 
+## Shared implementation candidate
+
+New analysis uses the existing backend worker for every account. The phone runner only drains already-saved work; it does not enroll new cohorts. A paused, consent-bound transition preserves unfinished work and adopts completed source receipts before server ownership. Superseded private audit snapshots remain local. [Transition contract](CODEBASE_UNIFICATION.md#retained-analysis-transition); [delivery evidence](STATUS.md#codebase-unification). Earlier rollout observations below are historical.
+
 ## Current stage
 
 Production worker22 uses approved original typed/Talk sources, fair owner rotation and checkpointed linked windows for oversized days. Normal inputs still use one model call. The original minute cron remains enabled; the owner's saved23:59 America/New_York schedule is unchanged. [Status](STATUS.md#hwmt-fairness-and-long-input-rollout) owns deployment and live proof; earlier short locked-phone tests remain historical evidence. Travel reporting is integrated in this source but uninstalled; production uses the last saved zone.

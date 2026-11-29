@@ -32,13 +32,8 @@ final class AIRequestGatewayTests: XCTestCase {
         XCTAssertNil(AIRequestGateway.shared)
         XCTAssertTrue(AIRequestGateway.configuredURL?.isEmpty != false)
         let request=try FullTranscriptOrganizer.request(transcript:"User: Synthetic.",key:"synthetic")
-        #if DEBUG
-        let (routed,gateway,lease)=try await AIRequestGateway.prepare(request,operation:"organization")
-        XCTAssertEqual(routed,request);XCTAssertNil(gateway);XCTAssertNil(lease)
-        #else
         XCTAssertThrowsError(try AIRequestGateway.credential())
-        do { _ = try await AIRequestGateway.prepare(request,operation:"organization");XCTFail("Release direct fallback") } catch {}
-        #endif
+        do { _ = try await AIRequestGateway.prepare(request,operation:"organization");XCTFail("Unconfigured build allowed direct provider access") } catch {}
     }
     func testHostedTalkOrganizerSendsOnlyAcknowledgedIdentityAndUsesExistingDecoder() async throws {
         let origin = "https://synthetic.supabase.co"
@@ -181,7 +176,8 @@ final class AIRequestGatewayTests: XCTestCase {
         let original = try FullTranscriptOrganizer.request(transcript: script, key: "synthetic-provider-key")
         let gateway = try AIRequestGateway(url: "https://synthetic.example", scope: { "owner-A-generation-1" }, authorize: { "synthetic.session.jwt" })
         let lease = try await gateway.prepare(original, operation: "organization")
-        XCTAssertEqual(lease.request.url?.absoluteString, "https://synthetic.example/v1/responses/organization")
+        XCTAssertEqual(lease.request.url?.absoluteString, "https://synthetic.example/functions/v1/journal-ai")
+        XCTAssertEqual(lease.request.value(forHTTPHeaderField: "X-Journal-Operation"), "organization")
         XCTAssertEqual(lease.request.httpBody, original.httpBody)
         XCTAssertEqual(lease.request.timeoutInterval, 300)
         XCTAssertEqual(lease.request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic.session.jwt")
@@ -220,4 +216,14 @@ final class AIRequestGatewayTests: XCTestCase {
             XCTAssertThrowsError(try AIRequestGateway(url: url, scope: { "A" }, authorize: { "synthetic" }))
         }
     }
+    func testCommonSupabaseTransportIncludesPublishableKeyAndAccountAuthorization() async throws {
+        let gateway = try AIRequestGateway(url: "https://synthetic.supabase.co", publishableKey: "synthetic-public", scope: { "account-generation" }, authorize: { "synthetic.session.jwt" })
+        let original = try FullTranscriptOrganizer.request(transcript: "User: Saved original.", key: "unused-device-key")
+        let lease = try await gateway.prepare(original, operation: "organization")
+        XCTAssertEqual(lease.request.url?.path, "/functions/v1/journal-ai")
+        XCTAssertEqual(lease.request.value(forHTTPHeaderField: "apikey"), "synthetic-public")
+        XCTAssertEqual(lease.request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic.session.jwt")
+        XCTAssertNil(lease.request.value(forHTTPHeaderField: "X-Xjournal-Talk-Test"))
+    }
+
 }

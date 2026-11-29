@@ -163,7 +163,11 @@ actor AIUsageLedger {
 }
 
 /// Test-scoped injection preserves the existing request APIs and the normal shared on-phone ledger.
-enum AIUsageContext { @TaskLocal static var ledger: AIUsageLedger = .shared }
+enum AIUsageContext {
+    @TaskLocal static var ledger: AIUsageLedger = .shared
+    typealias Route = @MainActor @Sendable (URLRequest, String) async throws -> (URLRequest, AIRequestGateway?, AIRequestGateway.Lease?)
+    @TaskLocal static var route: Route?
+}
 
 /// Accounts for one explicit URLSession request; never retries or changes its request/response.
 enum AIUsageTransport {
@@ -181,6 +185,8 @@ enum AIUsageTransport {
             if let talkGateway {
                 let prepared = try await talkGateway.prepareTalkOrganization(request)
                 (routed, gateway, lease) = (prepared.request, talkGateway, prepared)
+            } else if let route = AIUsageContext.route {
+                (routed, gateway, lease) = try await route(request, operation.rawValue)
             } else {
                 (routed, gateway, lease) = try await AIRequestGateway.prepare(request, operation: operation.rawValue)
             }

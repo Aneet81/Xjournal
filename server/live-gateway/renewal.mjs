@@ -1,3 +1,4 @@
+import { sameTalkAccess } from '../../supabase/functions/_shared/talk-access.mjs';
 import {randomUUID} from 'node:crypto';
 import {identify} from './identity.mjs';
 // These gateway-only frames are consumed here, never forwarded to the provider or journal.
@@ -19,7 +20,7 @@ export function renewableAccess({owner,initialIdentity,authorization,lease,store
     if(stopped||grantRevision!==checkingRevision)return;
     pollController=new AbortController();const checked=await identify(authenticate,checkingAuthorization,pollController.signal);
     if(stopped||grantRevision!==checkingRevision)return;
-    if(!checked||checked.owner!==owner||checked.sessionID!==grant.sessionID)reject();
+    if(!sameTalkAccess(checked,grant))reject();
    }
   }catch{if(!stopped&&grantRevision===checkingRevision)reject();}finally{checking=false;}
  },Math.max(10,Math.min(5000,Math.floor(store.leaseMs/4))));poll.unref();
@@ -36,7 +37,7 @@ export function renewableAccess({owner,initialIdentity,authorization,lease,store
    try{
     const verified=await Promise.race([identify(authenticate,event.authorization,controller.signal),cancelled]);
     if(stopped)return;
-    if(!verified||verified.owner!==owner||verified.sessionID!==grant.sessionID){reject();return;}
+    if(!sameTalkAccess(verified,grant)){reject();return;}
     const renewed=await store.renew(lease.id,owner);
     if(stopped)return;
     if(!renewed){reject();return;}

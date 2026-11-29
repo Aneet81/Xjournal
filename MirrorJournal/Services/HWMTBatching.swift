@@ -216,6 +216,19 @@ enum HWMT {
             userWords:count,excerpts:excerpts,prior:prior.map{.init(id:$0.id,pillar:$0.pillar,text:bounded($0.text,bytes:400),evidence:[],replaces:[])},
             chainID:chainID,previousBatchIDs:predecessors,contextComplete:!split && previous.isEmpty,goal:goal,continues:split)
     }
+    /// Cloud snapshots deliberately omit private pending/held prompt copies. Keep them locally on refresh.
+    static func retainingLocalRecovery(_ incoming: State, local: State?, day: String) throws -> State {
+        guard let local else { return incoming }
+        guard local.owner.lowercased() == incoming.owner.lowercased() else { throw Failure.owner }
+        var result = incoming
+        var identities = Set(result.heldJobs.map { "\($0.epoch):\($0.id)" })
+        for job in local.heldJobs + (local.pending.map { [$0] } ?? []) {
+            guard job.owner.lowercased() == incoming.owner.lowercased(), job.day == day else { throw Failure.owner }
+            if identities.insert("\(job.epoch):\(job.id)").inserted { result.heldJobs.append(job) }
+        }
+        return result
+    }
+
     static func validateBackup(_ state: State, day: String, payload: FindingPayload) throws {
         guard state.version == 1, !state.owner.isEmpty, state.epoch >= state.displayEpoch, state.displayEpoch >= 0,
               state.pending == nil, state.heldJobs.isEmpty, state.payload == payload,

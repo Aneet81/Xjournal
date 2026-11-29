@@ -1,6 +1,5 @@
-import { talkLimitMS } from "../_shared/talk-cutoff.mjs"
 import { json, readBounded } from "../_shared/http.mjs"
-import { checkTalkAccess, uuidPattern, validBearer } from "../_shared/talk-access.mjs"
+import { checkTalkAccess, sameTalkAccess, uuidPattern, validBearer } from "../_shared/talk-access.mjs"
 
 const limit = 64 * 1024
 const maximumRequestTime = 25_000
@@ -29,21 +28,16 @@ const safeParameterNames = new Set([
   "transport", "transport.type", "transport.sdp",
 ])
 
-export function createHandler({ supabaseURL, publishableKey, openAIKey, providerEnabled = false, testAttemptID, permit, armClose, dailyOwner, dailyQuota, ownerClaim, closeUnarmed, wallNow = Date.now, retainSetup, now = () => performance.now(), fetcher = fetch, logParameter = console.warn }) {
-  const ownerOnly = dailyOwner !== undefined
-  const daily = ownerOnly && dailyQuota !== undefined
-  if (ownerOnly && (!uuidPattern.test(dailyOwner) || (!daily && !ownerClaim) ||
-      (daily && ownerClaim) || (providerEnabled && !closeUnarmed) || testAttemptID || permit || armClose)) {
-    throw Error("Invalid daily Talk configuration")
-  }
+export function createHandler({ supabaseURL, publishableKey, openAIKey, providerEnabled = false,
+  claimSetup, closeUnarmed, retainSetup, fetcher = fetch, logParameter = console.warn }) {
   const base = new URL(supabaseURL)
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)
   // The managed Edge runtime can address its own gateway by this internal Docker name.
   const localGateway = base.hostname === "kong"
   if (!(base.protocol === "https:" || (base.protocol === "http:" && (loopback || localGateway))) ||
       base.username || base.password || base.search || base.hash || base.pathname !== "/" ||
-      !publishableKey || (providerEnabled === true && (!openAIKey || (!ownerOnly && (!testAttemptID || !permit || !armClose))))) {
-    throw new Error("Invalid GPT-Live prototype server configuration")
+      !publishableKey || (providerEnabled === true && (!openAIKey || !claimSetup || !closeUnarmed))) {
+    throw new Error("Invalid GPT-Live server configuration")
   }
   return async function handle(request) {
     if (request.method !== "POST") return json(405, { error: "Use POST" })
@@ -62,7 +56,6 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
       const access = await checkTalkAccess(base, auth, signal, fetcher)
       if (!access.grant) return json(access.status, { error: "This session cannot start calls" })
 
-      if (ownerOnly && access.grant.owner !== dailyOwner.toLowerCase()) return json(403, { error: "Talk access unavailable" })
 
       let offer, journalContext, talkID
       try {
@@ -89,51 +82,18 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
       }
       if (!validSDP(offer)) return json(400, { error: "Invalid SDP offer" })
       const ready = await checkTalkAccess(base, auth, signal, fetcher)
-      if (ready.grant?.sessionID !== access.grant.sessionID || ready.grant?.owner !== access.grant.owner) {
+      if (!sameTalkAccess(ready.grant, access.grant)) {
         return json(403, { error: "Talk access changed" })
       }
       signal.throwIfAborted()
-      const testRequest = testAttemptID && permit && request.headers.get("X-Xjournal-Talk-Test") === testAttemptID
-      if (!ownerOnly && !testRequest) return json(503, { code: "openai_disabled", accessVerified: true })
       if (typeof talkID !== "string" || !uuidPattern.test(talkID)) return json(400, { error: "Talk ID required" })
-      if (!ownerOnly && !await permit("setup", ready.grant, talkID, signal)) return json(409, { error: "Talk setup permit unavailable" })
+      if (providerEnabled !== true) return json(503, { code: "openai_disabled", accessVerified: true })
+      if (!await claimSetup(ready.grant.owner, talkID, signal)) return json(409, { error: "Talk already started" })
+      const current = await checkTalkAccess(base, auth, signal, fetcher)
+      if (!sameTalkAccess(current.grant, ready.grant)) {
+        return json(403, { error: "Talk access changed" })
+      }
       signal.throwIfAborted()
-      if (daily) {
-        const cutoffReady = await dailyQuota.isReady(AbortSignal.any([signal, AbortSignal.timeout(2500)]))
-        if (providerEnabled !== true) return json(503, { code: "openai_disabled", accessVerified: true, cutoffReady })
-        if (!cutoffReady) return json(503, { code: "cutoff_unavailable" })
-      }
-      if (providerEnabled !== true) {
-        if (!ownerOnly && !await permit("ready", ready.grant, talkID, signal)) return json(409, { error: "Talk setup permit unavailable" })
-        return json(503, { code: "openai_disabled", accessVerified: true, ...(!ownerOnly && { permitClaimed: true }) })
-      }
-      if (ownerOnly && !daily) {
-        if (!await ownerClaim(ready.grant.owner, talkID, signal)) return json(409, { error: "Talk already started" })
-        const current = await checkTalkAccess(base, auth, signal, fetcher)
-        if (current.grant?.owner !== ready.grant.owner || current.grant?.sessionID !== ready.grant.sessionID) {
-          return json(403, { error: "Talk access changed" })
-        }
-        signal.throwIfAborted()
-      }
-      const reservation = daily ? await dailyQuota.reserve(ready.grant.owner, signal, talkID) : null
-      if (daily) {
-        if (!reservation) return json(429, { error: "Daily Talk allowance unavailable" })
-        let dispatchAllowed = false
-        try {
-          const current = await checkTalkAccess(base, auth, signal, fetcher)
-          if (current.grant?.owner !== ready.grant.owner || current.grant?.sessionID !== ready.grant.sessionID) {
-            return json(403, { error: "Talk access changed" })
-          }
-          signal.throwIfAborted()
-          if (reservation.deadline - wallNow() <= maximumRequestTime + 5000) {
-            return json(429, { error: "Daily Talk allowance unavailable" })
-          }
-          dispatchAllowed = true
-        } finally {
-          if (!dispatchAllowed) await dailyQuota.settle(reservation.id, 0, AbortSignal.timeout(5000))
-        }
-      }
-      const deadline = now() + talkLimitMS
       // Keep reading the provider reply after a client disconnect so a known session can still be closed.
       const providerSignal = AbortSignal.timeout(maximumRequestTime)
       const pending = (async () => {
@@ -177,24 +137,15 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
         if (typeof answer?.session?.id !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(answer.session.id)) {
           return json(502, { error: "Invalid voice session answer" })
         }
-        if (daily) {
-          try {
-            await dailyQuota.supervise(answer.session.id, reservation, AbortSignal.timeout(5000))
-          } catch {
-            await closeUnarmed(answer.session.id)
-            return json(502, { error: "Voice cutoff registration failed" })
-          }
-        }
-        else if (!ownerOnly) await armClose(answer.session.id, deadline)
-        if (ownerOnly && !daily && (signal.aborted || answer?.transport?.type !== "webrtc" || !validSDP(answer.transport.sdp))) {
+        // A disconnected caller must not leave a newly created paid session running.
+        if (signal.aborted || answer?.transport?.type !== "webrtc" || !validSDP(answer.transport.sdp)) {
           await closeUnarmed(answer.session.id)
           return json(502, { error: "Invalid voice session answer" })
         }
-        signal.throwIfAborted()
-        if (answer?.transport?.type !== "webrtc" || !validSDP(answer.transport.sdp) ||
-            (daily ? wallNow() >= reservation.deadline :
-              !ownerOnly && (now() >= deadline || !await permit("ready", ready.grant, talkID, signal) || now() >= deadline))) {
-          return json(502, { error: "Invalid voice session answer" })
+        const delivery = await checkTalkAccess(base, auth, signal, fetcher).catch(() => null)
+        if (!sameTalkAccess(delivery?.grant, ready.grant) || signal.aborted) {
+          await closeUnarmed(answer.session.id)
+          return json(403, { error: "Talk access changed" })
         }
         return json(201, { session: { id: answer.session.id }, transport: { type: "webrtc", sdp: answer.transport.sdp } })
       })()

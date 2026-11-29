@@ -4,6 +4,10 @@
 
 Owner intent: wait for at least **1,200 new, unanalyzed user words**, then analyze the full accumulated ended dialogue with both speakers labeled. End is a lifecycle gate, not a word-count cut: a 1,500-word continuing story stays one story. Short completed sessions combine within their pinned journal day. Any/all Health, Wealth, Mood and Time findings may be empty. Assistant speech is context, never evidence of the user's actions. This supersedes the earlier 100-word proposal and once-per-completed-day/50-word journal-only policy. Full-transcript journal organization remains a separate workflow.
 
+## Shared implementation candidate
+
+New analysis uses the existing backend worker for every account. The phone runner only drains already-saved work; it does not enroll new cohorts. A paused, consent-bound transition preserves unfinished work and adopts completed source receipts before server ownership. Superseded private audit snapshots remain local. [Transition contract](CODEBASE_UNIFICATION.md#retained-analysis-transition); [delivery evidence](STATUS.md#codebase-unification). Earlier rollout observations below are historical.
+
 ## Server clock runner — recorded baseline deployed; activation evidence separate
 
 The owner superseded phone-only day-end scheduling with a selected Settings clock and backend execution. [Backend contract and gates](HWMT_BACKEND.md) records the new implementation. The backend and minute scheduler are deployed/idle with no owner schedule yet; client build 18 is installed but owner schedule activation is pending. The local path below describes the retained local mode before server handover. The existing word threshold remains unchanged.

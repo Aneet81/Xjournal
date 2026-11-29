@@ -6,6 +6,7 @@ export function validBearer(value) {
 }
 
 export async function checkTalkAccess(base, headers, signal, fetcher) {
+  if (!validBearer(headers.Authorization)) return { status: 401 }
   const request = (path, init = {}) => fetcher(new URL(path, base), {
     headers, signal, redirect: "error", ...init,
   })
@@ -26,5 +27,17 @@ export async function checkTalkAccess(base, headers, signal, fetcher) {
       !uuidPattern.test(grant.sessionID) || !Number.isSafeInteger(grant.expiresAt) || grant.expiresAt <= Date.now()) {
     return { status: 403 }
   }
-  return { grant }
+  const consentURL = new URL("/rest/v1/hwmt_backend_settings", base)
+  consentURL.search = new URLSearchParams({ select: "ai_consent_version,ai_consent_id", user_id: "eq." + grant.owner })
+  const consent = await fetcher(consentURL, { headers, signal, redirect: "error" })
+  if (!consent.ok) return { status: 503 }
+  const rows = await consent.json()
+  if (!Array.isArray(rows) || rows.length !== 1 || !rows[0] || rows[0].ai_consent_version !== 1 || !uuidPattern.test(rows[0].ai_consent_id ?? "")) return { status: 403 }
+  if (grant.expiresAt <= Date.now()) return { status: 403 }
+  signal?.throwIfAborted()
+  return { grant: { ...grant, consentID: rows[0].ai_consent_id } }
+}
+
+export function sameTalkAccess(current, original) {
+  return !!current && !!original && current.owner === original.owner && current.sessionID === original.sessionID && current.consentID === original.consentID
 }

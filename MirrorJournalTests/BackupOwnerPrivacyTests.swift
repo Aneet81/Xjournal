@@ -138,6 +138,19 @@ private final class PrivacyHTTP: URLProtocol {
             }
             respond(Self.scheduleRows); return
         }
+        if path.hasSuffix("/prepare_journal_recovery") {
+            let saved: [String: Any] = ["enabled":false,"managed":false,"local_recovery_pending":true,"minute_of_day":1439,"time_zone":"UTC","word_threshold":1200,"first_day":"2026-11-28","ai_consent_version":1,"ai_consent_at":"2026-11-28T00:00:00Z","ai_consent_id":"77777777-7777-4777-8777-777777777777"]
+            Self.scheduleRows = [saved]; respond(saved); return
+        }
+        if path.hasSuffix("/complete_journal_recovery") {
+            var saved = Self.scheduleRows.first ?? [:]
+            saved["enabled"] = true; saved["managed"] = true; saved["local_recovery_pending"] = false
+            Self.scheduleRows = [saved]
+            if Self.holdScheduleSave {
+                Self.pendingLock.lock(); Self.pendingScheduleSave = self; Self.savedScheduleReply = saved; Self.pendingLock.unlock(); return
+            }
+            respond(saved); return
+        }
         if path.hasSuffix("/set_hwmt_schedule_consent") {
             if Self.failScheduleSave { respond(["message":"Synthetic offline failure"], status:503); return }
             let body = request.httpBody ?? request.httpBodyStream.map { stream -> Data in
@@ -149,6 +162,9 @@ private final class PrivacyHTTP: URLProtocol {
             Self.scheduleEnableRequests.append(enabled)
             var saved: [String: Any] = ["enabled":enabled,"managed":true,"minute_of_day":params["p_minute"] ?? 1320,"time_zone":"America/New_York","word_threshold":1200,"first_day":"2026-11-09"]
             if enabled { saved["ai_consent_version"] = 1; saved["ai_consent_at"] = "2026-11-26T12:00:00Z"; saved["ai_consent_id"] = UUID().uuidString }
+            if !enabled && Self.scheduleRows.first?["local_recovery_pending"] as? Bool == true {
+                saved["managed"] = false; saved["local_recovery_pending"] = false
+            }
             Self.scheduleRows = [saved]
             if Self.holdScheduleSave {
                 Self.pendingLock.lock(); Self.pendingScheduleSave = self; Self.savedScheduleReply = saved; Self.pendingLock.unlock(); return
@@ -755,6 +771,7 @@ private final class PrivacyHTTP: URLProtocol {
         XCTAssertEqual(reopened.displayed.micAccent, .green)
         XCTAssertTrue(reopened.hasPendingWrite)
         backup.preparePreview()
+        backup.preparePreview()
         let enabled = await backup.enableJournalServices(minute: 1439, threshold: 1200)
         XCTAssertTrue(enabled)
         try await reopened.synchronize(using: backup.exchangeLayout)
@@ -920,7 +937,8 @@ private final class PrivacyHTTP: URLProtocol {
         state.pending = .init(id: "synthetic-pending", day: day, owner: state.owner, epoch: 0, createdAt: .now, reason: "threshold", userWords: 1200, excerpts: [], prior: [], retryAt: nil)
         let f = AIFinding(dayKey: day, date: .now, payload: HWMT.empty); let bytes = try JSONEncoder().encode(state); f.hwmtState = bytes
         db.mainContext.insert(f); try db.mainContext.save()
-        let enabled = await backup.saveHWMTSchedule(enabled: true, minute: 1320, threshold: 1200, consentVersion: 1); XCTAssertFalse(enabled)
+        let enabled = await backup.saveHWMTSchedule(enabled: true, minute: 1320, threshold: 1200, consentVersion: 1)
+        XCTAssertTrue(enabled); XCTAssertFalse(backup.hwmtSchedule?.enabled ?? true); XCTAssertTrue(backup.hwmtSchedule?.local_recovery_pending == true)
         let saved = await backup.saveHWMTSchedule(enabled: false, minute: 1320, threshold: 1200)
         XCTAssertTrue(saved); XCTAssertTrue(PrivacyHTTP.calls.contains { $0.hasSuffix("/set_hwmt_schedule_consent") })
         XCTAssertEqual(f.hwmtState, bytes)
@@ -1390,6 +1408,69 @@ private final class PrivacyHTTP: URLProtocol {
         do { _ = try await backup.readJournalMonth("2026-06"); XCTFail("Wrong month escaped") } catch {}
         await backup.signOut()
         do { _ = try await backup.readJournalMonth("2026-06"); XCTFail("Signed out read") } catch {}
+    }
+
+    func testRetainedRecoveryConsentDoesNotDeadlockAndHandoverWaitsForExactBackup() async throws {
+        let (_, backup, db, defaults, transport, owner) = try await fixture()
+        defer { transport.invalidateAndCancel() }
+        let entry = DailyEntry(date: .now); entry.journal = "Synthetic retained original."
+        db.mainContext.insert(entry); try db.mainContext.save()
+        PrivacyHTTP.journalRows = []
+        var pending = true
+        backup.unfinishedLocalAnalysis = { pending }
+        backup.beginLocalAnalysisHandover = {}; backup.endLocalAnalysisHandover = {}; backup.localAnalysisHandoverSources = { [] }
+        backup.preparePreview()
+        let enabled = await backup.enableJournalServices(minute: 1439, threshold: 1200)
+        XCTAssertTrue(enabled)
+        XCTAssertTrue(backup.aiSharingConsent?.allowed == true)
+        XCTAssertTrue(backup.hwmtSchedule?.hasAIConsent == true)
+        XCTAssertTrue(backup.hwmtSchedule?.local_recovery_pending == true)
+        XCTAssertFalse(backup.hwmtSchedule?.managed ?? true)
+        await backup.completeRetainedAnalysisHandover()
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("complete_journal_recovery") })
+        pending = false
+        await backup.completeRetainedAnalysisHandover()
+        XCTAssertFalse(PrivacyHTTP.calls.contains { $0.hasSuffix("complete_journal_recovery") })
+        let record = try SupabaseRecord.make("journal_entries", entry.dayKey, day: entry.dayKey, value: JournalBackup(entry))
+        let receipts = [record.identity: SupabaseBackup.Receipt(digest: try SupabaseBackup.digest(record), revision: 1)]
+        defaults.set(try JSONEncoder().encode(receipts), forKey: "supabase.receipts." + owner.uuidString)
+        await backup.completeRetainedAnalysisHandover()
+        XCTAssertTrue(backup.hwmtSchedule?.managed == true)
+        XCTAssertTrue(backup.hwmtSchedule?.enabled == true)
+        XCTAssertTrue(backup.hwmtSchedule?.local_recovery_pending == false)
+        XCTAssertEqual(entry.journal, "Synthetic retained original.")
+    }
+    func testStopAIStillWithdrawsDuringPausedRecovery() async throws {
+        let (_, backup, db, _, transport, _) = try await fixture()
+        defer { transport.invalidateAndCancel(); withExtendedLifetime(db) {} }
+        backup.unfinishedLocalAnalysis = { true }
+        backup.preparePreview()
+        let enabled = await backup.enableJournalServices(minute: 1439, threshold: 1200)
+        XCTAssertTrue(enabled)
+        XCTAssertTrue(backup.hwmtSchedule?.local_recovery_pending == true)
+        let stopped = await backup.stopJournalAI()
+        XCTAssertTrue(stopped)
+        XCTAssertFalse(backup.aiSharingConsent?.allowed ?? true)
+        XCTAssertNil(backup.hwmtSchedule?.ai_consent_id)
+        XCTAssertTrue(backup.hwmtSchedule?.local_recovery_pending == false)
+    }
+
+    func testLocalAnalysisAdmissionStaysFrozenDuringTheServerCompletionAwait() async throws {
+        let (_, backup, db, _, transport, _) = try await fixture()
+        defer { PrivacyHTTP.holdScheduleSave = false; PrivacyHTTP.releaseScheduleSave(); transport.invalidateAndCancel(); withExtendedLifetime(db) {} }
+        var pending = true, frozen = false
+        backup.unfinishedLocalAnalysis = { pending }
+        backup.beginLocalAnalysisHandover = { frozen = true }; backup.endLocalAnalysisHandover = { frozen = false }; backup.localAnalysisHandoverSources = { [] }
+        backup.preparePreview()
+        let enabled = await backup.enableJournalServices(minute: 1439, threshold: 1200)
+        XCTAssertTrue(enabled); pending = false
+        PrivacyHTTP.holdScheduleSave = true
+        let completion = Task { await backup.completeRetainedAnalysisHandover() }
+        try await waitFor { PrivacyHTTP.scheduleSavePending }
+        XCTAssertTrue(frozen)
+        PrivacyHTTP.holdScheduleSave = false; PrivacyHTTP.releaseScheduleSave()
+        await completion.value
+        XCTAssertFalse(frozen); XCTAssertTrue(backup.hwmtSchedule?.managed == true)
     }
 
 }

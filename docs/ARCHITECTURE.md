@@ -2,7 +2,7 @@
 
 **Document purpose:** Explains how the application currently works: responsibilities, dependencies, data flow, storage, and service boundaries. Use Architecture follow-up for remaining proposals and Status for delivery evidence.
 
-The structure below includes the workflow ownership changes from November 16. See [Status](STATUS.md#current-delivery-baseline) for current integration, installation and physical acceptance. [Requirements](../REQUIREMENTS.md) own intent. Paths below are relative to repository root. Historical implementations still compile but are not automatically reachable from the current tabs.
+The structure below includes the workflow ownership changes from November 16. See [Status](STATUS.md#current-delivery-baseline) for current integration, installation and physical acceptance. [Requirements](../REQUIREMENTS.md) own intent. Paths below are relative to repository root. Unused historical screens/clients are removed; stored models and recovery readers remain compatible.
 
 
 ## System context and dependency direction
@@ -15,7 +15,8 @@ flowchart LR
   App --> Local[SwiftData and protected local files]
   App --> Auth[Supabase Auth]
   App --> DB[Supabase Postgres: RLS and RPCs]
-  App -->|Debug personal key when gateway unset| AI[OpenAI Live and Responses]
+  App --> Services[Authenticated Supabase Talk and journal AI]
+  Services --> AI[OpenAI Live and Responses]
   App -.->|configured authenticated route| Gateway[Node Live and Responses gateway]
   Gateway -.-> AI
   Gateway -.-> Auth
@@ -26,7 +27,7 @@ flowchart LR
   Admin --> DB
 ```
 
-Dashed gateway edges are implemented but require hosted activation/configuration. The HWMT worker is a separate service, not the client gateway. The web dashboard reads only the signed-in account’s cloud metadata and cannot substitute for phone-local recovery. Its current `admin/app.js` uses the same `is_journal_owner` membership helper as native access, not a separate operator role; do not treat it as an implemented operator console. Deployment evidence and unknowns live in [Status](STATUS.md#current-delivery-baseline) and [the ordered follow-up](ARCHITECTURE_FOLLOW_UP.md).
+Dashed gateway edges are implemented but require hosted activation/configuration. The HWMT worker is a separate service, not the client gateway. The web dashboard reads only the signed-in account’s cloud metadata and cannot substitute for phone-local recovery. Its candidate `admin/app.js` uses a separate `is_legacy_dashboard_user` gate retaining its old restricted audience; this is not an operator role or an implemented operator console. Hosted deployment may still use the older shared gate until the approved rollout. Deployment evidence and unknowns live in [Status](STATUS.md#current-delivery-baseline) and [the ordered follow-up](ARCHITECTURE_FOLLOW_UP.md).
 
 | Responsibility | Entry points and dependencies | Boundary to preserve |
 | --- | --- | --- |
@@ -110,7 +111,7 @@ Local audio, retry/proof files, profile caches and database rows have different 
 
 Most native coordination is MainActor-isolated, including `VoiceJournalCoordinator`, `SupabaseBackup` and `ConversationTurnCapture`. Suspension points still admit owner changes, new revisions and cancellation. Generation/identity checks are correctness boundaries, not redundant checks. Audio hardware is serialized off the UI thread; bulk recovery hashing and usage writes have separate workers. This reduces particular stalls, not every possible main-thread cost.
 
-The product serves private user accounts; “owner” below means the user owning a record, not a hard-coded person. Phone Auth and RLS govern cloud data; local account binding prevents attaching retained data to a different owner. The account-entry candidate hides journal tabs and wake editing/writes on explicit sign-out. The same cached SDK identity and bound local-store marker permit offline local access; first accepted account access binds that store before backup approval. The native app retains one account per installation and refuses a different account rather than mixing stores. Full same-phone switching and physical acceptance remain open. AI consent is separate from account access and backup permission. `AIRequestGateway.credential()` uses the server route when configured, permits the existing Keychain path in unconfigured Debug, and fails closed in Release. The gateway's shared SQLite controls coordinate one host/filesystem; they are neither multi-host global quotas nor an actual billing ledger. Secrets belong outside source and logs. [Credential contract](OPENAI_CREDENTIAL_CHECKPOINT.md), [consent](AI_SHARING_CONSENT.md), [gateway](../server/live-gateway/README.md).
+The product serves private user accounts; “owner” below means the user owning a record, not a hard-coded person. Phone Auth and RLS govern cloud data; local account binding prevents attaching retained data to a different owner. The account-entry candidate hides journal tabs and wake editing/writes on explicit sign-out. The same cached SDK identity and bound local-store marker permit offline local access; first accepted account access binds that store before backup approval. The native app retains one account per installation and refuses a different account rather than mixing stores. Full same-phone switching and physical acceptance remain open. AI consent is separate from account access and backup permission. `AIRequestGateway.credential()` requires the configured signed-in server route in every build. Personal Keychain provider access is removed. The gateway's shared SQLite controls coordinate one host/filesystem; they are neither multi-host global quotas nor an actual billing ledger. Secrets belong outside source and logs. [Credential contract](OPENAI_CREDENTIAL_CHECKPOINT.md), [consent](AI_SHARING_CONSENT.md), [gateway](../server/live-gateway/README.md).
 
 ## How to use this map
 
@@ -196,9 +197,7 @@ The integrated source rejects logical receipt aliases before using evidence. Bla
 
 ## Retained legacy paths
 
-`DailyEntryView` and `EntryField` implement the former per-card dictation UI using `OpenAIVoiceInput` and `RealtimeVoiceProtocol`. `JournalRecordingView` + `NativeJournalRecorder`/`JournalCategorizer` + `JournalRecordingDraft`: former on-device whole-day record/review/Done, including explicit audio recovery. The current organization recovery reuses its existing draft model as a private checkpoint ledger; its legacy view remains unmounted. `HistoricalEntrySheet` implements the former popup reader. The current `JournalView` reads dates inline. `AIView`: former manual Analyze today tab. `LiveSpeechRecognizer`: earlier Apple Speech path. None is mounted by the current AppRootView; retain models/recovery helpers for migration and avoid assuming filenames mean active UI.
-
-These legacy behaviors and acceptance records are preserved in [History](history/README.md). Do not delete them or expose a mode picker as part of documentation maintenance.
+Unused dictation, whole-day record/review and manual-analysis screens and their exclusive clients are removed by the approved unification. `EntryField`, `JournalRecordingDraft` and stored legacy model fields remain where current editing or recovery uses them. Audio conversion and transcript-segment helpers are shared services. `HistoricalEntrySheet` remains a historical reader; current `JournalView` reads dates inline. Compatibility decoders retain saved data. [History](history/README.md) preserves prior behavior/acceptance; [unification scope](CODEBASE_UNIFICATION.md) explains the intentional source retirement.
 
 Conversation steering uses the documented [Live instructions append event](https://developers.openai.com/api/docs/guides/live-delegation#send-the-right-kind-of-update); append acceptance is not proof of spoken behavior.
 
@@ -310,7 +309,7 @@ LiveVoiceView observes VoiceJournalCoordinator.sourceReviewNoticeKey instead of 
 
 ## Server credential foundation (integrated source; hosted activation pending)
 
-`server/live-gateway` is a separate Node Live/Responses gateway with pinned dependencies and isolated tests. It verifies the existing owner through user Auth/RPC before fixed provider requests using a server-held key. `AIRequestGateway` obtains a verified SDK JWT through `SupabaseBackup.aiGatewayToken`; shared `AIUsageTransport` routes all Responses operations and preserves accounting, and Live routes before opening its existing socket. Scope checks gate dispatch/result delivery. Release has no device-key fallback; unconfigured Debug preserves personal development access. Tracked gateway configuration is empty; hosted activation remains unverified/pending in the recorded evidence. Native integration is in main and must not be described as absent from the combined app. Journal/receipt storage, prompts/models, audio/voice, HWMT worker and separate account work remain intact. [Limits and gates](OPENAI_CREDENTIAL_CHECKPOINT.md), [server contract](../server/live-gateway/README.md).
+`server/live-gateway` is a separate Node Live/Responses gateway with pinned dependencies and isolated tests. It verifies the existing owner through user Auth/RPC before fixed provider requests using a server-held key. `AIRequestGateway` obtains a verified SDK JWT through `SupabaseBackup.aiGatewayToken`; shared `AIUsageTransport` routes text operations to the Supabase `journal-ai` function and preserves accounting. Talk organization uses one shared session organizer and one `organize-talk` server handler; the retained Node full-audio relay shares the same account/consent validation. Scope checks gate dispatch/result delivery. All builds fail closed without authenticated server access; the personal Debug key route and key-entry screen are removed. Tracked gateway configuration is empty; hosted activation remains unverified/pending in the recorded evidence. Native integration is in main and must not be described as absent from the combined app. Journal/receipt storage, prompts/models, audio/voice, HWMT worker and separate account work remain intact. [Limits and gates](OPENAI_CREDENTIAL_CHECKPOINT.md), [server contract](../server/live-gateway/README.md).
 
 ### Optional gateway authorization/control stage
 
@@ -325,7 +324,7 @@ The gateway Auth adapter now requires a structured own-login RPC grant and caps 
 
 ## Release resource boundary
 
-The app's filesystem-synchronized group previously treated the ignored owner archive as an implicit resource. Project Release settings now exclude raw data/document/recording formats across app-owned targets; the app explicitly retains ConversationGuide.txt. A post-build release wrapper checks approved resource inventory, required app/extension binaries, guide bytes and the pinned dependency privacy bundle. The wrapper runs after metadata/signing; final exported artifacts must also pass the standalone checker. Plain Xcode success alone is not distribution clearance. Release's bundled-import guard returns nil before resource lookup or store access; Debug personal import and the pure import/restore logic remain unchanged. [Contract and reproducible commands](RELEASE_RESOURCE_PRIVACY.md).
+The app's filesystem-synchronized group previously treated the ignored owner archive as an implicit resource. Project Release settings now exclude raw data/document/recording formats across app-owned targets; the app explicitly retains ConversationGuide.txt. A post-build release wrapper checks approved resource inventory, required app/extension binaries, guide bytes and the pinned dependency privacy bundle. The wrapper runs after metadata/signing; final exported artifacts must also pass the standalone checker. Plain Xcode success alone is not distribution clearance. Release's bundled-import guard returns nil before resource lookup or store access; Authenticated import and the pure import/restore logic remain unchanged. [Contract and reproducible commands](RELEASE_RESOURCE_PRIVACY.md).
 
 ## My UI
 
@@ -365,6 +364,18 @@ The existing jobs table gains service-only checkpoint state and last-claim order
 
 AppRootView gates personalized tabs on an admitted account and a recorded combined-service choice. AISharingConsent persists account-scoped agreement or local-only denial; SupabaseBackup coordinates setup and Settings changes. DailyEntry ownership uses the retained-store `supabase.localOwner` binding; OfflineRecording additionally stores its account scope. JournalAppRuntime wires consent synchronously at construction so cold wake intents cannot enter before the remembered choice is available. No SwiftData schema or retained-data conversion is introduced. [Delivery evidence](STATUS.md#customer-sign-in-flow).
 
+### Verified-email customer admission
+
+The candidate retains SupabaseAccountSession’s existing account acceptance and is_journal_owner compatibility RPC, but changes the private server helper to verified active Auth identities without manual customer approval. Existing tenant predicates, local-store pin, consent generations and SDK session checks remain. The legacy dashboard uses a separate restricted is_legacy_dashboard_user RPC; widening customer admission never grants operator roles or cross-user journal access. The retained owner_emails table serves that old dashboard audience and rollback, not customer enrollment. [Contract and verification](VERIFIED_EMAIL_ENROLLMENT.md); [delivery](STATUS.md#verified-email-enrollment).
+
 ## Derived journal embeddings
 
 The embedding pipeline is server-owned: successful `journal_entries` saves mark/enqueue owner/day work, a dedicated Edge worker produces linked passages through OpenAI, and private jobs/chunks retain retry progress independently of native persistence. The queue follows existing HWMT lease conventions but has separate state and scheduling. Content fingerprints, grant/lease checks and privacy locks reject stale results. No native retrieval path consumes vectors yet. [Workflow, boundaries and rollback](EMBEDDINGS.md); [current delivery](STATUS.md#journal-embedding-pipeline).
+
+## Unified execution and retained-work compatibility
+
+`JournalAppRuntime` constructs one `JournalOrganizationService` shared by typed work and session completion. Session provenance determines available recovery evidence, not organizer selection. `VoiceConversation.hasMicrophoneRecording` interprets existing filenames at the compatibility boundary; its stored schema is unchanged. `Development/JournalUITestFixture` constructs isolated stores and injected organizer responses. `MirrorJournalApp.openContainer` is the only initial/retry store opener; malformed test markers cannot fall through to a default store.
+
+Every server AI admission uses `_shared/talk-access.mjs`: verified account/session plus the exact account-owned combined-consent ID, rechecked before paid dispatch/delivery. Owner/test/daily mode selectors, hosted test markers and timed test/daily quota implementations are removed. The global provider stop switch remains an operational safeguard. `_shared/ai-request.mjs` owns the text operation contract. Existing WebRTC and full-audio transport configuration is retained to avoid silently removing microphone recovery; neither chooses a different account workflow.
+
+`HWMTAnalysis` only drains frozen, already-enrolled source cohorts and explicit retained replacements. New analysis stays with `hwmt-runner`. The paused-consent handover waits for exact backup receipts, validates current source hashes, freezes local admission, and adopts owner/session/day/revision links into completed backend jobs before enabling the server writer. Superseded private prompt/audit jobs survive local cloud refresh but remain excluded from uploads. [Detailed scope, limitations and rollout](CODEBASE_UNIFICATION.md).

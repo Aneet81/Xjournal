@@ -12,25 +12,29 @@ final class AIRequestGateway {
         let scope: String
     }
     static var shared: AIRequestGateway?
-    nonisolated static var configuredURL: String? { Bundle.main.object(forInfoDictionaryKey: "JournalAIGatewayURL") as? String }
+    nonisolated static var configuredURL: String? {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: "SUPABASE_URL") as? String,
+              let url = URL(string: value), url.scheme == "https", url.host?.hasSuffix(".supabase.co") == true,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              url.port == nil, url.path.isEmpty || url.path == "/" else { return nil }
+        return value
+    }
     nonisolated static func credential() throws -> String? {
         #if DEBUG && targetEnvironment(simulator)
         if AccountUITestFixture.enabled { throw Failure.unavailable }
         #endif
         if let value = configuredURL, !value.isEmpty { return "server-authenticated" }
-        #if DEBUG
-        return try KeychainStore.readAPIKey()
-        #else
         throw Failure.unavailable
-        #endif
     }
     let base: URL
+    private let publishableKey: String?
     private let scope: () -> String?
     private let authorize: () async throws -> String
-    init(url: String, scope: @escaping () -> String?, authorize: @escaping () async throws -> String) throws {
+    init(url: String, publishableKey: String? = nil, scope: @escaping () -> String?, authorize: @escaping () async throws -> String) throws {
         guard let base = URL(string: url), base.scheme == "https", base.host != nil,
               base.user == nil, base.password == nil, base.query == nil, base.fragment == nil,
               base.path.isEmpty || base.path == "/" else { throw Failure.unavailable }
+        self.publishableKey = publishableKey ?? Bundle.main.object(forInfoDictionaryKey: "SUPABASE_PUBLISHABLE_KEY") as? String
         self.base = base; self.scope = scope; self.authorize = authorize
     }
     func prepare(_ original: URLRequest, operation: String) async throws -> Lease {
@@ -42,11 +46,22 @@ final class AIRequestGateway {
         var request = original
         if operation == "voice" {
             guard original.url?.path == "/v1/live/sessions" else { throw Failure.invalidRequest }
-            var components = URLComponents(url: base.appending(path: "v1/live/sessions"), resolvingAgainstBaseURL: false)!
+            // Retained full-audio transport compatibility; no account-specific implementation.
+            let value = Bundle.main.object(forInfoDictionaryKey: "JournalAIGatewayURL") as? String
+            let origin = value.flatMap(URL.init(string:)) ?? base
+            guard origin.scheme == "https", origin.host != nil, origin.user == nil, origin.password == nil,
+                  origin.query == nil, origin.fragment == nil, origin.path.isEmpty || origin.path == "/",
+                  !origin.host!.hasSuffix(".supabase.co") else { throw Failure.unavailable }
+            var components = URLComponents(url: origin.appending(path: "v1/live/sessions"), resolvingAgainstBaseURL: false)!
             components.scheme = "wss"; request.url = components.url
         } else {
-            guard original.url?.path == "/v1/responses", ["organization", "reflection", "dayMemoryEvidence", "legacyOrganization"].contains(operation) else { throw Failure.invalidRequest }
-            request.url = base.appending(path: "v1/responses/" + operation)
+            guard original.url?.path == "/v1/responses", ["organization", "reflection", "dayMemoryEvidence"].contains(operation) else { throw Failure.invalidRequest }
+            request.url = base.appending(path: "functions/v1/journal-ai")
+            request.setValue(operation, forHTTPHeaderField: "X-Journal-Operation")
+            if base.host?.hasSuffix(".supabase.co") == true {
+                guard let publishableKey, !publishableKey.isEmpty else { throw Failure.unavailable }
+                request.setValue(publishableKey, forHTTPHeaderField: "apikey")
+            }
         }
         request.setValue("Bearer " + jwt, forHTTPHeaderField: "Authorization")
         return Lease(request: request, scope: before)
@@ -86,12 +101,6 @@ final class AIRequestGateway {
             let lease = try await shared.prepare(request, operation: operation)
             return (lease.request, shared, lease)
         }
-        // A configured but invalid/unavailable gateway must never fall back to device keys.
-        if configuredURL?.isEmpty == false { throw Failure.unavailable }
-        #if DEBUG
-        return (request, nil, nil)
-        #else
         throw Failure.unavailable
-        #endif
     }
 }

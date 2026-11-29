@@ -25,6 +25,11 @@ enum CloudRecordContracts {
             expected_revision = checkpoint.expected_revision
         }
     }
+    struct AnalysisHandoverSource: Codable {
+        let session_id: String
+        let source_revision: Int
+        let day_key: String
+    }
     struct HWMTBackendSchedule: Codable {
         var enabled: Bool
         var managed: Bool
@@ -36,6 +41,7 @@ enum CloudRecordContracts {
         var ai_consent_version: Int?
         var ai_consent_at: String?
         var ai_consent_id: String?
+        var local_recovery_pending: Bool? = nil
         var hasAIConsent: Bool { ai_consent_version == AISharingConsent.version && ai_consent_at != nil && ai_consent_id.flatMap(UUID.init(uuidString:)) != nil }
     }
 }

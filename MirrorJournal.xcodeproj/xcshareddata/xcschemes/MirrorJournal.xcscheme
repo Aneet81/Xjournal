@@ -8,6 +8,9 @@
     </BuildActionEntries>
   </BuildAction>
   <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="NO">
+    <EnvironmentVariables>
+      <EnvironmentVariable key="JOURNAL_UI_TEST_ID" value="00000000-0000-4000-8000-000000000001" isEnabled="YES"/>
+    </EnvironmentVariables>
     <Testables>
       <TestableReference skipped="NO">
         <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="B10000000000000000000003" BuildableName="MirrorJournalUITests.xctest" BlueprintName="MirrorJournalUITests" ReferencedContainer="container:MirrorJournal.xcodeproj"/>

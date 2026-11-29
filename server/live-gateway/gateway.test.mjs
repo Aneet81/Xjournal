@@ -82,9 +82,9 @@ test('hung authentication times out and frees pending capacity',{timeout:5000},a
 test('server auth adapter verifies user and owner using caller JWT, never user_metadata',{timeout:5000},async()=>{
  const calls=[];let allowed=true,confirmed=true;
  const authenticate=ownerAuthenticator({supabaseURL:'https://fixture.supabase.co',publishableKey:'sb_publishable_synthetic',fetcher:async(url,init)=>{
-  calls.push([url.href,init]);return new Response(JSON.stringify(url.pathname.endsWith('/user')?{id:owner,email_confirmed_at:confirmed?'2026-01-01':null,user_metadata:{admin:true}}:url.pathname.endsWith('/journal_gateway_access')?{owner,sessionID:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',expiresAt:Date.now()+60000}:allowed),{status:200});
+  calls.push([url.href,init]);if(url.pathname.endsWith('/hwmt_backend_settings'))return Response.json([{ai_consent_version:1,ai_consent_id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd'}]);return new Response(JSON.stringify(url.pathname.endsWith('/user')?{id:owner,email_confirmed_at:confirmed?'2026-01-01':null,user_metadata:{admin:true}}:url.pathname.endsWith('/journal_gateway_access')?{owner,sessionID:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',expiresAt:Date.now()+60000}:allowed),{status:200});
  }});
- assert.equal((await authenticate(`Bearer ${jwt}`)).owner,owner);assert.equal(calls.length,3);
+ assert.equal((await authenticate(`Bearer ${jwt}`)).owner,owner);assert.equal(calls.length,4);
  for(const [url,init] of calls){assert(url.startsWith('https://fixture.supabase.co/'));assert.equal(init.headers.Authorization,`Bearer ${jwt}`);assert(!JSON.stringify(init).includes(key));assert.equal(init.redirect,'error');}
  allowed=false;assert.equal(await authenticate(`Bearer ${jwt}`),null);
  confirmed=false;assert.equal(await authenticate(`Bearer ${jwt}`),null);
@@ -103,6 +103,7 @@ test('Auth-server nonowner, unconfirmed and expired responses reject before prov
   const calls=[];
   const authenticate=ownerAuthenticator({supabaseURL:'https://fixture.supabase.co',publishableKey:'sb_publishable_synthetic',fetcher:async(url)=>{
    calls.push(url.pathname);
+   if(url.pathname.endsWith('/hwmt_backend_settings'))return Response.json([{ai_consent_version:1,ai_consent_id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd'}]);
    if(url.pathname.endsWith('/user'))return new Response(JSON.stringify({id:owner,email_confirmed_at:condition==='unconfirmed'?null:'2026-01-01'}),{status:condition==='expired'?401:200});
    return new Response('false',{status:200});
   }});
@@ -156,7 +157,7 @@ test('HTTP deadline releases hung auth/body/provider capacity and shutdown abort
  }
 });
 test('HTTP policies accept current operation schema names and reject item references',()=>{
- for(const [op,model,name] of [['organization','gpt-6-luna','full_session_journal'],['dayMemoryEvidence','gpt-4o-mini','single_day_memory'],['reflection','gpt-6-luna','journal_hwmt_batch'],['reflection','gpt-6-luna','mirror_daily_finding'],['legacyOrganization','gpt-4o-mini','journal_sections']]){
+ for(const [op,model,name] of [['organization','gpt-6-luna','full_session_journal'],['dayMemoryEvidence','gpt-4o-mini','single_day_memory'],['reflection','gpt-6-luna','journal_hwmt_batch'],['reflection','gpt-6-luna','mirror_daily_finding']]){
   const body={...syntheticBody,model,text:{format:{...syntheticBody.text.format,name}}};assert(validResponseRequest(body,op));assert(!validResponseRequest({...body,input:[{type:'item_reference',id:'private-other-response'}]},op));
  }
 });
@@ -323,6 +324,7 @@ function loginGrant(expiresAt=Date.now()+1000,sessionID=loginID){return {owner,s
 test('authoritative RPC rejects removed, disabled, missing or expired sessions even if owner RPC passes',async()=>{
  for(const state of ['removed','disabled','missing-rpc','expired','wrong-owner','valid']){
   const authenticate=ownerAuthenticator({supabaseURL:'https://fixture.supabase.co',publishableKey:'sb_publishable_synthetic',fetcher:async(url)=>{
+   if(url.pathname.endsWith('/hwmt_backend_settings'))return Response.json([{ai_consent_version:1,ai_consent_id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd'}]);
    if(url.pathname.endsWith('/user'))return new Response(JSON.stringify({id:owner,email_confirmed_at:'2026-01-01'}));
    if(url.pathname.endsWith('/is_journal_owner'))return new Response('true');
    if(state==='missing-rpc')return new Response('{}',{status:404});

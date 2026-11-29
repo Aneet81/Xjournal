@@ -138,7 +138,7 @@ struct LiveWebRTCSetup {
         return (origin.appending(path: "functions/v1/gpt-live-webrtc"), origin)
     }
 
-    static func configured(url: URL, publishableKey: String? = nil, testID: String? = nil, authorize: @escaping () async throws -> String) -> Self? {
+    static func configured(url: URL, publishableKey: String? = nil, authorize: @escaping () async throws -> String) -> Self? {
         guard url.scheme == "https", url.host != nil, url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil,
               url.path == "/functions/v1/gpt-live-webrtc" else { return nil }
@@ -149,7 +149,6 @@ struct LiveWebRTCSetup {
             request.httpMethod = "POST"
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             request.setValue(publishableKey, forHTTPHeaderField: "apikey")
-            request.setValue(testID, forHTTPHeaderField: "X-Xjournal-Talk-Test")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             var payload: [String: Any] = [
                 "sdp": sdp, "instructions": prompt["instructions"] ?? "", "input": prompt["input"] ?? [],

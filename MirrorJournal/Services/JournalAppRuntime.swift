@@ -33,7 +33,7 @@ final class JournalAppRuntime {
     }
     private var isSynthetic: Bool {
         #if DEBUG && targetEnvironment(simulator)
-        return syntheticOverride ?? (ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil)
+        return syntheticOverride ?? (JournalUITestFixture.id != nil)
         #else
         return false
         #endif
@@ -48,7 +48,11 @@ final class JournalAppRuntime {
         supabase = SupabaseBackup()
         #endif
         profile = PersonalProfileStore(); syntheticOverride = nil; startupSideEffects = true
+        #if DEBUG && targetEnvironment(simulator)
+        let organizer = JournalUITestFixture.organizer() ?? JournalOrganizationService()
+        #else
         let organizer = JournalOrganizationService()
+        #endif
         self.organizer = organizer
         voice = VoiceJournalCoordinator(organizationService: organizer)
         supabase.aiSharingConsent = consent
@@ -76,25 +80,30 @@ final class JournalAppRuntime {
             return try await supabase.aiGatewayToken()
         }
         let info = Bundle.main
-        let testID = (info.object(forInfoDictionaryKey: "JournalHostedTalkTestID") as? String).flatMap(UUID.init(uuidString:))?.uuidString.lowercased()
-        if let endpoints = LiveWebRTCSetup.hostedEndpoints(
-            setup: info.object(forInfoDictionaryKey: "JournalWebRTCSetupURL") as? String,
-            organization: info.object(forInfoDictionaryKey: "JournalTalkOrganizationURL") as? String,
-            project: info.object(forInfoDictionaryKey: "SUPABASE_URL") as? String
-        ), let publishableKey = info.object(forInfoDictionaryKey: "SUPABASE_PUBLISHABLE_KEY") as? String,
-           !publishableKey.isEmpty, let gateway = try? AIRequestGateway(url: endpoints.project.absoluteString,
-                                               scope: { supabase.memoryScope }, authorize: token) {
-            voice.webRTCSetup = LiveWebRTCSetup.configured(url: endpoints.setup, publishableKey: publishableKey, testID: testID, authorize: token)
-            voice.organizeHostedTalk = { try await FullTranscriptOrganizer.organizeTalk($0, gateway: gateway, publishableKey: publishableKey, testID: testID) }
+        if let origin = AIRequestGateway.configuredURL,
+           let publishableKey = info.object(forInfoDictionaryKey: "SUPABASE_PUBLISHABLE_KEY") as? String,
+           !publishableKey.isEmpty,
+           let gateway = try? AIRequestGateway(url: origin, scope: { supabase.memoryScope }, authorize: token) {
+            if let endpoints = LiveWebRTCSetup.hostedEndpoints(
+                setup: info.object(forInfoDictionaryKey: "JournalWebRTCSetupURL") as? String,
+                organization: info.object(forInfoDictionaryKey: "JournalTalkOrganizationURL") as? String,
+                project: origin) {
+                voice.webRTCSetup = LiveWebRTCSetup.configured(url: endpoints.setup, publishableKey: publishableKey, authorize: token)
+            }
+            organizer.sessionOperation = { try await FullTranscriptOrganizer.organizeTalk($0, gateway: gateway, publishableKey: publishableKey) }
         }
-        #if DEBUG
-        if let value = ProcessInfo.processInfo.environment["JOURNAL_WEBRTC_SETUP_URL"],
-           let url = URL(string: value), AIRequestGateway.configuredURL?.isEmpty == false,
-           let setup = LiveWebRTCSetup.configured(url: url, authorize: token) {
-            voice.webRTCSetup = setup
-            voice.organizeHostedTalk = nil
+        let voice = self.voice
+        supabase.localAnalysisHandoverSources = { [weak voice] in
+            guard let voice else { throw HWMT.Failure.held }; return try voice.hwmt.handoverSources()
         }
-        #endif
+        supabase.beginLocalAnalysisHandover = { [weak voice] in
+            guard let voice else { throw HWMT.Failure.held }; try voice.hwmt.beginHandover()
+        }
+        supabase.endLocalAnalysisHandover = { [weak voice] in voice?.hwmt.endHandover() }
+        supabase.unfinishedLocalAnalysis = { [weak voice] in
+            guard let voice else { throw HWMT.Failure.held }
+            return try voice.hwmt.hasRetainedWork()
+        }
             profile.configure(container: context.container, scope: { supabase.profileScope })
             supabase.profile = profile
             voice.configure(context: context, persistence: persistence,
@@ -143,21 +152,10 @@ final class JournalAppRuntime {
         }
     }
 
-    private func importAndRecover() async {
-        guard !imported, let context, let persistence else { return }
+    private func resumeSavedWork() async {
+        guard !imported, context != nil, persistence != nil else { return }
         imported = true
         guard !isSynthetic else { return }
-            if startupSideEffects {
-            #if DEBUG
-            do {
-                if try ManualTimeEditRepair.importIfPresent(ownerScope: supabase.profileScope, context: context) { await supabase.sync() }
-            } catch { startupError = "Time correction allowance needs review; saved time is kept." }
-            #endif
-            #if DEBUG
-            do {try TypedJournalOrganization.enrollRequestedExistingJournal(environment:ProcessInfo.processInfo.environment,owner:supabase.profileScope,context:context)}
-            catch {startupError="Requested typed organization could not be queued; saved journal is kept."}
-            #endif
-            }
             // The foreground loop may have run before authentication finished. Retry retained
             // checkpoints as soon as configuration is ready instead of waiting for its next tick.
             await supabase.syncTurnCheckpoints()
@@ -165,27 +163,6 @@ final class JournalAppRuntime {
             voice.refreshCaptionSaveStatus()
             await pumpTypedOrganization()
             guard startupSideEffects else { return }
-            #if DEBUG
-            if let day=ProcessInfo.processInfo.environment["JOURNAL_DAY_MEMORY_PROBE"] {
-                await DayMemoryProbe.run(day:day,backup:supabase)
-            }
-            #endif
-
-        do { _ = try JournalArchiveImporter.importAvailableBundledArchive(into: context,
-            allowPrivateBootstrap: JournalArchiveImporter.privateBootstrapAllowed(
-                environment: ProcessInfo.processInfo.environment, ownerScope: supabase.profileScope)) }
-        catch { startupError = error.localizedDescription }
-        #if DEBUG
-        let environment = ProcessInfo.processInfo.environment
-        if environment["JOURNAL_MICROPHONE_PROBE"] == "1" {
-            await LiveVoiceSession.probeMicrophone(); return
-        }
-        if let key = environment["OPENAI_API_KEY"], !key.isEmpty {
-            do { try KeychainStore.saveAPIKey(key) }
-            catch { startupError = "API key setup failed: \(error.localizedDescription)" }
-        }
-        DebugHealthReport.write(context: context, persistence: persistence)
-        #endif
         if startupSideEffects { NightlyBackup.schedule() }
     }
 
@@ -194,33 +171,8 @@ final class JournalAppRuntime {
         await typedOrganization.pump(context:context,sharingAllowed:{self.consent.allowed},scope:{self.supabase.profileScope},stamp:{self.supabase.memoryScope ?? self.supabase.profileScope},idle:{!self.voice.isActive && !self.voice.isProcessing && !self.voice.isFinalizing},organize:{try await self.organizer.organizeTyped($0, canStart: { self.voice.canOrganizeTyped })},backup:{await self.supabase.sync()})
     }
 
-    private var offlineTranscribe: (URL) async throws -> String = OfflineRecordingQueue.transcribe
+    var offlineTranscribe: (URL) async throws -> String = OfflineRecordingQueue.transcribe
 
-    #if DEBUG && targetEnvironment(simulator)
-    private func prepareMicFailureFixture(context: ModelContext) async throws {
-        let env = ProcessInfo.processInfo.environment
-        guard let id = env["JOURNAL_UI_TEST_ID"], UUID(uuidString: id) != nil,
-              let fixture = env["JOURNAL_MIC_FAILURE_FIXTURE"] else { return }
-        voice.offline.useConnectedFixture()
-        switch fixture {
-        case "start":
-            voice.webRTCSetup = nil
-            voice.startCredential = { nil }
-            consent.bind(supabase.aiSharingScope)
-            try consent.choose(true, journalServices: true)
-        case "transcription":
-            guard let scope = supabase.offlineRecordingScope else { return }
-            let job = OfflineRecording(owner: scope)
-            job.failures = 2
-            context.insert(job)
-            try context.save()
-            offlineTranscribe = { _ in throw URLError(.cannotDecodeContentData) }
-            await processOfflineRecordings()
-            offlineTranscribe = { _ in "Synthetic microphone retry succeeded." }
-        default: break
-        }
-    }
-    #endif
 
     func processOfflineRecordings(retry: Bool = false) async {
         guard let context, !voice.isActive, !voice.isProcessing else { return }
@@ -248,7 +200,7 @@ final class JournalAppRuntime {
         guard !isPreview else { return }
         await bootstrap()
         guard !Task.isCancelled else { return }
-        await importAndRecover()
+        await resumeSavedWork()
         guard !Task.isCancelled else { return }
         AppDiagnostics.shared.record(.appActive,context:AppDiagnostics.shared.context())
         if !voice.isActive { profile.prepareTalkHistory(today: DateKeys.dayKey(for: .now), calendar: .current) }
@@ -262,6 +214,7 @@ final class JournalAppRuntime {
                 await supabase.sync()
                 guard !Task.isCancelled else { return }
                 await voice.hwmt.pump()
+                await supabase.completeRetainedAnalysisHandover()
                 if !voice.isActive && !Task.isCancelled {
                     if voice.hasQueuedAudioRecovery { await voice.recoverPending() }
                     guard !Task.isCancelled else { return }

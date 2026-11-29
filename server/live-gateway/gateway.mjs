@@ -1,3 +1,4 @@
+import { sameTalkAccess } from '../../supabase/functions/_shared/talk-access.mjs';
 import http from 'node:http';
 import {identify} from './identity.mjs';
 import {randomUUID} from 'node:crypto';
@@ -60,7 +61,7 @@ export function createLiveGateway({authenticate,openAIKey,connectUpstream,
       if(initialIdentity.sessionID!==null){
         const checked=await bounded(identify(authenticate,req.headers.authorization,controller.signal));
         if(controller.signal.aborted||socket.destroyed||stopping)return;
-        if(!checked||checked.owner!==owner||checked.sessionID!==initialIdentity.sessionID)return reject(socket,401);
+        if(!sameTalkAccess(checked,initialIdentity))return reject(socket,401);
         initialIdentity={...checked,expiresAt:Math.min(initialIdentity.expiresAt,checked.expiresAt)};
       }
       if(initialIdentity.expiresAt<=Date.now())return reject(socket,401);

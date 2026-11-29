@@ -31,6 +31,12 @@ final class VoiceConversation {
     }
 }
 
+// Read compatibility for already-saved recordings. This determines recovery evidence,
+// never which journal organizer or account rules execute. No stored-model change.
+extension VoiceConversation {
+    var hasMicrophoneRecording: Bool { !audioName.hasPrefix("webrtc-captions-") }
+}
+
 @Model
 final class VoiceTranscriptFragment {
     @Attribute(.unique) var id: String

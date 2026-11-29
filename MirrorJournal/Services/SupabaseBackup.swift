@@ -29,6 +29,10 @@ import Supabase
     private var userID: UUID? { account.userID }
     private var container: ModelContainer?
     private let diagnostics: AppDiagnostics
+    var localAnalysisHandoverSources: (() throws -> [CloudRecordContracts.AnalysisHandoverSource])?
+    var beginLocalAnalysisHandover: (() throws -> Void)?
+    var endLocalAnalysisHandover: (() -> Void)?
+    var unfinishedLocalAnalysis: (() throws -> Bool)?
     var organizationConfirmed: ((UUID, Int) throws -> Void)?
     private let defaults: UserDefaults
     private var approvalKey: String { "supabase.approved." + (userID?.uuidString ?? "none") }
@@ -221,7 +225,7 @@ import Supabase
             defaults.set(true, forKey: approvalKey)
             defaults.removeObject(forKey: withdrawalKey)
             preview = []
-            journalSetupStatus = "Voice, scheduled analysis and cloud saving enabled"
+            journalSetupStatus = hwmtSchedule?.local_recovery_pending == true ? "AI and cloud saving enabled · earlier analysis is finishing before the schedule starts" : "Voice, scheduled analysis and cloud saving enabled"
             await sync()
             await syncTurnCheckpoints()
             return true
@@ -330,7 +334,10 @@ import Supabase
             hwmtSchedule = reported
             defaults.set(true, forKey: "hwmt.backendKnown." + scope)
             defaults.set(rows.first?.managed ?? false, forKey: "hwmt.backendManaged." + scope)
-            guard let schedule = reported, schedule.managed else { hwmtScheduleStatus = "Server schedule not enabled"; return }
+            guard let schedule = reported, schedule.managed else {
+                hwmtScheduleStatus = reported?.local_recovery_pending == true ? "Finishing retained analysis before scheduled analysis starts" : "Server schedule not enabled"
+                return
+            }
             var result: [RemoteRow] = []; var offset = 0
             while true {
                 let page: [RemoteRow] = try await client.from("daily_findings").select().eq("user_id", value: owner.uuidString)
@@ -352,7 +359,8 @@ import Supabase
                 if !all.contains(where: { $0.dayKey == row.record_key }) { c.insert(f) }
                 f.health = d.health; f.wealth = d.wealth; f.mood = d.mood; f.time = d.time; f.connection = d.connection
                 f.date = d.date; f.createdAt = d.createdAt; f.sourceUpdatedAt = d.sourceUpdatedAt
-                f.hwmtState = try JSONEncoder().encode(state)
+                let local = try f.hwmtState.map { try JSONDecoder().decode(HWMT.State.self, from: $0) }
+                f.hwmtState = try JSONEncoder().encode(HWMT.retainingLocalRecovery(state, local: local, day: row.record_key))
                 updates.append((record, row.revision))
             }
             guard revision == hwmtScheduleRevision else { return }
@@ -435,13 +443,28 @@ import Supabase
         }
         let token = generation
         do {
-            // Do not discard an uncommitted local model job during handover.
-            if enabled {
+            // Preserve all dates and short enrolled cohorts before transferring the writer.
+            if enabled && hwmtSchedule?.managed != true {
                 guard let container else { throw SupabaseBackupError.configuration }
-                for f in try container.mainContext.fetch(FetchDescriptor<AIFinding>()) where f.dayKey >= DateKeys.dayKey(for: .now) {
-                    if let data = f.hwmtState, let state = try? JSONDecoder().decode(HWMT.State.self, from: data), state.pending != nil {
-                        hwmtScheduleStatus = "Finish or resolve pending local HWMT before switching"; return false
-                    }
+                var retained = try unfinishedLocalAnalysis?() == true
+                for finding in try container.mainContext.fetch(FetchDescriptor<AIFinding>()) {
+                    guard let data = finding.hwmtState else { continue }
+                    let state = try JSONDecoder().decode(HWMT.State.self, from: data)
+                    retained = retained || state.pending != nil || state.continuationTarget != nil || state.replacementTarget != nil || state.reviewRequired || state.heldJobs.contains(where: { $0.epoch >= state.displayEpoch }) || (unfinishedLocalAnalysis == nil && !state.enrolledSessions.isEmpty)
+                }
+                if retained {
+                    struct Recovery: Encodable { let p_minute: Int; let p_zone: String; let p_threshold: Int; let p_consent_version: Int }
+                    try await requireOwner(owner, token: token)
+                    guard let consent, consent.generation == consentGeneration, consent.journalServicesAccepted else { return false }
+                    let saved: HWMTBackendSchedule = try await client.rpc("prepare_journal_recovery", params: Recovery(p_minute: minute, p_zone: hwmtCurrentTimeZone(), p_threshold: threshold, p_consent_version: AISharingConsent.version)).execute().value
+                    try await requireOwner(owner, token: token)
+                    guard consent.generation == consentGeneration, consent.owner == "account:" + owner.uuidString, consent.journalServicesAccepted,
+                          saved.local_recovery_pending == true, !saved.enabled, !saved.managed, saved.hasAIConsent else { return false }
+                    hwmtSchedule = saved
+                    defaults.set(true, forKey: "hwmt.backendKnown.account:" + owner.uuidString)
+                    defaults.set(false, forKey: "hwmt.backendManaged.account:" + owner.uuidString)
+                    hwmtScheduleStatus = "Finishing retained analysis before scheduled analysis starts"
+                    return true
                 }
             }
             struct Params: Encodable { var p_enabled: Bool; var p_minute: Int; var p_zone: String; var p_threshold: Int; var p_consent_version: Int? }
@@ -457,11 +480,11 @@ import Supabase
                 guard let consent, consent.generation == consentGeneration,
                       consent.owner == "account:" + owner.uuidString, consent.journalServicesAccepted else { return false }
             }
-            guard saved.enabled == enabled, saved.managed,
+            guard saved.enabled == enabled, (saved.managed || (!enabled && saved.local_recovery_pending == false)),
                   enabled ? saved.hasAIConsent
                           : (saved.ai_consent_version == nil && saved.ai_consent_at == nil && saved.ai_consent_id == nil) else { throw SupabaseBackupError.invalidRecord }
             hwmtSchedule = saved; hwmtScheduleStatus = enabled ? "Automatic server analysis enabled" : "Server analysis paused"
-            defaults.set(true, forKey: "hwmt.backendManaged.account:" + owner.uuidString)
+            defaults.set(saved.managed, forKey: "hwmt.backendManaged.account:" + owner.uuidString)
             // The server withdrawal and cached deny are already committed; only refresh waits.
             await waitForHWMTScheduleRead()
             try await requireOwner(owner, token: token)
@@ -469,6 +492,50 @@ import Supabase
             return true
         } catch { hwmtScheduleStatus = "Schedule not saved · reconnect and retry"; return false }
     }
+    /// Resume the paused migration only after exact receipts cover every eligible local snapshot.
+    func completeRetainedAnalysisHandover() async {
+        guard let schedule = hwmtSchedule, schedule.local_recovery_pending == true,
+              let consent = aiSharingConsent, consent.allowed, let owner = userID,
+              let client, let container, let consentID = schedule.ai_consent_id,
+              let unfinishedLocalAnalysis, let beginLocalAnalysisHandover, let endLocalAnalysisHandover, let localAnalysisHandoverSources,
+              !journalWithdrawalPending,
+              !hwmtScheduleSaveBusy, !journalSetupBusy else { return }
+        let token = generation
+        do {
+            guard try !unfinishedLocalAnalysis() else { return }
+            let permission = try consent.requirePermission()
+            await sync()
+            try consent.validate(permission)
+            try await requireOwner(owner, token: token)
+            guard !hwmtScheduleSaveBusy, !journalWithdrawalPending,
+                  hwmtSchedule?.ai_consent_id == consentID,
+                  hwmtSchedule?.local_recovery_pending == true else { return }
+            let current = try captureAvailable(container.mainContext), acknowledged = try receipts()
+            guard dayIdentityWarning == nil, deferredReceiptCount == 0, legacyReceiptHoldCount == 0,
+                  try current.allSatisfy({ try acknowledged[$0.identity]?.digest == Self.digest($0) }) else { return }
+            try beginLocalAnalysisHandover()
+            hwmtScheduleSaveBusy = true
+            defer {
+                hwmtScheduleSaveBusy = false
+                endLocalAnalysisHandover()
+                if userID == owner, journalWithdrawalPending { Task { if self.userID == owner { _ = await self.stopJournalAI() } } }
+            }
+            struct Completion: Encodable { let p_consent_id: String; let p_sources: [CloudRecordContracts.AnalysisHandoverSource] }
+            try consent.validate(permission)
+            guard try !unfinishedLocalAnalysis() else { return }
+            // A lost acknowledgment must stop local admission until a fresh server read settles ownership.
+            defaults.set(false, forKey: "hwmt.backendKnown.account:" + owner.uuidString)
+            let saved: HWMTBackendSchedule = try await client.rpc("complete_journal_recovery", params: Completion(p_consent_id: consentID, p_sources: try localAnalysisHandoverSources())).execute().value
+            try await requireOwner(owner, token: token)
+            try consent.validate(permission)
+            guard saved.enabled, saved.managed, saved.local_recovery_pending == false, saved.ai_consent_id == consentID else { return }
+            hwmtSchedule = saved
+            defaults.set(true, forKey: "hwmt.backendManaged.account:" + owner.uuidString)
+            defaults.set(true, forKey: "hwmt.backendKnown.account:" + owner.uuidString)
+            hwmtScheduleStatus = "Automatic server analysis enabled"
+        } catch { hwmtScheduleStatus = "Recovery handover waits for a connection · saved work is kept" }
+    }
+
     func sync(scope: SyncScope = .foreground) async {
         await refreshHWMTBackend()
         guard enabled, let client, let container, let userID else { return }

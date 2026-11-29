@@ -112,7 +112,6 @@ final class VoiceJournalCoordinator {
     private var recoveringAudio = false
     private let saveRecoveryChoice: (ModelContext) throws -> Void
     private let organizer: JournalOrganizationService
-    private var organizeTranscript: (String) async throws -> FullJournalFields { organizer.organize }
     private let organizeOverride: ((VoiceConversation) async throws -> Void)?
     private(set) var recoveryRevision = 0
     private(set) var audioRetentionWarning: String?
@@ -339,7 +338,11 @@ final class VoiceJournalCoordinator {
 
     var startCredential: () throws -> String? = AIRequestGateway.credential
     var webRTCSetup: LiveWebRTCSetup?
-    var organizeHostedTalk: ((SessionTranscript) async throws -> FullJournalFields)?
+    // Existing injection seam; the shared organizer owns dispatch for every saved session.
+    var sessionOrganization: ((SessionTranscript) async throws -> FullJournalFields)? {
+        get { organizer.sessionOperation }
+        set { organizer.sessionOperation = newValue }
+    }
 
     func start(microphonePermission: () async -> Bool = { await AVAudioApplication.requestRecordPermission() }) async {
         let attempt=diagnostics.context()
@@ -357,7 +360,7 @@ final class VoiceJournalCoordinator {
             if savesTalks && !turnCapture.enabled { try turnCapture.setCanaryEnabled(true) }
             if savesTalks && legacyCaptions.needsRetry { error = "Older captions remain in local retry storage; retry them before relying on complete cloud/journal text." }
             guard let key = try webRTCSetup == nil ? startCredential() : "server-authenticated", !key.isEmpty else {
-                throw JournalRecordingError.message("Add your OpenAI key in Settings.")
+                throw JournalRecordingError.message("The signed-in AI service is unavailable. Saved work is kept.")
             }
             if let memoryRead {
                 live.memory=SingleDayMemory(read:memoryRead,scope:memoryScope,journalRead:journalRead,monthRead:monthRead) { question,sources,issues,previous in
@@ -622,7 +625,7 @@ final class VoiceJournalCoordinator {
                 VoiceReflectionPolicy.canRefresh(entry, finding: finding, conversations: conversations) else {
                 return "Reflection is up to date or waiting for a saved talk."
             }
-            guard let key = try AIRequestGateway.credential(), !key.isEmpty else { return "Add your OpenAI key in Settings." }
+            guard let key = try AIRequestGateway.credential(), !key.isEmpty else { return "The signed-in AI service is unavailable. Saved work is kept." }
             let revision = entry.updatedAt
             let entries = try context.fetch(FetchDescriptor<DailyEntry>(sortBy: [SortDescriptor(\.date)]))
             let payload = try await OpenAIClient.analyze(today: entry, history: entries, apiKey: key)
@@ -909,7 +912,7 @@ final class VoiceJournalCoordinator {
             try context.save()
             diagnostics.record(.captureCloseSaved,context:diagnosticContext(current.id),count:diagnosticCaptionCounts[current.id],confirmed:confirmed)
             try audioRecovery.stopped(id: current.id, audioName: current.audioName, at: current.endedAt!,
-                                      interrupted: !confirmed && !current.audioName.hasPrefix("webrtc-captions-"))
+                                      interrupted: !confirmed && current.hasMicrophoneRecording)
             recoveryRevision += 1
             if !confirmed {
                 error = live.message
@@ -923,7 +926,7 @@ final class VoiceJournalCoordinator {
             }
             let words = try VoiceConversationStore.userWords(for: current, context: context)
             guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                error = current.audioName.hasPrefix("webrtc-captions-")
+                error = !current.hasMicrophoneRecording
                     ? "No words were transcribed in this WebRTC talk. Try again."
                     : "No words were transcribed. Your audio is kept. Try again."
                 return
@@ -1036,7 +1039,7 @@ final class VoiceJournalCoordinator {
             talk.endedAt = now; talk.state = "interrupted"; try context.save()
         }
         turnCapture.finish(id: talk.id, confirmed: false, at: talk.endedAt!)
-        if talk.audioName.hasPrefix("webrtc-captions-") {
+        if !talk.hasMicrophoneRecording {
             try audioRecovery.stopped(id: talk.id, audioName: talk.audioName, at: talk.endedAt!, interrupted: false)
             try turnCapture.completeTranscriptRecovery(sessionID: talk.id, append: nil)
             await syncTurns?(true)
@@ -1161,14 +1164,11 @@ final class VoiceJournalCoordinator {
         let result = try await completion.run(conversation, context: context,
             reconcile: { try self.reconcileStagedCaptions(for: conversation) },
             needsFallback: {
-                !conversation.audioName.hasPrefix("webrtc-captions-") && self.needsTranscriptFallback(conversation)
+                conversation.hasMicrophoneRecording && self.needsTranscriptFallback(conversation)
             },
             ownerScope: { self.memoryScope() }, sync: { await self.syncTurns?(true) },
             organize: { package in
-                if conversation.audioName.hasPrefix("webrtc-captions-"), let organizeHostedTalk {
-                    return try await organizeHostedTalk(package)
-                }
-                return try await organizeTranscript(package.transcript)
+                try await self.organizer.organizeSession(package)
             }, phase: { phase in
                 switch phase {
                 case .saving:

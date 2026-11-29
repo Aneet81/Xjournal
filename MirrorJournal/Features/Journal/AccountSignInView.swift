@@ -16,17 +16,17 @@ struct AccountSignInView: View {
             Form {
                 Section {
                     Text("Your journal. Your space.").font(.title2)
-                    Text("Sign in to your SELF TALK account.")
+                    Text("Sign in or create an account.")
                 }
                 Section {
                     TextField("Email", text: $email)
                         .textInputAutocapitalization(.never).keyboardType(.emailAddress)
                         .textContentType(.emailAddress).autocorrectionDisabled()
                         .accessibilityIdentifier("account-email").focused($input, equals: .email)
-                    Button("Send sign-in email") {
+                    Button("Continue with email") {
                         Task { await backup.sendCode(address); requested = true }
                     }.disabled(!validEmail || !backup.configured || backup.isBusy)
-                    if requested { Text("Open the link in your email on this phone, or enter a code if your email includes one.").font(.caption) }
+                    if requested { Text("Check your email. Tap the link on this phone to continue.").font(.caption) }
                 }
                 Section("Have an email code?") {
                     TextField("Email code", text: $code).keyboardType(.numberPad)
@@ -38,7 +38,7 @@ struct AccountSignInView: View {
                 Section {
                     if backup.isBusy { ProgressView() }
                     Text(backup.configured ? backup.status : "Sign-in is unavailable in this build.").font(.caption).accessibilityIdentifier("account-status")
-                    Text("Beta access is by invitation. Your saved journal stays on this phone when you sign out.").font(.caption)
+                    Text("Your email confirms it’s you. Your journal is private.").font(.caption)
                 }
             }
             .scrollDismissesKeyboard(.interactively)

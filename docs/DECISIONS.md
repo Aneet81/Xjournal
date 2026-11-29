@@ -6,6 +6,10 @@ This ledger explains intent; [Requirements](../REQUIREMENTS.md) owns active beha
 
 ## Active
 
+### Verified email replaces manual customer approval
+
+The owner explicitly rejected having to approve each new customer and chose public registration directly. Confirming an email through Supabase Auth is sufficient identity confirmation for customer admission; verified active users still receive only their own journal and must separately grant combined AI/cloud consent. This supersedes the invitation-first account policy. TestFlight installation invitations remain unrelated. The old list remains restricted to the legacy dashboard and rollback; operator access remains separate. Code approval does not authorize production migration, public Auth configuration, deployment or merge. [Contract](VERIFIED_EMAIL_ENROLLMENT.md), [delivery](STATUS.md#verified-email-enrollment).
+
 ### Recording cleanup cancelled by owner
 
 The owner explicitly cancelled the demo recording cleanup associated with PR #37. Closing the PR represents a decision to abandon that work, not evidence of a missing feature that Codex should complete. Do not recommend, remind about, reopen or resume recording cleanup or PR #37 unless the owner explicitly asks again. Earlier deletion approvals and cleanup delivery proposals are superseded. Existing ordinary retention/recovery rules remain unchanged; this documentation change deletes no recordings or journals. See [current status](STATUS.md#cancelled-demo-recording-cleanup-pr-37).
@@ -16,6 +20,7 @@ The owner clarified that one combined consent is required for AI processing and 
 | Decision | Reason / boundary |
 | --- | --- |
 | Invitation beta, public sign-up at launch | One email sign-in flow serves both enrollment stages. Installation invitations and app-account access are separate. Live public enrollment still requires its release checks and approval. [Requirements](../REQUIREMENTS.md#enrollment-and-sign-in). |
+| One underlying implementation, roles deferred | Owner approved codebase unification: remove owner/test/daily modes and personal implementations while retaining each user’s data, consent and recovery. All new analysis is server-owned; retained phone jobs drain before exact source adoption. Existing transport capabilities remain until equivalent recovery is verified. [Scope and delivery](STATUS.md#codebase-unification). |
 | Multiple users, each with their own account and private journal | November 26 owner direction replaces the personal-only product assumption. Existing experience and GPT voice remain. Personal archives and repairs are explicit migrations, not onboarding. Per-user isolation and consent apply to every workflow; membership does not grant operator access. [Requirements](../REQUIREMENTS.md#accounts-and-privacy), [remaining gates](STATUS.md#multi-user-direction-review). |
 | Automatically organize new typed additions after saving their original wording; yesterday rating appears while unrated | November 12 supersedes the earlier AI-free typed-save decision. Original destination text stays saved, existing manual values/edits are protected, and organization uses the existing model separately from voice. November 11 existing journal is explicitly approved for one enrollment, not a general historical scan. [Recovery](ORGANIZATION_RECOVERY.md#typed-additions). |
 
@@ -41,7 +46,7 @@ The owner clarified that one combined consent is required for AI processing and 
 | Notifications off (October 17 request) | Clear existing reminders; background sync/Live Activity are separate mechanisms. |
 | Private archive is personal Debug-only, never in Release or Git | Idempotent migration/import, preserve all 128 dates, manual changes, intentional clears and corrected hyperlink text. Prior Sheet upload approval persists for that destination only. Release no longer auto-seeds private owner history; originals and existing stores are preserved. [Packaging gate](RELEASE_RESOURCE_PRIVACY.md). |
 | Import all supplied 2026 DOCX records and explicit “all day” ratings | Owner requires no omitted/mixed dates. Preserve missing ratings as unset; ask about backwards/blank/period dates and out-of-range 0 rather than guessing. Source content/assignment rules stay private. Historical import is an explicit exception to ordinary date editing, with baseline checks and idempotence. |
-| Existing Keychain key retained for unconfigured personal Debug; Release requires authenticated server routing | The later credential checkpoint narrows the earlier direct-client acceptance to Debug. No bundled secrets or automatic provider/key changes. `store:false` is not zero retention. API usage is paid; local-only journaling survives missing keys. |
+| Authenticated AI routing in every build | Unification supersedes the personal Debug exception. Existing Keychain records are retained unused; no key setup or direct provider fallback remains. No automatic provider/model/key changes. `store:false` is not zero retention; local-only journaling stays available. |
 | In-place upgrades without new phone-to-Mac snapshots; preserve data and flag cloud-coverage gaps | Owner supersedes routine pre-install Mac copies. Use existing Supabase acknowledgments with explicit unsynced/audio/local-only risk disclosure; no resets/uninstall or deletion of existing backups. [Device-update policy](DEVICE_UPDATE_POLICY.md). |
 
 ## Historical daily append contract (November 4; raw daily projection superseded)
