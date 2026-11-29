@@ -1,6 +1,6 @@
 # PR66 exact rollout scope
 
-**Purpose:** Concrete proposed operations, checks and approval boundaries. Prepared November29,2026 (New York). Nothing here executes or authorizes a deployment. [Status](STATUS.md#railway-and-selected-voice-policy) owns delivery; [rollout and recovery design](PR66_ROLLOUT_PLAN.md) supplies the detailed contracts.
+**Document purpose:** Concrete proposed operations, checks and approval boundaries. Prepared November29,2026 (New York). Nothing here executes or authorizes a deployment. [Status](STATUS.md#railway-and-selected-voice-policy) owns delivery; [rollout and recovery design](PR66_ROLLOUT_PLAN.md) supplies the detailed contracts.
 
 ## Frozen source and live baseline
 
@@ -70,4 +70,4 @@ This document is reviewable scope, **not an executable-ready manifest**: publica
 
 Official references: [Railway autodeploy controls](https://docs.railway.com/deployments/github-autodeploys), [Railway pricing](https://docs.railway.com/pricing/plans), [IaC](https://docs.railway.com/infrastructure-as-code), [Supabase backups](https://supabase.com/docs/guides/platform/backups). These explain platform behavior; they do not establish this account's entitlements or runtime acceptance.
 
-Independent read-only review compared this scope with the current source/configuration and found no confirmed ordering/safety blocker. Its function-list wording correction is applied. This is plan review, not review of a live plan/image or acceptance of unresolved prerequisites. Connected documentation reviewed: rollout/recovery plan, Railway preparation, Status, Verification and unified consent; only the first three needed current planning/closure updates. Documentation checker reports84 files/875 local links/zero errors.
+Independent read-only review compared this scope with the current source/configuration and found no confirmed ordering/safety blocker. Its function-list wording correction is applied. This is plan review, not review of a live plan/image or acceptance of unresolved prerequisites. Connected documentation reviewed: rollout/recovery plan, Railway preparation, Status, Verification and unified consent; only the first three needed current planning/closure updates. Documentation checker reports85 files/879 local links/zero errors.
