@@ -2,6 +2,10 @@
 
 **Document purpose:** Provides the ordered change plan, supervision design, backup/recovery requirements, acceptance gates and approval scope for the shared implementation. This is a plan, not permission to execute it. No deployment, installation, database mutation, export, paid call, secret change or merge was performed to prepare it. [Status](STATUS.md#pr66-rollout-planning) owns delivery. [Audit](UNIFICATION_AUDIT.md) owns the investigated scope/limits.
 
+## Current execution scope
+
+The [November29 exact scope and stop conditions](PR66_EXECUTION_SCOPE.md) is the current approval checklist. The design/recovery discussion below supplies context; its older planning baseline is historical. No live action is approved by either document.
+
 ## Recommendation and release decision
 
 Do not deploy PR66 unchanged as an unrestricted public release. The shared supervision and durable request source is now implemented following the owner’s later approval; see [contracts and remaining gates](DURABLE_JOURNAL_SERVICES.md). Hosting, final image verification, real provider and physical acceptance still precede unrestricted release. Freeze and independently review the final candidate before the sequence below. No host purchase or paid test is authorized.
@@ -12,7 +16,7 @@ For text operations that may exceed the HTTP response limit, recommend a durable
 
 ## Frozen planning baseline
 
-Read-only check on November 28, 2026, America/New_York; refresh immediately before execution. Historical pre-implementation source baseline: `9bc4fddb5b8c948a49f326198326e5e10fd53e2b`, PR66, originally based on `codex/verified-email-enrollment`; it now targets main with PR59 ancestry preserved. PR59 is open at `e996a6163977bcd755d487e130aa58f28e72d92e`. PR66 merge needs explicit approval; PR59 remains open pending the owner’s requested closure decision; deployed signup SQL must not be replayed merely because PR59 is unmerged.
+Read-only check on November 28, 2026, America/New_York; refresh immediately before execution. Historical pre-implementation source baseline: `9bc4fddb5b8c948a49f326198326e5e10fd53e2b`, PR66, originally based on `codex/verified-email-enrollment`; it now targets main with PR59 ancestry preserved. PR59 head `e996a6163977bcd755d487e130aa58f28e72d92e` is included; PR59 was subsequently closed with explicit owner approval, without merging. PR66 merge still needs explicit approval; deployed signup SQL must not be replayed merely because PR59 is unmerged.
 
 Project: `jkftnlojybmfasszikbx`, region `us-east-1`, healthy PostgreSQL `17.11.0.011`. This is shared product infrastructure, not an account selector.
 
