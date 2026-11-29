@@ -744,7 +744,7 @@ Existing public signup/embedding deployment evidence remains historical readback
 
 ## Codebase unification
 
-Approved source candidate on `codex/unified-implementation`, dependent on unmerged PR59 (`codex/verified-email-enrollment`). All accounts share Talk setup, organization, text AI and new server analysis. Owner/test/daily restrictions, personal Debug-key access, dormant screens/clients and startup-only personal operations are removed. Existing stored models, scripts, receipts, account privacy, combined consent, GPT voice and recovery are preserved. New roles/permissions remain deferred. [Scope and rollout](CODEBASE_UNIFICATION.md).
+[PR66](https://github.com/Aneet81/Xjournal/pull/66) publishes the approved source candidate on `codex/unified-implementation`, implementation commit `cbac180`, dependent on unmerged PR59 (`codex/verified-email-enrollment`). All accounts share Talk setup, organization, text AI and new server analysis. Owner/test/daily restrictions, personal Debug-key access, dormant screens/clients and startup-only personal operations are removed. Existing stored models, scripts, receipts, account privacy, combined consent, GPT voice and recovery are preserved. New roles/permissions remain deferred. [Scope and rollout](CODEBASE_UNIFICATION.md).
 
 Retained local analysis drains only saved cohorts. An additive, consent-bound paused handover adopts exact backed-up source revisions into completed backend receipts without rewriting existing findings/journals. Old private audit snapshots remain local. Known organizer rejections can retry under a rotated claim; unknown transport outcomes remain held.
 
