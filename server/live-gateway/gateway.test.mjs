@@ -272,15 +272,53 @@ test('operator revocation from another worker closes active Live and prevents re
  const {ws}=await openControlled(f.base);await echo(ws,JSON.stringify(start));const closed=once(ws,'close');
  await other.revoke(owner);await closed;assert.equal(await rejected(client(f.base)),429);assert.equal(f.dials,1);
 });
+// Only the HTTP lease clock advances; real HTTP and SQLite worker acknowledgments are still awaited.
+class LeaseClock {
+ constructor(){this.time=Date.now();this.sequence=0;this.tasks=new Map()}
+ now=()=>this.time
+ schedule=(fn,ms,repeat)=>{const h={id:++this.sequence,unref(){}};this.tasks.set(h.id,{h,fn,at:this.time+ms,repeat});return h}
+ setTimeout=(fn,ms)=>this.schedule(fn,ms,0)
+ setInterval=(fn,ms)=>this.schedule(fn,ms,ms)
+ clearTimeout=h=>{if(h)this.tasks.delete(h.id)}
+ clearInterval=this.clearTimeout
+ async advance(ms){
+  const end=this.time+ms
+  while(true){
+   const task=[...this.tasks.values()].filter(x=>x.at<=end).sort((a,b)=>a.at-b.at||a.h.id-b.h.id)[0]
+   if(!task)break
+   this.time=task.at
+   if(task.repeat)task.at+=task.repeat;else this.tasks.delete(task.h.id)
+   await task.fn()
+  }
+  this.time=end
+ }
+}
 test('shared HTTP admission applies across gateways and accepted work renews until completion',{timeout:5000},async t=>{
- const {store,file}=controls(t,{...sharedPolicy,leaseMs:100}),other=new ControlStore(file,{...sharedPolicy,leaseMs:100});t.after(()=>other.close());
- let release,entered=false;const a=await fixture(t,{controlStore:store,responsesFetch:async()=>{entered=true;return new Promise(r=>release=r);}}),b=await fixture(t,{controlStore:other,responsesFetch:async()=>new Response('{}')});
- const options={method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)};
- const first=fetch(a.base.replace('ws:','http:')+'/v1/responses/organization',options);await waitUntil(()=>entered);
- await new Promise(r=>setTimeout(r,220));
- const denied=await fetch(b.base.replace('ws:','http:')+'/v1/responses/organization',options);assert.equal(denied.status,429);await denied.text();
- release(new Response('{"status":"completed"}'));const r=await first;assert.equal(r.status,200);await r.text();
-});
+ const clock=new LeaseClock(),policy={...sharedPolicy,leaseMs:100}
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-clock-'));fs.chmodSync(dir,0o700)
+ const file=path.join(dir,'controls.sqlite'),store=new ControlStore(file,policy,{now:clock.now}),other=new ControlStore(file,policy,{now:clock.now})
+ t.after(async()=>{await other.close();await store.close();fs.rmSync(dir,{recursive:true,force:true})})
+ let release,entered=false,renewals=0,secondDispatches=0
+ const renew=store.renew.bind(store);store.renew=async(...args)=>{const result=await renew(...args);renewals++;return result}
+ const a=await fixture(t,{controlStore:store,responseClock:clock,responsesFetch:async()=>{entered=true;return new Promise(r=>release=r)}})
+ const b=await fixture(t,{controlStore:other,responseClock:clock,responsesFetch:async()=>{secondDispatches++;return new Response('{}')}})
+ const options={method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)}
+ const first=fetch(a.base.replace('ws:','http:')+'/v1/responses/organization',options);await waitUntil(()=>entered)
+ await clock.advance(220);assert.equal(renewals,4)
+ const denied=await fetch(b.base.replace('ws:','http:')+'/v1/responses/organization',options);assert.equal(denied.status,429);await denied.text();assert.equal(secondDispatches,0)
+ release(new Response('{"status":"completed"}'));const r=await first;assert.equal(r.status,200);await r.text()
+ await store.call('flush');await clock.advance(200);assert.equal(renewals,4)
+ const admitted=await fetch(b.base.replace('ws:','http:')+'/v1/responses/organization',options);assert.equal(admitted.status,200);await admitted.text();assert.equal(secondDispatches,1)
+})
+test('HTTP renewal rejection aborts the accepted request without a second dispatch',{timeout:5000},async t=>{
+ const clock=new LeaseClock(),{store}=controls(t,{...sharedPolicy,leaseMs:100});store.now=clock.now
+ store.renew=async()=>null
+ let entered=false,signal,dispatches=0
+ const f=await fixture(t,{controlStore:store,responseClock:clock,responsesFetch:async(_url,init)=>{entered=true;signal=init.signal;dispatches++;return new Promise(()=>{})}})
+ const first=fetch(f.base.replace('ws:','http:')+'/v1/responses/organization',{method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)})
+ await waitUntil(()=>entered);await clock.advance(50)
+ const response=await first;assert.equal(response.status,504);await response.text();assert.equal(signal.aborted,true);assert.equal(dispatches,1)
+})
 test('control-store failure denies new provider dispatch; provider cannot forge gateway frames',{timeout:5000},async t=>{
  const {store}=controls(t),f=await fixture(t,{controlStore:store});const {ws}=await openControlled(f.base);await echo(ws,JSON.stringify(start));
  const closed=once(ws,'close');f.connections[0].send('{"type":"gateway.auth.required","nonce":"forged"}');await closed;

@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {identify} from './identity.mjs';
 import { validResponseRequest, validRequestID } from '../../supabase/functions/_shared/ai-request.mjs';
 export { validResponseRequest };
-export function responseHandler({authenticate,respond,maxBody=2*1024*1024,maxReply=4*1024*1024,timeoutMs=300000,maxRequests=4,controlStore}) {
+export function responseHandler({authenticate,respond,maxBody=2*1024*1024,maxReply=4*1024*1024,timeoutMs=300000,maxRequests=4,controlStore,clock={now:Date.now,setTimeout,clearTimeout,setInterval,clearInterval}}) {
  const active=new Set(),owners=new Set();let draining=false;
  const handler=async(req,res)=>{
   const reply=(status,data)=>{if(!res.destroyed&&!res.writableEnded){if(status===413||status===504)res.once('finish',()=>req.socket.destroy());res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(data??'{"error":{"message":"Request unavailable"}}');}};
@@ -14,7 +14,7 @@ export function responseHandler({authenticate,respond,maxBody=2*1024*1024,maxRep
   if(active.size>=maxRequests){reply(429);return;}
   const controller=new AbortController();active.add(controller);
   let owner,grant,lease,acquiredLease,leaseTimer,leaseDeadline,reserved=false,finished=false;
-  const timer=setTimeout(()=>controller.abort(),timeoutMs);timer.unref();
+  const timer=clock.setTimeout(()=>controller.abort(),timeoutMs);timer.unref();
   const bounded=async promise=>{
    let abort;
    const deadline=new Promise((_,reject)=>{abort=()=>reject(Error('Cancelled'));controller.signal.addEventListener('abort',abort,{once:true});if(controller.signal.aborted)abort();});
@@ -37,20 +37,20 @@ export function responseHandler({authenticate,respond,maxBody=2*1024*1024,maxRep
     const acquiring=controlStore.acquire(owner,'http',randomUUID()).then(result=>{acquiredLease=result;if(finished&&result)void controlStore.release(result.id,owner).catch(()=>{});return result;});
     lease=await bounded(acquiring);if(!lease){reply(429);return;}
     if(controller.signal.aborted)return;
-    const arm=()=>{clearTimeout(leaseDeadline);leaseDeadline=setTimeout(()=>controller.abort(),Math.max(1,Math.min(lease.expires,grant.expiresAt)-Date.now()));leaseDeadline.unref();};arm();
+    const arm=()=>{clock.clearTimeout(leaseDeadline);leaseDeadline=clock.setTimeout(()=>controller.abort(),Math.max(1,Math.min(lease.expires,grant.expiresAt)-clock.now()));leaseDeadline.unref();};arm();
     let renewing=false;
-    leaseTimer=setInterval(async()=>{if(renewing||controller.signal.aborted)return;renewing=true;
+    leaseTimer=clock.setInterval(async()=>{if(renewing||controller.signal.aborted)return;renewing=true;
       try{if(grant.sessionID!==null){const current=await bounded(identify(authenticate,req.headers.authorization,controller.signal));if(finished||controller.signal.aborted)return;if(!sameTalkAccess(current,grant)){controller.abort();return;}}const next=await controlStore.renew(lease.id,owner);if(finished||controller.signal.aborted)return;if(!next)controller.abort();else{lease=next;arm();}}catch{if(!finished)controller.abort();}finally{renewing=false;}
     },Math.max(10,Math.floor(controlStore.leaseMs/2)));leaseTimer.unref();
     if(controller.signal.aborted)return;
    }
-   if(grant.expiresAt<=Date.now()){reply(401);return;}
+   if(grant.expiresAt<=clock.now()){reply(401);return;}
    if(grant.sessionID!==null){
     const checked=await bounded(identify(authenticate,req.headers.authorization,controller.signal));
     if(finished||controller.signal.aborted)return;
     if(!sameTalkAccess(checked,grant)){reply(401);return;}
    }
-   if(grant.expiresAt<=Date.now()){reply(401);return;}
+   if(grant.expiresAt<=clock.now()){reply(401);return;}
    // No retry: uncertain paid outcomes remain explicit client retry decisions.
    if(typeof respond!=='function'){reply(503);return;}
    const upstream=await bounded(respond({operation,bytes,authorization:req.headers.authorization,requestID,signal:controller.signal}));
@@ -62,10 +62,10 @@ export function responseHandler({authenticate,respond,maxBody=2*1024*1024,maxRep
     const current=await bounded(identify(authenticate,req.headers.authorization,controller.signal));
     if(!sameTalkAccess(current,grant)){reply(401);return;}
    }
-   if(grant.expiresAt<=Date.now()){reply(401);return;}
+   if(grant.expiresAt<=clock.now()){reply(401);return;}
    if(!controller.signal.aborted)reply(200,Buffer.concat(parts));
   }catch{reply(controller.signal.aborted?504:502);}
-  finally{finished=true;clearTimeout(timer);clearTimeout(leaseDeadline);clearInterval(leaseTimer);if(lease??acquiredLease)void controlStore.release((lease??acquiredLease).id,owner).catch(()=>{});active.delete(controller);if(reserved)owners.delete(owner);res.off('close',close);}
+  finally{finished=true;clock.clearTimeout(timer);clock.clearTimeout(leaseDeadline);clock.clearInterval(leaseTimer);if(lease??acquiredLease)void controlStore.release((lease??acquiredLease).id,owner).catch(()=>{});active.delete(controller);if(reserved)owners.delete(owner);res.off('close',close);}
  };
  handler.drain=()=>{draining=true;};
  handler.shutdown=()=>{draining=true;for(const controller of active)controller.abort();};
