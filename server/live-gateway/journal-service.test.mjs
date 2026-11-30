@@ -26,3 +26,71 @@ test('private service requires its server secret and never dispatches for an unr
   assert.equal(rejected.status,503);assert.ok(! (await rejected.text()).includes(env.OPENAI_API_KEY));assert.ok(rpcCalls>=2)
  }finally{await service.shutdown()}
 })
+
+function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject}}
+async function drainingFixture({phase='provider',claimFails=false,finishFailures=0}={}) {
+ const env=environment(await freePort()),owner='11111111-1111-4111-8111-111111111111';
+ const gates=Object.fromEntries(['claim','provider','finish','tick'].map(name=>[name,deferred()]));
+ const entered=Object.fromEntries(['claim','provider','finish','tick'].map(name=>[name,deferred()]));
+ for(const [name,gate] of Object.entries(gates))if(name!==phase)gate.resolve();
+ let fire,cleared=false,claims=0,providerCalls=0,saves=0,currentChecks=0,touches=0,finishAttempts=0;
+ const body={model:'gpt-6-luna',store:false,instructions:'Synthetic shutdown check',input:'Synthetic original',text:{format:{type:'json_schema',strict:true,name:'full_session_journal',schema:{type:'object'}}}};
+ const service=await startJournalService(env,{scheduler:{setInterval(callback,ms){assert.equal(ms,5000);fire=callback;return 'service-poll'},clearInterval(token){assert.equal(token,'service-poll');cleared=true}},fetcher:async(url,init)=>{
+  if(String(url)==='https://api.openai.com/v1/responses'){
+   providerCalls++;entered.provider.resolve();await gates.provider.promise;
+   return Response.json({id:'synthetic-saved-answer',status:'completed',output:[]});
+  }
+  assert.equal(new URL(url).host,'fixture.supabase.co');const name=new URL(url).pathname.split('/').at(-1);
+  if(name==='touch_journal_service'){if(++touches>1){entered.tick.resolve();await gates.tick.promise}return new Response(null,{status:204})}
+  if(name==='claim_journal_work'){
+   claims++;entered.claim.resolve();await gates.claim.promise;
+   if(claimFails)throw Error('Synthetic claim outage');
+   if(claims>1)return Response.json(null);
+   return Response.json({user_id:owner,id:'a'.repeat(64),claim:owner,operation:'organization',body});
+  }
+  if(name==='dispatch_journal_work')return Response.json({operation:'organization',body});
+  if(name==='journal_work_current'){currentChecks++;return Response.json(true)}
+  if(name==='finish_journal_work'){
+   entered.finish.resolve();await gates.finish.promise;finishAttempts++;if(finishFailures-->0)throw Error('Synthetic result-save outage');
+   assert.equal(JSON.parse(init.body).p_result.id,'synthetic-saved-answer');saves++;return Response.json(true);
+  }
+  assert.fail('Unexpected RPC '+name);
+ },attach:()=>assert.fail('Text-only shutdown fixture')});
+ return {service,env,gates,entered,fire:()=>fire(),get cleared(){return cleared},get claims(){return claims},get providerCalls(){return providerCalls},get saves(){return saves},get finishAttempts(){return finishAttempts},get currentChecks(){return currentChecks},async cleanup(){for(const gate of Object.values(gates))gate.resolve();await service.shutdown()}};
+}
+for(const phase of ['claim','provider','finish'])test('shutdown waits for accepted work at '+phase+' and saves the same answer once',async()=>{
+ const f=await drainingFixture({phase,finishFailures:phase==='finish'?1:0});
+ try {
+  f.fire();await f.entered[phase].promise;
+  let stopped=false;const closing=f.service.shutdown().then(()=>stopped=true);
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(stopped,false,'Shutdown abandoned accepted '+phase);
+  assert.equal(f.cleared,true);f.fire();assert.equal(f.claims,1,'Draining launched another claim');
+  f.gates[phase].resolve();await closing;
+  assert.equal(stopped,true);assert.equal(f.providerCalls,1);assert.equal(f.saves,1);assert.equal(f.service.server.listening,false);assert.equal(f.finishAttempts,phase==='finish'?2:1);
+ }finally{await f.cleanup()}
+});
+test('shutdown is shared, preserves work renewal and settles a failed in-flight claim',async t=>{
+ const f=await drainingFixture({phase:'provider'});
+ try {
+  t.mock.timers.enable({apis:['setInterval']});
+  f.fire();await f.entered.provider.promise;
+  const first=f.service.shutdown(),second=f.service.shutdown();assert.equal(first,second);
+  const before=f.currentChecks;t.mock.timers.tick(15000);await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(f.currentChecks>before,'Draining stopped accepted-work renewal');
+  f.gates.provider.resolve();await first;assert.equal(f.saves,1);assert.equal(f.providerCalls,1);
+ }finally{await f.cleanup();t.mock.timers.reset()}
+ const failed=await drainingFixture({phase:'claim',claimFails:true});
+ try{failed.fire();await failed.entered.claim.promise;const closing=failed.service.shutdown();failed.gates.claim.reject(Error('Synthetic claim failure'));await closing;assert.equal(failed.providerCalls,0);assert.equal(failed.service.server.listening,false)}finally{await failed.cleanup()}
+});
+
+test('shutdown settles an in-flight failing controller tick before closing the listener',async()=>{
+ const f=await drainingFixture({phase:'tick'});
+ try {
+  f.fire();await f.entered.tick.promise;
+  let stopped=false;const closing=f.service.shutdown().then(()=>stopped=true);
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(stopped,false);
+  f.fire();assert.equal(f.claims,1);
+  f.gates.tick.reject(Error('Synthetic controller outage'));await closing;
+  assert.equal(f.saves,1);assert.equal(f.providerCalls,1);assert.equal(f.service.server.listening,false);
+ }finally{await f.cleanup()}
+});

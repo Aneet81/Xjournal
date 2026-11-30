@@ -9,7 +9,7 @@ import {attachSideband} from './service-sideband.mjs'
 import {runWork} from './work-runner.mjs'
 
 export const serviceRPC=createServiceRPC
-export async function startJournalService(env,{fetcher=fetch,attach=attachSideband,now=Date.now}={}) {
+export async function startJournalService(env,{fetcher=fetch,attach=attachSideband,now=Date.now,scheduler={setInterval,clearInterval}}={}) {
  requireOpenAIProject(env.OPENAI_PROJECT_ID)
  const kind=env.JOURNAL_SERVICE_KIND,hostGroup=env.JOURNAL_SERVICE_HOST_GROUP
  if(kind==='supervisor'&&env.XJOURNAL_TALK_OPENAI_ENABLED!=='1')throw Error('Primary service disabled')
@@ -21,7 +21,8 @@ export async function startJournalService(env,{fetcher=fetch,attach=attachSideba
  if(!['127.0.0.1','::1','0.0.0.0','::'].includes(host)||!Number.isInteger(port)||port<1||port>65535)throw Error('Explicit service bind required')
  const rpc=serviceRPC({base,key:env.SUPABASE_SERVICE_ROLE_KEY,fetcher})
  const supervisor=createCallSupervisor({rpc,key:env.OPENAI_API_KEY,attach,fetcher,kind,hostGroup})
- let draining=false,ticking=false,working=0,lastHeartbeat=0
+ let draining=false,ticking=null,lastHeartbeat=0,stopping
+ const working=new Set()
  const expected=Buffer.from(env.JOURNAL_SERVICE_SECRET)
  const server=http.createServer(async(req,res)=>{
   const supplied=Buffer.from(req.headers['x-journal-service-secret']??'')
@@ -44,9 +45,26 @@ export async function startJournalService(env,{fetcher=fetch,attach=attachSideba
  server.headersTimeout=5000;server.requestTimeout=30000;server.maxHeadersCount=32
  await supervisor.tick();lastHeartbeat=now()
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,resolve)})
- const timer=setInterval(()=>{
-  if(!ticking){ticking=true;void supervisor.tick().then(()=>lastHeartbeat=now()).catch(()=>{}).finally(()=>ticking=false)}
-  if(!draining&&kind==='supervisor'&&env.XJOURNAL_TALK_OPENAI_ENABLED==='1'&&working<4){working++;void runWork({rpc,key:env.OPENAI_API_KEY,fetcher}).catch(()=>{}).finally(()=>working--)}
+ const timer=scheduler.setInterval(()=>{
+  if(draining)return
+  if(!ticking)ticking=supervisor.tick().then(()=>lastHeartbeat=now()).catch(()=>{}).finally(()=>ticking=null)
+  if(kind==='supervisor'&&env.XJOURNAL_TALK_OPENAI_ENABLED==='1'&&working.size<4){
+   // Register before the asynchronous claim returns, including work not dispatched yet.
+   const work=runWork({rpc,key:env.OPENAI_API_KEY,fetcher}).catch(()=>{}).finally(()=>working.delete(work))
+   working.add(work)
+  }
  },5000)
- return {server,supervisor,async shutdown(){draining=true;clearInterval(timer);await supervisor.shutdown();server.close();}}
+ return {server,supervisor,shutdown(){
+  if(stopping)return stopping
+  draining=true;scheduler.clearInterval(timer)
+  stopping=(async()=>{
+   // A watchdog tick may still be attaching an orphan; settle it before closing calls.
+   await ticking
+   await supervisor.shutdown()
+   // Keep the listener alive (rejecting admission) and work renewals running until saved/held.
+   await Promise.allSettled([...working])
+   await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()))
+  })()
+  return stopping
+ }}
 }
