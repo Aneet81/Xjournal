@@ -8,7 +8,7 @@ export default defineRailway((ctx) => {
   }
   const make = (name, kind, region) => service(name, {
     source: github("Aneet81/Xjournal", { branch: "main", rootDirectory: "/", checkSuites: true }),
-    build: { builder: "RAILPACK", dockerfilePath: "server/live-gateway/Dockerfile" },
+    build: { builder: "DOCKERFILE", dockerfilePath: "server/live-gateway/Dockerfile" },
     deploy: {
       startCommand: "node journal-service-start.mjs", healthcheckPath: "/healthz",
       healthcheckTimeout: 60, sleepApplication: false, restartPolicyType: "ON_FAILURE",
