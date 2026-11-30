@@ -12,7 +12,7 @@ test('managed service startup is explicit and rejects unsafe/missing configurati
 })
 test('private service requires its server secret and never dispatches for an unreserved setup',async()=>{
  const env=environment(await freePort());let rpcCalls=0,now=1000
- const service=await startJournalService(env,{now:()=>now,fetcher:async url=>{assert.equal(new URL(url).host,'fixture.supabase.co');rpcCalls++;return Response.json(null)},attach:()=>assert.fail('Unreserved call attached')})
+ const service=await startJournalService(env,{now:()=>now,fetcher:async url=>{assert.equal(new URL(url).host,'fixture.supabase.co');rpcCalls++;return new URL(url).pathname.endsWith('/touch_journal_service')?new Response(null,{status:204}):Response.json(null)},attach:()=>assert.fail('Unreserved call attached')})
  const origin='http://127.0.0.1:'+env.PORT
  try {
   assert.equal((await fetch(origin+'/healthz')).status,200)

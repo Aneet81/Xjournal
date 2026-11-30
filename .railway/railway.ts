@@ -8,7 +8,7 @@ export default defineRailway((ctx) => {
   }
   const make = (name, kind, region) => service(name, {
     source: github("Aneet81/Xjournal", { branch: "main", rootDirectory: "/", checkSuites: true }),
-    build: { builder: "DOCKERFILE", dockerfilePath: "server/live-gateway/Dockerfile" },
+    build: { builder: "RAILPACK", dockerfilePath: "server/live-gateway/Dockerfile" },
     deploy: {
       startCommand: "node journal-service-start.mjs", healthcheckPath: "/healthz",
       healthcheckTimeout: 60, sleepApplication: false, restartPolicyType: "ON_FAILURE",
@@ -20,6 +20,7 @@ export default defineRailway((ctx) => {
       JOURNAL_SERVICE_ENABLED: "1", JOURNAL_SERVICE_KIND: kind,
       JOURNAL_SERVICE_HOST_GROUP: "railway:" + region, BIND_HOST: "0.0.0.0",
       XJOURNAL_TALK_OPENAI_ENABLED: "1", NODE_ENV: "production",
+      RAILWAY_DOCKERFILE_PATH: "server/live-gateway/Dockerfile",
       OPENAI_PROJECT_ID: "proj_flpHOl2DVUJT8jbRtkCz8ZEt",
       SUPABASE_URL: ctx.shared.SUPABASE_URL,
       SUPABASE_SERVICE_ROLE_KEY: ctx.shared.SUPABASE_SERVICE_ROLE_KEY,

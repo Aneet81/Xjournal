@@ -175,3 +175,7 @@ The owner requires sign-in first, combined AI/cloud choice second, then journal 
 ## Daily journal embedding scope
 
 The owner approved all displayed daily journal sections, automatic updates on text changes, linked chunks and pipeline-only delivery. Historical catch-up remains off pending scope/cost review. Use OpenAI `text-embedding-3-small` with explicit float output and default 1,536 dimensions; preserve saved journals independently of embedding failures. A journal-specific durable jobs queue follows existing backend lease conventions; adopting pgmq/webhooks is not necessary for this first pipeline. The dedicated secret's actual name is `OPENAI_EMBEDDING`. [Contract and rationale](EMBEDDINGS.md); [delivery](STATUS.md#journal-embedding-pipeline).
+
+## PR66 backend hosting and bounded rollout
+
+The owner selected Railway, approved Hobby within a $60/month operating budget, and accepted the available daily physical backup without a new export or restore rehearsal for the four specifically reviewed PR66 migrations. This accepts the uncovered intervening-write and unrehearsed-recovery risk for that scope; it does not authorize future migrations, destructive retirement or production restore. Backend rollout is approved with new AI work disabled afterward. Paid provider acceptance, main merge, phone installation and public activation remain separate. Preserve the600/18,000-second UTC-day policy and the same implementation for every account. [Execution scope](PR66_EXECUTION_SCOPE.md); [actual delivery](STATUS.md#pr66-backend-execution).

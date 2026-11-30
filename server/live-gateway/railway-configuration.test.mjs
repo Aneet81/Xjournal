@@ -20,7 +20,7 @@ test('pinned Railway SDK evaluates the actual two-region shared-service definiti
  assert.deepEqual(graph.resources.map(s=>s.name),['Xjournal','Xjournal Watchdog'])
  const domains=[]
  for(const s of graph.resources){
-  assert.equal(s.build.builder,'DOCKERFILE');assert.equal(s.build.dockerfilePath,'server/live-gateway/Dockerfile')
+  assert.equal(s.build.builder,'RAILPACK');assert.equal(s.variables.RAILWAY_DOCKERFILE_PATH.value,'server/live-gateway/Dockerfile');assert.equal(s.build.dockerfilePath,'server/live-gateway/Dockerfile')
   assert.equal(s.deploy.healthcheckPath,'/healthz');assert.equal(s.deploy.sleepApplication,false)
   assert.deepEqual(s.deploy.limitOverride,{containers:{cpu:1,memoryBytes:536870912}})
   assert.equal(s.deploy.drainingSeconds,900);assert.deepEqual(s.deploy.preDeployCommand,[])
