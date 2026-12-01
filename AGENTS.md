@@ -2,7 +2,7 @@
 
 **Document purpose:** Defines mandatory repository instructions, privacy constraints, approval gates, and which documents the coding agent must consult. It governs work in this repository; historical instructions are reference only.
 
-At the beginning of each new task, and after context compaction, read ENGINEERING_PRINCIPLES.md and apply its engineering philosophy throughout your work.
+At the beginning of each new task, and after context compaction, read ENGINEERING_PRINCIPLES.md and apply its engineering philosophy throughout your work. Before planning, researching, implementing or handing off a new task or next step, apply [Prerequisites](PREREQUISITE.md).
 
 ## Product direction
 
