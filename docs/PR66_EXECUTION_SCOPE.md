@@ -1,8 +1,8 @@
 # PR66 exact rollout scope
 
-**Document purpose:** Concrete proposed operations, checks and approval boundaries. Prepared November29,2026 (New York). Nothing here executes or authorizes a deployment. [Status](STATUS.md#railway-and-selected-voice-policy) owns delivery; [rollout and recovery design](PR66_ROLLOUT_PLAN.md) supplies the detailed contracts.
+**Document purpose:** Concrete operations, checks and approval boundaries originally prepared November29,2026 (New York). The original manifest and baseline below are historical; applied migrations and subsequent authorizations are recorded in Status. The latest owner approval permits the shutdown-fix deployment, tests within$1, public AI activation after success, then PR66 merge; phone installation remains separate. No new migration or dashboard publication is included. [Status](STATUS.md#railway-and-selected-voice-policy) owns delivery; [rollout and recovery design](PR66_ROLLOUT_PLAN.md) supplies the detailed contracts.
 
-## Frozen source and live baseline
+## Historical preparation baseline
 
 Implementation candidate is local `76cd3d7`, with documentation through local `912d9b3c41ae579f24a1732c499d34be7d071c69`. This scope adds documentation only. Published PR66 is still `0f6a6c3b0880b99e54c6d786abfc282a0a4f594a`, targeting main `7b6d10ff27c402eaaf3f912d62b82d176752948c`. Publishing the local candidate and final independent review/CI must precede merge approval for that exact published head. Do not deploy the older published candidate by mistake.
 
