@@ -56,6 +56,9 @@ class VercelIgnoreTests(unittest.TestCase):
         self.commit('notes.md', 'documentation')
         self.assertEqual(self.run_rule(), 1)
         self.assertEqual(self.run_rule(previous='missing-object'), 1)
+        # The last commit changes only docs; the full deployed-baseline diff
+        # must still include the earlier dashboard change.
+        self.assertEqual(self.run_rule(self.base, dashboard=True), 1)
 
     def test_existing_deployment_comparison_is_preserved(self):
         self.commit('notes.md', 'documentation')
