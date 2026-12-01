@@ -2,7 +2,7 @@
 
 **Document purpose:** Defines the operating procedure for developing, reviewing, preparing, and releasing changes. It does not describe internal application workflow ownership or prove that a release has shipped.
 
-This is the operating plan, not evidence that a public release has shipped. Read [Git rules](../AGENTS.md#git-workflow-review-and-release-gates), [Status](STATUS.md) and [Verification](VERIFICATION.md) before work. The current device policy is [no phone-to-Mac snapshots](DEVICE_UPDATE_POLICY.md); its source is integrated in main.
+This is the operating plan, not evidence that a public release has shipped. Read [Safety and approval boundaries](../AGENTS.md#safety-review-and-approval-boundaries), [Status](STATUS.md) and [Verification](VERIFICATION.md) before work. The current device policy is [no phone-to-Mac snapshots](DEVICE_UPDATE_POLICY.md); its source is integrated in main.
 
 ## Current procedure and historical setup evidence
 
