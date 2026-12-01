@@ -60,7 +60,7 @@ def main():
         user_id uuid not null references auth.users(id), record_key text not null,
         revision bigint not null, primary key(user_id,record_key)
       );""")
-    sql((ROOT / "migrations/20261122120000_talk_beta_admissions.sql").read_text())
+    sql((ROOT / "migrations/20261124233416_talk_beta_admissions.sql").read_text())
     sql(f"insert into auth.users values ('{A}'),('{B}'),('{C}');"
         f"insert into public.session_conversations values ('{A}','{SOURCE}',2);")
     assert sql("select global_seconds||':'||owner_seconds from journal_private.talk_voice_limits;") == "18000:600"

@@ -118,7 +118,7 @@ select 'PASS retained source adoption and subsequent deployed-worker Talk/typed 
 -- A pending deletion cannot create/regrant analysis consent.
 begin;
 insert into auth.users(id,email,email_confirmed_at) values('dddddddd-dddd-4ddd-8ddd-dddddddddddd','deleting@example.invalid',now());
-insert into journal_internal.account_deletions(user_id) values('dddddddd-dddd-4ddd-8ddd-dddddddddddd');
+insert into journal_internal.account_deletions(user_id,request_id) values('dddddddd-dddd-4ddd-8ddd-dddddddddddd',gen_random_uuid());
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","role":"authenticated"}',true);
 do $$begin

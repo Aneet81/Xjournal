@@ -31,17 +31,17 @@ try:
   except RuntimeError:time.sleep(.1)
  else:raise RuntimeError('Owned server did not start')
  sql("create role anon;create role authenticated;create role service_role bypassrls;create schema extensions;create schema auth;create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id),not_after timestamptz);create function auth.uid() returns uuid language sql stable as $$select (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid$$;create function auth.jwt() returns jsonb language sql stable as $$select nullif(current_setting('request.jwt.claims',true),'')::jsonb$$;grant usage on schema auth,public to anon,authenticated,service_role;")
+ # Match the inspected Supabase public-schema defaults, then let the actual
+ # migrations revoke/narrow them. This is isolated test setup, not a live grant.
+ sql("alter default privileges in schema public grant all on tables to anon,authenticated,service_role;alter default privileges in schema public grant all on sequences to anon,authenticated,service_role;alter default privileges in schema public grant execute on functions to anon,authenticated,service_role;")
  for file in sorted((root/'supabase/migrations').glob('*.sql')):
-  if file.name.endswith('_journal_embedding_pipeline.sql'):
-   # Existing hosted privacy baseline is not tracked in the migration directory. Empty shapes only.
-   sql("create table journal_internal.account_deletions(user_id uuid primary key);create table journal_internal.day_deletions(user_id uuid,day_key date,deleted boolean,generation bigint,request_id uuid,primary key(user_id,day_key));grant select on journal_internal.account_deletions,journal_internal.day_deletions to service_role;")
   sql('begin;'+file.read_text()+';commit;')
  print('PASS full tracked migration chain on fresh PostgreSQL')
- sql("alter table public.hwmt_backend_jobs add column deletion_generation bigint not null default 0;grant select,update on public.session_conversations to service_role;create or replace function journal_internal.hwmt_lock_sources(p_owner uuid,p_day date) returns void language plpgsql security invoker set search_path='' as $$begin perform 1 from public.session_conversations where user_id=p_owner and day_key=p_day for share;end$$;create or replace function public.hwmt_deletion_job_current(uuid,text,uuid,bigint) returns boolean language sql as $$select false$$;revoke all on function public.hwmt_deletion_job_current(uuid,text,uuid,bigint) from public,anon,authenticated;grant execute on function public.hwmt_deletion_job_current(uuid,text,uuid,bigint) to service_role;grant usage on schema journal_internal to service_role;")
- sql((root/'supabase/tests/fixtures/hwmt_privacy_baseline.sql').read_text())
- sql((root/'supabase/operations/hwmt_original_sources.sql').read_text())
- sql((root/'supabase/operations/hwmt_fairness_capacity.sql').read_text())
- print('PASS deployed HWMT source and fairness definitions on synthetic privacy baseline')
+ # Real tracked privacy/source/fairness migrations now supply these objects.
+ # No substitute table shapes or post-migration function overwrites are needed.
+ if sql("select to_regclass('public.personal_layouts') is null and to_regnamespace('cron') is null").strip()!='t':
+  raise RuntimeError('Fresh migration replay activated an unapplied feature or operator scheduler')
+ print('PASS unapplied layout and operator cron remain inactive on fresh replay')
  print(sql((root/'supabase/tests/journal_embeddings.sql').read_text()).strip())
  for name in ['ai_sharing_consent.sql','entry_deletion_boundaries.sql','verified_email_embeddings.sql','unified_workflow_recovery.sql','shared_text_request_admission.sql','durable_journal_services.sql']:
   sql((root/'supabase/tests'/name).read_text());print('PASS existing regression '+name)

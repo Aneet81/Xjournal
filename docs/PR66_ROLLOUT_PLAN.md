@@ -35,10 +35,10 @@ Project: `jkftnlojybmfasszikbx`, region `us-east-1`, healthy PostgreSQL `17.11.0
 
 Current additive file SHA-256 values (must change in the approval manifest if implementation changes):
 
-- `20261128233754_unified_workflow_recovery.sql`: `db2d530c5abf1646d4bfa140954eec72d4c76290d7290087cc466d98d871f06e`.
-- `20261129002920_shared_text_request_admission.sql`: `e1c678a06a24a2bb229442acc34312d38e61bd663bc0806c7dc7418cca7a624a`.
-- `20261129014040_durable_journal_services.sql`: `39370f14791a785f4194397ebd4518ae0fb3f67b3a674590870e36c763094b42`.
-- `20261129173708_shared_voice_allowances.sql`: `ba29e43ce9749f9d3934f45fd70842224ef335f04f79ba3fc85291ac89d78d24`.
+- `20261130015925_unified_workflow_recovery.sql`: `db2d530c5abf1646d4bfa140954eec72d4c76290d7290087cc466d98d871f06e`.
+- `20261130015934_shared_text_request_admission.sql`: `e1c678a06a24a2bb229442acc34312d38e61bd663bc0806c7dc7418cca7a624a`.
+- `20261130015944_durable_journal_services.sql`: `39370f14791a785f4194397ebd4518ae0fb3f67b3a674590870e36c763094b42`.
+- `20261130015955_shared_voice_allowances.sql`: `ba29e43ce9749f9d3934f45fd70842224ef335f04f79ba3fc85291ac89d78d24`.
 
 Existing function-definition MD5 comparison fingerprints (metadata equality only, not a security signature): `validate_hwmt_schedule()` = `fc566bc68078fd621b9e881a5de6447a`; `reserve_talk_organization(uuid,uuid,bigint)` = `83331d28531610cf003e57b7b227b31d`; legacy text acquire = `1ac064839f6573842eb233d48bd1a58f`, current = `79f9b66744bc39a9649017befe1db132`, release = `bfd8d15fdbdaa066c26b3a6dc2837ca3`. Export/review full definitions, policies, grants and dependencies before approval; these fingerprints alone are not a backup. Stop and refresh review if they differ.
 

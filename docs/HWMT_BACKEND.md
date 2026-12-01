@@ -49,7 +49,7 @@ The app displays backend holds/failures in Settings and polls for results during
 ## Deployment and pause
 
 1. Complete the isolated migration/REST/worker/native gates. Preserve current migration/data fingerprints and reviewed rollback/pause procedure.
-2. Apply `20261109033155_scheduled_backend_hwmt.sql` after the production change gate. Existing data is not rewritten; no owner is activated by migration.
+2. Apply `20261109040948_scheduled_backend_hwmt.sql` after the production change gate. Existing data is not rewritten; no owner is activated by migration.
 3. Sign into the existing Supabase CLI account. `supabase/operations/configure_hwmt_secrets.py` uses the approved ignored env file, refuses implicit rotation of an existing runner secret, and uses private temporary files. Do not paste secrets into command arguments. Verify only names/presence.
 4. Deploy `hwmt-runner` with JWT gateway verification disabled **and its own required secret check enabled**. Gateway public/publishable keys are insufficient to invoke work. Confirm unauthorized calls fail; use synthetic hosted work before activation.
 5. Review and execute `supabase/operations/enable_hwmt_cron.sql` to enable pg_cron/pg_net and one named minute job. No paid plan/add-on has been requested. Check actual project quotas/availability before claiming production readiness.

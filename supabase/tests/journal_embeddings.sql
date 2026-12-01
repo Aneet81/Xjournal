@@ -52,7 +52,7 @@ do $$declare j jsonb;old_lease uuid;h text;n integer;reconstructed text;begin
  values('11111111-1111-4111-8111-111111111111','2000-01-01',true,1,gen_random_uuid());
  if public.finish_journal_embedding('11111111-1111-4111-8111-111111111111','2000-01-01',(j->>'lease')::uuid,pg_temp.vectors(j)) then raise exception 'Deleted day published';end if;
  delete from journal_internal.day_deletions;
- insert into journal_internal.account_deletions(user_id) values('11111111-1111-4111-8111-111111111111');
+ insert into journal_internal.account_deletions(user_id,request_id) values('11111111-1111-4111-8111-111111111111',gen_random_uuid());
  if public.journal_embedding_current('11111111-1111-4111-8111-111111111111','2000-01-01',(j->>'lease')::uuid) then raise exception 'Account deletion ignored';end if;
  delete from journal_internal.account_deletions;
  -- Long multilingual input checkpoints across two leases, preserving every original character.

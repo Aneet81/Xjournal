@@ -4,7 +4,7 @@ import {pathToFileURL} from 'node:url';
 const {PGlite}=await import(pathToFileURL(process.env.PGLITE_MODULE).href);
 const db=new PGlite();
 const root=new URL('../migrations/',import.meta.url);
-const name='20261109015246_retire_legacy_voice_storage.sql';
+const name='20261109022427_retire_legacy_voice_storage.sql';
 const require=(ok,msg)=>{if(!ok)throw new Error(msg)};
 try {
  await db.exec(`create role anon;create role authenticated; create role service_role bypassrls;create schema auth;

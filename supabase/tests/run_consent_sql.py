@@ -49,7 +49,7 @@ try:
  for name in ['ai_sharing_consent.sql','backend_hwmt.sql','backend_hwmt_readiness.sql','hwmt_findings.sql']:
   sql((ROOT/'supabase/tests'/name).read_text());print('PASS '+name)
  pg['PGDATABASE']='postgres';need(sql("select md5(coalesce(jsonb_agg(to_jsonb(u) order by id)::text,'')) from auth.users u")==before,'Seed Auth changed')
- report={'status':'passed','database':database,'postgresVersion':subprocess.check_output([str(bins['postgres']),'--version'],text=True).strip(),'seedAuthUnchanged':True,'migrationSHA256':hashlib.sha256((ROOT/'supabase/migrations/20261111062203_explicit_ai_sharing_consent.sql').read_bytes()).hexdigest()}
+ report={'status':'passed','database':database,'postgresVersion':subprocess.check_output([str(bins['postgres']),'--version'],text=True).strip(),'seedAuthUnchanged':True,'migrationSHA256':hashlib.sha256((ROOT/'supabase/migrations/20261123002545_explicit_ai_sharing_consent.sql').read_bytes()).hexdigest()}
 finally:
  if process and process.poll() is None:
   process.terminate()
