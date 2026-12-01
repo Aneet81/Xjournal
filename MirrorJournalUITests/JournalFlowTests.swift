@@ -8,7 +8,7 @@ final class JournalFlowTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.textFields["account-email"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Send sign-in email"].isEnabled)
+        XCTAssertFalse(app.buttons["Continue with email"].isEnabled)
         XCTAssertFalse(app.tabBars.buttons["Today’s Journal"].exists)
         XCTAssertFalse(app.staticTexts["Historical journal fixture: every saved section can be read."].exists)
         XCTAssertFalse(app.buttons["Start"].exists)
@@ -38,8 +38,8 @@ final class JournalFlowTests: XCTestCase {
         for character in "tester@example.invalid" { email.typeText(String(character)) }
         XCTAssertEqual(email.value as? String, "tester@example.invalid", app.debugDescription)
         app.buttons["Done"].tap()
-        app.buttons["Send sign-in email"].tap()
-        XCTAssertTrue(app.staticTexts["Open the link in your email on this phone, or enter a code if your email includes one."].waitForExistence(timeout: 5))
+        app.buttons["Continue with email"].tap()
+        XCTAssertTrue(app.staticTexts["Check your email. Tap the link on this phone to continue."].waitForExistence(timeout: 5))
         let code = app.textFields["account-code"]; focus(code, in: app)
         for digit in "123456" { code.typeText(String(digit)) }
         XCTAssertEqual(code.value as? String, "123456", app.debugDescription)
@@ -140,8 +140,18 @@ final class JournalFlowTests: XCTestCase {
     @MainActor private func launchMicFixture(_ fixture: String, journalOnly: Bool) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["JOURNAL_UI_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["JOURNAL_SIGN_IN_PREVIEW"] = "1"
+        app.launchEnvironment["JOURNAL_SYNTHETIC_AUTH"] = "1"
+        app.launch()
+        signInSyntheticAccount(app)
+        reveal(app.buttons["allow-ai-sharing"], in: app, upwards: true)
+        XCTAssertTrue(app.buttons["allow-ai-sharing"].wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        app.buttons["allow-ai-sharing"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Today’s Journal"].waitForExistence(timeout: 10))
+        app.terminate()
         app.launchEnvironment["JOURNAL_MIC_FAILURE_FIXTURE"] = fixture
         app.launch()
+        XCTAssertTrue(app.buttons["live-voice-toggle"].waitForExistence(timeout: 10))
         if journalOnly {
             for request in ["Move the mic to Journal", "Hide Talk"] {
                 if !app.buttons["Settings"].isHittable { app.tabBars.buttons["Let’s Talk"].tap() }
@@ -161,7 +171,7 @@ final class JournalFlowTests: XCTestCase {
         let mic = app.buttons["live-voice-toggle"]
         XCTAssertEqual(mic.label, "Start conversation")
         mic.tap()
-        XCTAssertTrue(app.staticTexts["Add your OpenAI key in Settings."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["The signed-in AI service is unavailable. Saved work is kept."].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Retry saved conversation"].isHittable)
     }
 
@@ -389,9 +399,11 @@ final class JournalFlowTests: XCTestCase {
         let signIn = app.buttons["Sign in"]
         reveal(signIn,in:app,upwards:true); signIn.tap()
         XCTAssertTrue(app.navigationBars["Supabase"].waitForExistence(timeout:5))
-        XCTAssertTrue(app.buttons["Send sign-in email"].exists)
+        XCTAssertTrue(app.buttons["Continue with email"].exists)
         app.terminate(); app.launch()
-        app.buttons["Enable AI conversations"].tap()
+        // Signed-out accounts no longer have the old device-only AI approval shortcut.
+        XCTAssertFalse(app.buttons["Enable AI conversations"].exists)
+        app.buttons["Settings"].tap(); app.buttons["AI sharing"].tap()
         XCTAssertTrue(app.navigationBars["Journal setup"].waitForExistence(timeout:5))
         XCTAssertFalse(app.buttons["stop-ai-sharing"].exists)
         app.terminate()
@@ -653,7 +665,7 @@ final class JournalFlowTests: XCTestCase {
         app.buttons["Settings"].tap()
         app.buttons["Supabase"].tap()
         XCTAssertTrue(app.textFields["Email"].waitForExistence(timeout:5))
-        XCTAssertTrue(app.buttons["Send sign-in email"].exists)
+        XCTAssertTrue(app.buttons["Continue with email"].exists)
         XCTAssertFalse(app.buttons["Review records to back up"].exists)
         XCTAssertFalse(app.buttons["Approve upload and enable backup"].exists)
         XCTAssertEqual(app.sheets.count,0)
@@ -839,7 +851,8 @@ final class JournalFlowTests: XCTestCase {
 
     @MainActor
     private func reveal(_ element: XCUIElement, in app: XCUIApplication, upwards: Bool) {
-        for _ in 0..<6 where !element.isHittable {
+        for _ in 0..<6 {
+            if element.isHittable && (!upwards || element.frame.maxY < app.frame.maxY - 100) { break }
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: upwards ? 0.75 : 0.3))
             let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: upwards ? 0.3 : 0.75))
             start.press(forDuration: 0.05, thenDragTo: end)

@@ -1,3 +1,4 @@
+-- The denied identity is unverified; verified unlisted customers are covered by run_verified_email_admission.mjs.
 -- Only synthetic fixtures; suitable for an isolated test database. No archive migration.
 begin;
 -- Complete only synthetic fixture metadata to match what the actual native encoder sends.
@@ -30,7 +31,7 @@ begin
 end $$;
 insert into auth.users(id,email,email_confirmed_at) values
  ('55555555-5555-4555-8555-555555555555','turn-owner@example.invalid',now()),
- ('66666666-6666-4666-8666-666666666666','turn-other@example.invalid',now());
+ ('66666666-6666-4666-8666-666666666666','turn-other@example.invalid',null);
 insert into journal_private.owner_emails values ('turn-owner@example.invalid');
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"55555555-5555-4555-8555-555555555555","role":"authenticated"}',true);

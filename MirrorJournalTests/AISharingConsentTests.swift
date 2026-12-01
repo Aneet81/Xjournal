@@ -7,7 +7,17 @@ import SwiftData
     defer { try? FileManager.default.removeItem(at: folder) }
     let consent = AISharingConsent(url: folder.appending(path: "consent.json"))
     consent.bind("device"); try consent.choose(true, journalServices: true)
-    return try await AISharingContext.$consent.withValue(consent) { try await action() }
+    return try await withMockAIRequests {
+        try await AISharingContext.$consent.withValue(consent) { try await action() }
+    }
+}
+
+// Fake URLProtocol sessions consume these unchanged requests; no live credentials or paid calls.
+@MainActor func withMockAIRequests<T>(_ action: () async throws -> T) async throws -> T {
+    try await AIUsageContext.$route.withValue({ request, operation in
+        if AIRequestGateway.shared != nil { return try await AIRequestGateway.prepare(request, operation: operation) }
+        return (request, nil, nil)
+    }) { try await action() }
 }
 
 private final class ConsentHTTP: URLProtocol {
@@ -116,23 +126,20 @@ private final class ConsentHTTP: URLProtocol {
         let client = URLSession(configuration: config); defer { client.invalidateAndCancel() }
         let ledger = AIUsageLedger(directory: folder.appending(path: "usage"))
         let entered = expectation(description: "request dispatched"); ConsentHTTP.entered = entered
-        let request = Task { try await AISharingContext.$consent.withValue(s) {
+        let request = Task { try await withMockAIRequests { try await AISharingContext.$consent.withValue(s) {
             try await AIUsageTransport.data(for: URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!), operation: .organization, model: .luna, session: client, ledger: ledger)
-        } }
+        } } }
         await fulfillment(of: [entered], timeout: 3)
         try s.choose(false); ConsentHTTP.pending?.finish()
         do { _ = try await request.value; XCTFail("Revoked result accepted") } catch is AISharingConsent.Failure { }
         XCTAssertEqual(ConsentHTTP.requests, 1)
         let usage = await ledger.snapshot(); XCTAssertEqual(usage.inputTokens, 7); XCTAssertEqual(usage.outputTokens, 3)
     }
-    func testDeniedLiveAndDormantVoiceStopBeforeMicrophoneOrNetwork() async throws {
+    func testDeniedLiveStopsBeforeMicrophoneOrNetwork() async throws {
         let s = store()
-        try await AISharingContext.$consent.withValue(s) {
+        await AISharingContext.$consent.withValue(s) {
             let live = LiveVoiceSession(); await live.start(key: "synthetic", today: "Synthetic journal")
             XCTAssertEqual(live.state, .failed); XCTAssertTrue(live.message.contains("Allow OpenAI"))
-            let oldVoice = OpenAIVoiceInput()
-            do { try await oldVoice.start { _ in }; XCTFail("Must not request audio") } catch is AISharingConsent.Failure { }
-            XCTAssertFalse(oldVoice.isBusy)
         }
     }
     func testManualJournalSaveNeedsNoAIConsent() throws {

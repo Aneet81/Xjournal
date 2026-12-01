@@ -130,6 +130,7 @@ final class LiveVoiceSession {
     var onClosing: (() -> Void)?
     var onClosed: ((Bool) -> Void)?
     var onPlaybackObservation: ((TurnPlayback) -> Void)?
+    private var callLease: LiveCallLease?
     private var webRTC: (any LiveWebRTCTransport)?
     private var socket: URLSessionWebSocketTask?
     private var authorizationRenewal: LiveAuthorizationRenewal?
@@ -271,6 +272,16 @@ final class LiveVoiceSession {
                         try consent.validate(sharingPermission)
                         try Task.checkCancellation()
                     }
+                }
+                if let pulse = webRTCSetup.pulse, let talkID = settings["talkID"] as? String {
+                    callLease = LiveCallLease(pulse: { close in try await pulse(talkID, close) }, validate: { [weak self] in
+                        guard let self, self.generation == token, !self.didClose, self.contextScope() == self.startingScope else { throw CancellationError() }
+                        try consent.validate(sharingPermission)
+                    }, failed: { [weak self] in
+                        guard let self, self.generation == token, !self.didClose else { return }
+                        self.fail("Call supervision is unavailable. Captured captions are kept for recovery.")
+                    })
+                    callLease?.start()
                 }
                 return
             }
@@ -667,6 +678,7 @@ final class LiveVoiceSession {
 
     private func finish(confirmed: Bool) {
         guard !didClose else { return }
+        callLease?.stop(); callLease = nil
         didClose = true
         onClosing?() // Bind coordinator ownership before asynchronous hardware teardown.
         authorizationRenewal?.stop(); authorizationRenewal = nil

@@ -61,7 +61,6 @@ struct AppRootView: View {
         case .settings: ConnectionSettingsView()
         case .myUI: MyUISettingsView()
         case .supabase: SupabaseSettingsView()
-        case .openAI: APIKeySheet()
         case .usage: AIUsageSettingsView()
         case .aiSharing: AISharingConsentView()
         case .profile: PersonalProfileSettingsView()
@@ -171,7 +170,7 @@ struct AppRootView: View {
 
     private var journalAccessible: Bool {
         #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"] != nil,
+        if JournalUITestFixture.id != nil,
            ProcessInfo.processInfo.environment["JOURNAL_SIGN_IN_PREVIEW"] != "1" { return true }
         #endif
         return supabase.journalAccessScope != nil

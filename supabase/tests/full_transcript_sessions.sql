@@ -1,7 +1,8 @@
+-- The denied identity is unverified; verified unlisted customers are covered by run_verified_email_admission.mjs.
 begin;
 insert into auth.users(id,email,email_confirmed_at) values
  ('77777777-7777-4777-8777-777777777777','transcript-owner@example.invalid',now()),
- ('88888888-8888-4888-8888-888888888888','transcript-other@example.invalid',now());
+ ('88888888-8888-4888-8888-888888888888','transcript-other@example.invalid',null);
 insert into journal_private.owner_emails values ('transcript-owner@example.invalid');
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"77777777-7777-4777-8777-777777777777","role":"authenticated"}',true);

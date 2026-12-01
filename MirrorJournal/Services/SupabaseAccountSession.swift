@@ -115,7 +115,7 @@ final class SupabaseAccountSession {
         let session=try await client.auth.session
         guard generation == token else { throw SupabaseBackupError.differentOwner }
         guard session.user.id == id else { invalidateOwnerView(); throw SupabaseBackupError.differentOwner }
-        // Legacy RPC name: approved account membership, not the product owner or an admin role.
+        // Legacy RPC name: verified customer account, not the product owner or an admin role.
         let owner:Bool=try await client.rpc("is_journal_owner").execute().value
         let current=try await client.auth.session
         guard generation == token else { throw SupabaseBackupError.differentOwner }
@@ -137,7 +137,7 @@ final class SupabaseAccountSession {
     func sendCode(_ address: String) async throws {
         guard let client else { throw SupabaseBackupError.configuration }
         try await client.auth.signInWithOTP(email: address.trimmingCharacters(in: .whitespacesAndNewlines), redirectTo: URL(string: "journalvoice://auth"), shouldCreateUser: true)
-        onStatus("Check your email for the sign-in link or code")
+        onStatus("Check your email. Tap the link to continue.")
     }
     func verifyCode(_ code: String, email: String) async throws {
         guard let client else { throw SupabaseBackupError.configuration }

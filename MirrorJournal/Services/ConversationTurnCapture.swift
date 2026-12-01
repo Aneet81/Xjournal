@@ -285,7 +285,7 @@ private struct TurnOutbox: Codable {
         let defaultDirectory = URL.applicationSupportDirectory.appending(path: "TurnCaptureStage")
         let directory = directory == defaultDirectory ? ProcessInfo.processInfo.environment["JOURNAL_UI_TEST_ID"].map { directory.appending(path: "UITests/" + $0) } ?? directory : directory
         #endif
-        self.launchDefault = enabled ?? (ProcessInfo.processInfo.environment["JOURNAL_TURN_CAPTURE_STAGE"] != "0")
+        self.launchDefault = enabled ?? true
         self.url = directory.appending(path: "outbox.json"); self.write = write
         do {
             if FileManager.default.fileExists(atPath: url.path) {

@@ -2,7 +2,7 @@ import SwiftUI
 import UserNotifications
 import WidgetKit
 
-enum JournalSettingsRoute: Hashable { case settings, supabase, openAI, usage, profile, diagnostics, aiSharing, myUI }
+enum JournalSettingsRoute: Hashable { case settings, supabase, usage, profile, diagnostics, aiSharing, myUI }
 
 struct ConnectionSettingsView: View {
     @State private var wakeSetupStatus = ""
@@ -22,11 +22,6 @@ struct ConnectionSettingsView: View {
                 if !wakeSetupStatus.isEmpty { Text(wakeSetupStatus).font(.caption) }
             }
             NavigationLink("Supabase", value: JournalSettingsRoute.supabase)
-            #if DEBUG
-            if AIRequestGateway.configuredURL?.isEmpty != false {
-                NavigationLink("OpenAI key", value: JournalSettingsRoute.openAI)
-            }
-            #endif
             NavigationLink("AI sharing", value: JournalSettingsRoute.aiSharing)
             NavigationLink("AI usage", value: JournalSettingsRoute.usage)
             NavigationLink("Personal profile", value: JournalSettingsRoute.profile)

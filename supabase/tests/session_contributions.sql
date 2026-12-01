@@ -1,8 +1,9 @@
+-- The denied identity is unverified; verified unlisted customers are covered by run_verified_email_admission.mjs.
 -- Synthetic-only positive acceptance for the compact-session organization route.
 begin;
 insert into auth.users(id,email,email_confirmed_at) values
  ('55555555-5555-4555-8555-555555555555','receipt-owner@example.invalid',now()),
- ('66666666-6666-4666-8666-666666666666','receipt-other@example.invalid',now());
+ ('66666666-6666-4666-8666-666666666666','receipt-other@example.invalid',null);
 insert into journal_private.owner_emails values ('receipt-owner@example.invalid');
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"55555555-5555-4555-8555-555555555555","role":"authenticated"}',true);

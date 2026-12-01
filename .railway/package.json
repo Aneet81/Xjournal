@@ -1,0 +1,6 @@
+{
+  "name": "xjournal-railway-preparation",
+  "private": true,
+  "type": "module",
+  "devDependencies": { "railway": "3.12.0" }
+}

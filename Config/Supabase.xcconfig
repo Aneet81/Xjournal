@@ -1,7 +1,6 @@
 // Public client configuration only. Generate local override with scripts/configure_supabase.py.
 SUPABASE_URL =
 SUPABASE_PUBLISHABLE_KEY =
-JOURNAL_WEBRTC_SETUP_ENDPOINT =
-JOURNAL_TALK_ORGANIZATION_ENDPOINT =
-XJOURNAL_HOSTED_TALK_TEST_ID =
+JOURNAL_WEBRTC_SETUP_ENDPOINT = $(SUPABASE_URL)/functions/v1/gpt-live-webrtc
+JOURNAL_TALK_ORGANIZATION_ENDPOINT = $(SUPABASE_URL)/functions/v1/organize-talk
 #include? "Supabase.local.xcconfig"

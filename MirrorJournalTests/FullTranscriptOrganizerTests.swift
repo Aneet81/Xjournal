@@ -669,7 +669,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             )
             var packages: [SessionTranscript] = []
             if hostedRetry {
-                voice.organizeHostedTalk = { package in
+                voice.sessionOrganization = { package in
                     packages.append(package)
                     if packages.count == 1 { throw URLError(.timedOut) }
                     return self.fields("I tested the journal.")

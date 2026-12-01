@@ -201,7 +201,7 @@ import SwiftData
                         try Self.store(state,in:entry)
                         do {try persist(context)} catch {entry.typedOrganizationData=before;throw error}
                         let result:FullJournalFields
-                        do {result=try await organize("User: " + state.jobs[index].text)}
+                        do {result=try await AIUsageContext.$requestID.withValue(state.jobs[index].id.uuidString) { try await organize("User: " + state.jobs[index].text) }}
                         catch {failed=true; break}
                         guard scope()==owner,stamp()==lease else {return}
                         // New additions made during the request remain in this current queue.

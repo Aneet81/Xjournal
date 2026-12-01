@@ -61,7 +61,7 @@ async function authorize() {
     const { data, error } = await client.auth.getUser();
     if (ticket !== accessTask || scope !== generation) return;
     if (error || !data.user) return;
-    const access = await client.rpc('is_journal_owner');
+    const access = await client.rpc('is_legacy_dashboard_user');
     if (ticket !== accessTask || scope !== generation) return;
     if (access.error || access.data !== true) { $('auth-message').textContent = 'This account does not have access to this personal dashboard.'; await client.auth.signOut({ scope: 'local' }); return; }
     owner = data.user.id; $('account').textContent = data.user.email || 'Your account';

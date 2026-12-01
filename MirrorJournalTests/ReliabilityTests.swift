@@ -1,4 +1,3 @@
-import AVFoundation
 import SwiftData
 import XCTest
 @testable import MirrorJournal
@@ -43,38 +42,6 @@ final class ReliabilityTests: XCTestCase {
         XCTAssertNotNil(persistence.errorMessage)
         XCTAssertTrue(persistence.save {})
         XCTAssertNil(persistence.errorMessage)
-    }
-
-    func testAudioBetweenSegmentsIsCopiedAndDeliveredInOrder() throws {
-        let relay = SpeechAudioRelay()
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1))
-        buffer.frameLength = 1
-        buffer.floatChannelData![0][0] = 1
-        relay.append(buffer)
-        buffer.floatChannelData![0][0] = 2
-        var samples: [Float] = []
-        XCTAssertTrue(relay.connect { samples.append($0.floatChannelData![0][0]) })
-        relay.append(buffer)
-        relay.disconnect()
-        buffer.floatChannelData![0][0] = 3
-        relay.append(buffer)
-        buffer.floatChannelData![0][0] = 4
-        XCTAssertTrue(relay.connect { samples.append($0.floatChannelData![0][0]) })
-        relay.append(buffer)
-        XCTAssertEqual(samples, [1, 2, 3, 4])
-    }
-
-    func testAudioOverflowIsReportedInsteadOfSilentlyDroppingWords() throws {
-        let relay = SpeechAudioRelay(maximumBuffers: 1)
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1))
-        buffer.frameLength = 1
-        relay.append(buffer)
-        relay.append(buffer)
-        XCTAssertFalse(relay.connect { _ in })
-        relay.reset()
-        XCTAssertTrue(relay.connect { _ in })
     }
 
     func testNightlyRequestUsesNext1159PMInLocalCalendar() throws {

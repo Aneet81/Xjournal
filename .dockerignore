@@ -1,0 +1,17 @@
+# Build context allowlist: never upload app data, local configuration, backups or test fixtures.
+**
+!server/
+!server/live-gateway/
+!server/live-gateway/Dockerfile
+!server/live-gateway/package.json
+!server/live-gateway/package-lock.json
+!server/live-gateway/*.mjs
+server/live-gateway/*.test.mjs
+!supabase/
+!supabase/functions/
+!supabase/functions/_shared/
+!supabase/functions/_shared/*.mjs
+supabase/functions/_shared/*.test.mjs
+!supabase/functions/organize-talk/
+!supabase/functions/organize-talk/handler.mjs
+!supabase/functions/organize-talk/instructions.mjs

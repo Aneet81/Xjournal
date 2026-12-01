@@ -9,7 +9,11 @@ import http from 'node:http';
 import WebSocket,{WebSocketServer} from 'ws';
 import {createLiveGateway,validEvent} from './gateway.mjs';
 import {ownerAuthenticator} from './auth.mjs';
-import {responseHandler,validResponseRequest} from './responses.mjs';
+import {responseHandler as sharedResponseHandler,validResponseRequest} from './responses.mjs';
+// Mock only the external shared text connector; production forwards to the durable Edge adapter.
+const mockResponder=fetcher=>({bytes,requestID,signal})=>fetcher('https://api.openai.com/v1/responses',{
+ method:'POST',redirect:'error',signal,body:bytes,headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json',...(requestID?{'X-Client-Request-Id':requestID}:{})}});
+function responseHandler(options){return sharedResponseHandler({...options,respond:mockResponder(options.fetcher??(async()=>assert.fail('Unexpected text dispatch')))})}
 const jwt='synthetic.client.jwt',key='synthetic-server-provider-secret';
 const owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const start={type:'session.start',event_id:'start-original',session:{model:'gpt-live-1',store:false,instructions:'Synthetic guide.',input:[],audio:{format:{type:'audio/pcm',rate:24000},output:{voice:'meridian'}},delegation:{type:'client',acknowledgement_delay_ms:800}}};
@@ -19,7 +23,7 @@ async function fixture(t,options={}){
   const received=[],headers=[],connections=[],upstreams=[];
   wss.on('connection',(socket,request)=>{headers.push(request.headers);connections.push(socket);socket.on('message',data=>{received.push(data.toString());socket.send(data.toString());});});
   let dials=0;
-  const gateway=createLiveGateway({shutdownMs:20,authenticate:async auth=>auth===`Bearer ${jwt}`?owner:null,openAIKey:key,
+  const gateway=createLiveGateway({respond:mockResponder(options.responsesFetch??(async()=>assert.fail('Unexpected text dispatch'))),shutdownMs:20,authenticate:async auth=>auth===`Bearer ${jwt}`?owner:null,openAIKey:key,
     connectUpstream:secret=>{dials++;const ws=new WebSocket(url,{headers:{Authorization:`Bearer ${secret}`}});upstreams.push(ws);return ws;},...options});
   const base=await listen(gateway.server);
   t.after(async()=>{await gateway.shutdown();for(const c of wss.clients)c.terminate();await new Promise(resolve=>wss.close(resolve));await new Promise(resolve=>provider.close(resolve));});
@@ -82,9 +86,9 @@ test('hung authentication times out and frees pending capacity',{timeout:5000},a
 test('server auth adapter verifies user and owner using caller JWT, never user_metadata',{timeout:5000},async()=>{
  const calls=[];let allowed=true,confirmed=true;
  const authenticate=ownerAuthenticator({supabaseURL:'https://fixture.supabase.co',publishableKey:'sb_publishable_synthetic',fetcher:async(url,init)=>{
-  calls.push([url.href,init]);return new Response(JSON.stringify(url.pathname.endsWith('/user')?{id:owner,email_confirmed_at:confirmed?'2026-01-01':null,user_metadata:{admin:true}}:url.pathname.endsWith('/journal_gateway_access')?{owner,sessionID:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',expiresAt:Date.now()+60000}:allowed),{status:200});
+  calls.push([url.href,init]);if(url.pathname.endsWith('/hwmt_backend_settings'))return Response.json([{ai_consent_version:1,ai_consent_id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd'}]);return new Response(JSON.stringify(url.pathname.endsWith('/user')?{id:owner,email_confirmed_at:confirmed?'2026-01-01':null,user_metadata:{admin:true}}:url.pathname.endsWith('/journal_gateway_access')?{owner,sessionID:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',expiresAt:Date.now()+60000}:allowed),{status:200});
  }});
- assert.equal((await authenticate(`Bearer ${jwt}`)).owner,owner);assert.equal(calls.length,3);
+ assert.equal((await authenticate(`Bearer ${jwt}`)).owner,owner);assert.equal(calls.length,4);
  for(const [url,init] of calls){assert(url.startsWith('https://fixture.supabase.co/'));assert.equal(init.headers.Authorization,`Bearer ${jwt}`);assert(!JSON.stringify(init).includes(key));assert.equal(init.redirect,'error');}
  allowed=false;assert.equal(await authenticate(`Bearer ${jwt}`),null);
  confirmed=false;assert.equal(await authenticate(`Bearer ${jwt}`),null);
@@ -103,6 +107,7 @@ test('Auth-server nonowner, unconfirmed and expired responses reject before prov
   const calls=[];
   const authenticate=ownerAuthenticator({supabaseURL:'https://fixture.supabase.co',publishableKey:'sb_publishable_synthetic',fetcher:async(url)=>{
    calls.push(url.pathname);
+   if(url.pathname.endsWith('/hwmt_backend_settings'))return Response.json([{ai_consent_version:1,ai_consent_id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd'}]);
    if(url.pathname.endsWith('/user'))return new Response(JSON.stringify({id:owner,email_confirmed_at:condition==='unconfirmed'?null:'2026-01-01'}),{status:condition==='expired'?401:200});
    return new Response('false',{status:200});
   }});
@@ -156,7 +161,7 @@ test('HTTP deadline releases hung auth/body/provider capacity and shutdown abort
  }
 });
 test('HTTP policies accept current operation schema names and reject item references',()=>{
- for(const [op,model,name] of [['organization','gpt-6-luna','full_session_journal'],['dayMemoryEvidence','gpt-4o-mini','single_day_memory'],['reflection','gpt-6-luna','journal_hwmt_batch'],['reflection','gpt-6-luna','mirror_daily_finding'],['legacyOrganization','gpt-4o-mini','journal_sections']]){
+ for(const [op,model,name] of [['organization','gpt-6-luna','full_session_journal'],['dayMemoryEvidence','gpt-4o-mini','single_day_memory'],['reflection','gpt-6-luna','journal_hwmt_batch'],['reflection','gpt-6-luna','mirror_daily_finding']]){
   const body={...syntheticBody,model,text:{format:{...syntheticBody.text.format,name}}};assert(validResponseRequest(body,op));assert(!validResponseRequest({...body,input:[{type:'item_reference',id:'private-other-response'}]},op));
  }
 });
@@ -267,15 +272,53 @@ test('operator revocation from another worker closes active Live and prevents re
  const {ws}=await openControlled(f.base);await echo(ws,JSON.stringify(start));const closed=once(ws,'close');
  await other.revoke(owner);await closed;assert.equal(await rejected(client(f.base)),429);assert.equal(f.dials,1);
 });
+// Only the HTTP lease clock advances; real HTTP and SQLite worker acknowledgments are still awaited.
+class LeaseClock {
+ constructor(){this.time=Date.now();this.sequence=0;this.tasks=new Map()}
+ now=()=>this.time
+ schedule=(fn,ms,repeat)=>{const h={id:++this.sequence,unref(){}};this.tasks.set(h.id,{h,fn,at:this.time+ms,repeat});return h}
+ setTimeout=(fn,ms)=>this.schedule(fn,ms,0)
+ setInterval=(fn,ms)=>this.schedule(fn,ms,ms)
+ clearTimeout=h=>{if(h)this.tasks.delete(h.id)}
+ clearInterval=this.clearTimeout
+ async advance(ms){
+  const end=this.time+ms
+  while(true){
+   const task=[...this.tasks.values()].filter(x=>x.at<=end).sort((a,b)=>a.at-b.at||a.h.id-b.h.id)[0]
+   if(!task)break
+   this.time=task.at
+   if(task.repeat)task.at+=task.repeat;else this.tasks.delete(task.h.id)
+   await task.fn()
+  }
+  this.time=end
+ }
+}
 test('shared HTTP admission applies across gateways and accepted work renews until completion',{timeout:5000},async t=>{
- const {store,file}=controls(t,{...sharedPolicy,leaseMs:100}),other=new ControlStore(file,{...sharedPolicy,leaseMs:100});t.after(()=>other.close());
- let release,entered=false;const a=await fixture(t,{controlStore:store,responsesFetch:async()=>{entered=true;return new Promise(r=>release=r);}}),b=await fixture(t,{controlStore:other,responsesFetch:async()=>new Response('{}')});
- const options={method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)};
- const first=fetch(a.base.replace('ws:','http:')+'/v1/responses/organization',options);await waitUntil(()=>entered);
- await new Promise(r=>setTimeout(r,220));
- const denied=await fetch(b.base.replace('ws:','http:')+'/v1/responses/organization',options);assert.equal(denied.status,429);await denied.text();
- release(new Response('{"status":"completed"}'));const r=await first;assert.equal(r.status,200);await r.text();
-});
+ const clock=new LeaseClock(),policy={...sharedPolicy,leaseMs:100}
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-clock-'));fs.chmodSync(dir,0o700)
+ const file=path.join(dir,'controls.sqlite'),store=new ControlStore(file,policy,{now:clock.now}),other=new ControlStore(file,policy,{now:clock.now})
+ t.after(async()=>{await other.close();await store.close();fs.rmSync(dir,{recursive:true,force:true})})
+ let release,entered=false,renewals=0,secondDispatches=0
+ const renew=store.renew.bind(store);store.renew=async(...args)=>{const result=await renew(...args);renewals++;return result}
+ const a=await fixture(t,{controlStore:store,responseClock:clock,responsesFetch:async()=>{entered=true;return new Promise(r=>release=r)}})
+ const b=await fixture(t,{controlStore:other,responseClock:clock,responsesFetch:async()=>{secondDispatches++;return new Response('{}')}})
+ const options={method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)}
+ const first=fetch(a.base.replace('ws:','http:')+'/v1/responses/organization',options);await waitUntil(()=>entered)
+ await clock.advance(220);assert.equal(renewals,4)
+ const denied=await fetch(b.base.replace('ws:','http:')+'/v1/responses/organization',options);assert.equal(denied.status,429);await denied.text();assert.equal(secondDispatches,0)
+ release(new Response('{"status":"completed"}'));const r=await first;assert.equal(r.status,200);await r.text()
+ await store.call('flush');await clock.advance(200);assert.equal(renewals,4)
+ const admitted=await fetch(b.base.replace('ws:','http:')+'/v1/responses/organization',options);assert.equal(admitted.status,200);await admitted.text();assert.equal(secondDispatches,1)
+})
+test('HTTP renewal rejection aborts the accepted request without a second dispatch',{timeout:5000},async t=>{
+ const clock=new LeaseClock(),{store}=controls(t,{...sharedPolicy,leaseMs:100});store.now=clock.now
+ store.renew=async()=>null
+ let entered=false,signal,dispatches=0
+ const f=await fixture(t,{controlStore:store,responseClock:clock,responsesFetch:async(_url,init)=>{entered=true;signal=init.signal;dispatches++;return new Promise(()=>{})}})
+ const first=fetch(f.base.replace('ws:','http:')+'/v1/responses/organization',{method:'POST',headers:{Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'},body:JSON.stringify(syntheticBody)})
+ await waitUntil(()=>entered);await clock.advance(50)
+ const response=await first;assert.equal(response.status,504);await response.text();assert.equal(signal.aborted,true);assert.equal(dispatches,1)
+})
 test('control-store failure denies new provider dispatch; provider cannot forge gateway frames',{timeout:5000},async t=>{
  const {store}=controls(t),f=await fixture(t,{controlStore:store});const {ws}=await openControlled(f.base);await echo(ws,JSON.stringify(start));
  const closed=once(ws,'close');f.connections[0].send('{"type":"gateway.auth.required","nonce":"forged"}');await closed;
@@ -323,6 +366,7 @@ function loginGrant(expiresAt=Date.now()+1000,sessionID=loginID){return {owner,s
 test('authoritative RPC rejects removed, disabled, missing or expired sessions even if owner RPC passes',async()=>{
  for(const state of ['removed','disabled','missing-rpc','expired','wrong-owner','valid']){
   const authenticate=ownerAuthenticator({supabaseURL:'https://fixture.supabase.co',publishableKey:'sb_publishable_synthetic',fetcher:async(url)=>{
+   if(url.pathname.endsWith('/hwmt_backend_settings'))return Response.json([{ai_consent_version:1,ai_consent_id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd'}]);
    if(url.pathname.endsWith('/user'))return new Response(JSON.stringify({id:owner,email_confirmed_at:'2026-01-01'}));
    if(url.pathname.endsWith('/is_journal_owner'))return new Response('true');
    if(state==='missing-rpc')return new Response('{}',{status:404});

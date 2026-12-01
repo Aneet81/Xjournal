@@ -1,5 +1,6 @@
+-- The denied account is unconfirmed: confirmed customers no longer need manual list approval.
 begin;
-insert into auth.users values('aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa','owner@example.test',now()),('88888888-8888-4888-8888-888888888888','other@example.test',now());
+insert into auth.users values('aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa','owner@example.test',now()),('88888888-8888-4888-8888-888888888888','other@example.test',null);
 insert into journal_private.owner_emails values('owner@example.test');
 select set_config('request.jwt.claims','{"sub":"aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"}',true);
 set local role authenticated;
@@ -35,7 +36,7 @@ select set_config('request.jwt.claims','{"sub":"88888888-8888-4888-8888-88888888
 set local role authenticated;
 do $$begin
  if exists(select 1 from public.hwmt_backend_settings) then raise exception 'Other account sees permission';end if;
- begin perform public.set_hwmt_schedule_consent(true,1320,'America/New_York',1200,1);raise exception 'Nonowner granted permission';exception when insufficient_privilege then null;end;
+ begin perform public.set_hwmt_schedule_consent(true,1320,'America/New_York',1200,1);raise exception 'Unverified account granted permission';exception when insufficient_privilege then null;end;
 end $$;
 rollback;
 
