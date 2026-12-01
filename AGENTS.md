@@ -16,33 +16,23 @@ SELF TALK is being built for multiple users, each with their own account and pri
 - Before treating any Release product as distributable, run `scripts/verify_release_artifact.py` on the completed app/archive (and the final exported app). Keep its resource allowlist reviewed; Git ignore does not exclude build resources. Never distribute the personal Debug seed archive. See docs/RELEASE_RESOURCE_PRIVACY.md.
 - Before committing, inspect the staged diff. Never commit credentials, personal journal data, transcripts, recordings, device backups, or build/test artifacts. Keep the existing private-file exclusions in `.gitignore`.
 
-## Git workflow, review and release gates
+## Safety, review and approval boundaries
 
-- Keep `main` stable. Inspect the working tree, branch and relevant history before editing; preserve unrelated changes and private files. Use an appropriate task branch based on fresh `main` or its stated feature dependency. Reuse the same branch/worktree for related follow-ups, not one per chat.
-- The owner authorizes committing and pushing verified task-branch changes and creating/updating their PR. Inspect the staged diff, keep commits focused, and obey the privacy exclusions. Do not force-push or rewrite shared history. Do not push directly to `main` without explicit approval.
-- **Carry approvals forward.** Explicit approval of an end-to-end plan covers its stated implementation, tests, merges, deployments, migrations and installations within the agreed scope, budget and conditions. Complete those approved steps without asking again. Implementation-only approval does not add unapproved release actions. Ask only when approval is genuinely missing or the scope, cost, data risk or destructive impact materially changes. Approval does not waive the safety and review checks below.
-- Test in proportion to the change, including effects on working features, saved data, privacy, compatibility and external services. Documentation-only changes do not require an app rebuild. Report failures, skipped checks and unverified behavior honestly.
-- Obtain independent review for significant changes before declaring them ready to merge or release, especially saving/recovery, account access, data handling, schemas, AI behavior or external services. This authorizes a narrowly scoped read-only reviewer agent; otherwise use one agent. Address findings and report their disposition. If independent review is unavailable, keep that gate pending rather than calling self-review independent.
-- Preserve existing backup, rollback and exact-scope, action-time permanent-deletion safeguards. Never erase or relabel saved work to simplify a release or make a check pass.
-- For phone updates, preserve the existing app identity/data and follow the [device-update policy](docs/DEVICE_UPDATE_POLICY.md) and [low-friction handoff](docs/VERIFICATION.md#device-installation-and-test-handoff). Verify technical preflight and idle state, disclose unknown unsynced/local-only coverage, give advance notice, and combine physical checks into one focused test. Reuse current readiness and approvals; do not repeat confirmation rituals or create phone-to-Mac app-data copies. Testing alone does not authorize additional release actions.
-- After a merge, remove finished branches/worktrees only after checking for unique changes, unsaved/private files and active chats. Keep and report anything uncertain.
-- Report the result concisely: branch/PR/commit, what changed, verification/review, material risks and remaining gates. Distinguish local tests, hosted checks, deployed services, installed builds and physical acceptance; one does not prove the others.
+- Preserve unrelated work and private files. Reuse the same task branch/worktree for related follow-ups. The owner authorizes committing and pushing verified task-branch changes and updating their PR; direct pushes to `main`, force-pushes and shared-history rewrites are not covered.
+- Carry explicit approvals forward through the stated steps, scope, budget and conditions without asking again. Implementation-only approval does not authorize a merge, production deployment, database migration or phone installation. Ask only for missing approval or a material change in scope, cost, data risk or destructive impact.
+- Significant changes require independent review before merge or release, especially saving/recovery, account access, data handling, schemas, AI behavior and external services. A narrowly scoped read-only reviewer agent is authorized for this purpose; otherwise use one agent. Report any unresolved finding or unavailable review.
+- Preserve existing backup, rollback and exact-scope, action-time permanent-deletion safeguards. Never erase or relabel saved work to simplify delivery. Before removing a finished branch/worktree, check unique work, private files and active chats; retain anything uncertain.
+- Phone updates must preserve the existing app identity/data and follow the [device-update policy](docs/DEVICE_UPDATE_POLICY.md) and [low-friction handoff](docs/VERIFICATION.md#device-installation-and-test-handoff). Give advance notice, verify idle state and data-coverage risks, reuse current readiness/approval, and do not create phone-to-Mac app-data copies.
 
-## Voice constraint
+## Replies to the owner
 
-- Use the existing GPT voice for every spoken response, including exact journal readback. The owner explicitly rejected and reverted the iPhone/system reader. Never add `AVSpeechSynthesizer`, Apple/iPhone speech voices or an automatic system-voice fallback. Only a new explicit owner decision may reverse this constraint. Preserve the current conversational style and selected GPT voice.
-
-## Mandatory: interpreting the owner's messages
-
-For every owner message, read and apply the [User prompt guide](docs/USER_PROMPT_GUIDE.md) before deciding how to respond or act. Give every message a quick interpretation; complete the relevant investigation before any edits. Explain the intended approach in simple, nontechnical English. Reread the guide after context compaction before continuing work.
-
-When replying to the owner, use everyday words and avoid technical terms. Follow the [Codex response guide](docs/CODEX_RESPONSE_GUIDE.md).
+Use the single [plain-English response guide](docs/USER_PROMPT_GUIDE.md) for this project's chats. Product behavior, including the voice requirement, belongs in [Requirements](REQUIREMENTS.md).
 
 ## Read only what the task needs
 
 | Document | When to read |
 | --- | --- |
-| [User prompt guide](docs/USER_PROMPT_GUIDE.md) | Mandatory for every owner message; investigate before edits and reread after context compaction. |
+| [Plain-English response guide](docs/USER_PROMPT_GUIDE.md) | Communication guidance for this project’s chats. |
 | [Engineering principles](ENGINEERING_PRINCIPLES.md) | Engineering philosophy for every task and after context compaction. |
 | [README.md](README.md) | Opening/building the project or orienting a new session. |
 | [REQUIREMENTS.md](REQUIREMENTS.md) | Before changing user-visible behavior, data handling or constraints. |
