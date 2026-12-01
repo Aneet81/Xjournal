@@ -165,6 +165,8 @@ Candidate branch `cleanup/remove-google-sheets` removes the native Sheets queue/
 
 ## Device installation and test handoff
 
+The owner-approved unified Release build68 is installed in place from merged main `f11ce00`. Candidate privacy/signature/service/profile checks and independent installed-build metadata pass; physical acceptance and current cloud acknowledgment remain separate. [Installation record and remaining combined test](STATUS.md#unified-phone-build-68-installation).
+
 The owner requested removal of the repeated “ready → closed → open normally → entries visible → start test” conversation loop. Installation still preserves app identity and data; reducing manual handoffs does not turn an unobserved check into a pass.
 
 - Prepare and verify the candidate before asking for phone readiness. Once an in-place update is authorized, use one readiness request only if active Talk/saving or device access requires the owner's action. A current closed/connected/unlocked confirmation remains sufficient for that installation; tools recheck actual state without another confirmation ritual.
