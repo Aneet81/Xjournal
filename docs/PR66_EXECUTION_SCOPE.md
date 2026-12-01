@@ -22,10 +22,10 @@ Apply only the following reviewed files, once, to the existing Supabase project.
 
 | File in supabase/migrations | Purpose | SHA-256 |
 | --- | --- | --- |
-| `20261128233754_unified_workflow_recovery.sql` | Preserve pending local recovery, adopt existing completed work and fence known-safe retries | `db2d530c5abf1646d4bfa140954eec72d4c76290d7290087cc466d98d871f06e` |
-| `20261129002920_shared_text_request_admission.sql` | Shared consent/session-bound text admission, retaining existing leases | `e1c678a06a24a2bb229442acc34312d38e61bd663bc0806c7dc7418cca7a624a` |
-| `20261129014040_durable_journal_services.sql` | Private durable work queue, call/controller records and service authority; new admission defaults OFF | `39370f14791a785f4194397ebd4518ae0fb3f67b3a674590870e36c763094b42` |
-| `20261129173708_shared_voice_allowances.sql` | Enforce600 seconds/account and18,000 shared per UTC day, reservations/deadlines/settlement and uncertain-usage holds | `ba29e43ce9749f9d3934f45fd70842224ef335f04f79ba3fc85291ac89d78d24` |
+| `20261130015925_unified_workflow_recovery.sql` | Preserve pending local recovery, adopt existing completed work and fence known-safe retries | `db2d530c5abf1646d4bfa140954eec72d4c76290d7290087cc466d98d871f06e` |
+| `20261130015934_shared_text_request_admission.sql` | Shared consent/session-bound text admission, retaining existing leases | `e1c678a06a24a2bb229442acc34312d38e61bd663bc0806c7dc7418cca7a624a` |
+| `20261130015944_durable_journal_services.sql` | Private durable work queue, call/controller records and service authority; new admission defaults OFF | `39370f14791a785f4194397ebd4518ae0fb3f67b3a674590870e36c763094b42` |
+| `20261130015955_shared_voice_allowances.sql` | Enforce600 seconds/account and18,000 shared per UTC day, reservations/deadlines/settlement and uncertain-usage holds | `ba29e43ce9749f9d3934f45fd70842224ef335f04f79ba3fc85291ac89d78d24` |
 
 No journal text rewrite, receipt deletion, consent regrant, account switch or down-migration is included. Preserve both existing cron IDs/schedules and worker bundles; do not pause them by default. Stop if dependency/lock preflight shows they require a pause; a concrete pause/resume change must then be added to the approved manifest. Existing scheduled work may continue to incur its ordinary costs; this is not new test authorization.
 

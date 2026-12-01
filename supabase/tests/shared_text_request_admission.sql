@@ -34,7 +34,7 @@ do $$declare token uuid; consent uuid;begin
  if public.journal_ai_request_current('abababab-abab-4bab-8bab-abababababab','cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd',consent,token) then raise exception 'Replaced consent stayed current';end if;
  perform public.release_journal_ai_request('abababab-abab-4bab-8bab-abababababab',token);
 end $$;
-insert into journal_internal.account_deletions(user_id) values('abababab-abab-4bab-8bab-abababababab');
+insert into journal_internal.account_deletions(user_id,request_id) values('abababab-abab-4bab-8bab-abababababab',gen_random_uuid());
 set local role service_role;
 do $$begin
  if public.acquire_journal_ai_request('abababab-abab-4bab-8bab-abababababab','cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd',(select ai_consent_id from public.hwmt_backend_settings where user_id='abababab-abab-4bab-8bab-abababababab')) is not null then raise exception 'Deleting account admitted';end if;

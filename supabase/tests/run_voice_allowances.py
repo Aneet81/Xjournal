@@ -33,8 +33,8 @@ try:
  sql("create role anon;create role authenticated;create role service_role bypassrls;create schema extensions;create schema auth;create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id),not_after timestamptz);create function auth.uid() returns uuid language sql stable as $$select (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid$$;create function auth.jwt() returns jsonb language sql stable as $$select nullif(current_setting('request.jwt.claims',true),'')::jsonb$$;grant usage on schema auth,public to anon,authenticated,service_role;")
  for file in sorted((root/'supabase/migrations').glob('*.sql')):
   if file.name.endswith('_journal_embedding_pipeline.sql'):
-   # Existing hosted privacy baseline is not tracked in the migration directory. Empty shapes only.
-   sql("create table journal_internal.account_deletions(user_id uuid primary key);create table journal_internal.day_deletions(user_id uuid,day_key date,deleted boolean,generation bigint,request_id uuid,primary key(user_id,day_key));grant select on journal_internal.account_deletions,journal_internal.day_deletions to service_role;")
+   # Keep this focused gate independent of vector; tracked privacy migrations
+   # already create the real deletion tables and their constraints.
    continue
   sql('begin;'+file.read_text()+';commit;')
  print('PASS voice-policy migration chain (embedding extension excluded)')
