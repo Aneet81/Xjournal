@@ -4,6 +4,14 @@
 
 **SELF TALK** is a journal for multiple people, each with their own account and private journal. Make the real day legible through optional journaling and careful reflection of Health, Wealth, Mood and Time. Keep friction, words, buttons and dependencies low. This file owns current intent; [Architecture](docs/ARCHITECTURE.md) describes implementation and [Status](docs/STATUS.md) records gaps. Historical requests remain in [History](docs/history/README.md).
 
+## Task prerequisites
+
+The following guidance is also kept in [PREREQUISITE.md](PREREQUISITE.md) for the next chat.
+
+Make prerequisite checking part of every new task and next step. Before starting work in a chat, know what the work needs, what we currently have, and what must be true for the requested outcome to work. Inspect the relevant current code, records, settings and existing work rather than assuming a proposed or unfinished feature exists. Identify missing dependencies, access permissions, data collection, privacy protections and approvals where relevant; distinguish verified facts from unknowns. Use focused investigation to resolve those unknowns before recommending or executing work that depends on them, explain any remaining prerequisite plainly, and ask only for genuinely missing decisions. This is an engineering responsibility, not a new repeated approval ritual.
+
+**Example — the dashboard mistake:** The owner wanted an admin view of all users’ signups, last activity, time in the app and Talk time, but Codex treated a dashboard of the owner's own saved records as satisfying that request. When discussing reuse of the dashboard and PR50, Codex did not first establish whether admin access had been defined and configured or whether the necessary activity information was collected. The owner caught this by asking whether the unified app had any defined admin role, then pointed out that these prerequisites should have been checked before proposing the next work. The correct approach is to clarify the all-users admin purpose, inspect existing dashboard and PR50 work, verify current admin authorization and available measurements, and identify missing tracking and privacy protections before planning dependent implementation. This correction is why the prerequisite check applies to every task, rather than relying on the owner to discover missing foundations.
+
 ## Accounts and privacy
 
 All accounts use the same maintained workflows. Remove owner/test/daily admission modes and account-specific implementations; a future roles/permissions system is separate work. Preserve user ownership, consent, local-only choices and recovery. Compatibility readers and temporary draining of already-saved jobs preserve data rather than introducing alternative product modes.
