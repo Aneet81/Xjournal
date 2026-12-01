@@ -8,7 +8,7 @@ const session='33333333-3333-4333-8333-333333333333',consent='44444444-4444-4444
 const controller='55555555-5555-4555-8555-555555555555',claim='66666666-6666-4666-8666-666666666666'
 const body={model:'gpt-6-luna',store:false,instructions:'Synthetic only',input:'Original synthetic words',text:{format:{type:'json_schema',strict:true,name:'full_session_journal',schema:{type:'object'}}}}
 const work={user_id:owner,id:'a'.repeat(64),claim,operation:'organization',body}
-function workFixture({failRead=false,knownRejection=false,loseSave=false,precommitFailures=0}={}) {
+function workFixture({failRead=false,knownRejection=false,httpStatus,loseSave=false,precommitFailures=0}={}) {
  let state='queued',paid=0,finish=[];let release
  const waiting=new Promise(resolve=>release=resolve)
  const rpc=async(name,p)=>{
@@ -29,6 +29,7 @@ function workFixture({failRead=false,knownRejection=false,loseSave=false,precomm
   fetcher:async(url,init)=>{
    assert.equal(state,'dispatching');assert.equal(url,'https://api.openai.com/v1/responses');assert.equal(init.headers['X-Client-Request-Id'],work.id);paid++
    await waiting
+   if(httpStatus)return new Response('{}',{status:httpStatus})
    if(knownRejection)return new Response('{}',{status:429})
    if(failRead)return new Response(new ReadableStream({pull(c){c.error(Error('Synthetic body loss'))}}))
    return Response.json({id:'saved',status:'completed',output:[]})
@@ -45,6 +46,14 @@ test('unknown body failure stays held while a definite rejection is retryable',a
  for(const [options,expected] of [[{failRead:true},'unknown'],[{knownRejection:true},'rejected']]){
   const f=workFixture(options);f.release()
   assert.equal((await runWork({...f,key:'synthetic'})).state,expected);assert.equal(f.paid,1);assert.equal(f.finish.at(-1),expected)
+ }
+})
+test('provider server and timeout errors stay held without a second paid dispatch',async()=>{
+ for(const httpStatus of [408,500,502,503,504]){
+  const f=workFixture({httpStatus});f.release()
+  assert.equal((await runWork({...f,key:'synthetic'})).state,'unknown')
+  assert.equal((await runWork({...f,key:'synthetic'})).state,'idle')
+  assert.deepEqual(f.finish,['unknown']);assert.equal(f.paid,1)
  }
 })
 test('lost durable completion acknowledgment cannot overwrite a saved result with unknown',async()=>{

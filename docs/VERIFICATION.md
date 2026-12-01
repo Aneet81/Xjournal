@@ -4,6 +4,18 @@
 
 Read [Status](STATUS.md) before repeating tests or treating an old incident as active. Read [Architecture](ARCHITECTURE.md) to target the changed feature. Compilation, simulated tests, installation, phone behavior and cloud receipt are distinct proof levels.
 
+## Long-duration diagnosis and retry safety
+
+The owner approved investigation/implementation and increased the test spending ceiling to$3. Inspection of the exact synthetic six-second result established an ordinary output string saying it could not fit all16000integers; the former schema allowed any string, so prompt verbosity did not enforce a long response. The125-second saved request did not time out. This is a test-design problem, not evidence of a150-second application timeout.
+
+An initial full literal enum fixture produced rejected hosted work `29a001e4-e4a4-4910-b099-1c19725b565e`. Its exact HTTP status was not retained by the old worker. An isolated fixed-project synthetic provider diagnostic then returnedHTTP500/server_error in2.3seconds, requestreceipt `req_da2d7acc9a8141fb801de46b3194b19b`, no response ID/usage. This reproduces a provider failure for that large-enum strategy, not proof of the hosted request's exact cause. A separate16-token schema diagnostic returned200/incomplete with53,085input/16output tokens, including53,082cache-write tokens; schema acceptance alone did not establish full-output success. No test record was requeued or deleted.
+
+Source `work-runner.mjs` previously classified every non2xx as rejected, making an explicit identical submit eligible for dispatch again. HTTP5xx/408 cannot establish whether inference already ran. The small follow-up fix now finishes those outcomes as unknown, retaining the existing SQL no-replay fence; definite4xx behavior is unchanged. New408/500/502/503/504 regression coverage requires one dispatch only and a held outcome. Focused17passes, full Node82passes/one opt-in skip, fixture2passes; independent read-only review found no blocker. This new runtime fix is **not deployed** and requires separate concrete production approval before activation/merge; no schema or data rewrite is needed.
+
+The final fixture instead uses a compact existing organization request/schema requiring exactly28,000 single-digit array values, bounded at65,536output tokens. Content, provider completion and elapsed time after observed dispatch are checked separately. No giant enum, runtime mode, fake wait or new model/endpoint is introduced. The array is synthetic transport evidence, not the native journal decoder/apply contract. [Official schema support and limits](https://developers.openai.com/api/docs/guides/structured-outputs).
+
+The current guarded live compact-fixture result remains pending. It reuses the same original test deadline13:11:19.810242UTC; closing/reopening admission does not reset it. Public activation/merge remain held until results and the newly found runtime fix's deployment gate are resolved.
+
 ## Shutdown fix and completed-text acceptance
 
 December1 approved follow-up: both Railway services deployed exact source `1585711ed0fd13b718a90a806775f6a2ccf42ab6`; primary deployment `dd9e824f-2663-4dfe-94e5-42a323e2eaf3` healthy12:43:16UTC, watchdog `06f4fdb7-d7a0-4041-9c2c-ff8ace83a4b5` healthy12:43:21UTC. Runtime primary `journal-service.mjs` SHA256 `303f89c9bb6bdd96b5b8eede8215010efde5a846c1806af81968f4ace6c8c418` matches reviewed source. Resources, regions, database schema and secrets are unchanged. Vercel saved/toasted the existing custom ignore rule extended to skip both main and codex/unified-implementation; other branch/admin-diff behavior is retained. The dashboard is not published by this rollout.

@@ -27,7 +27,13 @@ export async function runWork({rpc,key,fetcher=fetch,timeoutMs=600_000,renewMs=1
   },renewMs)
   const r=await fetcher('https://api.openai.com/v1/responses',{method:'POST',redirect:'error',signal:controller.signal,
    headers:{...openAIHeaders(key),'Content-Type':'application/json','X-Client-Request-Id':w.id},body:JSON.stringify(body)})
-  if(!r.ok){await r.body?.cancel().catch(()=>{});await finish('rejected');return {state:'rejected'}}
+  if(!r.ok){
+   await r.body?.cancel().catch(()=>{})
+   // Server/timeout failures do not establish that inference never ran. Keep
+   // their paid outcome held rather than making an identical submit retry it.
+   const state=r.status>=500||r.status===408?'unknown':'rejected'
+   await finish(state);return {state}
+  }
   // Read failure is uncertain; a fully received invalid response is a known rejection.
   const bytes=await readBounded(r.body,controller.signal,4*1024*1024)
   let answer
