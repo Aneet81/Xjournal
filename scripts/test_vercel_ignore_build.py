@@ -1,4 +1,5 @@
 import os
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -46,9 +47,9 @@ class VercelIgnoreTests(unittest.TestCase):
         self.assertIn(result.returncode, (0, 1), result.stderr)
         return result.returncode
 
-    def test_new_documentation_branch_skips_without_previous_deployment(self):
+    def test_first_preview_builds_without_previous_deployment(self):
         self.commit('notes.md', 'documentation')
-        self.assertEqual(self.run_rule(), 0)
+        self.assertEqual(self.run_rule(), 1)
 
     def test_new_branch_compares_all_changes_not_only_last_commit(self):
         self.commit('admin/app.js', 'changed')
@@ -68,12 +69,12 @@ class VercelIgnoreTests(unittest.TestCase):
         self.assertEqual(self.run_rule(self.base, branch='main'), 0)
         self.assertEqual(self.run_rule(self.base, branch='codex/unified-implementation'), 0)
 
-    def test_unavailable_history_skips_instead_of_error_or_publication(self):
+    def test_unavailable_history_builds_preview_instead_of_skipping(self):
         self.git('update-ref', '-d', 'refs/remotes/origin/main')
         self.commit('notes.md', 'documentation')
-        self.assertEqual(self.run_rule(), 0)
+        self.assertEqual(self.run_rule(), 1)
 
-    def test_shallow_new_branch_restores_ancestry_from_local_origin(self):
+    def test_shallow_new_branch_builds_without_remote_credentials(self):
         self.git('update-ref', '-d', 'refs/remotes/origin/main')
         self.commit('admin/app.js', 'changed')
         for i in range(12):
@@ -82,6 +83,7 @@ class VercelIgnoreTests(unittest.TestCase):
         subprocess.run(['git', 'clone', '-q', '--depth=2', '--single-branch', '--branch=feature',
                         self.repo.as_uri(), str(clone)], check=True)
         self.repo = clone
+        self.git('remote', 'remove', 'origin')
         self.assertEqual(self.run_rule(dashboard=True), 1)
 
     def test_older_branch_without_script_skips_and_command_fits_setting(self):
@@ -91,9 +93,22 @@ class VercelIgnoreTests(unittest.TestCase):
         self.assertEqual(self.run_rule(dashboard=True), 0)
         self.assertEqual(self.run_rule(environment='production', dashboard=True), 0)
 
+    def test_hosting_configuration_change_builds(self):
+        self.commit('vercel.json', '{}')
+        self.assertEqual(self.run_rule(self.base), 1)
+
+    def test_root_hosting_publishes_only_dashboard_with_existing_headers(self):
+        root = SCRIPT.parent.parent
+        config = json.loads((root / 'vercel.json').read_text())
+        existing = json.loads((root / 'admin/vercel.json').read_text())
+        self.assertEqual(config['outputDirectory'], 'admin')
+        self.assertEqual(config['headers'], existing['headers'])
+        self.assertEqual(config['installCommand'], '')
+        self.assertEqual(config['buildCommand'], '')
+
     def test_exact_dashboard_form_keeps_new_branch_and_production_behavior(self):
         self.commit('notes.md', 'documentation')
-        self.assertEqual(self.run_rule(dashboard=True), 0)
+        self.assertEqual(self.run_rule(dashboard=True), 1)
         self.commit('admin/app.js', 'changed')
         self.assertEqual(self.run_rule(dashboard=True), 1)
         self.assertEqual(self.run_rule(environment='production', dashboard=True), 0)

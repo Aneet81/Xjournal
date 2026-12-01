@@ -8,7 +8,7 @@ The owner cancelled demo recording cleanup and closed PR #37. This is intentiona
 
 ## Current delivery baseline
 
-Vercel branch-check repair is published in [PR69](https://github.com/Aneet81/Xjournal/pull/69). New branches previously failed before building because the previous deployment SHA was empty. The live replacement passes the fresh branch check by safely skipping when hosted comparison history is unavailable. Production dashboard publication stays held; hosted admin-preview comparison remains unverified. Eight local tests and independent review pass. See [build gate](VERCEL_BUILD_GATE.md) for behavior and verification limits. This changes no phone or AI backend.
+Vercel branch-check follow-up in [PR69](https://github.com/Aneet81/Xjournal/pull/69) now builds previews when a previous deployment commit is unavailable, rather than disguising unknown history as an unchanged site. The root hosting config publishes only `admin/` with existing security headers. Production stays held. Ten local tests pass; actual preview verification and independent review of the follow-up are pending. See [build gate](VERCEL_BUILD_GATE.md). This changes no phone or AI backend.
 
 HWMT PR55 merged as `aa8817d` and PR53 as `6414f58` after explicit owner approval. Main `6414f58` exactly matches combined tested head `08aaa24` and retains both original PR histories. Worker22 remains deployed unchanged; travel source is merged but not installed. See [approved integration](#approved-hwmt-integration) and [backend rollout](#hwmt-fairness-and-long-input-rollout); older records below are historical.
 
