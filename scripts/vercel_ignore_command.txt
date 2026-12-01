@@ -1,0 +1,1 @@
+case "$VERCEL_ENV:$VERCEL_GIT_COMMIT_REF" in production:*|*:main|*:codex/unified-implementation) exit 0;; esac; if [ -f scripts/vercel_ignore_build.sh ]; then sh scripts/vercel_ignore_build.sh; else exit 0; fi

@@ -8,6 +8,8 @@ The owner cancelled demo recording cleanup and closed PR #37. This is intentiona
 
 ## Current delivery baseline
 
+Vercel branch-check repair is being verified in [PR69](https://github.com/Aneet81/Xjournal/pull/69). New branches previously failed before building because the previous deployment SHA was empty. The replacement preserves the production dashboard hold; see [build gate](VERCEL_BUILD_GATE.md) for behavior and verification limits. This changes no phone or AI backend.
+
 HWMT PR55 merged as `aa8817d` and PR53 as `6414f58` after explicit owner approval. Main `6414f58` exactly matches combined tested head `08aaa24` and retains both original PR histories. Worker22 remains deployed unchanged; travel source is merged but not installed. See [approved integration](#approved-hwmt-integration) and [backend rollout](#hwmt-fairness-and-long-input-rollout); older records below are historical.
 
 [PR #30](https://github.com/Aneet81/Xjournal/pull/30) merged as `41cf382` on November 16. [PR #31](https://github.com/Aneet81/Xjournal/pull/31) (reviewed head `70807c3`) merged as `05246a5`. PR #29 merged as `a4b6435` with the same source tree as `c513626`. PR #28 integrated the voice/typed stack, and #17–#21 and #26–#27 were closed or superseded. The work from #4 and #5 landed through #11. The prompt guide (#32), documentation audit (#33), storage instruction cleanup (#34), and Codex response guide (#35) subsequently merged. This section owns current integration and delivery status. Record the exact reviewed source with test evidence in its owning document.
