@@ -71,3 +71,9 @@ The RPC SQL under `sql/` passed real isolated PostgreSQL/Auth/PostgREST lifecycl
 
 
 The synthetic hosted-duration fixture lives in `scripts/hosted_long_request_fixture.mjs`, outside runtime imports. Run `node --test ../../scripts/test_hosted_long_request_fixture.mjs` from this directory. It requires a compact schema with exactly28,000 one-digit array values, rejecting short explanatory text and truncation before judging dispatched duration. It supplies no credentials, admission bypass, production selector, fake delay or automatic paid runner. Live execution still requires the normal confirmed synthetic account/consent, common admission, independent bounded shutoff and explicit paid-test approval; generic response transport does not prove native journal decoding/apply acceptance.
+
+## Isolated Responses voice pilot
+
+The shared service retains ordinary client-delegation behavior. Only a trusted optional primary-service `JOURNAL_RESPONSES_PILOT` JSON setting plus a matching native pilot request selects Responses with exactly `get_day`. The setting binds `owner`, `sessionID`, `talkID`, `timeZone` and absolute `expiresAt`; absent/empty values leave the pilot disabled. Never put this setting on the watchdog or replace existing login, secrets, admission or call supervision. The Debug Simulator fixture cannot opt in on Release/device builds. No separate Responses HTTP request, service or stored tool history is introduced.
+
+The approved single call is complete and the setting is empty. More paid calls/activation require a new bounded scope; the remaining voice acceptance is not a backend-startup task. [Current delivery](../../docs/STATUS.md#responses-voice-pilot-preparation), [exact scope/rollback](../../docs/RESPONSES_VOICE_PILOT.md), and [hosted evidence/limits](../../docs/VERIFICATION.md#responses-voice-pilot-hosted-result).

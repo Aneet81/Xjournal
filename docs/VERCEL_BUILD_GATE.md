@@ -26,4 +26,4 @@ Subsequent hosted comparison is also verified: documentation-only commit `3cce94
 
 ## Responses pilot branch hold
 
-The local pilot candidate adds `codex/responses-sideband-foundation` to both leading skip guards. Eleven local tests verify this branch skips even with no baseline or changed hosting files. This is not proof the hosted Ignored Build Step uses the new guard. Before any push, read back the current command/root and, only under explicit approval if required, set the exact tracked command; retain all production/main holds. [Concrete bounded publication scope](RESPONSES_VOICE_PILOT.md#exact-hosted-scope-needing-approval).
+The local pilot candidate adds `codex/responses-sideband-foundation` to both leading skip guards. Eleven local tests verify this branch skips even with no baseline or changed hosting files. Hosted readback now confirms the Ignored Build Step delegates to this script, so no hosted setting change was needed. The actual pilot preview was canceled by Ignored Build Step; production/main holds remain. Future publication must preserve this guard. [Concrete bounded publication scope](RESPONSES_VOICE_PILOT.md#approved-hosted-scope).
