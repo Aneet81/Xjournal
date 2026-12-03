@@ -8,7 +8,7 @@ The owner cancelled demo recording cleanup and closed PR #37. This is intentiona
 
 ## Current delivery baseline
 
-The [Responses sideband foundation](#responses-sideband-foundation) is a local inactive candidate. It is not a backend activation or a replacement for current client delegation.
+The [Responses sideband foundation](#responses-sideband-foundation) and [single get_day tool](#responses-get_day-local-stage) are local inactive candidates. They are not a backend activation or a replacement for current client delegation.
 
 Vercel branch-check follow-up in [PR69](https://github.com/Aneet81/Xjournal/pull/69) now builds previews when a previous deployment commit is unavailable, rather than disguising unknown history as an unchanged site. The root hosting config publishes only `admin/` with existing security headers. Production stays held. Ten local tests and dashboard admission regression pass. Corrected commit `43d798f` produced a Ready preview; its login page and six HTTP200 browser resources/security headers are verified. The next docs-only push also completed a real unchanged-files comparison and skipped correctly. Independent GitHub review found one P2 stale recovery instruction, corrected in `25ac30f`; current exact-head review/check disposition is recorded in PR69. Real signed-in preview use remains unverified. See [build gate](VERCEL_BUILD_GATE.md). This changes no phone or AI backend.
 
@@ -31,6 +31,14 @@ Stage two implements trusted Responses configuration and server-side custom-func
 Final local evidence:99 Node passes/two pre-existing opt-in skips,37 Edge/auth/setup passes, ten documentation passes and zero documentation-check errors. Independent read-only review found and verified fixes for overlap, replay, bounded waiting and invalid-option socket cleanup; final disposition has no remaining confirmed blocker. These are local synthetic protocol/regression results, not proof of live Responses tool execution or spoken journal answers.
 
 This candidate has no deployment, production configuration change, migration, paid provider call or phone installation/acceptance. Real provider tool execution, date resolution, journal isolation against actual reads and grounded speech remain later-stage gates. Publication must respect the no-deploy instruction: a new task-branch push can trigger the existing Vercel preview when no comparison baseline exists, so do not publish this branch without resolving that side effect.
+
+## Responses get_day local stage
+
+Stage three adds exactly one tool, `get_day`, through the inactive stage-two Responses/sideband path. The model supplies only one valid ISO date; Railway supplies the authenticated call binding. The read returns only the saved daily journal record's agreed fields, with explicit missing/blank/denied/failed/oversized outcomes and unknown phone freshness. No topic/month/transcript/findings tool, journal writer, local fallback, new table or persistent tool history is added. [Contract and narrow SQL rationale](SUPABASE.md#inactive-live-get_day-reader); [integration and proof](VERIFICATION.md#responses-get_day-local-stage).
+
+Final local checks pass:10 real-PostgreSQL/sideband integration tests, the existing shared-text/durable-service/voice-allowance SQL regressions,102 ordinary backend tests, ten documentation tests and zero documentation errors. The ordinary Node run skips its three opt-in checks; the new get_day database check is explicitly run separately, while the older disposable-service and Railway IaC SDK checks remain skipped. Independent review's call-lock finding is fixed; final source disposition has no remaining confirmed blocker. This does not establish live provider or spoken-answer acceptance.
+
+The additive reader migration is prepared and tested locally, not applied to production. Production startup never enables the new factory; login/WebRTC setup, opening, watchdog, call protection, phone saving/sync/recovery and hosted configuration remain unchanged. Publication remains held because a task-branch push can trigger a Vercel preview. No deployment, phone installation, hosted test or paid API request occurs in this stage. Stage four still needs separately approved isolated activation/deployment/migration and a priced live-voice test, trusted timezone/date context, actual provider acceptance and grounded speech evidence.
 
 ## Verified-email enrollment
 
