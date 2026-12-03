@@ -7,6 +7,8 @@ The structure below includes the workflow ownership changes from November 16. Se
 
 ## System context and dependency direction
 
+The inactive [Responses sideband foundation](DURABLE_JOURNAL_SERVICES.md#responses-delegation-foundation-inactive) extends the existing Node call supervisor through a trusted constructor dependency. Its production entry point leaves client delegation and lifecycle-only sideband handling unchanged. Synthetic tests exercise bounded server-side function execution/result continuation; no journal retrieval, database change, native behavior change or deployed activation is included. [Delivery evidence](STATUS.md#responses-sideband-foundation).
+
 This is a local-first native application with supporting services. The Swift files below are responsibility boundaries within one app module, not separately enforced packages. `JournalAppRuntime`, owned by `MirrorJournalApp`, is the composition/lifecycle root; SwiftData models and durable recovery files are shared by coordinators. UI, orchestration and storage are therefore not fully independent layers. No framework migration is implied by this map.
 
 ```mermaid

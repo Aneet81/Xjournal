@@ -3,7 +3,7 @@ import {openAIHeaders} from '../../supabase/functions/_shared/openai-project.mjs
 import {readBounded} from '../../supabase/functions/_shared/http.mjs'
 
 const sdp=value=>typeof value==='string'&&/^v=0\r?\n/.test(value)&&/^m=audio [1-9]\d* /m.test(value)&&!value.includes('\0')
-export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID(),kind='supervisor',hostGroup,closeMs=15000,deadlineClock={now:Date.now,setTimeout,clearTimeout}}) {
+export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID(),kind='supervisor',hostGroup,closeMs=15000,deadlineClock={now:Date.now,setTimeout,clearTimeout},responsesBackend}={}) {
  const active=new Map();let draining=false,pending=0
  const identity=c=>({p_owner:c.user_id,p_talk:c.talk_id,p_claim:c.claim})
  const update=(c,action,extra={})=>rpc('update_journal_call',{...identity(c),p_action:action,...extra})
@@ -37,6 +37,7 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
    if(!confirmed&&!disposed)void close()
   })()}
   const close=()=>disposed?Promise.resolve(confirmed):closing??=(async()=>{
+   peer.stopResponses?.()
    if(terminal){await persistTerminal()}
    await update(c,'closing').catch(()=>false)
    let retry
@@ -68,6 +69,7 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
  }
  async function prepareSetup({grant,talkID,payload,clientLease=false}) {
   if(draining||kind!=='supervisor')throw Error('Call admission paused')
+  if(responsesBackend)payload=responsesBackend.configure(payload)
   const c=await rpc('begin_journal_call',{p_owner:grant.owner,p_talk:talkID,p_session:grant.sessionID,p_consent:grant.consentID,
    p_controller:id,p_hash:createHash('sha256').update(JSON.stringify(payload)).digest('hex'),p_client_lease:clientLease})
   if(!c)throw Error('Call identity already reserved')
@@ -85,9 +87,16 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
    if(typeof provider!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(provider))throw Error('Unknown provider call')
    known={...c,provider_id:provider}
    if(await update(c,'provider',{p_provider:provider})!==true)throw Error('Call state unavailable')
-   const peer=await attach(provider,key)
+   const options=responsesBackend?.attachOptions({owner:c.user_id,talkID:c.talk_id,sessionID:c.session_id,
+    consentID:c.consent_id,providerID:provider,claim:c.claim},async()=>{
+     if(draining)return false
+     const state=await rpc('journal_call_state',identity(c))
+     return state?.valid===true&&state.state==='open'
+    })
+   const peer=await attach(provider,key,options)
    tracking=monitor(known,peer)
    if(draining||answer.transport?.type!=='webrtc'||!sdp(answer.transport.sdp)||await update(c,'open')!==true)throw Error('Call control unavailable')
+   peer.activateResponses?.()
    return {session:{id:provider},transport:answer.transport,supervised:true}
   }catch{
    if(known){

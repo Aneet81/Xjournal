@@ -8,6 +8,8 @@ The owner cancelled demo recording cleanup and closed PR #37. This is intentiona
 
 ## Current delivery baseline
 
+The [Responses sideband foundation](#responses-sideband-foundation) is a local inactive candidate. It is not a backend activation or a replacement for current client delegation.
+
 Vercel branch-check follow-up in [PR69](https://github.com/Aneet81/Xjournal/pull/69) now builds previews when a previous deployment commit is unavailable, rather than disguising unknown history as an unchanged site. The root hosting config publishes only `admin/` with existing security headers. Production stays held. Ten local tests and dashboard admission regression pass. Corrected commit `43d798f` produced a Ready preview; its login page and six HTTP200 browser resources/security headers are verified. The next docs-only push also completed a real unchanged-files comparison and skipped correctly. Independent GitHub review found one P2 stale recovery instruction, corrected in `25ac30f`; current exact-head review/check disposition is recorded in PR69. Real signed-in preview use remains unverified. See [build gate](VERCEL_BUILD_GATE.md). This changes no phone or AI backend.
 
 HWMT PR55 merged as `aa8817d` and PR53 as `6414f58` after explicit owner approval. Main `6414f58` exactly matches combined tested head `08aaa24` and retains both original PR histories. Worker22 remains deployed unchanged; travel source is merged but not installed. See [approved integration](#approved-hwmt-integration) and [backend rollout](#hwmt-fairness-and-long-input-rollout); older records below are historical.
@@ -21,6 +23,14 @@ Owner feedback records build 39 organizing after date recall, a subsequent rough
 Gateway/native consent/account code and release-resource/privacy work are integrated in main. Hosted gateway activation, own-session authority RPC and scheduled-consent handover remain separate release gates; no fresh production settings inspection is claimed. Release credential routing fails closed when its gateway is not configured. [Ordered assessment and concrete proposals](ARCHITECTURE_FOLLOW_UP.md) distinguishes existing tests from unverified integration/deployment coverage.
 
 The owner subsequently confirmed that a Talk and typed text both remained visible after closing and reopening the iPhone app. Build identity and cloud acknowledgment for that observation were not checked.
+
+## Responses sideband foundation
+
+Stage two implements trusted Responses configuration and server-side custom-function handling through the existing Railway sideband. Normal startup supplies no Responses dependency and registers no tools, so current login/WebRTC setup, opening, voice, watchdog, call protection and phone capture/save/sync/recovery retain their existing behavior. No journal reader, `get_day`, SQL function, persistent tool storage, environment switch or native change is added. [Source contract](DURABLE_JOURNAL_SERVICES.md#responses-delegation-foundation-inactive); [local verification and limits](VERIFICATION.md#responses-sideband-foundation).
+
+Final local evidence:99 Node passes/two pre-existing opt-in skips,37 Edge/auth/setup passes, ten documentation passes and zero documentation-check errors. Independent read-only review found and verified fixes for overlap, replay, bounded waiting and invalid-option socket cleanup; final disposition has no remaining confirmed blocker. These are local synthetic protocol/regression results, not proof of live Responses tool execution or spoken journal answers.
+
+This candidate has no deployment, production configuration change, migration, paid provider call or phone installation/acceptance. Real provider tool execution, date resolution, journal isolation against actual reads and grounded speech remain later-stage gates. Publication must respect the no-deploy instruction: a new task-branch push can trigger the existing Vercel preview when no comparison baseline exists, so do not publish this branch without resolving that side effect.
 
 ## Verified-email enrollment
 
