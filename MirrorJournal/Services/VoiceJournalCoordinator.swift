@@ -355,6 +355,7 @@ final class VoiceJournalCoordinator {
         completedWithoutJournalAddition = false
         organizationNeedsRetry = false
         do {
+            try LiveResponsesPilot.checkEnvironment()
             _ = try (AISharingContext.consent ?? AISharingConsent.shared).requirePermission()
             // Full session capture is now the only new-talk workflow; retain an existing upload pause.
             if savesTalks && !turnCapture.enabled { try turnCapture.setCanaryEnabled(true) }
@@ -374,6 +375,13 @@ final class VoiceJournalCoordinator {
             var audioURL: URL?
             if savesTalks {
                 let conversation = VoiceConversation()
+                if let pilot = webRTCSetup?.responsesPilot {
+                    let id = pilot.id
+                    guard try context.fetchCount(FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.id == id })) == 0 else {
+                        throw JournalRecordingError.message("This pilot already has saved work. Keep it for recovery; do not start it again.")
+                    }
+                    conversation.id = id
+                }
                 conversation.isJournalSession = true
                 // A distinct filename identifies captions-only sessions after relaunch.
                 let audioPrefix = webRTCSetup == nil ? "live-" : "webrtc-captions-"

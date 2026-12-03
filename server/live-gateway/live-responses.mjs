@@ -5,7 +5,7 @@ const bytes = value => Buffer.byteLength(value, 'utf8')
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 // Trusted construction only. No environment switch, HTTP parameter, database reader or default tool.
-export function createLiveResponsesBackend({model, instructions, tools = [], maxOutputTokens = 1024}) {
+export function createLiveResponsesBackend({model, instructions, tools = [], maxOutputTokens = 1024, observe = () => {}, maxResponses = 64}) {
   if (!identifier(model) || typeof instructions !== 'string' || !instructions.trim() || bytes(instructions) > 16000 ||
       !Number.isInteger(maxOutputTokens) || maxOutputTokens < 16 || maxOutputTokens > 4096 || !Array.isArray(tools) || tools.length > 8) {
     throw Error('Invalid Responses backend configuration')
@@ -29,14 +29,14 @@ export function createLiveResponsesBackend({model, instructions, tools = [], max
       return {...payload, session: {...payload.session, delegation: structuredClone(delegation)}}
     },
     attachOptions(binding, authorize) {
-      return {responses: {binding: Object.freeze({...binding}), authorize, tools: registry}}
+      return {responses: {binding: Object.freeze({...binding}), authorize, tools: registry, observe, maxResponses}}
     },
   })
 }
 
 // Per-socket bounded state, deliberately not recoverable across disconnect/process loss.
 // Any protocol/transport uncertainty terminates this socket so the existing supervisor closes the call.
-export function createResponsesToolSession({binding, authorize, tools, send, fail, timeoutMs = 15000, maxResponses = 64}) {
+export function createResponsesToolSession({binding, authorize, tools, send, fail, timeoutMs = 15000, maxResponses = 64, observe = () => {}}) {
   if (!object(binding) || !['owner', 'talkID', 'sessionID', 'consentID', 'providerID', 'claim'].every(key => identifier(binding[key])) ||
       typeof authorize !== 'function' || !(tools instanceof Map) || typeof send !== 'function' || typeof fail !== 'function' ||
       !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000 ||
@@ -47,6 +47,11 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
   const responses = new Map(), delegations = new Map(), origins = new Map(), calls = new Map(), pending = new Map()
   const controller = new AbortController()
   let active = false, stopped = false
+  const note = (stage, response, call, status) => {
+    try { observe({stage, providerID:binding.providerID,talkID:binding.talkID,
+      ...(response?{responseID:response.id,delegationID:response.delegation}:{}),...(call?{callID:call.id}:{}),
+      ...(status?{status}: {})}) } catch { /* Diagnostics never control the call. */ }
+  }
   const stop = () => {
     if (stopped) return
     stopped = true; controller.abort()
@@ -69,6 +74,7 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
       for (const call of response.calls.values()) {
         if (!await permitted() || stopped) return
         const tool = tools.get(call.name)
+        note('tool_requested',response,call)
         let output
         if (!tool) output = {status: 'unsupported_tool'}
         else {
@@ -81,15 +87,18 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
           }
         }
         if (!await permitted() || stopped) return
+        note('tool_result',response,call,['found','not_found','access_denied','unavailable','too_large','cancelled','invalid_arguments'].includes(output?.status)?output.status:'other')
         const serialized = JSON.stringify(output)
         if (typeof serialized !== 'string' || bytes(serialized) > 32768) throw Error('Invalid tool output')
         await send({type: 'response.item.create', event_id: randomUUID(),
           item: {type: 'function_call_output', call_id: call.id, output: serialized}})
+        note('tool_result_sent',response,call)
       }
       if (response.calls.size) {
         if (!await permitted() || stopped) return
         response.continuing = true
         await send({type: 'response.create', event_id: randomUUID()})
+        note('continuation_sent',response)
       }
       response.finished = true
       // A successful send is not provider acceptance. Bound the wait for continuation too.
@@ -142,6 +151,7 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
         const response = {id, delegation, calls: new Map(), completed: false, finished: false, running: false}
         response.timer = setTimeout(fatal, timeoutMs)
         responses.set(id, response)
+        note('response_created',response)
         return
       }
       const response = responses.get(id)
@@ -163,6 +173,7 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
         calls.set(item.call_id, {delegation, responseID: id, fingerprint})
         response.calls.set(item.call_id, {id: item.call_id, name: item.name, arguments: item.arguments, fingerprint})
       } else if (e.type === 'response.completed') {
+        note('response_completed',response)
         response.completed = true
         void run(response)
       }

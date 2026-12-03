@@ -14,6 +14,10 @@ A blank committed-local result falls through to authenticated cloud lookup rathe
 
 Talk and native authorized callers share the same authenticated date/session loader. [Versioned response, bounds and pending-state limits](JOURNAL_READING.md).
 
+## Isolated Responses pilot candidate
+
+The local stage-four candidate suppresses native recall and ongoing recent-context injection only for an explicitly selected Debug Simulator pilot, preventing parallel client retrieval. Opening/evidence, audio and caption/save callbacks stay unchanged. Responses interprets spoken dates/corrections with trusted server date and timezone; ambiguous dates require clarification. Only saved cloud daily fields are available, with no claim about unsynced phone records. [Exact plan and approval boundary](RESPONSES_VOICE_PILOT.md); [current delivery](STATUS.md#responses-voice-pilot-preparation).
+
 ## Runtime
 
 The separate inactive [server-side get_day candidate](DURABLE_JOURNAL_SERVICES.md#single-get_day-tool-inactive) reads only the saved daily journal fields and uses Responses delegation through Railway sideband. It does not replace the active native readers described below, add transcripts/findings/topic/month tools or activate any production behavior. [Delivery and limits](STATUS.md#responses-get_day-local-stage).

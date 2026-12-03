@@ -11,7 +11,7 @@ const key = "test-server-only-key"
 
 function setup({ providerEnabled = true, openAIKey = key, userStatus = 200, approved = true,
   grant = active(), refreshedGrant = grant, providerStatus = 201, providerAnswer,
-  claimSetup = async () => true, closeUnarmed = async () => {}, retainSetup, onProvider } = {}) {
+  claimSetup = async () => true, closeUnarmed = async () => {}, retainSetup, onProvider, onSetup } = {}) {
   const calls = []
   const logged = []
   let checks = 0
@@ -38,9 +38,9 @@ function setup({ providerEnabled = true, openAIKey = key, userStatus = 200, appr
       }, { status: providerStatus })
     },
   }
-  config.createSession = async ({payload},signal) => config.fetcher("https://api.openai.com/v1/live/sessions", {
-    method: "POST", redirect: "error", signal, headers: { Authorization: "Bearer " + openAIKey, "Content-Type": "application/json" }, body: JSON.stringify(payload),
-  })
+  config.createSession = async (input,signal) => {onSetup?.(input);return config.fetcher("https://api.openai.com/v1/live/sessions", {
+    method: "POST", redirect: "error", signal, headers: { Authorization: "Bearer " + openAIKey, "Content-Type": "application/json" }, body: JSON.stringify(input.payload),
+  })}
   const handler = createHandler(config)
   const request = (authorization = bearer, offer = JSON.stringify({ sdp, talkID, instructions: "", input: [{ content: [{ text: "" }] }] }), contentType = "application/json", signal) => handler(new Request("http://localhost/call", {
     signal,
@@ -56,6 +56,22 @@ test("signed-out and malformed requests never reach upstream", async () => {
   assert.equal((await request(null)).status, 401)
   assert.equal((await request("Bearer fake")).status, 401)
   assert.equal(calls.length, 0)
+})
+
+test('pilot request is separately validated/forwarded and needs matching server acknowledgement',async()=>{
+  const pilot={version:1,id:talkID,timeZone:'America/New_York'}
+  const offer=p=>JSON.stringify({sdp,talkID,instructions:'Keep opening',input:[{content:[{text:'Keep context'}]}],responsesPilot:p})
+  let forwarded
+  const good=setup({onSetup:v=>forwarded=v,providerAnswer:{supervised:true,session:{id:'live_test'},transport:{type:'webrtc',sdp},responsesPilot:{version:1,id:talkID}}})
+  const answer=await good.request(bearer,offer(pilot));assert.equal(answer.status,201)
+  assert.deepEqual(forwarded.pilot,pilot);assert.equal(forwarded.grant.owner,owner)
+  assert.deepEqual((await answer.json()).responsesPilot,{version:1,id:talkID})
+  const closed=[];const missing=setup({closeUnarmed:async id=>closed.push(id)})
+  assert.equal((await missing.request(bearer,offer(pilot))).status,502);assert.deepEqual(closed,['live_test'])
+  for(const patch of [{version:2},{id:owner},{timeZone:42},{owner}]){
+    const f=setup();assert.equal((await f.request(bearer,offer({...pilot,...patch}))).status,400)
+    assert.equal(f.calls.filter(c=>c.url.includes('api.openai.com')).length,0)
+  }
 })
 
 test("invalid or expired token stops at Supabase Auth", async () => {

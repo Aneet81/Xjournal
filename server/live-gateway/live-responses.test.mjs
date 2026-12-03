@@ -5,6 +5,7 @@ import {WebSocketServer, WebSocket} from 'ws'
 import {createLiveResponsesBackend, createResponsesToolSession} from './live-responses.mjs'
 import {attachSideband} from './service-sideband.mjs'
 import {createCallSupervisor} from './call-supervisor.mjs'
+import {responsesPilotSelector} from './responses-pilot.mjs'
 
 const binding = Object.freeze({owner:'11111111-1111-4111-8111-111111111111',talkID:'22222222-2222-4222-8222-222222222222',
   sessionID:'33333333-3333-4333-8333-333333333333',consentID:'44444444-4444-4444-8444-444444444444',
@@ -23,10 +24,10 @@ const call = ({id='call_1',name='synthetic_echo',args='{"value":"hello"}',r='res
 const turn = f => {f.receive(delegation());f.receive(created());f.receive(call());f.receive(completed())}
 const flush = () => new Promise(resolve=>setImmediate(resolve))
 const deferred = () => {let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
-function fixture({tools=[tool()],authorize=async()=>true,send,timeoutMs=1000,maxResponses}={}) {
+function fixture({tools=[tool()],authorize=async()=>true,send,timeoutMs=1000,maxResponses,observe}={}) {
   const sent=[];let failed=0
   const options=backend(tools).attachOptions(binding,authorize).responses
-  const session=createResponsesToolSession({...options,timeoutMs,maxResponses,send:send??(async event=>{sent.push(event)}),fail:()=>failed++})
+  const session=createResponsesToolSession({...options,timeoutMs,maxResponses,observe,send:send??(async event=>{sent.push(event)}),fail:()=>failed++})
   return {...session,sent,get failed(){return failed}}
 }
 
@@ -43,6 +44,18 @@ test('configuration is explicit, copied and overrides only delegation; default t
   assert.equal(payload.session.delegation.type,'client')
   assert.throws(()=>backend([tool(),tool()]))
   assert.throws(()=>createLiveResponsesBackend({model:'',instructions:'test'}))
+})
+
+test('pilot trace exposes only fixed metadata, never arguments, journal results or raw errors',async()=>{
+  const observations=[]
+  const f=fixture({observe:e=>observations.push(e),tools:[tool(async()=>({status:'found',journal:'PRIVATE_JOURNAL_SENTINEL'}))]})
+  try {
+    f.activate();turn(f);await flush()
+    assert.ok(observations.some(e=>e.stage==='tool_result'&&e.status==='found'))
+    assert.ok(observations.some(e=>e.stage==='continuation_sent'))
+    assert.ok(!JSON.stringify(observations).includes('PRIVATE_JOURNAL_SENTINEL'))
+    assert.ok(!JSON.stringify(observations).includes('hello'))
+  }finally{f.stop()}
 })
 
 test('one complete response returns each tool result before one continuation; replay never executes twice',async()=>{
@@ -217,7 +230,8 @@ test('real local sideband socket exchanges tool messages while lifecycle remains
 })
 
 test('supervisor binds Responses to existing authority and preserves default setup and close protection',async()=>{
-  for(const enabled of [false,true]) {
+  for(const mode of ['ordinary','foundation','pilot']) {
+    const enabled=mode!=='ordinary',pilot=mode==='pilot'?{version:1,id:binding.talkID,timeZone:'America/New_York'}:undefined
     let payload,options,activated=0,stopped=0,queue=[],wake,ended=false,state='starting'
     const peer={activateResponses(){activated++},stopResponses(){stopped++},events:{async *[Symbol.asyncIterator](){
       while(!ended){if(queue.length){yield queue.shift();continue}await new Promise(r=>wake=r)}
@@ -230,14 +244,17 @@ test('supervisor binds Responses to existing authority and preserves default set
       if(name==='record_journal_call_terminal')return true
       assert.fail(name)
     }
-    const supervisor=createCallSupervisor({rpc,key:'synthetic',hostGroup:'synthetic',responsesBackend:enabled?backend():undefined,
+    const supervisor=createCallSupervisor({rpc,key:'synthetic',hostGroup:'synthetic',responsesBackend:mode==='foundation'?backend():undefined,
+      selectResponsesPilot:responsesPilotSelector(mode==='pilot'?JSON.stringify({owner:binding.owner,sessionID:binding.sessionID,talkID:binding.talkID,timeZone:'America/New_York',expiresAt:new Date(Date.now()+600000).toISOString()}):undefined,{rpc}),
       attach:async(_id,_key,o)=>{options=o;return peer},fetcher:async(_url,init)=>{payload=JSON.parse(init.body);return Response.json({session:{id:binding.providerID},transport:{type:'webrtc',sdp:'v=0\r\nm=audio 9 synthetic\r\n'}},{status:201})}})
     const original={transport:{type:'webrtc',sdp:'offer'},session:{model:'gpt-live-1',store:false,instructions:'Unchanged opening',audio:{output:{voice:'meridian'}},delegation:{type:'client'}}}
     try {
-      await supervisor.setup({grant:{owner:binding.owner,sessionID:binding.sessionID,consentID:binding.consentID},talkID:binding.talkID,payload:original})
+      const answer=await supervisor.setup({grant:{owner:binding.owner,sessionID:binding.sessionID,consentID:binding.consentID},talkID:binding.talkID,payload:original,pilot})
+      assert.deepEqual(answer.responsesPilot,pilot?{version:1,id:binding.talkID}:undefined)
+      if(pilot)assert.deepEqual(payload.session.delegation.responses.tools.map(t=>t.name),['get_day'])
       if(enabled){assert.deepEqual(options.responses.binding,binding);assert.equal(await options.responses.authorize(),true);state='closing';assert.equal(await options.responses.authorize(),false)}
       else {assert.equal(options,undefined);assert.deepEqual(payload,original)}
-      assert.equal(payload.session.instructions,original.session.instructions);assert.deepEqual(payload.session.audio,original.session.audio)
+      assert.ok(payload.session.instructions.startsWith(original.session.instructions));assert.deepEqual(payload.session.audio,original.session.audio)
       assert.equal(activated,1);await supervisor.closeTalk(binding.owner,binding.talkID);assert.equal(stopped,1)
     }finally{await supervisor.shutdown()}
   }

@@ -8,7 +8,7 @@ The owner cancelled demo recording cleanup and closed PR #37. This is intentiona
 
 ## Current delivery baseline
 
-The [Responses sideband foundation](#responses-sideband-foundation) and [single get_day tool](#responses-get_day-local-stage) are local inactive candidates. They are not a backend activation or a replacement for current client delegation.
+The [bounded voice pilot preparation](#responses-voice-pilot-preparation) is local only; hosted testing and stage-five acceptance remain held. The [Responses sideband foundation](#responses-sideband-foundation) and [single get_day tool](#responses-get_day-local-stage) are local inactive candidates. They are not a backend activation or a replacement for current client delegation.
 
 Vercel branch-check follow-up in [PR69](https://github.com/Aneet81/Xjournal/pull/69) now builds previews when a previous deployment commit is unavailable, rather than disguising unknown history as an unchanged site. The root hosting config publishes only `admin/` with existing security headers. Production stays held. Ten local tests and dashboard admission regression pass. Corrected commit `43d798f` produced a Ready preview; its login page and six HTTP200 browser resources/security headers are verified. The next docs-only push also completed a real unchanged-files comparison and skipped correctly. Independent GitHub review found one P2 stale recovery instruction, corrected in `25ac30f`; current exact-head review/check disposition is recorded in PR69. Real signed-in preview use remains unverified. See [build gate](VERCEL_BUILD_GATE.md). This changes no phone or AI backend.
 
@@ -23,6 +23,14 @@ Owner feedback records build 39 organizing after date recall, a subsequent rough
 Gateway/native consent/account code and release-resource/privacy work are integrated in main. Hosted gateway activation, own-session authority RPC and scheduled-consent handover remain separate release gates; no fresh production settings inspection is claimed. Release credential routing fails closed when its gateway is not configured. [Ordered assessment and concrete proposals](ARCHITECTURE_FOLLOW_UP.md) distinguishes existing tests from unverified integration/deployment coverage.
 
 The owner subsequently confirmed that a Talk and typed text both remained visible after closing and reopening the iPhone app. Build identity and cloud acknowledgment for that observation were not checked.
+
+## Responses voice pilot preparation
+
+Stage four prepares an exact account/login/Talk/zone/expiry selection through the existing Railway sideband, without activating it. The server supplies trusted current-date context and only `get_day`; the Debug Simulator candidate requires an explicit matching acknowledgement and suppresses duplicate client recall while keeping opening, audio, transcript capture, saving, sync and recovery. Ordinary launches remain on the existing path. No new SQL beyond stage three, tool-state table or service is added. [Concrete approval plan, fixtures, limits and rollback](RESPONSES_VOICE_PILOT.md).
+
+Local native verification passes 30 coordinator/application tests, including pilot opening/captions/save, recovery, invalid launch selection and client-retrieval exclusion. Independent read-only review found midnight-date and malformed-selection issues, now corrected; no remaining confirmed code blocker was reported. Stage-three real PostgreSQL/sideband proof remains valid and is reused. Final regression counts are recorded in [Verification](VERIFICATION.md#responses-voice-pilot-preparation).
+
+The versioned preview rule now skips this exact task branch before any missing-baseline handling; hosted rule readback and any required narrowly scoped correction must precede publishing. No push/PR publication, hosted inspection/mutation, migration, deployment/configuration, paid call, phone installation or actual spoken acceptance occurred in this stage. Recommended first pilot uses a fresh Simulator and two synthetic customers, one call, eight-minute normal/ten-minute watchdog outer bound and a proposed $2 total incremental OpenAI ceiling. Actual hosted retrieval, Responses continuation and audible grounding remain unverified pending explicit approvals. Stage five stays separate.
 
 ## Responses sideband foundation
 

@@ -3,7 +3,7 @@ import {openAIHeaders} from '../../supabase/functions/_shared/openai-project.mjs
 import {readBounded} from '../../supabase/functions/_shared/http.mjs'
 
 const sdp=value=>typeof value==='string'&&/^v=0\r?\n/.test(value)&&/^m=audio [1-9]\d* /m.test(value)&&!value.includes('\0')
-export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID(),kind='supervisor',hostGroup,closeMs=15000,deadlineClock={now:Date.now,setTimeout,clearTimeout},responsesBackend}={}) {
+export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID(),kind='supervisor',hostGroup,closeMs=15000,deadlineClock={now:Date.now,setTimeout,clearTimeout},responsesBackend,selectResponsesPilot=()=>null}={}) {
  const active=new Map();let draining=false,pending=0
  const identity=c=>({p_owner:c.user_id,p_talk:c.talk_id,p_claim:c.claim})
  const update=(c,action,extra={})=>rpc('update_journal_call',{...identity(c),p_action:action,...extra})
@@ -67,9 +67,13 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
   if(c.voice_deadline)budgetTimer=deadlineClock.setTimeout(()=>{void close()},Math.max(0,Date.parse(c.voice_deadline)-deadlineClock.now()))
   return record
  }
- async function prepareSetup({grant,talkID,payload,clientLease=false}) {
+ async function prepareSetup({grant,talkID,payload,clientLease=false,pilot}) {
   if(draining||kind!=='supervisor')throw Error('Call admission paused')
-  if(responsesBackend)payload=responsesBackend.configure(payload)
+  const selected=selectResponsesPilot({grant,talkID,pilot})
+  if(pilot&&!selected)throw Error('Pilot unavailable')
+  const backend=selected?.backend??responsesBackend
+  if(selected)payload=selected.configure(payload)
+  else if(backend)payload=backend.configure(payload)
   const c=await rpc('begin_journal_call',{p_owner:grant.owner,p_talk:talkID,p_session:grant.sessionID,p_consent:grant.consentID,
    p_controller:id,p_hash:createHash('sha256').update(JSON.stringify(payload)).digest('hex'),p_client_lease:clientLease})
   if(!c)throw Error('Call identity already reserved')
@@ -78,6 +82,9 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
   }
   let known,tracking
   try {
+   if(selected&&selected.deadline<=deadlineClock.now()){
+    await update(c,'rejected');throw Error('Pilot window expired')
+   }
    const signal=AbortSignal.timeout(20000)
    const r=await fetcher('https://api.openai.com/v1/live/sessions',{method:'POST',redirect:'error',signal,
     headers:{...openAIHeaders(key),'Content-Type':'application/json'},body:JSON.stringify(payload)})
@@ -85,9 +92,9 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
    const answer=JSON.parse(await readBounded(r.body,signal,65536))
    const provider=answer.session?.id
    if(typeof provider!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(provider))throw Error('Unknown provider call')
-   known={...c,provider_id:provider}
+   known={...c,provider_id:provider,...(selected?{voice_deadline:new Date(Math.min(Date.parse(c.voice_deadline),selected.deadline)).toISOString()}: {})}
    if(await update(c,'provider',{p_provider:provider})!==true)throw Error('Call state unavailable')
-   const options=responsesBackend?.attachOptions({owner:c.user_id,talkID:c.talk_id,sessionID:c.session_id,
+   const options=backend?.attachOptions({owner:c.user_id,talkID:c.talk_id,sessionID:c.session_id,
     consentID:c.consent_id,providerID:provider,claim:c.claim},async()=>{
      if(draining)return false
      const state=await rpc('journal_call_state',identity(c))
@@ -97,7 +104,7 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
    tracking=monitor(known,peer)
    if(draining||answer.transport?.type!=='webrtc'||!sdp(answer.transport.sdp)||await update(c,'open')!==true)throw Error('Call control unavailable')
    peer.activateResponses?.()
-   return {session:{id:provider},transport:answer.transport,supervised:true}
+   return {session:{id:provider},transport:answer.transport,supervised:true,...(selected?{responsesPilot:selected.acknowledgement}: {})}
   }catch{
    if(known){
     if(!tracking)try{tracking=monitor(known,await attach(known.provider_id,key))}catch{}

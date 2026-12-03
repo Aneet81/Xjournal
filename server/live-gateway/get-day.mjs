@@ -55,7 +55,7 @@ export function createGetDayTool({rpc}) {
   }
 }
 
-// Explicit isolated composition only. Production startup does not import or enable this factory.
-export function createGetDayResponsesBackend({rpc,model='gpt-6-luna'}) {
-  return createLiveResponsesBackend({model,instructions:DAY_RESPONSE_INSTRUCTIONS,tools:[createGetDayTool({rpc})]})
+// Explicit composition only; ordinary startup never selects this factory without a matching trusted pilot.
+export function createGetDayResponsesBackend({rpc,model='gpt-6-luna',dateContext='',observe,maxResponses=64,maxOutputTokens=1024}) {
+  return createLiveResponsesBackend({model,instructions:DAY_RESPONSE_INSTRUCTIONS+(dateContext?'\n'+dateContext:''),tools:[createGetDayTool({rpc})],observe,maxResponses,maxOutputTokens})
 }

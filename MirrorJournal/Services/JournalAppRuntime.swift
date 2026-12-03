@@ -88,7 +88,7 @@ final class JournalAppRuntime {
                 setup: info.object(forInfoDictionaryKey: "JournalWebRTCSetupURL") as? String,
                 organization: info.object(forInfoDictionaryKey: "JournalTalkOrganizationURL") as? String,
                 project: origin) {
-                voice.webRTCSetup = LiveWebRTCSetup.configured(url: endpoints.setup, publishableKey: publishableKey, authorize: token)
+                voice.webRTCSetup = LiveWebRTCSetup.configured(url: endpoints.setup, publishableKey: publishableKey, pilot: LiveResponsesPilot.environment, authorize: token)
             }
             organizer.sessionOperation = { try await FullTranscriptOrganizer.organizeTalk($0, gateway: gateway, publishableKey: publishableKey) }
         }
