@@ -56,6 +56,6 @@ export function createGetDayTool({rpc}) {
 }
 
 // Explicit composition only; ordinary startup never selects this factory without a matching trusted pilot.
-export function createGetDayResponsesBackend({rpc,model='gpt-6-luna',dateContext='',observe,maxResponses=64,maxOutputTokens=1024}) {
-  return createLiveResponsesBackend({model,instructions:DAY_RESPONSE_INSTRUCTIONS+(dateContext?'\n'+dateContext:''),tools:[createGetDayTool({rpc})],observe,maxResponses,maxOutputTokens})
+export function createGetDayResponsesBackend({rpc,model='gpt-6-luna',dateContext='',observe,maxResponses=64,maxOutputTokens=1024,verifyTool,verifyResponse}) {
+  return createLiveResponsesBackend({model,instructions:DAY_RESPONSE_INSTRUCTIONS+(dateContext?'\n'+dateContext:''),tools:[createGetDayTool({rpc})],observe,maxResponses,maxOutputTokens,verifyTool,verifyResponse})
 }

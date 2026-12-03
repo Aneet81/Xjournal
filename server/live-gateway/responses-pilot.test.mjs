@@ -24,3 +24,10 @@ test('server clock supplies local date; only get_day changes delegation and exis
   assert.equal(chosen.deadline,Date.parse('2026-12-03T04:08:00Z'))
   assert.equal(chosen.acknowledgement.id,config.talkID)
 })
+
+test('trusted retest timer is shorter while default pilot duration and model configuration stay unchanged',()=>{
+ const now=()=>Date.parse('2026-12-03T17:00:00Z'),rpc=()=>{}
+ const limited=responsesPilotSelector(JSON.stringify({...config,maxCallSeconds:180}),{rpc,now})(input)
+ assert.equal(limited.deadline,now()+180000)
+ for(const value of [0,29,481,'180',NaN])assert.throws(()=>responsesPilotSelector(JSON.stringify({...config,maxCallSeconds:value}),{rpc,now}))
+})

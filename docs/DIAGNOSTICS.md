@@ -55,3 +55,8 @@ Fixed events `voiceSendFailed`, `voiceReceiveFailed`, `voiceCommandRejected` and
 ## Lock Screen wake-up diagnostics
 
 Wake-up troubleshooting uses the iOS unified log under subsystem `com.aneet.mirrorjournal` and category `WakeUpControl`. Fixed messages distinguish intent entry, missing storage binding, save failure or success, and confirmation status. They carry no journal contents, wake times, credentials, or raw errors. The app’s Technical logs toggle controls its own log store only. Confirmation submission records acceptance by the notification API. Lock Screen presentation, including Sleep Focus behavior, needs observation on the phone.
+
+
+## Optional synthetic voice retest evidence
+
+The [focused stage-four retest](RESPONSES_VOICE_RETEST.md) proposes operator-only tool/Responses verification under the existing isolated primary pilot. It emits case aliases, match booleans and existing correlation IDs, never raw dates, journal text, hashes or credentials. Expectations never enter model context. The separate bounded Mac audio helper writes private local evidence outside Git, not AppDiagnostics or recovery files. Its Simulator-output readiness gate is not yet passed. No new production logging or paid test is approved by this document. [Delivery](STATUS.md#responses-voice-pilot-preparation).

@@ -24,10 +24,10 @@ const call = ({id='call_1',name='synthetic_echo',args='{"value":"hello"}',r='res
 const turn = f => {f.receive(delegation());f.receive(created());f.receive(call());f.receive(completed())}
 const flush = () => new Promise(resolve=>setImmediate(resolve))
 const deferred = () => {let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
-function fixture({tools=[tool()],authorize=async()=>true,send,timeoutMs=1000,maxResponses,observe}={}) {
+function fixture({tools=[tool()],authorize=async()=>true,send,timeoutMs=1000,maxResponses,observe,verifyTool,verifyResponse}={}) {
   const sent=[];let failed=0
   const options=backend(tools).attachOptions(binding,authorize).responses
-  const session=createResponsesToolSession({...options,timeoutMs,maxResponses,observe,send:send??(async event=>{sent.push(event)}),fail:()=>failed++})
+  const session=createResponsesToolSession({...options,timeoutMs,maxResponses,observe,verifyTool,verifyResponse,send:send??(async event=>{sent.push(event)}),fail:()=>failed++})
   return {...session,sent,get failed(){return failed}}
 }
 
@@ -258,4 +258,29 @@ test('supervisor binds Responses to existing authority and preserves default set
       assert.equal(activated,1);await supervisor.closeTalk(binding.owner,binding.talkID);assert.equal(stopped,1)
     }finally{await supervisor.shutdown()}
   }
+})
+
+test('private tool verification receives correlated serialized result and cannot alter delivery or fail the call',async()=>{
+  let seen
+  const f=fixture({verifyTool:value=>{seen=value;value.arguments.value='altered';value.serialized='altered';throw Error('PRIVATE_VERIFY_FAILURE')}})
+  try {
+    f.activate();turn(f);await flush()
+    assert.equal(seen.callID,'call_1');assert.equal(seen.responseID,'response_1');assert.equal(seen.delegationID,'delegation_1')
+    assert.deepEqual(JSON.parse(f.sent[0].item.output),{status:'ok',value:'hello'})
+    assert.equal(f.failed,0);assert.equal(f.sent[1].type,'response.create')
+  }finally{f.stop()}
+})
+
+
+test('private response verification sees the correlated completed answer and failures remain passive',async()=>{
+  let seen
+  const f=fixture({verifyResponse:value=>{seen=value;throw Error('PRIVATE_VERIFY_FAILURE')}})
+  try {
+    f.activate();f.receive(delegation());f.receive(created())
+    const event=completed();event.event.response.output=[{type:'message',role:'assistant',content:[{type:'output_text',text:'PRIVATE_ANSWER'}]}]
+    f.receive(event);await flush()
+    assert.equal(seen.responseID,'response_1');assert.equal(seen.delegationID,'delegation_1')
+    assert.equal(seen.response.output[0].content[0].text,'PRIVATE_ANSWER')
+    assert.equal(f.failed,0);assert.deepEqual(f.sent,[])
+  }finally{f.stop()}
 })

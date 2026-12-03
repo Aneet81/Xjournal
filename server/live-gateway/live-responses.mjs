@@ -5,8 +5,8 @@ const bytes = value => Buffer.byteLength(value, 'utf8')
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 // Trusted construction only. No environment switch, HTTP parameter, database reader or default tool.
-export function createLiveResponsesBackend({model, instructions, tools = [], maxOutputTokens = 1024, observe = () => {}, maxResponses = 64}) {
-  if (!identifier(model) || typeof instructions !== 'string' || !instructions.trim() || bytes(instructions) > 16000 ||
+export function createLiveResponsesBackend({model, instructions, tools = [], maxOutputTokens = 1024, observe = () => {}, maxResponses = 64, verifyTool, verifyResponse}) {
+  if ([verifyTool,verifyResponse].some(value=>value!==undefined&&typeof value!=='function') || !identifier(model) || typeof instructions !== 'string' || !instructions.trim() || bytes(instructions) > 16000 ||
       !Number.isInteger(maxOutputTokens) || maxOutputTokens < 16 || maxOutputTokens > 4096 || !Array.isArray(tools) || tools.length > 8) {
     throw Error('Invalid Responses backend configuration')
   }
@@ -29,14 +29,14 @@ export function createLiveResponsesBackend({model, instructions, tools = [], max
       return {...payload, session: {...payload.session, delegation: structuredClone(delegation)}}
     },
     attachOptions(binding, authorize) {
-      return {responses: {binding: Object.freeze({...binding}), authorize, tools: registry, observe, maxResponses}}
+      return {responses: {binding: Object.freeze({...binding}), authorize, tools: registry, observe, maxResponses, verifyTool, verifyResponse}}
     },
   })
 }
 
 // Per-socket bounded state, deliberately not recoverable across disconnect/process loss.
 // Any protocol/transport uncertainty terminates this socket so the existing supervisor closes the call.
-export function createResponsesToolSession({binding, authorize, tools, send, fail, timeoutMs = 15000, maxResponses = 64, observe = () => {}}) {
+export function createResponsesToolSession({binding, authorize, tools, send, fail, timeoutMs = 15000, maxResponses = 64, observe = () => {}, verifyTool, verifyResponse}) {
   if (!object(binding) || !['owner', 'talkID', 'sessionID', 'consentID', 'providerID', 'claim'].every(key => identifier(binding[key])) ||
       typeof authorize !== 'function' || !(tools instanceof Map) || typeof send !== 'function' || typeof fail !== 'function' ||
       !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000 ||
@@ -75,10 +75,9 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
         if (!await permitted() || stopped) return
         const tool = tools.get(call.name)
         note('tool_requested',response,call)
-        let output
+        let output, args
         if (!tool) output = {status: 'unsupported_tool'}
         else {
-          let args
           try {args = JSON.parse(call.arguments)} catch {output = {status: 'invalid_arguments'}}
           if (!output && (!object(args) || tool.validate(args) !== true)) output = {status: 'invalid_arguments'}
           if (!output) {
@@ -90,6 +89,7 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
         note('tool_result',response,call,['found','not_found','access_denied','unavailable','too_large','cancelled','invalid_arguments'].includes(output?.status)?output.status:'other')
         const serialized = JSON.stringify(output)
         if (typeof serialized !== 'string' || bytes(serialized) > 32768) throw Error('Invalid tool output')
+        try { verifyTool?.({binding,responseID:response.id,delegationID:response.delegation,callID:call.id,tool:call.name,arguments:args,serialized}) } catch { /* Optional private verification never changes the serialized result. */ }
         await send({type: 'response.item.create', event_id: randomUUID(),
           item: {type: 'function_call_output', call_id: call.id, output: serialized}})
         note('tool_result_sent',response,call)
@@ -173,6 +173,7 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
         calls.set(item.call_id, {delegation, responseID: id, fingerprint})
         response.calls.set(item.call_id, {id: item.call_id, name: item.name, arguments: item.arguments, fingerprint})
       } else if (e.type === 'response.completed') {
+        try { verifyResponse?.({binding,responseID:response.id,delegationID:response.delegation,response:e.response}) } catch { /* Private inspection never controls model continuation. */ }
         note('response_completed',response)
         response.completed = true
         void run(response)
