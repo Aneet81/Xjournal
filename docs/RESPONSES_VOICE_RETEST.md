@@ -1,6 +1,6 @@
 # Focused stage-four voice retest
 
-**Document purpose:** Reviewable preparation for two unresolved voice outcomes. This is a proposal, not another paid-call or deployment approval. [Status](STATUS.md#responses-voice-pilot-preparation) owns delivery. Stage-five acceptance and rollout remain separate.
+**Document purpose:** Reviewable preparation for two unresolved voice outcomes. The owner approved its exact primary deployment, temporary synthetic setup and one retest on December4, with the ceiling increased to $3. That attempt was blocked before provider dispatch; this document does not authorize a retry. [Status](STATUS.md#responses-voice-pilot-preparation) owns delivery. Stage-five acceptance and rollout remain separate.
 
 ## Outcomes and sequence
 
@@ -14,17 +14,17 @@ One conversation, with the normal opening and Meridian voice:
 
 The wording is suggested, not a script the model receives. “Okay,” “Stop,” extra questions and interruptions are normal conversation. Record what actually happened. An interrupted reading is inconclusive for uninterrupted completion, not automatically a readback failure. A changed date must be judged against the actual spoken request, transcript, tool selection and answer. Do not require relative-date, missing-record, Stop or button-discovery tests again. If clarification or a resumed reading fits the same bounded call, distinguish first attempt from resumed attempt; never silently create a second call.
 
-## Proposed changes and exact hosted scope
+## Approved changes and exact hosted scope
 
-The local patch adds optional, operator-only verification to the existing sideband workflow. It checks immutable serialized `get_day` results against the two existing synthetic records, emitting case A/B, requested-versus-returned date match, all-field match and journal match flags alongside existing correlation IDs. The twelve fields remain `dayKey`, `journal`, `wakeUp`, `bedtime`, `studyHours`, `workHours`, `didRight`, `didWrong`, `learned`, `forTomorrow`, `rating`, `ratingNumber`.
+The reviewed patch adds optional, operator-only verification to the existing sideband workflow. It checks immutable serialized `get_day` results against the two existing synthetic records, emitting case A/B, requested-versus-returned date match, all-field match and journal match flags alongside existing correlation IDs. The twelve fields remain `dayKey`, `journal`, `wakeUp`, `bedtime`, `studyHours`, `workHours`, `didRight`, `didWrong`, `learned`, `forTomorrow`, `rating`, `ratingNumber`.
 
 A second passive check examines completed Responses assistant text for the expected journal word sequence. It ignores case/punctuation for this intermediate check; **only listening to the final GPT speech establishes spoken exactness**. A matching word window does not prove the entire answer is correct or extra speech absent. Expectations are hashes/configuration known only to the operator, never added to model instructions, tool arguments or tool results. The observer emits no journal text, dates, hashes, credentials or raw errors. Other dates are marked unplanned, not collected. Verification failures must not change the model's result or control continuation.
 
-After approval, deploy the reviewed task-branch candidate to the **existing primary Railway service only**. Keep the independent watchdog, Edge46, existing SQL, credentials, region/resources and service identity. Ordinary calls receive no verification callbacks and retain their current behavior. No model/prompt/opening, login/WebRTC, watchdog, call protection, native app or publishing-policy redesign is included. No new persistent tool state or SQL function is needed.
+The approved action deployed the reviewed task-branch candidate to the **existing primary Railway service only**. Keep the independent watchdog, Edge46, existing SQL, credentials, region/resources and service identity. Ordinary calls receive no verification callbacks and retain their current behavior. No model/prompt/opening, login/WebRTC, watchdog, call protection, native app or publishing-policy redesign is included. No new persistent tool state or SQL function is needed.
 
 Use ordinary synthetic-account sign-in and consent again, bound to that fresh authenticated login session. Temporarily set only the primary `JOURNAL_RESPONSES_PILOT`, with exact owner/session/new Talk/timezone/expiry, `maxCallSeconds:180` and the two expected record fingerprints. New unused Talk ID: `92e2f915-edd8-429f-97c6-74a7b77370e2`. Relaunch the same installed Debug Simulator app with that explicit pilot ID; no installation is needed. Inactive private preparation templates have no owner/session/expiry and cannot activate a pilot. The trusted current date/zone mechanism is unchanged.
 
-Do not mutate hosted selection, sign in, record new consent, deploy or start inference under this preparation. Before approved deployment, read back exact prior image, pilot-disabled state and settled admission; use the existing drain policy, stopping instead of interrupting another user's call. Capture prior admission value if a hold is necessary, restore it after readiness. Existing preview/main publishing holds remain. A branch push is not approval to merge or deploy.
+The original preparation did not authorize hosted action. The owner later approved the concrete actions in this document. Before approved deployment, read back exact prior image, pilot-disabled state and settled admission; use the existing drain policy, stopping instead of interrupting another user's call. Capture prior admission value if a hold is necessary, restore it after readiness. Existing preview/main publishing holds remain. A branch push is not approval to merge or deploy.
 
 ## Private audio and failure localization
 
@@ -40,9 +40,9 @@ During an approved call, correlate private audio and saved captions with the exi
 
 ## Bounds, spending and stop conditions
 
-Proposed: **one call, at most180 seconds**, or absolute pilot expiry sooner, with a ten-minute activation window. Existing16-Response/512-output-token limits remain. The existing persisted watchdog's ten-minute outer bound after primary failure is unchanged; the new180-second timer is primary in-memory supervision, not a new persisted quota. Allow about15 minutes of operator time after service readiness, including free audio check, sign-in and cleanup.
+Approved: **one call, at most180 seconds**, or absolute pilot expiry sooner, with a ten-minute activation window. Existing16-Response/512-output-token limits remain. The existing persisted watchdog's ten-minute outer bound after primary failure is unchanged; the new180-second timer is primary in-memory supervision, not a new persisted quota. Allow about15 minutes of operator time after service readiness, including free audio check, sign-in and cleanup.
 
-Proposed ceiling: **$2 total incremental OpenAI spending**, including voice, Responses and normal post-End organization/derived activity. This is a conservative spending allowance, not a quoted invoice or provider-enforced dollar switch. Retain usage and closure receipts; do not retry an unknown paid outcome. Stop before dispatch if current usage/closure/budget cannot be bounded. No additional call is authorized if the first is inconclusive. Existing services only; no new subscription.
+Approved ceiling: **$3 total incremental OpenAI spending**, including voice, Responses and normal post-End organization/derived activity. This is a conservative spending allowance, not a quoted invoice or provider-enforced dollar switch. Retain usage and closure receipts; do not retry an unknown paid outcome. Stop before dispatch if current usage/closure/budget cannot be bounded. No additional call is authorized if the first is inconclusive. Existing services only; no new subscription.
 
 End immediately on wrong account, wrong record, unexpected tools/duplicate dispatch, lost authority, recording failure, missing result/continuation trace, unexpected preview/deploy or absent watchdog. A genuine user date correction is assessed as conversation, not automatically treated as a fault.
 
@@ -52,8 +52,10 @@ End the exact call and verify provider-confirmed closure, normal captured transc
 
 If deployment affects ordinary behavior, use the same safe drain and restore the exact primary image captured before deployment (currently pinned runtime `f940e7d`); watchdog/Edge/SQL/native remain unchanged. Disable selection before reopening ordinary admission. No database rollback, phone rollback or main merge is part of this retest.
 
-## Preparation evidence and approvals
+## Execution and remaining gates
 
-Local backend regression and independent review results are recorded in [Verification](VERIFICATION.md#focused-stage-four-retest-preparation). No new hosted deployment/configuration, consent/session activation, paid call or phone update occurred. The prior pilot's outcome is unchanged.
+Primary `b81e099` was deployed to existing Xjournal only, with the unchanged watchdog/Edge/SQL/native app. One Start attempt on December4 failed at the existing `begin_journal_call` voice-allowance guard before provider dispatch. A pre-existing global `voice_budget_hold` denied reservation. No date/readback request was tested. No second attempt was made, and no existing safety hold was cleared.
 
-Approval still required for the exact primary deployment and temporary bound synthetic sign-in/consent/configuration above, plus the **one $2/180-second paid Simulator call**. The free acoustic gate has passed for this route; a changed route requires another free check. Paid-call readiness still requires explicit approval and healthy settled hosted preflight. Stage-five acceptance, phone testing, main merge and broader rollout are excluded.
+The native failed capture is kept locally, with an empty schema4 cloud checkpoint/revision3 and saved receipt. No transcript was available for organization. The local acoustic attempt recording is private and stopped. Test consent and Auth sessions were removed through normal app controls and verified server-side. Stored pilot selection was emptied with `skipDeploys:true` to avoid another primary restart; the current process's bound selection is denied by revoked authority and its absolute expiry, not claimed erased from memory. Prior admission=true is restored, but the global spending hold still blocks ordinary voice calls.
+
+The free acoustic gate remains passed for the tested speaker/microphone route. Healthy startup/readiness did not expose this separate allowance hold; future free preflight must inspect the existing hold as well as heartbeat/admission. Investigate and reconcile the earlier call's final usage/control facts before proposing a remedy. Do not reset/clear the guard, change SQL or start another call merely to finish this test. A new concrete retry scope requires approval. Exact journal reading/correction and stage-five acceptance/rollout remain unproven and separate. [Detailed execution evidence](VERIFICATION.md#focused-retest-execution--december-4).

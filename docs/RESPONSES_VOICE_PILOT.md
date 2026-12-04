@@ -48,3 +48,6 @@ Pilot access is disabled, test consent/sessions withdrawn and saved evidence ret
 
 
 The owner subsequently requested preparation of a two-outcome retest. Its separate [concrete plan](RESPONSES_VOICE_RETEST.md) reuses the retained fixtures and passed checks, records the unresolved free audio-routing gate, and requests new scoped approval before hosted activation or spending. The original single-call approval above is not extended.
+
+
+The separately approved December4 retest deployed only the primary verification controls but was blocked before provider dispatch by a pre-existing voice-budget hold. No journal speech outcome or additional successful call was established. [Current result and cleanup](RESPONSES_VOICE_RETEST.md#execution-and-remaining-gates) distinguish the preserved empty capture, revoked pilot eligibility and unresolved shared voice gate.
