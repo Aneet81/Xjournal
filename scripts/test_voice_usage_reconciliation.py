@@ -99,7 +99,38 @@ try:
  sql(f"update journal_private.call_controls set voice_budget_hold=false where talk_id='{t}';update journal_private.talk_voice_reservations set used_seconds=634 where id='{r}';")
  sql('alter table journal_private.talk_voice_reservations drop constraint talk_voice_reservations_check;alter table journal_private.talk_voice_reservations add constraint talk_voice_reservations_check check(used_seconds between 0 and reserved_seconds);',fail=True)
  print('PASS old constraint cannot be blindly restored over honest overrun data')
- (root/'report.json').write_text(json.dumps({'cases':13,'passed':True,'host':'127.0.0.1','newCluster':True,'productionAccess':False}))
+ # Free watchdog eligibility probe using the actual migration function and synthetic rows.
+ fn=re.search(r'create function public\.claim_orphan_journal_call\([\s\S]*?end \$\$;',durable).group(0)
+ sql(fn)
+ wd='00000000-0000-4000-8000-000000000099'
+ sql(f"insert into journal_private.service_instances values('{wd}','watchdog','independent-local',now());update journal_private.call_controls set state='open',heartbeat=now(),voice_deadline=now()-interval '1 second' where talk_id='{t}';")
+ assert scalar(f"select public.claim_orphan_journal_call('{wd}') is null")=='t'
+ print('PASS expired deadline alone does not permit watchdog takeover of fresh call')
+ sql(f"update journal_private.call_controls set heartbeat=now()-interval '44 seconds' where talk_id='{t}';")
+ assert scalar(f"select public.claim_orphan_journal_call('{wd}') is null")=='t'
+ print('PASS watchdog leaves call before45-second staleness threshold')
+ sql(f"update journal_private.call_controls set heartbeat=now()-interval '46 seconds' where talk_id='{t}';")
+ adopted=json.loads(scalar(f"select public.claim_orphan_journal_call('{wd}')"))
+ assert adopted['provider_id']=='synthetic_closed' and adopted['state']=='closing' and adopted['controller']==wd
+ assert scalar(f"select seconds from journal_private.call_controls where talk_id='{t}'")=='634'
+ print('PASS watchdog adopts exact stale provider, preserves usage and does not create session')
+ sql(f"update journal_private.service_instances set heartbeat=now()-interval '31 seconds' where id='{wd}';update journal_private.call_controls set heartbeat=now()-interval '46 seconds' where talk_id='{t}';")
+ assert scalar(f"select public.claim_orphan_journal_call('{wd}') is null")=='t'
+ print('PASS stale watchdog itself cannot claim')
+
+ sql('create schema journal_internal;create function journal_internal.shared_text_authorized(uuid,uuid,uuid) returns boolean language sql as $$select true$$;')
+ sql(function(shared,'update_journal_call'))
+ sql(f"update journal_private.service_instances set heartbeat=now() where id='{wd}';update journal_private.call_controls set state='closing',heartbeat=now()-interval '46 seconds' where talk_id='{t}';")
+ assert scalar(f"select public.update_journal_call('{o}','{t}',(select claim from journal_private.call_controls where talk_id='{t}'),'usage',null,635)")=='t'
+ assert scalar(f"select public.claim_orphan_journal_call('{wd}') is null")=='t'
+ assert scalar(f"select heartbeat>now()-interval '1 second' and voice_deadline<now() from journal_private.call_controls where talk_id='{t}'")=='t'
+ print('PASS characterization: usage refresh makes expired closing call ineligible for watchdog')
+
+ wd2='00000000-0000-4000-8000-000000000098'
+ sql(f"insert into journal_private.service_instances values('{wd2}','watchdog','independent-local',now());update journal_private.call_controls set controller='{wd}',heartbeat=now()-interval '46 seconds',state='closing' where talk_id='{t}';")
+ assert scalar(f"select public.claim_orphan_journal_call('{wd2}') is null")=='t'
+ print('PASS characterization: restarted same-host watchdog cannot reclaim predecessor call')
+ (root/'report.json').write_text(json.dumps({'cases':19,'passed':True,'host':'127.0.0.1','newCluster':True,'productionAccess':False}))
  print('Evidence:',root)
 finally:
  if conn:pq.PQfinish(conn)

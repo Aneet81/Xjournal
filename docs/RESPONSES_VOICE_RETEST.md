@@ -2,6 +2,8 @@
 
 **Document purpose:** Reviewable preparation for two unresolved voice outcomes. The owner approved its exact primary deployment, temporary synthetic setup and one retest on December4, with the ceiling increased to $3. The first attempt was blocked before provider dispatch; a separately approved accounting fix and following 63-second call are recorded below. Neither journal outcome was exercised. No further call is authorized. [Status](STATUS.md#responses-voice-pilot-preparation) owns delivery. Stage-five acceptance and rollout remain separate.
 
+**Paid retest paused:** the owner requested the [allowance/shutdown investigation](VOICE_LIMIT_INVESTIGATION.md) before considering another call. No pending start authorization remains active.
+
 ## Outcomes and sequence
 
 Reuse the existing synthetic primary account, existing Simulator installation and existing February 29/28, 2000 records. Their twelve saved fields were read back privately and matched the fixture during this preparation. No new account, journal, migration, Edge worker or phone update is required. Previously passed real PostgreSQL, account-isolation, revocation, cancellation, hosted-reader/sideband and save/sync checks are reused.

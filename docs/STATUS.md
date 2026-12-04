@@ -26,6 +26,8 @@ The owner subsequently confirmed that a Talk and typed text both remained visibl
 
 ## Responses voice pilot preparation
 
+**Retest paused by the owner.** The read-only [634/600 investigation](VOICE_LIMIT_INVESTIGATION.md) shows final persistence0.393seconds after the deadline, not proof of34seconds delayed shutdown. Free fault tests reproduce closure/timeout and watchdog recovery gaps; focused fixes are recommended before another paid call. No runtime fix, limit/hold change, hosted action or paid test occurred during this investigation.
+
 The owner-approved constraint fix is applied as `20261204155529_voice_usage_overrun_accounting`. Only the reviewed real call was reconciled:634 used,600 originally reserved, provider/final facts preserved. Limits remain600/account and18,000 shared per UTC day; all holds are now clear. No new function, tool, account exception or watchdog change was introduced. [Accounting proof and safeguards](VOICE_USAGE_RECONCILIATION.md).
 
 The subsequent single paid Simulator call connected and closed with provider-final63 seconds. End/remote closure, local capture, schema4 checkpointrevision90, organization and contributionreceipt1 are verified. The owner reported not having clear instructions on the actual words to say; the retained private conversation does not exercise either saved-day lookup or known-date correction. Both speech outcomes remain **not exercised**, not failed model outcomes. The bounded dashboard filter yielded no matching tool trace; no claim of zero total Responses activity or a verified invoice is made. [Execution evidence](VERIFICATION.md#reconciled-allowance-and-connected-retest--december-4).

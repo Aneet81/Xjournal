@@ -46,3 +46,7 @@ The approved execution plan was then to continue the [focused retest](RESPONSES_
 Hosted migration history records20261204155529/voice_usage_overrun_accounting. The exact guarded operator transaction changed only the approved hold/counter. Hosted readback confirms the original call still closed/final634, original600 reserved,634 used, holdfalse; globalholds0, limits unchanged. The original account's excess remains counted, rather than reset or assigned to the synthetic test. The operator before-image and exact private parameter transaction remain outsideGit. No journal content, consent or other users' usage was changed by reconciliation.
 
 The single following Simulator call closed at63 provider seconds and settled63 against its own600 reservation. Capture/checkpoint/organization/contribution saving passed, but the owner did not have clear spoken test instructions; exact reading/correction were not exercised. Test consent/login were removed and selection emptied/expired. No second paid call or stage-five rollout occurred. [Current result](STATUS.md#responses-voice-pilot-preparation).
+
+## Follow-up timing and supervision review
+
+The owner paused further paid testing. [Investigation and free fault/SQL proof](VOICE_LIMIT_INVESTIGATION.md) distinguish the near-deadline terminal commit from provider634-second measurement and record recommended recovery fixes, not implemented changes. The accounting resolution above remains intact.
