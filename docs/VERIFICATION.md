@@ -2044,3 +2044,7 @@ Independent review confirmed the migration/settlement, closure/saving and cleanu
 ## Local shutdown and watchdog recovery fixes
 
 [Implementation, independent review and remaining hosted gates](VOICE_LIMIT_INVESTIGATION.md#local-shutdown-and-watchdog-fixes--not-deployed):124backend tests passed/3opt-in skips,29actual local PostgreSQL cases passed, including replacement and rollback. Review caught blocked usage hiding terminal reception; coalesced nonblocking usage writes and a deferred-write regression resolve it. No hosted migration/deployment, limits/holds change, phone installation or paid test. Retest remains paused.
+
+## Shutdown rollout plan read-only preflight
+
+[Exact plan and snapshot](VOICE_SHUTDOWN_ROLLOUT_PLAN.md): both existing Railway services SUCCESS/no staged changes; current function owner/ACL/body checked; zero unsettled calls/leased-or-dispatching work/holds; admissiontrue and unchanged600/18,000limits. Primary pin/metadata mismatch retained explicitly. Connector redacts variable values, so pilot emptiness was not freshly proven; approved future deployment would explicitly keep it empty. No hosted mutation, deployment, migration, readiness paid call or phone change during preparation. Existing124backend/29PostgreSQL proofs reused; documentation-only planning does not require another app build.
