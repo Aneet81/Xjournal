@@ -10,7 +10,7 @@ Replace only existing `public.claim_orphan_journal_call(uuid)` in Supabase proje
 
 The database function must change because claim eligibility and atomic ownership live there. Fresh usage must not hide expired primary calls, and a restarted watchdog must recover a stale predecessor without stealing a healthy primary before its deadline or a fresh watchdog-held call. No new persistent tool state is needed.
 
-Existing limits remain600seconds/account/day and18,000shared/day in UTC; close attempt15seconds; service freshness30seconds; stale-call threshold45seconds before deadline; pilot stays disabled. No new credentials/services/subscriptions, Edge changes, resource/region/replica/network/tracing changes, phone build/install, journal fixtures, usage reconciliation or hold clearing.
+Existing limits remain600seconds/account/day and18,000shared/day in UTC; close attempt15seconds; service freshness30seconds; stale-call threshold45seconds before deadline; pilot stays disabled. No new application credentials/services/subscriptions, Edge changes, resource/region/replica/network/tracing changes, phone build/install, journal fixtures, usage reconciliation or hold clearing.
 
 ## Current read-only baseline — December4
 
@@ -31,7 +31,7 @@ Primary pilot variable is present; watchdog variable is absent. The connector wi
 
 Reuse124backend passes,3explicit opt-in skips;29actual local PostgreSQL passes (candidate, exact rollback, unchanged limits/usage, competing claims, old-claim rejection); independent read-only code review with terminal-queue finding resolved. [Evidence and remaining exposure](VOICE_LIMIT_INVESTIGATION.md#local-shutdown-and-watchdog-fixes--not-deployed). No app build or repeat journal/recording tests are needed for this hosted-only maintenance. Container build and actual hosted runtime are still to be verified during the approved deployment.
 
-Existing authorized operator connections provide Supabase administrative migration access, Railway source/deploy access and protected service readiness access. Reuse them privately; no key creation/rotation or credentials in commands/logs/docs. The remaining operational prerequisite is validating a fixed-command Railway shell/artifact-inspection route using existing operator access; the connector has no runtime exec and no Railway executable was found on the current PATH. Resolve this free access prerequisite before pausing admission or changing anything hosted. No new credentials or public endpoint are authorized. If access cannot be established, report the blocker and do not begin maintenance; deployment metadata alone cannot establish the reviewed artifact.
+Existing authorized operator connections provide Supabase administrative migration access, Railway source/deploy access and protected service readiness access. Reuse them privately; no key creation/rotation or credentials in commands/logs/docs. The deployed-file inspection prerequisite is resolved: official Railway CLI5.77.1 is installed locally with supported browser sign-in and a dedicated registered SSH authentication key. The fixed-command [inspection method](#verified-read-only-container-inspection) hashed both named files in both existing containers and matched the recorded baseline. No service/hosted configuration was changed. Future action-time artifact checks reuse this method; if access later expires, resolve supported sign-in before maintenance and never substitute deployment metadata for file proof.
 
 ## Exact execution order — only after approval
 
@@ -71,3 +71,20 @@ Plan for15minutes of normal maintenance, with up to15additional minutes for the 
 Two explicit approvals are needed: **(1)** the exact Supabase function migration, including its compensating rollback if needed; **(2)** production-only pin/deploy of both existing Railway services at454cc0b, temporary admission pause/restore, primary pilot-empty safeguard, readiness inspection and scoped service rollback. No approval to activate pilot, run another paid call, install/update the phone, merge main or begin stage five is sought. Do not execute either scope until approved.
 
 Independent read-only review checked the exact source/SQL/rollback hashes, drain/deploy sequence, artifact checks and approval boundaries; no material plan blocker remained.
+
+## Verified read-only container inspection
+
+Verified on December4 using official `@railway/cli`5.77.1, installed outside the repository at `~/.local/share/xjournal-railway-cli`. The owner completed official browser sign-in; the CLI session is retained in its standard local config with0600permissions. Supported SSH setup created a dedicated local0600Ed25519 key at `~/.ssh/xjournal_railway_ed25519` and registered only its public key on the Railway account as “Xjournal maintenance CLI (Mac)”. This changes authentication metadata, not service configuration. The key has normal Railway account SSH authority; it is the fixed inspection command that is read-only, not a special read-only key scope. No application secret was copied or requested in chat. Standard SSH host-key trust is retained locally; host verification was not disabled. Temporary sign-in output was deleted.
+
+The reusable [inspection script](../scripts/inspect_railway_runtime.py) always specifies the exact production project/environment/service IDs and executes only `sha256sum` on the two approved absolute paths. It does not link a workspace, use `railway run`, open a persistent `--session`, install anything inside containers, dump variables, pause admission, deploy or apply SQL. The official CLI selects the active instance; current configuration is one replica per service. Recheck deployments/replicas before and after every maintenance inspection; if replicas increase, inspect each actual instance rather than assuming one file read covers all replicas.
+
+```sh
+python3 scripts/inspect_railway_runtime.py --expect baseline \
+  --identity "$HOME/.ssh/xjournal_railway_ed25519"
+```
+
+After a separately approved454cc0b deployment, use `--expect fixed` instead. The script fails on unavailable access, missing/duplicate hashes or a mismatch, and prints only timestamp, service IDs, fixed file hashes and comparison results. It never prints arbitrary CLI authentication/error output. For interactive reauthentication, run the installed CLI's `login` in the browser; never pass a token through chat. [Official CLI login](https://docs.railway.com/cli/login), [official SSH command](https://docs.railway.com/cli/ssh).
+
+Both primary and watchdog returned call-supervisor SHA256 `203970afb74738bae024e02d0cbb07561b337315552a86edbbc269f65328f57b` and service-sideband SHA256 `985c9433e0813bd0a738443446777462bc8308b933b936a44d9019fe8c638cd8`; all four comparisons passed against the recorded baseline. Private local receipt: `/private/tmp/railway-runtime-baseline-20261204.json` (timestamped JSON, no contents or credentials). Railway still reports primarye9a6d5d8/watchdoga1d9f3e4, original pins/regions/one-replica settings and no staged changes. Read-only SQL confirms admissiontrue, old function fingerprint and unchanged limits; no migration/deployment/hold/allowance change or paid call occurred. This establishes actual file access and baseline identity, not behavior of the new undeployed fixes.
+
+Independent read-only review found no blocker in the inspection script: remote commands are fixed, output allowlisted and missing/duplicate hashes rejected. No additional hosted review commands were run by the reviewer. Rollout remains unapproved and the retest stays paused.

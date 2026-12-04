@@ -2048,3 +2048,7 @@ Independent review confirmed the migration/settlement, closure/saving and cleanu
 ## Shutdown rollout plan read-only preflight
 
 [Exact plan and snapshot](VOICE_SHUTDOWN_ROLLOUT_PLAN.md): both existing Railway services SUCCESS/no staged changes; current function owner/ACL/body checked; zero unsettled calls/leased-or-dispatching work/holds; admissiontrue and unchanged600/18,000limits. Primary pin/metadata mismatch retained explicitly. Connector redacts variable values, so pilot emptiness was not freshly proven; approved future deployment would explicitly keep it empty. No hosted mutation, deployment, migration, readiness paid call or phone change during preparation. Existing124backend/29PostgreSQL proofs reused; documentation-only planning does not require another app build.
+
+## Verified Railway container file inspection
+
+The [supported CLI/SSH method](VOICE_SHUTDOWN_ROLLOUT_PLAN.md#verified-read-only-container-inspection) read only the two fixed runtime files inside both existing service containers. All four SHA256 comparisons match the recorded baseline. OfficialCLI5.77.1/browser sign-in/dedicated registered SSH key are retained locally for future maintenance. Independent script review passes; actual container checks supply the proof, not mocked command output. Source pins, deployments, replica/region configuration, admissiontrue, old SQL function and600/18,000limits are unchanged; no migration, deployment, hosted service configuration update, pilot activation or paid call. Temporary authentication output was removed.
