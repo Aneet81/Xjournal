@@ -26,7 +26,7 @@ The owner subsequently confirmed that a Talk and typed text both remained visibl
 
 ## Responses voice pilot preparation
 
-A focused retest is prepared locally for complete short exact reading and correction between the two retained saved dates. Optional private result/answer checks and a shorter primary timer are not deployed. The Mac recorder passes encoding/microphone checks, but selected Simulator output remains silent in the free route sample; resolve that audio gate before activation/spending. No new hosted actions or paid call occurred. [Concrete retest scope and outstanding approval](RESPONSES_VOICE_RETEST.md).
+A focused retest is prepared locally for complete short exact reading and correction between the two retained saved dates. Optional private result/answer checks and a shorter primary timer are not deployed. On December4, the owner confirmed both their phrase and prerecorded Simulator Meridian speech were clear when replaying the saved40-second microphone recording. This passes the acoustic evidence gate for the tested route; a separate digital output track remains silent. No hosted deployment, pilot activation or paid call occurred. [Retest scope, proof limits and outstanding approval](RESPONSES_VOICE_RETEST.md).
 
 The owner approved publication, the single reader migration, existing-service/Edge deployment, two synthetic customers/four fixtures and one Simulator call, with the spending ceiling increased to $4. [PR73](https://github.com/Aneet81/Xjournal/pull/73) is published without merge. Hosted Vercel readback delegates to the tracked skip script; the actual preview was canceled by that rule, with production/main holds unchanged. No Vercel setting change was needed.
 
