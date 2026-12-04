@@ -130,7 +130,66 @@ try:
  sql(f"insert into journal_private.service_instances values('{wd2}','watchdog','independent-local',now());update journal_private.call_controls set controller='{wd}',heartbeat=now()-interval '46 seconds',state='closing' where talk_id='{t}';")
  assert scalar(f"select public.claim_orphan_journal_call('{wd2}') is null")=='t'
  print('PASS characterization: restarted same-host watchdog cannot reclaim predecessor call')
- (root/'report.json').write_text(json.dumps({'cases':19,'passed':True,'host':'127.0.0.1','newCluster':True,'productionAccess':False}))
+
+ # Apply the replacement only to this disposable database, never a hosted project.
+ before_policy=scalar("select row_to_json(limits)::text from journal_private.talk_voice_limits limits")
+ before_usage=scalar("select jsonb_agg(to_jsonb(r) order by id)::text from journal_private.talk_voice_reservations r")
+ sql((ROOT/'server/live-gateway/sql/voice-shutdown-recovery.candidate.sql').read_text())
+ assert scalar("select row_to_json(limits)::text from journal_private.talk_voice_limits limits")==before_policy
+ assert scalar("select jsonb_agg(to_jsonb(r) order by id)::text from journal_private.talk_voice_reservations r")==before_usage
+ print('PASS recovery candidate changes no limit or reservation/usage row')
+ def call_state(controller,age=0,expired=False):
+  sql(f"update journal_private.call_controls set controller='{controller}',heartbeat=now()-make_interval(secs=>{age}),voice_deadline=now()+make_interval(secs=>{-1 if expired else 600}),state='open' where talk_id='{t}';")
+ sql(f"update journal_private.service_instances set heartbeat=now() where id in ('{wd}','{wd2}','{host}');")
+ call_state(host,44)
+ assert scalar(f"select public.claim_orphan_journal_call('{wd}') is null")=='t'
+ print('PASS recovery candidate preserves predeadline45-second staleness threshold')
+ call_state(host,46)
+ assert json.loads(scalar(f"select public.claim_orphan_journal_call('{wd}')"))['provider_id']=='synthetic_closed'
+ print('PASS recovery candidate retains cross-domain stale-primary takeover')
+ call_state(host,0,True)
+ # Provider usage still refreshes heartbeat; deadline now wins independently.
+ assert scalar(f"select public.update_journal_call('{o}','{t}',(select claim from journal_private.call_controls where talk_id='{t}'),'usage',null,636)")=='t'
+ assert json.loads(scalar(f"select public.claim_orphan_journal_call('{wd}')"))['controller']==wd
+ print('PASS expired primary is claimable despite a fresh usage heartbeat')
+ same='00000000-0000-4000-8000-000000000097'
+ sql(f"insert into journal_private.service_instances values('{same}','watchdog','local-only',now());")
+ call_state(host,46,True)
+ assert scalar(f"select public.claim_orphan_journal_call('{same}') is null")=='t'
+ print('PASS same-domain watchdog cannot claim primary, including expired primary')
+ call_state(wd,46,True)
+ assert scalar(f"select public.claim_orphan_journal_call('{wd2}') is null")=='t'
+ print('PASS restarted watchdog cannot steal fresh predecessor service ownership')
+ sql(f"update journal_private.service_instances set heartbeat=now()-interval '31 seconds' where id='{wd}';")
+ assert json.loads(scalar(f"select public.claim_orphan_journal_call('{wd2}')"))['controller']==wd2
+ print('PASS restarted same-domain watchdog recovers stale predecessor call')
+ call_state(wd2,0,True)
+ assert scalar(f"select public.claim_orphan_journal_call('{same}') is null")=='t'
+ print('PASS expired watchdog-owned call is not repeatedly stolen while its heartbeat is fresh')
+ sql(f"update journal_private.service_instances set host_group='third-local' where id='{same}';")
+ old_claim=scalar(f"select claim from journal_private.call_controls where talk_id='{t}'")
+ call_state(host,0,True)
+ sql('begin;')
+ adopted=json.loads(scalar(f"select public.claim_orphan_journal_call('{wd2}')"))
+ other_conn=pq.PQconnectdb(f'host=127.0.0.1 port={port} dbname=postgres connect_timeout=1'.encode())
+ original_conn=conn
+ try:
+  assert pq.PQstatus(other_conn)==0
+  conn=other_conn
+  assert scalar(f"select count(*) from journal_private.call_controls where controller='{host}' and voice_deadline<now() and state='open'")=='1'
+  assert scalar(f"select public.claim_orphan_journal_call('{same}') is null")=='t'
+ finally:
+  conn=original_conn;pq.PQfinish(other_conn)
+ sql('commit;')
+ assert adopted['claim']!=old_claim
+ assert scalar(f"select public.update_journal_call('{o}','{t}','{old_claim}','unknown')")=='f'
+ print('PASS atomic locked claim skips competing connection and fences old owner updates')
+ sql((ROOT/'server/live-gateway/sql/voice-shutdown-recovery.rollback.sql').read_text())
+ call_state(host,0,True)
+ assert scalar(f"select public.claim_orphan_journal_call('{wd2}') is null")=='t'
+ assert scalar("select row_to_json(limits)::text from journal_private.talk_voice_limits limits")==before_policy
+ print('PASS function-only rollback restores old eligibility without limit or usage changes')
+ (root/'report.json').write_text(json.dumps({'cases':29,'passed':True,'host':'127.0.0.1','newCluster':True,'productionAccess':False}))
  print('Evidence:',root)
 finally:
  if conn:pq.PQfinish(conn)

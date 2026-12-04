@@ -26,7 +26,7 @@ The owner subsequently confirmed that a Talk and typed text both remained visibl
 
 ## Responses voice pilot preparation
 
-**Retest paused by the owner.** The read-only [634/600 investigation](VOICE_LIMIT_INVESTIGATION.md) shows final persistence0.393seconds after the deadline, not proof of34seconds delayed shutdown. Free fault tests reproduce closure/timeout and watchdog recovery gaps; focused fixes are recommended before another paid call. No runtime fix, limit/hold change, hosted action or paid test occurred during this investigation.
+**Retest paused by the owner.** Focused shutdown/watchdog fixes are implemented and verified locally: immediate provider close independent of bookkeeping, one existing15-second whole-attempt timeout, nonblocking usage persistence, expiry-aware watchdog takeover and stale-predecessor recovery. Independent review's terminal-queue finding is fixed;124backend passes/3opt-in skips and29actual local PostgreSQL cases pass. SQL replacement/rollback remain local candidates; no hosted migration, deployment, limit/hold change, phone update or paid call. The [investigation and local fix evidence](VOICE_LIMIT_INVESTIGATION.md#local-shutdown-and-watchdog-fixes--not-deployed) distinguishes these changes from deployed behavior and the still-unexplained634 measurement.
 
 The owner-approved constraint fix is applied as `20261204155529_voice_usage_overrun_accounting`. Only the reviewed real call was reconciled:634 used,600 originally reserved, provider/final facts preserved. Limits remain600/account and18,000 shared per UTC day; all holds are now clear. No new function, tool, account exception or watchdog change was introduced. [Accounting proof and safeguards](VOICE_USAGE_RECONCILIATION.md).
 

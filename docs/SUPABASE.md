@@ -310,3 +310,7 @@ The historical `hwmt_privacy_safety` migration is now tracked instead of represe
 ## Responses pilot preparation
 
 Stage four introduced no additional SQL or persistent tool state beyond the reviewed stage-three reader, recorded by Supabase under `20261203172605_live_get_day.sql`. Two synthetic customers/four fixtures used existing Auth/consent and owner-scoped sync. Their test consent/login sessions are now withdrawn, with journals/transcripts/receipts retained. Exact scope and retention are specified in the [pilot plan](RESPONSES_VOICE_PILOT.md). [Delivery](STATUS.md#responses-voice-pilot-preparation).
+
+### Local watchdog recovery candidate
+
+The owner-authorized [shutdown recovery fix](VOICE_LIMIT_INVESTIGATION.md#local-shutdown-and-watchdog-fixes--not-deployed) prepares a replacement and rollback for existing `claim_orphan_journal_call`; neither is applied hosted. Only selection/fencing of existing account-owned call controls changes: expired primary calls become eligible despite fresh usage heartbeats, and stale watchdog predecessors can be recovered in the same domain after service/call staleness checks. Existing primary independence, row locking, owner/Talk/provider identity, terminal accounting, readers/writers and deletion behavior remain. No new table, state storage, SQL API, grants or limit/counter changes.29real local PostgreSQL cases include candidate/rollback and concurrent claims. Separate migration/deployment approvals remain required.

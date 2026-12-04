@@ -26,7 +26,7 @@ The final record was persisted600.430075seconds after creation and0.393438second
 
 OpenAI documents voice usage as cumulative seconds and requires the final session.closed value once. Its guidance does not explain this specific numerical discrepancy. [Usage and graceful close](https://developers.openai.com/api/docs/guides/live-conversations#usage-and-graceful-close), [actual usage](https://developers.openai.com/api/docs/guides/voice-latency-cost#monitor-actual-usage).
 
-## Free verification
+## Investigation verification — before fixes
 
 `node --test server/live-gateway/*.test.mjs`:120passed,3opt-in integrations skipped, zero failures. Seven new synthetic fault probes exercise the actual supervisor: deadline closure preserving634; delayed/rejected closing database response; delayed send; missing/late terminal; simulated primary loss/watchdog takeover; delayed terminal within the acknowledgement wait. No network/provider calls in these probes. The first broad sandbox run could not bind loopback; rerun with local-listener permission passed. Report: `/private/tmp/voice-limit-backend-tests-authorized.log`.
 
@@ -34,7 +34,7 @@ OpenAI documents voice usage as cumulative seconds and requires the final sessio
 
 Independent read-only review confirmed the findings, distinguished the10-second database timeout from an unlimited wait, and identified both watchdog edge cases now reproduced against real PostgreSQL.
 
-## Limits that work, and remaining exposure
+## Deployed behavior and remaining exposure
 
 The primary arms an absolute reservation timer, so ordinary deadline closure does not wait for a phone pulse. Authority/watchdog loss also initiates closure; the independent service adopts stale calls and closes their existing provider without recreating a paid session. Missing final acknowledgement remains unknown and conservatively reserved. The final report is preserved honestly even if above reservation.
 
@@ -48,10 +48,26 @@ These are application controls, not a provider-enforced600-second billing cap:
 
 Concurrent service/database/provider failure, event-loop blockage, continuing usage refresh or the restart case means there is **no proven finite maximum overrun** supplied by these application controls. Provider behavior/limits may eventually terminate the session, but were not tested and must not be advertised as our bound. Even prompt wall-clock shutdown does not prove provider usage will equal reserved seconds, as this receipt shows.
 
-## Recommendation before another journal retest
+## Investigation recommendation before another journal retest
 
 Keep paid testing paused. Make a focused separately reviewed fix to initiate provider closure without waiting for the bookkeeping write, bound the whole send/reattach/finalization attempt, and let watchdog closure act on an expired call despite usage heartbeat freshness. Allow a restarted watchdog to recover its own failure-domain predecessor's calls while retaining cross-domain protection from an active primary and atomic claim ownership. Retain unknown outcomes, accurate usage, account isolation, watchdog independence and all existing limits; no blanket hold clearing or automatic paid replay.
 
 Add minimal private metadata for close trigger, attempt/send/terminal timestamps and fixed final reason, without content/credentials, so a future approved call can distinguish control latency from provider measurement. Do not add raw event/body logging. If the numerical discrepancy must be resolved beyond existing receipts, a provider-side investigation needs the privately retained provider ID and timestamps, with separate permission before sending evidence externally.
 
-These are recommendations only, not implemented fixes or a deployment request. Re-run the free fault/SQL checks after any approved implementation, including bounded timeout, cancellation, deadline takeover and watchdog restart recovery. Only then return to a separately approved two-prompt journal test. Stage-five acceptance/rollout remain separate.
+At the investigation checkpoint these were recommendations only, not implemented fixes or a deployment request. The subsequent authorized local implementation is recorded below. Re-run the free fault/SQL checks after any approved implementation, including bounded timeout, cancellation, deadline takeover and watchdog restart recovery. Only then return to a separately approved two-prompt journal test. Stage-five acceptance/rollout remain separate.
+
+## Local shutdown and watchdog fixes — not deployed
+
+The owner subsequently authorized focused local implementation while keeping retest authorization paused, all limits unchanged and hosted actions prohibited. Current source sends provider close concurrently with the closing-state write. The existing15-second close timeout now covers the whole send/close-only reattach/finalization attempt, including the watchdog's initial attach. Expiry aborts pending control I/O; a late attachment is disposed without sending or installing a new monitor. Unconfirmed outcomes remain durably fenced; an unknown-state write is best effort and does not delay returning from the attempt. The original durable provider record remains recoverable even if this write fails. No replacement paid session is created.
+
+Usage bookkeeping no longer blocks lifecycle-event consumption: it keeps at most one write in flight and coalesces the latest cumulative numeric snapshot. A received terminal fact clears pending usage and uses the existing immutable terminal persistence/retry path. Existing closed-row/claim guards reject obsolete usage/control writes. Confirmed terminal metadata survives transient persistence failure; graceful draining can still wait beyond the attempt timeout to save an already received fact. This is deliberate preservation, not permission to keep submitting provider work.
+
+Independent review found the blocked-usage/terminal-queue race during this change. A deferred-write regression reproduced the risk and now passes after the nonblocking/coalesced writer fix. Final independent read-only review reports no remaining confirmed blocker.
+
+The local [SQL replacement candidate](../server/live-gateway/sql/voice-shutdown-recovery.candidate.sql) changes only the existing service-only claim function. A fresh independent watchdog can claim an expired primary call without waiting for its heartbeat to age, even if usage continues. Before expiry the existing45-second rule remains. A restarted watchdog may reclaim a stale predecessor call in its own domain only if the predecessor service heartbeat is also older30seconds. It cannot steal a fresh watchdog-held expired call or bypass the distinct-domain requirement for a primary. Atomic row locking/skip-locked selection and a new claim token fence old controller updates. No tables, persistent tool state, credentials, grants, RLS, allowance policy or counters are added/changed. This existing function must change because heartbeat-only eligibility and same-domain predecessor exclusion are database-owned conditions; JavaScript alone cannot safely override them.
+
+The [function-only rollback candidate](../server/live-gateway/sql/voice-shutdown-recovery.rollback.sql) restores the original eligibility function without changing usage or limits. Both SQL files remain outside the migration directory and are **local candidates**, not applied hosted migrations. A future approved rollout must capture the then-current function/grants and exact service images, check settled calls, apply the reviewed replacement under separate migration approval, and deploy both primary/watchdog under separate deployment approval. Keep pilot selection disabled. Rollback requires the usual reviewed service drain; restoring old function eligibility reintroduces the documented gaps and must never misstate or clear usage/holds.
+
+Free verification:124backend tests pass,3opt-in integrations skipped;29actual local PostgreSQL cases pass, including baseline reproductions, fixed eligibility, unchanged limit/reservation rows, competing connections/skip-locked claims, obsolete-claim rejection and exact function rollback. Final backend report: `/private/tmp/voice-shutdown-fixed-final-backend.log`; stopped disposable PostgreSQL proof: `/private/tmp/voice-hold-local-d1i7hida`. Existing account/retrieval checks are reused; no phone, hosted migration/deployment, paid inference or real provider shutdown test occurred. Documentation checks and review cover Status, Supabase, durable supervision, pilot/retest plans and gateway README as connected contracts.
+
+These fixes bound a local attempt while its process/event loop runs; they do not guarantee a provider billing cap or finite termination during simultaneous dependency outages. Deadline-aware takeover removes the identified fresh-heartbeat blind spot, but polling, queued calls, network/provider response and outages still add time. A real provider call is needed only under future separate approval to establish hosted behavior. The historical634-second measurement remains unresolved and accurately preserved. Optional new private close-timing diagnostics from the investigation recommendation are deferred; no content logging was added. Retest and stage five remain held.

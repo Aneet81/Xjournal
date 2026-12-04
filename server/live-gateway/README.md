@@ -83,3 +83,7 @@ The [focused retest controls](../../docs/RESPONSES_VOICE_RETEST.md) additionally
 
 
 The owner-approved allowance accounting migration and exact real634/600 reconciliation are now applied; all limits and future anomaly guards remain. A following63-second Simulator call verified connection/End/capture/organization but did not exercise the intended saved-day prompts. Pilot consent/session are revoked and stored selection empty; the process's bound snapshot is ineligible via authority/expiry. No tool-result/readback acceptance is claimed. See [current delivery](../../docs/STATUS.md#responses-voice-pilot-preparation) and [operator handoff/next-approval limits](../../docs/RESPONSES_VOICE_RETEST.md#reconciled-allowance-and-following-call).
+
+## Local shutdown recovery follow-up
+
+The owner-authorized source fix starts provider close alongside bookkeeping and uses the existing15-second timeout for the whole attempt, including close-only attach/send. Abort releases pending sideband sends/handshakes and disposes late sockets. Coalesced numeric usage writes cannot delay received terminal facts; terminal retry/drain and unknown reservations remain conservative. The SQL replacement/rollback under `sql/voice-shutdown-recovery.*.sql` are local-only candidates for expiry-aware independent takeover and stale-watchdog restart recovery. No hosted migration/deployment is authorized; limits and pilot hold remain. [Evidence and residual limits](../../docs/VOICE_LIMIT_INVESTIGATION.md#local-shutdown-and-watchdog-fixes--not-deployed).

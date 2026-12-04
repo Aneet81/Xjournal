@@ -2040,3 +2040,7 @@ Independent review confirmed the migration/settlement, closure/saving and cleanu
 ## Voice allowance shutdown investigation
 
 [Evidence, source review, free fault tests and remaining exposure](VOICE_LIMIT_INVESTIGATION.md) record the634/600 timing review,120backend passes/3opt-in skips,19real local PostgreSQL passes and independent read-only review. No paid/hosted mutation or runtime fix. Retest is paused; passing characterization tests reproduce gaps rather than accepting them.
+
+## Local shutdown and watchdog recovery fixes
+
+[Implementation, independent review and remaining hosted gates](VOICE_LIMIT_INVESTIGATION.md#local-shutdown-and-watchdog-fixes--not-deployed):124backend tests passed/3opt-in skips,29actual local PostgreSQL cases passed, including replacement and rollback. Review caught blocked usage hiding terminal reception; coalesced nonblocking usage writes and a deferred-write regression resolve it. No hosted migration/deployment, limits/holds change, phone installation or paid test. Retest remains paused.

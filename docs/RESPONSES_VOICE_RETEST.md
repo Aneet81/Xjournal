@@ -42,7 +42,7 @@ During an approved call, correlate private audio and saved captions with the exi
 
 ## Bounds, spending and stop conditions
 
-Approved: **one call, at most180 seconds**, or absolute pilot expiry sooner, with a ten-minute activation window. Existing16-Response/512-output-token limits remain. The existing persisted watchdog's ten-minute outer bound after primary failure is unchanged; the new180-second timer is primary in-memory supervision, not a new persisted quota. Allow about15 minutes of operator time after service readiness, including free audio check, sign-in and cleanup.
+Approved: **one call, at most180 seconds**, or absolute pilot expiry sooner, with a ten-minute activation window. Existing16-Response/512-output-token limits remain. The existing persisted ten-minute reservation deadline is unchanged; it is not a guaranteed termination/billing bound after primary failure; the new180-second timer is primary in-memory supervision, not a new persisted quota. Allow about15 minutes of operator time after service readiness, including free audio check, sign-in and cleanup.
 
 Approved ceiling: **$3 total incremental OpenAI spending**, including voice, Responses and normal post-End organization/derived activity. This is a conservative spending allowance, not a quoted invoice or provider-enforced dollar switch. Retain usage and closure receipts; do not retry an unknown paid outcome. Stop before dispatch if current usage/closure/budget cannot be bounded. No additional call is authorized if the first is inconclusive. Existing services only; no new subscription.
 
