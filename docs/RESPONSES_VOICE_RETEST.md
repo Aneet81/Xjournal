@@ -1,6 +1,6 @@
 # Focused stage-four voice retest
 
-**Document purpose:** Reviewable preparation for two unresolved voice outcomes. The owner approved its exact primary deployment, temporary synthetic setup and one retest on December4, with the ceiling increased to $3. That attempt was blocked before provider dispatch; this document does not authorize a retry. [Status](STATUS.md#responses-voice-pilot-preparation) owns delivery. Stage-five acceptance and rollout remain separate.
+**Document purpose:** Reviewable preparation for two unresolved voice outcomes. The owner approved its exact primary deployment, temporary synthetic setup and one retest on December4, with the ceiling increased to $3. The first attempt was blocked before provider dispatch; a separately approved accounting fix and following 63-second call are recorded below. Neither journal outcome was exercised. No further call is authorized. [Status](STATUS.md#responses-voice-pilot-preparation) owns delivery. Stage-five acceptance and rollout remain separate.
 
 ## Outcomes and sequence
 
@@ -52,10 +52,22 @@ End the exact call and verify provider-confirmed closure, normal captured transc
 
 If deployment affects ordinary behavior, use the same safe drain and restore the exact primary image captured before deployment (currently pinned runtime `f940e7d`); watchdog/Edge/SQL/native remain unchanged. Disable selection before reopening ordinary admission. No database rollback, phone rollback or main merge is part of this retest.
 
-## Execution and remaining gates
+## Earlier blocked attempt — historical
 
 Primary `b81e099` was deployed to existing Xjournal only, with the unchanged watchdog/Edge/SQL/native app. One Start attempt on December4 failed at the existing `begin_journal_call` voice-allowance guard before provider dispatch. A pre-existing global `voice_budget_hold` denied reservation. No date/readback request was tested. No second attempt was made, and no existing safety hold was cleared.
 
-The native failed capture is kept locally, with an empty schema4 cloud checkpoint/revision3 and saved receipt. No transcript was available for organization. The local acoustic attempt recording is private and stopped. Test consent and Auth sessions were removed through normal app controls and verified server-side. Stored pilot selection was emptied with `skipDeploys:true` to avoid another primary restart; the current process's bound selection is denied by revoked authority and its absolute expiry, not claimed erased from memory. Prior admission=true is restored, but the global spending hold still blocks ordinary voice calls.
+The native failed capture is kept locally, with an empty schema4 cloud checkpoint/revision3 and saved receipt. No transcript was available for organization. The local acoustic attempt recording is private and stopped. Test consent and Auth sessions were removed through normal app controls and verified server-side. Stored pilot selection was emptied with `skipDeploys:true` to avoid another primary restart; the current process's bound selection is denied by revoked authority and its absolute expiry, not claimed erased from memory. At that checkpoint prior admission=true was restored, but the global spending hold still blocked ordinary voice calls. The later approved reconciliation below supersedes that blocked state.
 
 The free acoustic gate remains passed for the tested speaker/microphone route. Healthy startup/readiness did not expose this separate allowance hold; future free preflight must inspect the existing hold as well as heartbeat/admission. Investigate and reconcile the earlier call's final usage/control facts before proposing a remedy. Do not reset/clear the guard, change SQL or start another call merely to finish this test. A new concrete retry scope requires approval. Exact journal reading/correction and stage-five acceptance/rollout remain unproven and separate. [Detailed execution evidence](VERIFICATION.md#focused-retest-execution--december-4).
+
+
+## Reconciled allowance and following call
+
+The owner separately approved the reviewed real-usage accounting change and only the identified634-second settlement; it is applied with the original600 reservation preserved. A new unused synthetic Talk4cc372f2-4926-4498-aa7d-671d08dfded8 then completed one63-second provider-confirmed call with saved capture/organization/receipts. The owner said they did not have clear instructions about what to ask. The saved conversation refers to the test but does not exercise the two intended saved-record requests. The date/readback outcomes remain untested; do not label either as a model defect. No matching tool trace was obtained in the bounded dashboard view.
+
+The paid call allowance is consumed, even though the intended prompts were not exercised. Cleanup is verified and no second call is authorized by this document. For any newly approved attempt, show the owner the following two sentences in a visible cue before connection and wait for confirmation that they can see and read them; do not assume a collapsed progress update or abstract test labels are an adequate handoff:
+
+1. “Fetch my saved journal for February29,2000, and read the journal text exactly.”
+2. After the answer finishes: “Sorry, I meant February28,2000. Fetch that day instead and tell me what I did.”
+
+Explain the existing End control before starting. This is an operator test handoff, not a product opening/instruction/voice change. Keep Okay/Stop natural, same records and private acoustic route, no extra tools, and stage five separate. A new unused Talk ID is required because saved evidence must not be overwritten. Any next paid call requires a fresh bounded approval; no retry was automatically made. [Detailed proof and cleanup](VERIFICATION.md#reconciled-allowance-and-connected-retest--december-4).
