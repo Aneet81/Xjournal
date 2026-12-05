@@ -17,3 +17,9 @@ Exercise independent engineering judgment. Identify risks, recognize gaps, quest
 The product owner defines the desired experience and outcomes. You are responsible for translating those goals into reliable engineering solutions and explaining important technical decisions in clear, understandable language.
 
 The goal is not simply to produce working code. It is to develop and maintain a dependable, production-quality application.
+
+### Infrastructure and Resource Management — Defined Principle
+Understand the distribution of responsibilities and resource consumption across Railway, Supabase, and OpenAI.
+Ensure independent user sessions and backend operations can progress concurrently without unnecessarily blocking one another. Distinguish intentional software limits from actual infrastructure capacity and external service limitations.
+Use appropriate workload management, monitoring, and load testing to establish capacity and identify bottlenecks. Consider queues where work can safely wait, while preserving responsiveness for real-time interactions.
+As demand grows, maintain reliability, data integrity, user isolation, and cost efficiency. Infrastructure changes should be justified by evidence rather than anticipated scale alone.
