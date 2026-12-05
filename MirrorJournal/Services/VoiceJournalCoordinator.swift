@@ -41,8 +41,12 @@ final class VoiceJournalCoordinator {
     }
     private static let sourceReviewHoldMessage = "A changed or unreadable cloud checkpoint needs review. Both source copies are kept."
     var conversationError: String? {
-        guard captionProjectionIsSourceReview else { return captionProjectionError ?? error }
-        return error == Self.sourceReviewHoldMessage ? nil : error
+        let existing = captionProjectionIsSourceReview
+            ? (error == Self.sourceReviewHoldMessage ? nil : error)
+            : (captionProjectionError ?? error)
+        guard let notice = live.backendLimitNotice else { return existing }
+        guard let existing, existing != notice else { return notice }
+        return existing + "\n" + notice
     }
     /// UI acknowledgment identity only; never clears the underlying source hold.
     var sourceReviewNoticeKey: String? {

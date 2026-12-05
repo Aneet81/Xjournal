@@ -15,30 +15,15 @@ test('every authenticated account uses the same one-tool Responses configuration
   const original={session:{instructions:'Opening',audio:{output:{voice:'meridian'}},input:[{content:'Existing opening evidence'}]}}
   const result=selected.configure(original)
   assert.equal(result.session.delegation.type,'responses')
+  assert.equal(result.session.delegation.responses.max_output_tokens,32768)
+  assert.deepEqual(result.session.delegation.responses.reasoning,{effort:'low'})
+  assert.equal(selected.backend.attachOptions({},()=>true).responses.maxResponses,512)
   assert.deepEqual(result.session.delegation.responses.tools.map(t=>t.name),['get_day'])
   assert.deepEqual(result.session.audio,original.session.audio);assert.deepEqual(result.session.input,original.session.input)
   assert.deepEqual(selected.acknowledgement,{version:1,type:'responses'})
-  assert.equal(selected.deadline,Date.parse('2026-12-06T05:00:00Z')) // Existing reservation remains the only normal call deadline.
+  assert.equal(selected.deadline,Infinity) // Existing reservation remains the only normal call deadline.
  }
 })
-test('local date expiry suppresses reads and late results without guessing or changing call limits',async()=>{
- let current=true,reads=0
- const tool=createGetDayTool({isDateContextCurrent:()=>current,rpc:async()=>{reads++;current=false;return {status:'not_found'}}})
- const context={signal:new AbortController().signal,binding:{}}
- assert.equal((await tool.execute({date:'2026-12-04'},context)).reason,'date_context_expired')
- assert.equal((await tool.execute({date:'2026-12-04'},context)).reason,'date_context_expired');assert.equal(reads,1)
-})
-
-test('session deadline ends at local date rollover, including DST days, even without another tool request',()=>{
- for(const [start,expected] of [
-  ['2026-12-06T04:59:30Z','2026-12-06T05:00:00Z'],
-  ['2026-03-08T05:00:00Z','2026-03-09T04:00:00Z'],
-  ['2026-11-01T04:00:00Z','2026-11-02T05:00:00Z']]){
-  const chosen=responsesActivation({enabled:true,rpc:()=>{},now:()=>Date.parse(start)})(request)
-  assert.equal(chosen.deadline,Date.parse(expected))
- }
-})
-
 test('tool and lifecycle traces retain the same stable content-free component',async()=>{
  const {voiceObserver}=await import('./responses-activation.mjs');const lines=[]
  const observe=voiceObserver(line=>lines.push(JSON.parse(line)))

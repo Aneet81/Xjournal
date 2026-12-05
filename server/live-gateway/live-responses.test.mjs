@@ -174,7 +174,7 @@ test('missing completion and hung tools time out; response state is bounded',asy
     await new Promise(resolve=>setTimeout(resolve,25));assert.equal(f.failed,1);assert.deepEqual(f.sent,[]);f.stop()
   }
   const f=fixture({maxResponses:1});f.receive(delegation());f.receive(delegation('second','response_2'))
-  assert.equal(f.failed,1);f.stop()
+  await flush();assert.equal(f.failed,1);f.stop()
 })
 
 test('overlapping delegation cancels old suspended work instead of continuing the wrong request',async()=>{
@@ -283,4 +283,131 @@ test('private response verification sees the correlated completed answer and fai
     assert.equal(seen.response.output[0].content[0].text,'PRIVATE_ANSWER')
     assert.equal(f.failed,0);assert.deepEqual(f.sent,[])
   }finally{f.stop()}
+})
+
+test('ordinary response ceiling permits 512 objects and retains old replay fingerprints without re-execution',async()=>{
+ const observations=[],f=fixture({maxResponses:512,observe:e=>observations.push(e)});f.activate()
+ try{
+  for(let i=0;i<512;i++){
+   f.receive(delegation('d_'+i,'r_'+i));f.receive(created('r_'+i,'d_'+i));f.receive(completed('r_'+i,'d_'+i));await flush()
+  }
+  f.receive(delegation('d_0','r_0'));f.receive(created('r_0','d_0'));f.receive(completed('r_0','d_0'));await flush()
+  assert.equal(f.failed,0);assert.equal(f.sent.length,0)
+  f.receive(delegation('d_over','r_over'));await flush();f.receive({type:'session.commentary.appended',client_event_id:f.sent[0].event_id});await flush()
+  assert.equal(f.failed,1);assert.equal(f.sent.length,1)
+  assert.equal(f.sent[0].type,'session.commentary.append')
+  assert.match(f.sent[0].content,/cannot finish/)
+  assert.ok(observations.some(e=>e.stage==='backend_limit_reached'&&e.status==='response_limit'))
+  f.receive(delegation('another','another'));await flush();assert.equal(f.sent.length,1)
+ }finally{f.stop()}
+})
+test('partial output at token ceiling is reported incomplete, without a read or generation retry',async()=>{
+ const observations=[],f=fixture({observe:e=>observations.push(e)});f.activate()
+ try{
+  f.receive(delegation());f.receive(created())
+  f.receive(envelope({type:'response.output_text.delta',response_id:'response_1',delta:'synthetic '.repeat(1500)}))
+  f.receive(envelope({type:'response.incomplete',response:{id:'response_1',incomplete_details:{reason:'max_output_tokens'}}}));await flush();f.receive({type:'session.commentary.appended',client_event_id:f.sent[0].event_id});await flush()
+  assert.equal(f.failed,1);assert.deepEqual(f.sent.map(e=>e.type),['session.commentary.append'])
+  assert.match(f.sent[0].content,/partial reading is incomplete/)
+  assert.ok(observations.some(e=>e.status==='output_limit'))
+ }finally{f.stop()}
+})
+test('stale-date new request receives a clock correction without reading, then continues in the same binding',async()=>{
+ const {responsesActivation}=await import('./responses-activation.mjs')
+ let now=Date.parse('2026-12-06T04:59:59Z'),reads=0
+ const chosen=responsesActivation({enabled:true,now:()=>now,rpc:async()=>{reads++;return {status:'not_found'}}})({responses:{version:1,timeZone:'America/New_York'}})
+ const options=chosen.backend.attachOptions(binding,async()=>true).responses,sent=[];let f,failed=0
+ f=createResponsesToolSession({...options,send:async e=>{
+  sent.push(e)
+  if(e.type==='session.update'||e.type==='session.instructions.append')setImmediate(()=>f.receive({type:e.type==='session.update'?'session.updated':'session.instructions.appended',client_event_id:e.event_id}))
+ },fail:()=>failed++})
+ f.activate()
+ try{
+  now+=1000
+  f.receive(delegation());f.receive(created());f.receive(call({name:'get_day',args:'{"date":"2026-12-04"}'}));f.receive(completed())
+  for(let i=0;i<5;i++)await flush()
+  assert.equal(reads,0);assert.equal(failed,0)
+  const correction=sent.find(e=>e.item?.type==='function_call_output')
+  assert.equal(JSON.parse(correction.item.output).reason,'date_context_updated')
+  assert.equal(JSON.parse(correction.item.output).currentLocalDate,'2026-12-06')
+  assert.ok(sent.some(e=>e.type==='response.create'));assert.ok(!sent.some(e=>e.type==='session.close'))
+  f.receive(created('response_2'));f.receive(call({id:'call_2',name:'get_day',args:'{"date":"2026-12-05"}',r:'response_2'}));f.receive(completed('response_2'))
+  for(let i=0;i<3;i++)await flush()
+  assert.equal(reads,1);assert.equal(failed,0)
+ }finally{f.stop()}
+})
+
+test('startup spanning midnight does not mistake the attach-time clock for configured provider instructions',async()=>{
+ const {responsesActivation}=await import('./responses-activation.mjs')
+ let now=Date.parse('2026-12-06T04:59:59Z'),reads=0
+ const selected=responsesActivation({enabled:true,now:()=>now,rpc:async()=>{reads++;return {status:'not_found'}}})({responses:{version:1,timeZone:'America/New_York'}})
+ const configured=selected.configure({session:{instructions:'Opening'}})
+ assert.ok(configured.session.delegation.responses.instructions.includes('2026-12-05'))
+ now+=1000
+ const options=selected.backend.attachOptions(binding,async()=>true).responses,sent=[];let f
+ f=createResponsesToolSession({...options,send:async e=>{sent.push(e);if(e.type==='session.update'||e.type==='session.instructions.append')setImmediate(()=>f.receive({type:e.type==='session.update'?'session.updated':'session.instructions.appended',client_event_id:e.event_id}))},fail:()=>assert.fail('Clock update closed call')})
+ try{
+  f.activate();f.receive(delegation());f.receive(created());f.receive(call({name:'get_day',args:'{"date":"2026-12-04"}'}));f.receive(completed())
+  for(let i=0;i<5;i++)await flush()
+  assert.equal(reads,0);assert.equal(JSON.parse(sent.find(e=>e.item?.type==='function_call_output').item.output).reason,'date_context_updated')
+  assert.ok(sent.find(e=>e.type==='session.update').session.delegation.responses.instructions.includes('2026-12-06'))
+ }finally{f.stop()}
+})
+
+test('End or revoked authority during rollover acknowledgements cannot send a paid continuation',async()=>{
+ const {voiceDateContext}=await import('./voice-date-context.mjs')
+ for(const mode of ['end','revoked','complete']){
+  let now=Date.parse('2026-12-06T04:59:59Z'),allowed=true,reads=0,failed=0
+  const date=voiceDateContext('America/New_York',{now:()=>now})
+  const b=createLiveResponsesBackend({model:'gpt-6-luna',instructions:'Synthetic rules',dateContext:date,tools:[tool(async()=>{reads++;return {status:'ok'}})]})
+  const sent=[];const f=createResponsesToolSession({...b.attachOptions(binding,async()=>allowed).responses,send:async e=>{sent.push(e);if(e.item?.type==='function_call_output')now+=1000},fail:()=>failed++})
+  f.activate()
+  try{
+   turn(f);for(let i=0;i<4;i++)await flush()
+   const updates=sent.filter(e=>['session.update','session.instructions.append'].includes(e.type));assert.equal(updates.length,2)
+   assert.equal(reads,1) // This request started before midnight: its explicit date remains valid.
+   if(mode==='end')f.stop();else if(mode==='revoked')allowed=false
+   for(const e of updates)f.receive({type:e.type==='session.update'?'session.updated':'session.instructions.appended',client_event_id:e.event_id})
+   for(let i=0;i<4;i++)await flush()
+   if(mode==='complete'){
+    assert.equal(sent.filter(e=>e.type==='response.create').length,1)
+    assert.match(sent.find(e=>e.item?.role==='developer').item.content[0].text,/2026-12-05/)
+    assert.equal(failed,0)
+   }else assert.equal(sent.filter(e=>e.type==='response.create').length,0)
+  }finally{f.stop()}
+ }
+})
+
+test('real sideband routes both clock acknowledgements before releasing startup across midnight',async t=>{
+ const {responsesActivation}=await import('./responses-activation.mjs')
+ let now=Date.parse('2026-12-06T04:59:59Z')
+ const selected=responsesActivation({enabled:true,now:()=>now,rpc:async()=>({status:'not_found'})})({responses:{version:1,timeZone:'America/New_York'}})
+ const options=selected.backend.attachOptions(binding,async()=>true)
+ const server=new WebSocketServer({port:0,host:'127.0.0.1'});await once(server,'listening')
+ const connected=once(server,'connection');now+=1000
+ const channel=await attachSideband(binding.providerID,'synthetic',{...options,dial:()=>new WebSocket('ws://127.0.0.1:'+server.address().port)})
+ const [peer]=await connected,sent=[]
+ peer.on('message',b=>{const e=JSON.parse(b.toString());sent.push(e);if(e.type==='session.update'||e.type==='session.instructions.append')peer.send(JSON.stringify({type:e.type==='session.update'?'session.updated':'session.instructions.appended',client_event_id:e.event_id}))})
+ t.after(async()=>{channel.dispose();peer.terminate();await new Promise(r=>server.close(r))})
+ assert.equal(await channel.activateResponses(),true)
+ assert.deepEqual(sent.map(e=>e.type),['session.update','session.instructions.append'])
+ assert.ok(sent[0].session.delegation.responses.instructions.includes('2026-12-06'))
+ assert.ok(!sent.some(e=>e.type==='session.close'))
+})
+test('real sideband routes the fixed exhaustion acknowledgement without retaining commentary in lifecycle events',async t=>{
+ const observations=[]
+ const options=createLiveResponsesBackend({model:'gpt-6-luna',instructions:'Synthetic',observe:e=>observations.push(e)}).attachOptions(binding,async()=>true)
+ const server=new WebSocketServer({port:0,host:'127.0.0.1'});await once(server,'listening')
+ const connected=once(server,'connection')
+ const channel=await attachSideband(binding.providerID,'synthetic',{...options,dial:()=>new WebSocket('ws://127.0.0.1:'+server.address().port)})
+ const [peer]=await connected;let id
+ peer.on('message',b=>{const e=JSON.parse(b.toString());if(e.type==='session.commentary.append'){id=e.event_id;peer.send(JSON.stringify({type:'session.commentary.appended',client_event_id:id}))}})
+ t.after(async()=>{channel.dispose();peer.terminate();await new Promise(r=>server.close(r))})
+ const closed=once(peer,'close');channel.activateResponses()
+ for(const e of [delegation(),created(),envelope({type:'response.incomplete',response:{id:'response_1',incomplete_details:{reason:'max_output_tokens'}}})])peer.send(JSON.stringify(e))
+ await closed
+ assert.match(id,/^journal_backend_limit_output_/)
+ assert.ok(observations.some(e=>e.stage==='backend_limit_notice_accepted'))
+ const events=[];for await(const e of channel.events)events.push(e)
+ assert.deepEqual(events,[])
 })

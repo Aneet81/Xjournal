@@ -27,7 +27,7 @@ export async function attachSideband(id,key,{dial=(url,options)=>new WebSocket(u
    const event=JSON.parse(bytes.toString())
    if(ended)return
    if(event.session?.id && event.session.id!==id)return
-   if(['session.delegation.created','response.event','error'].includes(event.type)){
+   if(['session.delegation.created','response.event','error','session.updated','session.instructions.appended','session.commentary.appended'].includes(event.type)){
     toolSession?.receive(event);return
    }
    if(!['session.usage.updated','session.closed'].includes(event.type))return

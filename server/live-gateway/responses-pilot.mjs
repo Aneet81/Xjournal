@@ -24,6 +24,6 @@ export function responsesPilotSelector(value,{rpc,now=Date.now,observe=()=>{}}) 
     const deadline=Math.min(now()+maxCallSeconds*1000,Date.parse(config.expiresAt))
     if(formatter.format(new Date(deadline))!==localDate)throw Error('Pilot window crosses local midnight')
     const context=`Trusted current local calendar date: ${localDate}. Time zone: ${config.timeZone}. Resolve yesterday by calendar arithmetic in this zone. A month/day without a year uses the selected historical year, otherwise the current local year. Clarify ambiguous numeric dates.`
-    return createDaySelection({rpc,context,deadline,observe,verification,acknowledgement:{version:1,id:config.talkID.toLowerCase()}})
+    return createDaySelection({rpc,context,deadline,observe,verification,limits:{maxResponses:16,maxOutputTokens:512},acknowledgement:{version:1,id:config.talkID.toLowerCase()}})
   }
 }

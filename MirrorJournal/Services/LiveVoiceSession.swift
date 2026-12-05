@@ -109,6 +109,7 @@ final class LiveVoiceSession {
     var onStateChanged: ((State) -> Void)?
     private(set) var state: State = .idle {didSet {if oldValue != state {onStateChanged?(state)}}}
     private(set) var message = ""
+    private(set) var backendLimitNotice: String?
     private(set) var lockScreenWarning: String?
     private(set) var seconds: Double = 0
     var memory: SingleDayMemory?
@@ -194,6 +195,7 @@ final class LiveVoiceSession {
         self.contextScope = contextScope
         startingScope = contextScope()
         state = .connecting
+        backendLimitNotice = nil
         message = "Connecting…"
         seconds = 0
         sentAudioBytes = 0
@@ -492,7 +494,10 @@ final class LiveVoiceSession {
                     guard generation == token, !didClose else { return }
                     seconds = (event.object["usage"] as? [String: Any])?["seconds"] as? Double ?? seconds
                 case "session.commentary.appended", "session.instructions.appended", "session.thinking.appended":
-                    if let id = event.object["client_event_id"] as? String { acknowledgeContext(id) }
+                    if let id = event.object["client_event_id"] as? String {
+                        if let notice = Self.limitNotice(eventID: id) { backendLimitNotice = notice }
+                        acknowledgeContext(id)
+                    }
                 case "session.closed":
                     recordVoiceUsage(event.object, final: true)
                     guard generation == token, !didClose else { return }
@@ -636,6 +641,18 @@ final class LiveVoiceSession {
             : (detail["type"] as? String == "invalid_request_error" ? .validation : .operation)
         AppDiagnostics.shared.record(.voiceCommandRejected, context: AppDiagnostics.shared.context(sessionID: diagnosticSessionID), failure: classification)
         fail("Voice error (\(code)). Try again.")
+    }
+
+    static func limitNotice(eventID: String) -> String? {
+        for (kind, text) in [
+            ("responses", "The backend reached this conversation’s response safety limit. The request was not completed. This does not erase saved work."),
+            ("output", "The backend reached its output limit. Any partial reading is incomplete. This does not erase saved work."),
+            ("incomplete", "The backend could not finish the answer. Any partial reading is incomplete. This does not erase saved work.")
+        ] {
+            let prefix = "journal_backend_limit_" + kind + "_"
+            if eventID.hasPrefix(prefix), UUID(uuidString: String(eventID.dropFirst(prefix.count))) != nil { return text }
+        }
+        return nil
     }
 
     private func fail(_ message: String) {

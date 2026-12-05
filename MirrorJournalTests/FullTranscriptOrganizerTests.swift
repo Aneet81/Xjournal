@@ -695,7 +695,21 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         }
     }
 
-    private func checkWebRTCJournalSave(interrupted: Bool, hostedRetry: Bool = false, pilot: Bool = false) async throws {
+    func testBackendLimitWarningPreservesCaptionSaving() async throws {
+        try await checkWebRTCJournalSave(interrupted: false, limitWarning: true)
+    }
+    func testBackendLimitWarningSurvivesRemoteClosureAndRecovery() async throws {
+        try await checkWebRTCJournalSave(interrupted: true, limitWarning: true)
+    }
+    func testBackendLimitNoticeAcceptsOnlyFixedReasonsAndUUIDs() {
+        let id = UUID().uuidString
+        XCTAssertTrue(LiveVoiceSession.limitNotice(eventID: "journal_backend_limit_output_" + id)?.contains("incomplete") == true)
+        XCTAssertTrue(LiveVoiceSession.limitNotice(eventID: "journal_backend_limit_responses_" + id)?.contains("not completed") == true)
+        XCTAssertNil(LiveVoiceSession.limitNotice(eventID: "journal_backend_limit_output_not-a-uuid"))
+        XCTAssertNil(LiveVoiceSession.limitNotice(eventID: "journal_backend_limit_arbitrary_" + id))
+    }
+
+    private func checkWebRTCJournalSave(interrupted: Bool, hostedRetry: Bool = false, pilot: Bool = false, limitWarning: Bool = false) async throws {
         try await withSyntheticAIConsent {
             let folder = FileManager.default.temporaryDirectory.appending(path: "mock-webrtc-" + UUID().uuidString)
             folders.append(folder)
@@ -742,6 +756,11 @@ final class FullTranscriptOrganizerTests: XCTestCase {
                              "delta": "I tested the journal.", "start_ms": 0, "end_ms": 100])
             connection.emit(["type": "session.output_transcript.delta", "event_id": "assistant",
                              "delta": "It worked.", "start_ms": 200, "end_ms": 300])
+            if limitWarning {
+                connection.emit(["type": "session.commentary.appended", "client_event_id": "journal_backend_limit_output_" + UUID().uuidString])
+                for _ in 0..<100 where voice.live.backendLimitNotice == nil { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertNotNil(voice.live.backendLimitNotice)
+            }
             if interrupted {
                 connection.disconnect()
             } else {
@@ -754,6 +773,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             }
             await voice.recoverPending(explicitRetry: true)
             XCTAssertEqual(voice.live.state, terminal)
+            if limitWarning { XCTAssertTrue(voice.conversationError?.contains("incomplete") == true) }
             XCTAssertEqual(connection.commands, interrupted ? ["session.commentary.append"] : ["session.commentary.append", "session.close"])
             if !interrupted { XCTAssertTrue(connection.microphoneMuted) }
             XCTAssertEqual(connection.closeCount, 1)
