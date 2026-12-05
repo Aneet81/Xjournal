@@ -132,6 +132,7 @@ final class LiveVoiceSession {
     var onPlaybackObservation: ((TurnPlayback) -> Void)?
     private var callLease: LiveCallLease?
     private var webRTC: (any LiveWebRTCTransport)?
+    private(set) var responsesPilotActive = false
     private var socket: URLSessionWebSocketTask?
     private var authorizationRenewal: LiveAuthorizationRenewal?
     private var receiver: Task<Void, Never>?
@@ -200,6 +201,7 @@ final class LiveVoiceSession {
         receivedAudioBytes = 0
         greetingEventID = nil
         recall.reset()
+        responsesPilotActive = webRTCSetup?.responsesPilot != nil
         pendingMemoryContext.removeAll(); pendingMemoryRequests.removeAll(); memoryFinalSent.removeAll()
         guide = ConversationGuideController()
         interruptionPolicy = VoiceInterruptionPolicy()
@@ -208,8 +210,9 @@ final class LiveVoiceSession {
         didClose = false
         let token = UUID()
         generation = token
-        configureRecall(generation: token)
+        if !responsesPilotActive { configureRecall(generation: token) }
         do {
+            try LiveResponsesPilot.checkEnvironment()
             let consent = AISharingContext.consent ?? AISharingConsent.shared
             sharingPermission = try consent.requirePermission(); sharingConsent = consent
             guard await microphonePermission() else {
@@ -397,7 +400,7 @@ final class LiveVoiceSession {
                 guard contextScope() == startingScope else {
                     fail("The account changed. Start a new talk."); return
                 }
-                recall.receive(event)
+                if !responsesPilotActive { recall.receive(event) }
                 guide.receive(event, now: ProcessInfo.processInfo.systemUptime)
                 if event.speaker == "user", let text = event.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     silence.userSpoke(at: ProcessInfo.processInfo.systemUptime)
@@ -413,6 +416,13 @@ final class LiveVoiceSession {
                 }
                 switch event.type {
                 case "session.started":
+                    if responsesPilotActive {
+                        let session = event.object["session"] as? [String: Any]
+                        let delegation = session?["delegation"] as? [String: Any]
+                        guard delegation?["type"] as? String == "responses" else {
+                            fail("The pilot voice backend was not confirmed. Captured work is kept."); return
+                        }
+                    }
                     AppDiagnostics.shared.record(.startupContextAccepted, context: AppDiagnostics.shared.context(sessionID: diagnosticSessionID), count: startupBytes)
                     deadline?.cancel()
                     guard state == .connecting else { continue }
@@ -562,7 +572,7 @@ final class LiveVoiceSession {
     }
 
     private func beginRecentContext(generation token: UUID) {
-        guard contextScope() == startingScope, recall.permitsBackgroundGuidance, let recentContext else { return }
+        guard !responsesPilotActive, contextScope() == startingScope, recall.permitsBackgroundGuidance, let recentContext else { return }
         recentDelivery.begin(scope: contextScope, isActive: { [weak self] in
             self?.generation == token && self?.state == .listening
         }, load: recentContext, send: { [weak self] content in

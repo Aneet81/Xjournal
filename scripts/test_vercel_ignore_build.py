@@ -51,6 +51,12 @@ class VercelIgnoreTests(unittest.TestCase):
         self.commit('notes.md', 'documentation')
         self.assertEqual(self.run_rule(), 1)
 
+    def test_responses_task_branch_skips_even_first_preview_and_hosting_changes(self):
+        self.commit('admin/app.js', 'changed')
+        for dashboard in (False, True):
+            self.assertEqual(self.run_rule(branch='codex/responses-sideband-foundation', dashboard=dashboard), 0)
+            self.assertEqual(self.run_rule(previous='missing-object', branch='codex/responses-sideband-foundation', dashboard=dashboard), 0)
+
     def test_new_branch_compares_all_changes_not_only_last_commit(self):
         self.commit('admin/app.js', 'changed')
         self.commit('notes.md', 'documentation')

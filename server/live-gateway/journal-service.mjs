@@ -7,9 +7,10 @@ import {requireOpenAIProject} from '../../supabase/functions/_shared/openai-proj
 import {createCallSupervisor} from './call-supervisor.mjs'
 import {attachSideband} from './service-sideband.mjs'
 import {runWork} from './work-runner.mjs'
+import {responsesPilotSelector} from './responses-pilot.mjs'
 
 export const serviceRPC=createServiceRPC
-export async function startJournalService(env,{fetcher=fetch,attach=attachSideband,now=Date.now,scheduler={setInterval,clearInterval}}={}) {
+export async function startJournalService(env,{fetcher=fetch,attach=attachSideband,now=Date.now,scheduler={setInterval,clearInterval},responsesBackend}={}) {
  requireOpenAIProject(env.OPENAI_PROJECT_ID)
  const kind=env.JOURNAL_SERVICE_KIND,hostGroup=env.JOURNAL_SERVICE_HOST_GROUP
  if(kind==='supervisor'&&env.XJOURNAL_TALK_OPENAI_ENABLED!=='1')throw Error('Primary service disabled')
@@ -20,7 +21,9 @@ export async function startJournalService(env,{fetcher=fetch,attach=attachSideba
  const host=env.BIND_HOST,port=Number(env.PORT)
  if(!['127.0.0.1','::1','0.0.0.0','::'].includes(host)||!Number.isInteger(port)||port<1||port>65535)throw Error('Explicit service bind required')
  const rpc=serviceRPC({base,key:env.SUPABASE_SERVICE_ROLE_KEY,fetcher})
- const supervisor=createCallSupervisor({rpc,key:env.OPENAI_API_KEY,attach,fetcher,kind,hostGroup})
+ const selectResponsesPilot=responsesPilotSelector(env.JOURNAL_RESPONSES_PILOT,{rpc,now,
+  observe:metadata=>process.stdout.write(JSON.stringify({event:'responses_pilot',...metadata})+'\n')})
+ const supervisor=createCallSupervisor({rpc,key:env.OPENAI_API_KEY,attach,fetcher,kind,hostGroup,responsesBackend,selectResponsesPilot})
  let draining=false,ticking=null,lastHeartbeat=0,stopping
  const working=new Set()
  const expected=Buffer.from(env.JOURNAL_SERVICE_SECRET)

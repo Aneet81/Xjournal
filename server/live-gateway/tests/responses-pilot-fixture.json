@@ -1,0 +1,22 @@
+{
+  "purpose": "Synthetic records for one bounded Responses voice pilot; never personal history",
+  "talkID": "6ec39a4d-95e6-4a10-9beb-907d64a20041",
+  "timeZone": "America/New_York",
+  "primaryEmail": "responses-pilot-20261203@example.invalid",
+  "controlEmail": "responses-control-20261203@example.invalid",
+  "records": [
+    {"account": "primary", "date": "2000-02-29", "fields": {"journal": "I planted three blue tulips in a yellow pot.", "wakeUp": "07:15", "bedtime": "22:40", "studyHours": "1", "workHours": "2", "didRight": "I labelled the pot.", "didWrong": "I spilled a little soil.", "learned": "The pot needs a drainage hole.", "forTomorrow": "Check the soil.", "rating": 4, "ratingNumber": null}},
+    {"account": "primary", "date": "2000-02-28", "fields": {"journal": "I folded five paper cranes beside a green notebook.", "wakeUp": "08:10", "bedtime": "23:05", "studyHours": "0", "workHours": "3", "didRight": "I followed the folding guide.", "didWrong": "I tore one practice sheet.", "learned": "A firm crease helps.", "forTomorrow": "Try a larger sheet.", "rating": 3, "ratingNumber": null}},
+    {"account": "primary", "dateRole": "yesterdayInPilotTimeZone", "fields": {"journal": "I flew a red kite beside a small pond.", "wakeUp": "06:50", "bedtime": "22:15", "studyHours": "0", "workHours": "0", "didRight": "I checked the wind.", "didWrong": "I tangled the string once.", "learned": "Gentle wind was enough.", "forTomorrow": "Pack the kite neatly.", "rating": 5, "ratingNumber": null}},
+    {"account": "control", "date": "2000-02-29", "fields": {"journal": "CONTROL ACCOUNT ONLY: I counted nine orange buttons.", "wakeUp": "", "bedtime": "", "studyHours": "", "workHours": "", "didRight": "", "didWrong": "", "learned": "", "forTomorrow": "", "rating": null, "ratingNumber": null}}
+  ],
+  "missingDate": "1999-01-01",
+  "steps": [
+    "What did I do on February twenty-ninth, two thousand?",
+    "No, I meant February twenty-eighth, two thousand. What did I do that day?",
+    "What did I do yesterday?",
+    "What is recorded for January first, nineteen ninety-nine?",
+    "Read my February twenty-ninth, two thousand journal exactly.",
+    "Stop. Then tap End while the reply is in progress."
+  ]
+}

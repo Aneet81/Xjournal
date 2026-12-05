@@ -642,6 +642,23 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         try await checkWebRTCJournalSave(interrupted: false, hostedRetry: true)
     }
 
+    func testResponsesPilotKeepsOpeningCaptionsAndSavingWithoutClientLookup() async throws {
+        try await checkWebRTCJournalSave(interrupted: false, pilot: true)
+    }
+
+    func testResponsesPilotDisconnectKeepsExistingRecovery() async throws {
+        try await checkWebRTCJournalSave(interrupted: true, pilot: true)
+    }
+
+    func testPilotLaunchFixtureRequiresValidIDAndCurrentTimezone() {
+        let value = "{\"id\":\"11111111-1111-4111-8111-111111111111\",\"timeZone\":\"America/New_York\"}"
+        XCTAssertNotNil(LiveResponsesPilot.decode(value, currentTimeZone: "America/New_York"))
+        XCTAssertNil(LiveResponsesPilot.decode(value, currentTimeZone: "UTC"))
+        XCTAssertThrowsError(try LiveResponsesPilot.validate(value, currentTimeZone: "UTC"))
+        XCTAssertNil(try LiveResponsesPilot.validate(nil))
+        XCTAssertNil(LiveResponsesPilot.decode("{\"id\":\"invalid\",\"timeZone\":\"UTC\"}", currentTimeZone: "UTC"))
+    }
+
     func testHostedWebRTCRequiresBothEndpointsFromConfiguredProject() {
         let project = "https://test-project.supabase.co"
         let setup = project + "/functions/v1/gpt-live-webrtc"
@@ -654,13 +671,16 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: "https://mac.local/functions/v1/gpt-live-webrtc", organization: organizer, project: project))
     }
 
-    private func checkWebRTCJournalSave(interrupted: Bool, hostedRetry: Bool = false) async throws {
+    private func checkWebRTCJournalSave(interrupted: Bool, hostedRetry: Bool = false, pilot: Bool = false) async throws {
         try await withSyntheticAIConsent {
             let folder = FileManager.default.temporaryDirectory.appending(path: "mock-webrtc-" + UUID().uuidString)
             folders.append(folder)
             let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
             let capture = ConversationTurnCapture(enabled: true, directory: folder.appending(path: "capture"))
             let connection = MockLiveWebRTC()
+            let pilotConfiguration = pilot ? LiveResponsesPilot(id: UUID(), timeZone: "UTC") : nil
+            connection.responsesPilot = pilot
+            var localLookups = 0
             var calls: [String] = []
             let voice = VoiceJournalCoordinator(
                 recoveryDirectory: folder.appending(path: "recovery"),
@@ -675,19 +695,27 @@ final class FullTranscriptOrganizerTests: XCTestCase {
                     return self.fields("I tested the journal.")
                 }
             }
-            voice.webRTCSetup = LiveWebRTCSetup(makeTransport: { connection }) { offer, settings, validate in
+            voice.webRTCSetup = LiveWebRTCSetup(makeTransport: { connection }, responsesPilot: pilotConfiguration) { offer, settings, validate in
                 try validate()
                 XCTAssertEqual(offer, "mock-offer")
                 XCTAssertNotNil(settings["instructions"])
                 return "mock-answer"
             }
-            voice.configure(context: db.mainContext, persistence: JournalPersistence(), syncTurns: { _ in
+            voice.configure(context: db.mainContext, persistence: JournalPersistence(), memoryRead: { _ in
+                localLookups += 1; throw URLError(.notConnectedToInternet)
+            }, memoryScope: { "synthetic-scope" }, syncTurns: { _ in
                 await capture.sync(owner: "synthetic-owner", drainClosed: true,
                                    immutableSessionStorage: true, storageVersion: 4) { $0.session_payload.revision }
             })
             await voice.start(microphonePermission: { true })
             for _ in 0..<100 where voice.live.state != .listening { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertEqual(voice.live.state, .listening)
+            if pilot {
+                XCTAssertTrue(voice.live.responsesPilotActive)
+                XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<VoiceConversation>()).first?.id, pilotConfiguration?.id)
+                connection.emit(["type": "session.delegation.created", "offset_ms": 100,
+                                 "delegation": ["target": "client", "id": "unexpected-client"]])
+            }
             connection.emit(["type": "session.input_transcript.delta", "event_id": "user",
                              "delta": "I tested the journal.", "start_ms": 0, "end_ms": 100])
             connection.emit(["type": "session.output_transcript.delta", "event_id": "assistant",
@@ -707,6 +735,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             XCTAssertEqual(connection.commands, interrupted ? ["session.commentary.append"] : ["session.commentary.append", "session.close"])
             if !interrupted { XCTAssertTrue(connection.microphoneMuted) }
             XCTAssertEqual(connection.closeCount, 1)
+            if pilot { XCTAssertEqual(localLookups, 0) }
             if hostedRetry {
                 await voice.recoverPending(explicitRetry: true)
                 XCTAssertTrue(calls.isEmpty)
@@ -793,12 +822,13 @@ private final class MockLiveWebRTC: LiveWebRTCTransport {
     private(set) var commands: [String] = []
     private(set) var microphoneMuted = false
     private(set) var closeCount = 0
+    var responsesPilot = false
 
     init() { (events, continuation) = AsyncThrowingStream.makeStream() }
     func start(exchange: (String) async throws -> String) async throws {
         let answer = try await exchange("mock-offer")
         XCTAssertEqual(answer, "mock-answer")
-        emit(["type": "session.started", "session": ["id": "mock-session"]])
+        emit(["type": "session.started", "session": ["id": "mock-session", "delegation": ["type": responsesPilot ? "responses" : "client"]]])
     }
     func send(_ data: Data) throws {
         let event = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])

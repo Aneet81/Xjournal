@@ -23,3 +23,7 @@ The owner subsequently authorized correcting the missing-baseline behavior and v
 Vercel documents shallow checkout and previous-deployment comparison in its [Ignored Build Step guide](https://vercel.com/kb/guide/how-do-i-use-the-ignored-build-step-field-on-vercel). A first deployment has no prior deployment by definition: building it removes the need for unavailable private-repository history or new credentials. This does not claim Git history was restored.
 
 Subsequent hosted comparison is also verified: documentation-only commit `3cce947` triggered [attempt 6sVtWpFLqYVoZbCCdjkWunjqM3Vo](https://vercel.com/xjournal/xjournal-admin-1/6sVtWpFLqYVoZbCCdjkWunjqM3Vo), whose logs report “Skipped: dashboard and hosting files unchanged.” The successful first preview supplied the baseline for the next push; this skip reflects an actual comparison.
+
+## Responses pilot branch hold
+
+The local pilot candidate adds `codex/responses-sideband-foundation` to both leading skip guards. Eleven local tests verify this branch skips even with no baseline or changed hosting files. Hosted readback now confirms the Ignored Build Step delegates to this script, so no hosted setting change was needed. The actual pilot preview was canceled by Ignored Build Step; production/main holds remain. Future publication must preserve this guard. [Concrete bounded publication scope](RESPONSES_VOICE_PILOT.md#approved-hosted-scope).

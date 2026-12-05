@@ -1,7 +1,7 @@
 #!/bin/sh
 # Vercel: 0 skips, 1 builds. Production is always held.
 case "${VERCEL_ENV:-}:${VERCEL_GIT_COMMIT_REF:-}" in
-  production:*|*:main|*:codex/unified-implementation) exit 0 ;;
+  production:*|*:main|*:codex/unified-implementation|*:codex/responses-sideband-foundation) exit 0 ;;
 esac
 
 # A first deployment has no baseline. Vercel may also omit older commits
