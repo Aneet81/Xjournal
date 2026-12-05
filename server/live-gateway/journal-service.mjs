@@ -7,7 +7,7 @@ import {requireOpenAIProject} from '../../supabase/functions/_shared/openai-proj
 import {createCallSupervisor} from './call-supervisor.mjs'
 import {attachSideband} from './service-sideband.mjs'
 import {runWork} from './work-runner.mjs'
-import {responsesPilotSelector} from './responses-pilot.mjs'
+import {responsesActivation,voiceObserver} from './responses-activation.mjs'
 
 export const serviceRPC=createServiceRPC
 export async function startJournalService(env,{fetcher=fetch,attach=attachSideband,now=Date.now,scheduler={setInterval,clearInterval},responsesBackend}={}) {
@@ -21,9 +21,8 @@ export async function startJournalService(env,{fetcher=fetch,attach=attachSideba
  const host=env.BIND_HOST,port=Number(env.PORT)
  if(!['127.0.0.1','::1','0.0.0.0','::'].includes(host)||!Number.isInteger(port)||port<1||port>65535)throw Error('Explicit service bind required')
  const rpc=serviceRPC({base,key:env.SUPABASE_SERVICE_ROLE_KEY,fetcher})
- const selectResponsesPilot=responsesPilotSelector(env.JOURNAL_RESPONSES_PILOT,{rpc,now,
-  observe:metadata=>process.stdout.write(JSON.stringify({event:'responses_pilot',...metadata})+'\n')})
- const supervisor=createCallSupervisor({rpc,key:env.OPENAI_API_KEY,attach,fetcher,kind,hostGroup,responsesBackend,selectResponsesPilot})
+ const selectResponses=responsesActivation({rpc,enabled:env.JOURNAL_RESPONSES_ENABLED==='1',now,observe:voiceObserver(line=>process.stdout.write(line))})
+ const supervisor=createCallSupervisor({rpc,key:env.OPENAI_API_KEY,attach,fetcher,kind,hostGroup,responsesBackend,selectResponses})
  let draining=false,ticking=null,lastHeartbeat=0,stopping
  const working=new Set()
  const expected=Buffer.from(env.JOURNAL_SERVICE_SECRET)
@@ -32,6 +31,7 @@ export async function startJournalService(env,{fetcher=fetch,attach=attachSideba
   let response
   if(req.method==='GET'&&req.url==='/healthz')response=json(!draining&&now()-lastHeartbeat<15000?200:503,{healthy:!draining&&now()-lastHeartbeat<15000})
   else if(supplied.length!==expected.length||!timingSafeEqual(supplied,expected))response=json(401,{error:'Unavailable'})
+  else if(req.method==='GET'&&req.url==='/voice-capabilities')response=json(!draining&&now()-lastHeartbeat<15000?200:503,{protocol:1,responses:env.JOURNAL_RESPONSES_ENABLED==='1'})
   else if(req.method==='GET'&&req.url==='/ready')response=json(!draining&&now()-lastHeartbeat<15000?200:503,{ready:!draining&&now()-lastHeartbeat<15000})
   else if(draining||kind!=='supervisor'||req.method!=='POST'||req.url!=='/setup'||req.headers['content-type']!=='application/json')response=json(503,{error:'Call admission unavailable'})
   else {

@@ -39,7 +39,7 @@ If the new app fails, stop calls and restore the existing signed Mac build in pl
 
 ## Wider rollout remains separate
 
-This internal launch fixture is **not** automatic Responses activation for ordinary users. After phone acceptance, prepare the normal account-cohort/session negotiation using the existing authenticated service path, including old-client compatibility, consent, expiry/failure handling and default-off rollback. It needs concrete implementation/review and separately approved hosted activation; do not advertise it as already delivered. Then merge/release only with explicit owner approval and the repository release gates. Keep exactly `get_day`; topic/month/transcript tools are outside this change. Start with a small approved cohort, monitor content-free latency/failures/closure and measured resource use, and broaden only on evidence. No new service or larger machine is justified by this single-user acceptance work.
+The owner supersedes the earlier cohort/two-mode proposal with Responses-only ordinary authenticated setup. The internal fixture remains historical acceptance evidence; it is removed from the supported candidate. [Normal delivery, update-required compatibility and voice-disabled rollback](RESPONSES_ONLY_DELIVERY.md) owns the remaining work. No merge/hosted activation/install is inferred. Exactly get_day remains the only tool; no new service or larger machine is justified by this single-user acceptance work.
 
 ## Verification record
 

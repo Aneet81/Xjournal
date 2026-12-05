@@ -2,8 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>JournalResponsesAcceptanceEnabled</key>
-    <string>$(JOURNAL_RESPONSES_ACCEPTANCE_ENABLED)</string>
     <key>JournalAIGatewayURL</key>
     <string>$(JOURNAL_AI_GATEWAY_URL)</string>
     <key>JournalWebRTCSetupURL</key>

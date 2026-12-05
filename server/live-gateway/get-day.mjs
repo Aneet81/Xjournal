@@ -37,7 +37,7 @@ function decoded(date,value) {
   return Buffer.byteLength(JSON.stringify(result),'utf8')>24000?envelope(date,'too_large'):result
 }
 
-export function createGetDayTool({rpc}) {
+export function createGetDayTool({rpc,isDateContextCurrent=()=>true}) {
   if(typeof rpc!=='function')throw Error('Missing journal reader transport')
   return {
     definition:{type:'function',name:'get_day',description:'Read one saved daily journal record for the signed-in user. Cloud data only; cannot see phone-only changes.',strict:true,
@@ -46,16 +46,17 @@ export function createGetDayTool({rpc}) {
     async execute({date},{binding,signal}) {
       if(!validJournalDate(date))return envelope(date,'invalid_arguments')
       if(signal.aborted)return envelope(date,'cancelled')
+      if(!isDateContextCurrent())return envelope(date,'unavailable',{reason:'date_context_expired'})
       try {
         const value=await rpc('read_live_journal_day',{p_owner:binding.owner,p_talk:binding.talkID,p_claim:binding.claim,
           p_session:binding.sessionID,p_consent:binding.consentID,p_provider:binding.providerID,p_date:date},signal)
-        return signal.aborted?envelope(date,'cancelled'):decoded(date,value)
+        return signal.aborted?envelope(date,'cancelled'):!isDateContextCurrent()?envelope(date,'unavailable',{reason:'date_context_expired'}):decoded(date,value)
       }catch{return envelope(date,signal.aborted?'cancelled':'unavailable')}
     },
   }
 }
 
-// Explicit composition only; ordinary startup never selects this factory without a matching trusted pilot.
-export function createGetDayResponsesBackend({rpc,model='gpt-6-luna',dateContext='',observe,maxResponses=64,maxOutputTokens=1024,verifyTool,verifyResponse}) {
-  return createLiveResponsesBackend({model,instructions:DAY_RESPONSE_INSTRUCTIONS+(dateContext?'\n'+dateContext:''),tools:[createGetDayTool({rpc})],observe,maxResponses,maxOutputTokens,verifyTool,verifyResponse})
+// Trusted server composition only; client requests never select identity or tools.
+export function createGetDayResponsesBackend({rpc,model='gpt-6-luna',dateContext='',observe,maxResponses=64,maxOutputTokens=1024,verifyTool,verifyResponse,isDateContextCurrent}) {
+  return createLiveResponsesBackend({model,instructions:DAY_RESPONSE_INSTRUCTIONS+(dateContext?'\n'+dateContext:''),tools:[createGetDayTool({rpc,isDateContextCurrent})],observe,maxResponses,maxOutputTokens,verifyTool,verifyResponse})
 }

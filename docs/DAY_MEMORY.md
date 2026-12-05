@@ -14,11 +14,11 @@ A blank committed-local result falls through to authenticated cloud lookup rathe
 
 Talk and native authorized callers share the same authenticated date/session loader. [Versioned response, bounds and pending-state limits](JOURNAL_READING.md).
 
-## Isolated Responses pilot candidate
+## Responses-only voice candidate
 
-An explicitly selected pilot suppresses native recall and ongoing recent-context injection, preventing parallel client retrieval. Stage four used a Debug Simulator fixture. [Stage-five preparation](STAGE_FIVE_ACCEPTANCE_ROLLOUT.md) adds an explicitly opted-in internal signed phone build; default device builds cannot select it. Neither fixture authorizes access without the exact backend selection. Opening/evidence, audio and caption/save callbacks stay unchanged. Responses interprets spoken dates/corrections with trusted server date and timezone; ambiguous dates require clarification. Only saved cloud daily fields are available, with no claim about unsynced phone records. [Historical stage-four plan](RESPONSES_VOICE_PILOT.md); [current delivery](STATUS.md#stage-five-acceptance-preparation).
+The owner now requires Responses-only supported voice. The local [delivery candidate](RESPONSES_ONLY_DELIVERY.md) uses ordinary authenticated setup and exactly get_day, removes Mac/two-mode/client fallback dependencies and leaves historical client readers below outside the supported voice path. Existing current-day opening information/audio/captions/saving are retained; historical archive context and lookup interpretation are backend-owned. Current installed/deployed evidence is in [Status](STATUS.md#stage-five-acceptance-preparation).
 
-## Runtime
+## Historical client runtime (not the supported Responses candidate)
 
 The default-inactive [server-side get_day reader](DURABLE_JOURNAL_SERVICES.md#single-get_day-tool-inactive) reads only the saved daily journal fields and uses Responses delegation through Railway sideband. Only explicit pilot selection routes a session through it; the ordinary native readers below remain active. It adds no transcripts/findings/topic/month tools. [Delivery and limits](STATUS.md#responses-get_day-local-stage).
 

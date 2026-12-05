@@ -355,7 +355,7 @@ final class VoiceJournalCoordinator {
         completedWithoutJournalAddition = false
         organizationNeedsRetry = false
         do {
-            try LiveResponsesPilot.checkEnvironment()
+            guard webRTCSetup != nil else { throw JournalRecordingError.message("Backend voice is unavailable. Your saved work is kept.") }
             _ = try (AISharingContext.consent ?? AISharingConsent.shared).requirePermission()
             // Full session capture is now the only new-talk workflow; retain an existing upload pause.
             if savesTalks && !turnCapture.enabled { try turnCapture.setCanaryEnabled(true) }
@@ -363,25 +363,11 @@ final class VoiceJournalCoordinator {
             guard let key = try webRTCSetup == nil ? startCredential() : "server-authenticated", !key.isEmpty else {
                 throw JournalRecordingError.message("The signed-in AI service is unavailable. Saved work is kept.")
             }
-            if let memoryRead {
-                live.memory=SingleDayMemory(read:memoryRead,scope:memoryScope,journalRead:journalRead,monthRead:monthRead) { question,sources,issues,previous in
-                    try await DayMemoryAnswerer.answer(question:question,sources:sources,issues:issues,previous:previous,key:key)
-                }
-                if let topicSearch, let topicRead {
-                    live.memory?.topic = TopicMemory(candidates: topicSearch, read: topicRead, scope: memoryScope)
-                }
-            } else { live.memory=nil }
+            live.memory = nil // All supported voice journal reasoning is backend-owned.
             current = nil
             var audioURL: URL?
             if savesTalks {
                 let conversation = VoiceConversation()
-                if let pilot = webRTCSetup?.responsesPilot {
-                    let id = pilot.id
-                    guard try context.fetchCount(FetchDescriptor<VoiceConversation>(predicate: #Predicate { $0.id == id })) == 0 else {
-                        throw JournalRecordingError.message("This pilot already has saved work. Keep it for recovery; do not start it again.")
-                    }
-                    conversation.id = id
-                }
                 conversation.isJournalSession = true
                 // A distinct filename identifies captions-only sessions after relaunch.
                 let audioPrefix = webRTCSetup == nil ? "live-" : "webrtc-captions-"

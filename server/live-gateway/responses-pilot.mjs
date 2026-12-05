@@ -1,4 +1,4 @@
-import {createGetDayResponsesBackend} from './get-day.mjs'
+import {createDaySelection} from './responses-session.mjs'
 import {pilotVerification} from './pilot-verification.mjs'
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 
@@ -24,14 +24,6 @@ export function responsesPilotSelector(value,{rpc,now=Date.now,observe=()=>{}}) 
     const deadline=Math.min(now()+maxCallSeconds*1000,Date.parse(config.expiresAt))
     if(formatter.format(new Date(deadline))!==localDate)throw Error('Pilot window crosses local midnight')
     const context=`Trusted current local calendar date: ${localDate}. Time zone: ${config.timeZone}. Resolve yesterday by calendar arithmetic in this zone. A month/day without a year uses the selected historical year, otherwise the current local year. Clarify ambiguous numeric dates.`
-    const backend=createGetDayResponsesBackend({rpc,dateContext:context,observe,maxResponses:16,maxOutputTokens:512,verifyTool:verification?.verifyTool,verifyResponse:verification?.verifyResponse})
-    return {backend,deadline,observeControl:metadata=>observe({stage:'call_control',...metadata}),
-      acknowledgement:{version:1,id:config.talkID.toLowerCase()},
-      configure(payload){
-        const result=backend.configure(payload)
-        result.session.instructions=result.session.instructions.replace(/^Backend tools:.*$/m,'Backend tools: exactly get_day, a read-only saved daily journal record for one resolved date. No topic, month, transcript or findings tools are available in this pilot.')
-        result.session.instructions+='\nDelegate saved-journal date requests and corrections to the Responses backend. Do not answer from assumed journal history. '+context
-        return result
-      }}
+    return createDaySelection({rpc,context,deadline,observe,verification,acknowledgement:{version:1,id:config.talkID.toLowerCase()}})
   }
 }

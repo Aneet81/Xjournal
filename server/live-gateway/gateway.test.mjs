@@ -23,7 +23,7 @@ async function fixture(t,options={}){
   const received=[],headers=[],connections=[],upstreams=[];
   wss.on('connection',(socket,request)=>{headers.push(request.headers);connections.push(socket);socket.on('message',data=>{received.push(data.toString());socket.send(data.toString());});});
   let dials=0;
-  const gateway=createLiveGateway({respond:mockResponder(options.responsesFetch??(async()=>assert.fail('Unexpected text dispatch'))),shutdownMs:20,authenticate:async auth=>auth===`Bearer ${jwt}`?owner:null,openAIKey:key,
+  const gateway=createLiveGateway({testLegacyVoice:true,respond:mockResponder(options.responsesFetch??(async()=>assert.fail('Unexpected text dispatch'))),shutdownMs:20,authenticate:async auth=>auth===`Bearer ${jwt}`?owner:null,openAIKey:key,
     connectUpstream:secret=>{dials++;const ws=new WebSocket(url,{headers:{Authorization:`Bearer ${secret}`}});upstreams.push(ws);return ws;},...options});
   const base=await listen(gateway.server);
   t.after(async()=>{await gateway.shutdown();for(const c of wss.clients)c.terminate();await new Promise(resolve=>wss.close(resolve));await new Promise(resolve=>provider.close(resolve));});
@@ -432,3 +432,9 @@ test('same-JWT successful renewal supersedes an abort-sensitive old authority po
  ws.send(JSON.stringify({type:'gateway.auth.renew',nonce:events[0].nonce,authorization:`Bearer ${jwt}`}));await waitUntil(()=>events.filter(e=>e.type==='gateway.auth.required').length===2);
  await new Promise(r=>setTimeout(r,20));assert.equal(ws.readyState,WebSocket.OPEN);assert.equal(f.dials,1);ws.close();
 });
+
+test('supported gateway startup rejects retired client voice before authentication, reservation or provider dial',async t=>{
+ const f=await fixture(t,{testLegacyVoice:false,authenticate:()=>assert.fail('Retired voice authenticated')})
+ assert.equal(await rejected(client(f.base)),410)
+ assert.equal(f.dials,0)
+})

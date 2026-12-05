@@ -3,7 +3,7 @@ import {openAIHeaders} from '../../supabase/functions/_shared/openai-project.mjs
 import {readBounded} from '../../supabase/functions/_shared/http.mjs'
 
 const sdp=value=>typeof value==='string'&&/^v=0\r?\n/.test(value)&&/^m=audio [1-9]\d* /m.test(value)&&!value.includes('\0')
-export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID(),kind='supervisor',hostGroup,closeMs=15000,deadlineClock={now:Date.now,setTimeout,clearTimeout},responsesBackend,selectResponsesPilot=()=>null}={}) {
+export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID(),kind='supervisor',hostGroup,closeMs=15000,deadlineClock={now:Date.now,setTimeout,clearTimeout},responsesBackend,selectResponsesPilot=()=>null,selectResponses}={}) {
  const active=new Map();let draining=false,pending=0
  const identity=c=>({p_owner:c.user_id,p_talk:c.talk_id,p_claim:c.claim})
  const update=(c,action,extra={},signal)=>rpc('update_journal_call',{...identity(c),p_action:action,...extra},signal)
@@ -96,9 +96,9 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
   if(c.voice_deadline)budgetTimer=deadlineClock.setTimeout(()=>{void close('deadline')},Math.max(0,Date.parse(c.voice_deadline)-deadlineClock.now()))
   return record
  }
- async function prepareSetup({grant,talkID,payload,clientLease=false,pilot}) {
+ async function prepareSetup({grant,talkID,payload,clientLease=false,pilot,responses}) {
   if(draining||kind!=='supervisor')throw Error('Call admission paused')
-  const selected=selectResponsesPilot({grant,talkID,pilot})
+  const selected=selectResponses?selectResponses({grant,talkID,responses}):selectResponsesPilot({grant,talkID,pilot})
   if(pilot&&!selected)throw Error('Pilot unavailable')
   const backend=selected?.backend??responsesBackend
   if(selected)payload=selected.configure(payload)
@@ -133,7 +133,7 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
    tracking=monitor(known,peer)
    if(draining||answer.transport?.type!=='webrtc'||!sdp(answer.transport.sdp)||await update(c,'open')!==true)throw Error('Call control unavailable')
    peer.activateResponses?.()
-   return {session:{id:provider},transport:answer.transport,supervised:true,...(selected?{responsesPilot:selected.acknowledgement}: {})}
+   return {session:{id:provider},transport:answer.transport,supervised:true,...(selectResponses?{responses:selected.acknowledgement}:selected?{responsesPilot:selected.acknowledgement}: {})}
   }catch{
    if(known){
     if(!tracking)try{tracking=monitor(known,await attach(known.provider_id,key))}catch{}

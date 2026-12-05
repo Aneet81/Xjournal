@@ -56,7 +56,7 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
       if (!access.grant) return json(access.status, { error: "This session cannot start calls" })
 
 
-      let offer, journalContext, talkID, pilot
+      let offer, journalContext, talkID, responses
       try {
         const body = await readBounded(request.body, signal, limit)
         if (native) {
@@ -68,19 +68,16 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
           }
           offer = value.sdp
           talkID = value.talkID
-          if(value.responsesPilot!==undefined){
-            const p=value.responsesPilot
-            if(!p||p.version!==1||!uuidPattern.test(p.id??'')||p.id.toLowerCase()!==talkID?.toLowerCase()||
-              typeof p.timeZone!=='string'||p.timeZone.length>128||Object.keys(p).some(k=>!['id','version','timeZone'].includes(k)))return json(400,{error:'Invalid pilot request'})
-            pilot={version:1,id:p.id.toLowerCase(),timeZone:p.timeZone}
-          }
+          responses=value.responses
+          if(value.responsesPilot!==undefined||value.activation!==undefined||!responses||responses.version!==1||typeof responses.timeZone!=='string'||responses.timeZone.length>128||Object.keys(responses).some(k=>!['version','timeZone'].includes(k)))return json(426,{code:'app_update_required',error:'Update SELF TALK to use backend voice.'})
+          try{new Intl.DateTimeFormat('en-CA',{timeZone:responses.timeZone}).format(new Date())}catch{return json(400,{error:'Invalid timezone'})}
           journalContext = {
             instructions: value.instructions,
             input: [{ role: "developer", content: [{ type: "input_text", text }] }],
-            delegation: { type: "client", acknowledgement_delay_ms: 800 },
+
           }
         } else {
-          offer = body
+          return json(426,{code:'app_update_required',error:'Update SELF TALK to use backend voice.'})
         }
       } catch (error) {
         return json(error instanceof RangeError ? 413 : 400, { error: "Invalid SDP offer" })
@@ -93,6 +90,10 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
       signal.throwIfAborted()
       if (typeof talkID !== "string" || !uuidPattern.test(talkID)) return json(400, { error: "Talk ID required" })
       if (providerEnabled !== true) return json(503, { code: "openai_disabled", accessVerified: true })
+      const capabilities=await createSession({capabilities:true},signal)
+      if(capabilities.status!==200)return json(503,{code:'voice_unavailable',error:'Backend voice is unavailable. No call was started.'})
+      const capability=JSON.parse(await readBounded(capabilities.body,signal,4096))
+      if(capability?.protocol!==1||capability?.responses!==true)return json(503,{code:'voice_unavailable',error:'Backend voice is disabled or needs updating. No call was started.'})
       if (!await claimSetup(ready.grant.owner, talkID, signal)) return json(409, { error: "Talk already started" })
       const current = await checkTalkAccess(base, auth, signal, fetcher)
       if (!sameTalkAccess(current.grant, ready.grant)) {
@@ -104,7 +105,7 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
       const pending = (async () => {
         const result = await createSession({
           grant: ready.grant, talkID, clientLease: request.headers.get("X-Journal-Supervision") === "1",
-          ...(pilot?{pilot}:{}),
+          responses,
           payload: {
             transport: { type: "webrtc", sdp: offer },
             session: {
@@ -142,9 +143,9 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
         if (typeof answer?.session?.id !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(answer.session.id)) {
           return json(502, { error: "Invalid voice session answer" })
         }
-        if(pilot?(answer.responsesPilot?.version!==1||answer.responsesPilot?.id!==pilot.id):answer.responsesPilot!==undefined){
+        if(answer.responses?.version!==1||answer.responses?.type!=='responses'){
           await closeUnarmed(answer.session.id)
-          return json(502,{error:'Pilot negotiation unavailable'})
+          return json(502,{error:'Responses voice confirmation unavailable'})
         }
         // A disconnected caller must not leave a newly created paid session running.
         if (signal.aborted || answer.supervised !== true || answer?.transport?.type !== "webrtc" || !validSDP(answer.transport.sdp)) {
@@ -156,7 +157,7 @@ export function createHandler({ supabaseURL, publishableKey, openAIKey, provider
           await closeUnarmed(answer.session.id)
           return json(403, { error: "Talk access changed" })
         }
-        return json(201, { session: { id: answer.session.id }, transport: { type: "webrtc", sdp: answer.transport.sdp }, ...(pilot?{responsesPilot:answer.responsesPilot}:{}), ...(request.headers.get("X-Journal-Supervision") === "1" ? { supervision: { talkID, intervalSeconds: 15 } } : {}) })
+        return json(201, { session: { id: answer.session.id }, transport: { type: "webrtc", sdp: answer.transport.sdp }, responses:answer.responses, ...(request.headers.get("X-Journal-Supervision") === "1" ? { supervision: { talkID, intervalSeconds: 15 } } : {}) })
       })()
       retainSetup?.(pending.then(() => {}, () => {}))
       return await pending

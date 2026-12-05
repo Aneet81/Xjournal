@@ -21,7 +21,7 @@ export function validEvent(bytes,started) {
 }
 // Local candidate, not a public release gateway. No database writes,
 // recording, arbitrary destination, model substitution or automatic reconnect/replay.
-export function createLiveGateway({authenticate,openAIKey,connectUpstream,
+export function createLiveGateway({authenticate,openAIKey,connectUpstream,testLegacyVoice=false,
   respond,controlStore,responseClock, maxConnections=16,maxPending=16,maxPayload=1024*1024,maxBuffer=4*1024*1024,handshakeMs=5000,startMs=10000,heartbeatMs=30000,heartbeatTimeoutMs=10000,closeMs=2000,shutdownMs=30000}={}) {
   if(typeof authenticate!=='function' || !openAIKey || ![maxConnections,maxPending,maxPayload,maxBuffer,handshakeMs,startMs,heartbeatMs,heartbeatTimeoutMs,closeMs,shutdownMs].every(x=>Number.isSafeInteger(x)&&x>0)) throw Error('Invalid gateway configuration');
   const dial=connectUpstream ?? (()=>new WebSocket('wss://api.openai.com/v1/live/sessions',{
@@ -34,6 +34,7 @@ export function createLiveGateway({authenticate,openAIKey,connectUpstream,
   const reject=(socket,status)=>{if(!socket.destroyed&&!socket.writableEnded){socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);}};
   server.on('upgrade',async(req,socket,head)=>{
     socket.on('error',()=>{});
+    if(!testLegacyVoice)return reject(socket,410);
     if(stopping || req.url!=='/v1/live/sessions' || req.headers.origin || req.rawHeaders.filter((x,i)=>i%2===0&&x.toLowerCase()==='authorization').length!==1) return reject(socket,401);
     if(pending.size>=maxPending || owners.size>=maxConnections) return reject(socket,503);
     const controller=new AbortController();pending.set(controller,socket);

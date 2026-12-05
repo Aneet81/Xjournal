@@ -126,7 +126,6 @@ extension LiveWebRTCConnection: RTCPeerConnectionDelegate {
 struct LiveWebRTCSetup {
     let makeTransport: () -> any LiveWebRTCTransport
     var pulse: ((String, Bool) async throws -> Bool)? = nil
-    var responsesPilot: LiveResponsesPilot? = nil
     let exchange: (String, [String: Any], () throws -> Void) async throws -> String
 
     static func hostedEndpoints(setup: String?, organization: String?, project: String?) -> (setup: URL, project: URL)? {
@@ -140,7 +139,7 @@ struct LiveWebRTCSetup {
         return (origin.appending(path: "functions/v1/gpt-live-webrtc"), origin)
     }
 
-    static func configured(url: URL, publishableKey: String? = nil, pilot: LiveResponsesPilot? = nil, authorize: @escaping () async throws -> String) -> Self? {
+    static func configured(url: URL, publishableKey: String? = nil, authorize: @escaping () async throws -> String) -> Self? {
         guard url.scheme == "https", url.host != nil, url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil,
               url.path == "/functions/v1/gpt-live-webrtc" else { return nil }
@@ -158,7 +157,7 @@ struct LiveWebRTCSetup {
             if status == 401 || status == 403 { return false }
             guard status == 200, let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw URLError(.badServerResponse) }
             return ["open", "closing"].contains(value["state"] as? String ?? "")
-        }, responsesPilot: pilot) { sdp, prompt, validate in
+        }) { sdp, prompt, validate in
             let token = try await authorize()
             try validate()
             var request = URLRequest(url: url, timeoutInterval: 25)
@@ -171,7 +170,7 @@ struct LiveWebRTCSetup {
                 "sdp": sdp, "instructions": prompt["instructions"] ?? "", "input": prompt["input"] ?? [],
             ]
             if let talkID = prompt["talkID"] { payload["talkID"] = talkID }
-            if let pilot { payload["responsesPilot"] = pilot.request }
+            payload["responses"] = ["version": 1, "timeZone": TimeZone.current.identifier]
             request.httpBody = try JSONSerialization.data(withJSONObject: payload)
             let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
             defer { session.finishTasksAndInvalidate() }
@@ -189,10 +188,10 @@ struct LiveWebRTCSetup {
             struct Answer: Decodable {
                 struct Transport: Decodable { let type: String; let sdp: String }
                 struct Supervision: Decodable { let talkID: String; let intervalSeconds: Int }
-                struct Pilot: Decodable { let version: Int; let id: String }
+                struct Backend: Decodable { let version: Int; let type: String }
                 let transport: Transport
                 let supervision: Supervision
-                let responsesPilot: Pilot?
+                let responses: Backend?
             }
             guard (response as? HTTPURLResponse)?.statusCode == 201, data.count <= 65_536,
                   let answer = try? JSONDecoder().decode(Answer.self, from: data),
@@ -200,53 +199,10 @@ struct LiveWebRTCSetup {
                   answer.supervision.talkID.lowercased() == (prompt["talkID"] as? String)?.lowercased(),
                   answer.supervision.intervalSeconds == 15
             else { throw VoiceInputError.message("WebRTC setup was rejected. Check the setup service and signed-in account.") }
-            guard pilot == nil ? answer.responsesPilot == nil :
-                    (answer.responsesPilot?.version == 1 && answer.responsesPilot?.id.lowercased() == pilot?.id.uuidString.lowercased())
-            else { throw VoiceInputError.message("The pilot was not confirmed. Captured work is kept.") }
+            guard answer.responses?.version == 1, answer.responses?.type == "responses"
+            else { throw VoiceInputError.message("Backend voice was not confirmed. Your captured work is kept.") }
             return answer.transport.sdp
         }
-    }
-}
-
-/// Per-launch acceptance fixture. Device builds require an explicit internal build opt-in;
-/// the server still authorizes the account, session, Talk, timezone and expiry.
-struct LiveResponsesPilot: Decodable {
-    let id: UUID
-    let timeZone: String
-    var request: [String: Any] { ["version": 1, "id": id.uuidString.lowercased(), "timeZone": timeZone] }
-    static func decode(_ value: String, currentTimeZone: String = TimeZone.current.identifier) -> Self? {
-        guard let data = value.data(using: .utf8), data.count <= 512,
-              let pilot = try? JSONDecoder().decode(Self.self, from: data),
-              TimeZone(identifier: pilot.timeZone) != nil, pilot.timeZone == currentTimeZone else { return nil }
-        return pilot
-    }
-    static var environment: Self? {
-        try? selection(ProcessInfo.processInfo.environment["JOURNAL_RESPONSES_PILOT"], enabled: launchEnabled)
-    }
-    private static var launchEnabled: Bool {
-        #if DEBUG && targetEnvironment(simulator)
-        return true
-        #else
-        return Bundle.main.object(forInfoDictionaryKey: "JournalResponsesAcceptanceEnabled") as? String == "YES"
-        #endif
-    }
-    static func selection(_ value: String?, enabled: Bool,
-                          currentTimeZone: String = TimeZone.current.identifier) throws -> Self? {
-        guard value != nil else { return nil }
-        guard enabled else {
-            throw VoiceInputError.message("This build does not allow a pilot call. No pilot call was started.")
-        }
-        return try validate(value, currentTimeZone: currentTimeZone)
-    }
-    static func validate(_ value: String?, currentTimeZone: String = TimeZone.current.identifier) throws -> Self? {
-        guard let value else { return nil }
-        guard let pilot = decode(value, currentTimeZone: currentTimeZone) else {
-            throw VoiceInputError.message("Pilot settings do not match this device. No pilot call was started.")
-        }
-        return pilot
-    }
-    static func checkEnvironment() throws {
-        _ = try selection(ProcessInfo.processInfo.environment["JOURNAL_RESPONSES_PILOT"], enabled: launchEnabled)
     }
 }
 

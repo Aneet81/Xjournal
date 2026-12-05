@@ -642,42 +642,57 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         try await checkWebRTCJournalSave(interrupted: false, hostedRetry: true)
     }
 
-    func testResponsesPilotKeepsOpeningCaptionsAndSavingWithoutClientLookup() async throws {
+    func testResponsesKeepsOpeningCaptionsAndSavingWithoutClientLookup() async throws {
         try await checkWebRTCJournalSave(interrupted: false, pilot: true)
     }
 
-    func testResponsesPilotDisconnectKeepsExistingRecovery() async throws {
+    func testResponsesDisconnectKeepsExistingRecovery() async throws {
         try await checkWebRTCJournalSave(interrupted: true, pilot: true)
     }
 
-    func testPilotLaunchFixtureRequiresValidIDAndCurrentTimezone() {
-        let value = "{\"id\":\"11111111-1111-4111-8111-111111111111\",\"timeZone\":\"America/New_York\"}"
-        XCTAssertNotNil(LiveResponsesPilot.decode(value, currentTimeZone: "America/New_York"))
-        XCTAssertNil(LiveResponsesPilot.decode(value, currentTimeZone: "UTC"))
-        XCTAssertThrowsError(try LiveResponsesPilot.validate(value, currentTimeZone: "UTC"))
-        XCTAssertNil(try LiveResponsesPilot.validate(nil))
-        XCTAssertNil(LiveResponsesPilot.decode("{\"id\":\"invalid\",\"timeZone\":\"UTC\"}", currentTimeZone: "UTC"))
+    func testUnsupportedVoiceTransportFailsBeforeMicrophoneOrPaidDispatch() async throws {
+        try await withSyntheticAIConsent {
+            let live = LiveVoiceSession()
+            var permissions = 0
+            await live.start(key: "synthetic", today: "", microphonePermission: { permissions += 1; return true })
+            XCTAssertEqual(live.state, .failed)
+            XCTAssertEqual(permissions, 0)
+        }
+    }
+    func testCancellationDuringDelayedResponsesSetupCannotStartVoice() async throws {
+        try await withSyntheticAIConsent {
+            let live = LiveVoiceSession()
+            let connection = MockLiveWebRTC()
+            var waiting: CheckedContinuation<Void, Never>?
+            let setup = LiveWebRTCSetup(makeTransport: { connection }) { _, _, validate in
+                await withCheckedContinuation { waiting = $0 }
+                try validate()
+                return "mock-answer"
+            }
+            let task = Task { await live.start(key: "synthetic", today: "", webRTCSetup: setup, microphonePermission: { true }) }
+            for _ in 0..<100 where waiting == nil { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertNotNil(waiting)
+            live.cancelConnecting()
+            waiting?.resume()
+            await task.value
+            XCTAssertNotEqual(live.state, .listening)
+            XCTAssertFalse(connection.commands.contains("session.commentary.append"))
+        }
     }
 
-    func testAcceptanceLaunchRequiresBuildOptInAndExplicitSelection() throws {
-        let value = "{\"id\":\"11111111-1111-4111-8111-111111111111\",\"timeZone\":\"America/New_York\"}"
-        XCTAssertNil(try LiveResponsesPilot.selection(nil, enabled: false))
-        XCTAssertNil(try LiveResponsesPilot.selection(nil, enabled: true))
-        XCTAssertThrowsError(try LiveResponsesPilot.selection(value, enabled: false, currentTimeZone: "America/New_York"))
-        XCTAssertNotNil(try LiveResponsesPilot.selection(value, enabled: true, currentTimeZone: "America/New_York"))
-        XCTAssertThrowsError(try LiveResponsesPilot.selection(value, enabled: true, currentTimeZone: "UTC"))
-    }
-
-    func testHostedWebRTCRequiresBothEndpointsFromConfiguredProject() {
-        let project = "https://test-project.supabase.co"
-        let setup = project + "/functions/v1/gpt-live-webrtc"
-        let organizer = project + "/functions/v1/organize-talk"
-        XCTAssertEqual(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: organizer, project: project)?.setup.absoluteString, setup)
-        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: nil, project: project))
-        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: nil, organization: organizer, project: project))
-        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: organizer + "?extra=1", project: project))
-        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: organizer, project: "https://other.supabase.co"))
-        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: "https://mac.local/functions/v1/gpt-live-webrtc", organization: organizer, project: project))
+    func testResponsesStartupDoesNotReadPhoneHistoricalContext() async throws {
+        try await withSyntheticAIConsent {
+            let live = LiveVoiceSession()
+            let connection = MockLiveWebRTC()
+            connection.responsesPilot = true
+            var historicalReads = 0
+            let setup = LiveWebRTCSetup(makeTransport: { connection }) { _, _, validate in try validate(); return "mock-answer" }
+            await live.start(key: "synthetic", today: "", recentContext: { historicalReads += 1; return "Private local archive" }, webRTCSetup: setup, microphonePermission: { true })
+            for _ in 0..<100 where live.state != .listening { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(live.state, .listening)
+            XCTAssertEqual(historicalReads, 0)
+            await live.end()
+        }
     }
 
     private func checkWebRTCJournalSave(interrupted: Bool, hostedRetry: Bool = false, pilot: Bool = false) async throws {
@@ -687,8 +702,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
             let capture = ConversationTurnCapture(enabled: true, directory: folder.appending(path: "capture"))
             let connection = MockLiveWebRTC()
-            let pilotConfiguration = pilot ? LiveResponsesPilot(id: UUID(), timeZone: "UTC") : nil
-            connection.responsesPilot = pilot
+            connection.responsesPilot = true
             var localLookups = 0
             var calls: [String] = []
             let voice = VoiceJournalCoordinator(
@@ -704,7 +718,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
                     return self.fields("I tested the journal.")
                 }
             }
-            voice.webRTCSetup = LiveWebRTCSetup(makeTransport: { connection }, responsesPilot: pilotConfiguration) { offer, settings, validate in
+            voice.webRTCSetup = LiveWebRTCSetup(makeTransport: { connection }) { offer, settings, validate in
                 try validate()
                 XCTAssertEqual(offer, "mock-offer")
                 XCTAssertNotNil(settings["instructions"])
@@ -720,8 +734,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             for _ in 0..<100 where voice.live.state != .listening { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertEqual(voice.live.state, .listening)
             if pilot {
-                XCTAssertTrue(voice.live.responsesPilotActive)
-                XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<VoiceConversation>()).first?.id, pilotConfiguration?.id)
+                XCTAssertTrue(voice.live.responsesBackendActive)
                 connection.emit(["type": "session.delegation.created", "offset_ms": 100,
                                  "delegation": ["target": "client", "id": "unexpected-client"]])
             }
@@ -744,7 +757,7 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             XCTAssertEqual(connection.commands, interrupted ? ["session.commentary.append"] : ["session.commentary.append", "session.close"])
             if !interrupted { XCTAssertTrue(connection.microphoneMuted) }
             XCTAssertEqual(connection.closeCount, 1)
-            if pilot { XCTAssertEqual(localLookups, 0) }
+            XCTAssertEqual(localLookups, 0)
             if hostedRetry {
                 await voice.recoverPending(explicitRetry: true)
                 XCTAssertTrue(calls.isEmpty)
