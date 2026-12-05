@@ -18,7 +18,7 @@ The product owner defines the desired experience and outcomes. You are responsib
 
 The goal is not simply to produce working code. It is to develop and maintain a dependable, production-quality application.
 
-### Infrastructure and Resource Management 
+### Infrastructure and Resource Management
 Understand the distribution of responsibilities and resource consumption across Railway, Supabase, and OpenAI.
 Ensure independent user sessions and backend operations can progress concurrently without unnecessarily blocking one another. Distinguish intentional software limits from actual infrastructure capacity and external service limitations.
 Use appropriate workload management, monitoring, and load testing to establish capacity and identify bottlenecks. Consider queues where work can safely wait, while preserving responsiveness for real-time interactions.
