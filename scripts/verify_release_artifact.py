@@ -53,12 +53,15 @@ def hosted_https(value):
     except ValueError:
         return False
 
-def validate_services(bundle):
+def validate_services(bundle, allow_responses_acceptance=False):
     """Distribution preflight, separate from the content/resource privacy scan."""
     bundle = Path(bundle)
     if bundle.suffix == '.xcarchive':
         bundle = bundle / 'Products/Applications/MirrorJournal.app'
     info = plistlib.loads((bundle / 'Info.plist').read_bytes())
+    acceptance = info.get('JournalResponsesAcceptanceEnabled', 'NO')
+    require(acceptance in ('NO', 'YES'))
+    require(acceptance == 'NO' or allow_responses_acceptance)
     origin = info.get('SUPABASE_URL', '')
     require(hosted_https(origin))
     url = urlsplit(origin)
@@ -192,11 +195,12 @@ def main():
     parser.add_argument('--bundle', type=Path, required=True)
     parser.add_argument('--require-services', action='store_true', help='Explicit distribution preflight (the default); does not prove deployment.')
     parser.add_argument('--privacy-only', action='store_true', help='Synthetic compile/resource check only; never certifies a distributable app.')
+    parser.add_argument('--allow-responses-acceptance', action='store_true', help='Internal owner acceptance only; never certifies a public release.')
     parser.add_argument('--guide', type=Path, default=ROOT / 'MirrorJournal/Resources/ConversationGuide.txt')
     args = parser.parse_args()
     try:
         count = validate(args.bundle, args.guide)
-        if not args.privacy_only or args.require_services: validate_services(args.bundle)
+        if not args.privacy_only or args.require_services: validate_services(args.bundle, args.allow_responses_acceptance)
     except Rejected as error:
         print("error: Release artifact privacy check failed. " + str(error))
         return 1
@@ -206,6 +210,7 @@ def main():
     print(f'Release artifact privacy check passed ({count} approved files).')
     if not args.privacy_only or args.require_services: print('Shared hosted service configuration passed; live availability remains unverified.')
     else: print('Privacy-only check: service configuration and distribution are NOT verified.')
+    if args.allow_responses_acceptance: print('Internal acceptance check only: public distribution is NOT approved.')
     return 0
 
 if __name__ == '__main__':

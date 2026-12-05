@@ -16,7 +16,7 @@ Talk and native authorized callers share the same authenticated date/session loa
 
 ## Isolated Responses pilot candidate
 
-The isolated stage-four Simulator candidate suppresses native recall and ongoing recent-context injection only for an explicitly selected Debug Simulator pilot, preventing parallel client retrieval. Opening/evidence, audio and caption/save callbacks stay unchanged. Responses interprets spoken dates/corrections with trusted server date and timezone; ambiguous dates require clarification. Only saved cloud daily fields are available, with no claim about unsynced phone records. [Exact plan and approval boundary](RESPONSES_VOICE_PILOT.md); [current delivery](STATUS.md#responses-voice-pilot-preparation).
+An explicitly selected pilot suppresses native recall and ongoing recent-context injection, preventing parallel client retrieval. Stage four used a Debug Simulator fixture. [Stage-five preparation](STAGE_FIVE_ACCEPTANCE_ROLLOUT.md) adds an explicitly opted-in internal signed phone build; default device builds cannot select it. Neither fixture authorizes access without the exact backend selection. Opening/evidence, audio and caption/save callbacks stay unchanged. Responses interprets spoken dates/corrections with trusted server date and timezone; ambiguous dates require clarification. Only saved cloud daily fields are available, with no claim about unsynced phone records. [Historical stage-four plan](RESPONSES_VOICE_PILOT.md); [current delivery](STATUS.md#stage-five-acceptance-preparation).
 
 ## Runtime
 

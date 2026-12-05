@@ -472,6 +472,7 @@
 				CODE_SIGN_ENTITLEMENTS = Config/WakeUpControl.entitlements;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Config/Info.plist;
+				JOURNAL_RESPONSES_ACCEPTANCE_ENABLED = NO;
 				JOURNAL_AI_GATEWAY_URL = "";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -504,6 +505,7 @@
 					ConversationGuide.txt,
 				);
 				INFOPLIST_FILE = Config/Info.plist;
+				JOURNAL_RESPONSES_ACCEPTANCE_ENABLED = NO;
 				JOURNAL_AI_GATEWAY_URL = "";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;

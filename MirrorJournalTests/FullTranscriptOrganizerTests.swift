@@ -659,6 +659,15 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         XCTAssertNil(LiveResponsesPilot.decode("{\"id\":\"invalid\",\"timeZone\":\"UTC\"}", currentTimeZone: "UTC"))
     }
 
+    func testAcceptanceLaunchRequiresBuildOptInAndExplicitSelection() throws {
+        let value = "{\"id\":\"11111111-1111-4111-8111-111111111111\",\"timeZone\":\"America/New_York\"}"
+        XCTAssertNil(try LiveResponsesPilot.selection(nil, enabled: false))
+        XCTAssertNil(try LiveResponsesPilot.selection(nil, enabled: true))
+        XCTAssertThrowsError(try LiveResponsesPilot.selection(value, enabled: false, currentTimeZone: "America/New_York"))
+        XCTAssertNotNil(try LiveResponsesPilot.selection(value, enabled: true, currentTimeZone: "America/New_York"))
+        XCTAssertThrowsError(try LiveResponsesPilot.selection(value, enabled: true, currentTimeZone: "UTC"))
+    }
+
     func testHostedWebRTCRequiresBothEndpointsFromConfiguredProject() {
         let project = "https://test-project.supabase.co"
         let setup = project + "/functions/v1/gpt-live-webrtc"

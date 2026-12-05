@@ -208,7 +208,8 @@ struct LiveWebRTCSetup {
     }
 }
 
-/// Explicit Debug Simulator launch fixture; never an account/voice preference or Release switch.
+/// Per-launch acceptance fixture. Device builds require an explicit internal build opt-in;
+/// the server still authorizes the account, session, Talk, timezone and expiry.
 struct LiveResponsesPilot: Decodable {
     let id: UUID
     let timeZone: String
@@ -220,23 +221,32 @@ struct LiveResponsesPilot: Decodable {
         return pilot
     }
     static var environment: Self? {
+        try? selection(ProcessInfo.processInfo.environment["JOURNAL_RESPONSES_PILOT"], enabled: launchEnabled)
+    }
+    private static var launchEnabled: Bool {
         #if DEBUG && targetEnvironment(simulator)
-        return try? validate(ProcessInfo.processInfo.environment["JOURNAL_RESPONSES_PILOT"])
+        return true
         #else
-        return nil
+        return Bundle.main.object(forInfoDictionaryKey: "JournalResponsesAcceptanceEnabled") as? String == "YES"
         #endif
+    }
+    static func selection(_ value: String?, enabled: Bool,
+                          currentTimeZone: String = TimeZone.current.identifier) throws -> Self? {
+        guard value != nil else { return nil }
+        guard enabled else {
+            throw VoiceInputError.message("This build does not allow a pilot call. No pilot call was started.")
+        }
+        return try validate(value, currentTimeZone: currentTimeZone)
     }
     static func validate(_ value: String?, currentTimeZone: String = TimeZone.current.identifier) throws -> Self? {
         guard let value else { return nil }
         guard let pilot = decode(value, currentTimeZone: currentTimeZone) else {
-            throw VoiceInputError.message("Pilot settings do not match this Simulator. No pilot call was started.")
+            throw VoiceInputError.message("Pilot settings do not match this device. No pilot call was started.")
         }
         return pilot
     }
     static func checkEnvironment() throws {
-        #if DEBUG && targetEnvironment(simulator)
-        _ = try validate(ProcessInfo.processInfo.environment["JOURNAL_RESPONSES_PILOT"])
-        #endif
+        _ = try selection(ProcessInfo.processInfo.environment["JOURNAL_RESPONSES_PILOT"], enabled: launchEnabled)
     }
 }
 
