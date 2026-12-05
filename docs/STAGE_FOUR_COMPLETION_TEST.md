@@ -1,6 +1,6 @@
 # Stage-four completion test session
 
-**Purpose:** Prepare one attended session to finish the remaining stage-four voice evidence. Preparation is authorized; hosted pilot activation, primary suspension and paid calls below still require explicit approval. No stage-five rollout, phone installation, merge, schema change or new tool. The sole tool remains `get_day`. [Status](STATUS.md#responses-voice-pilot-preparation) owns delivery.
+**Document purpose:** Prepare one attended session to finish the remaining stage-four voice evidence. Preparation is authorized; hosted pilot activation, primary suspension and paid calls below still require explicit approval. No stage-five rollout, phone installation, merge, schema change or new tool. The sole tool remains `get_day`. [Status](STATUS.md#responses-voice-pilot-preparation) owns delivery.
 
 ## Reused checks and current preparation
 
@@ -58,3 +58,13 @@ The new primary candidate passes126backend cases with3explicit opt-in skips. Loc
 The helper is mode-explicit: `arm <verified-pid>` is the fault action and must never run during free preparation. Private `armed.json`/`resumed.json` receipts contain process identity/timing/result only. If permission/access/guard acknowledgement is unavailable or too old, no SIGSTOP occurs. The current ordinary watchdog/reservation/usage protections remain unchanged. Review disposition and immutable candidate commit are recorded before requesting activation/paid approval.
 
 Independent read-only review identified and resolved the two preparation gaps (positive deadline attribution and frozen guard safety), then tightened entrypoint/directory and acknowledgement-age checks. Seven guard tests independently pass; no remaining confirmed local preparation blocker. Production guard acknowledgement/identity/resume still require verification during the approved exercise; no live fault was run in preparation.
+
+## Immutable approval candidate
+
+Primary deployment target: `3074cde0db821f719e98fab815562a04746d1e06` on the existing task branch, both A and B configuration refreshes. Watchdog remains deployed454cc0b. The candidate does not change model instructions, tool schema, user interface, limits, SQL or normal saving/recovery. Expected primary runtime SHA256 values:
+
+- `call-supervisor.mjs`: `42a9d18738b8f3de66db51fb63633736b6e73f4e64115e6f0da2126442efce89`
+- `responses-pilot.mjs`: `71be263cbccbe17e8e56006b7ca5a356965ecffc05999d88b37d230e792da257`
+- `service-sideband.mjs`: `94796ee1219d0b8c0013ed5dc2f5c5562d32b3999e604cfdf7efaac60698f941`
+
+Frozen operator helper `scripts/pilot_primary_pause.mjs` SHA256: `c56cec66e65afcd745dffb30794daa457047e73a53591aa6d8f4551851bc0854`. Verify those approved bytes before temporary upload. Cleanup removes only its private helper directory/file after resume verification, never journal/recovery data.
