@@ -2043,7 +2043,7 @@ Independent review confirmed the migration/settlement, closure/saving and cleanu
 
 ## Local shutdown and watchdog recovery fixes
 
-[Implementation, independent review and remaining hosted gates](VOICE_LIMIT_INVESTIGATION.md#local-shutdown-and-watchdog-fixes--not-deployed):124backend tests passed/3opt-in skips,29actual local PostgreSQL cases passed, including replacement and rollback. Review caught blocked usage hiding terminal reception; coalesced nonblocking usage writes and a deferred-write regression resolve it. No hosted migration/deployment, limits/holds change, phone installation or paid test. Retest remains paused.
+[Implementation, independent review and remaining hosted gates](VOICE_LIMIT_INVESTIGATION.md#shutdown-and-watchdog-fixes):124backend tests passed/3opt-in skips,29actual local PostgreSQL cases passed, including replacement and rollback. Review caught blocked usage hiding terminal reception; coalesced nonblocking usage writes and a deferred-write regression resolve it. No hosted migration/deployment, limits/holds change, phone installation or paid test. Retest remains paused.
 
 ## Shutdown rollout plan read-only preflight
 
@@ -2052,3 +2052,9 @@ Independent review confirmed the migration/settlement, closure/saving and cleanu
 ## Verified Railway container file inspection
 
 The [supported CLI/SSH method](VOICE_SHUTDOWN_ROLLOUT_PLAN.md#verified-read-only-container-inspection) read only the two fixed runtime files inside both existing service containers. All four SHA256 comparisons match the recorded baseline. OfficialCLI5.77.1/browser sign-in/dedicated registered SSH key are retained locally for future maintenance. Independent script review passes; actual container checks supply the proof, not mocked command output. Source pins, deployments, replica/region configuration, admissiontrue, old SQL function and600/18,000limits are unchanged; no migration, deployment, hosted service configuration update, pilot activation or paid call. Temporary authentication output was removed.
+
+## Shutdown migration and exact-commit hosted rollout
+
+Owner-approved [execution/result](VOICE_SHUTDOWN_ROLLOUT_PLAN.md#execution-result): exact454cc0b on primary4bf72460 and watchdog0f9bbd67, all four actual file hashes match, both health/private ready200 and wrong-secret401, pilot empty/absent, unchanged other service config/regions/resources and SQL function owner/ACL. Effective forward reapply20261205115750 follows preserved20261204182821forward/20261205115355rollback history. All seven reservation rows/digest remain unchanged,634used/600reserved preserved,600/18,000limits and no holds.
+
+First attempt did not meet the reviewed window: admissionpaused December4 18:27:30.733649UTC through December5 11:55:28.216482UTC (17h27m57s), with accept-deploy pending across resumption; returned watchdog metadataHEAD3fa200d despitepin454. Cause of delay is not established and different runtime behavior is not inferred. Approved rollback restored the old artifact ase662a06a, old pin/function and ordinary access. Retry committed inspected pins with deploys skipped and used supported explicit serviceInstanceDeployV2(commitSha=454); second pause11:57:13.331521–12:00:35.217653UTC (3m21.886s). Continued health/heartbeats were checked after restoration; detailed receipts stay private. No paid/provider test, phone change or stage-five rollout.
