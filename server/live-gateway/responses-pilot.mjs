@@ -25,7 +25,7 @@ export function responsesPilotSelector(value,{rpc,now=Date.now,observe=()=>{}}) 
     if(formatter.format(new Date(deadline))!==localDate)throw Error('Pilot window crosses local midnight')
     const context=`Trusted current local calendar date: ${localDate}. Time zone: ${config.timeZone}. Resolve yesterday by calendar arithmetic in this zone. A month/day without a year uses the selected historical year, otherwise the current local year. Clarify ambiguous numeric dates.`
     const backend=createGetDayResponsesBackend({rpc,dateContext:context,observe,maxResponses:16,maxOutputTokens:512,verifyTool:verification?.verifyTool,verifyResponse:verification?.verifyResponse})
-    return {backend,deadline,
+    return {backend,deadline,observeControl:metadata=>observe({stage:'call_control',...metadata}),
       acknowledgement:{version:1,id:config.talkID.toLowerCase()},
       configure(payload){
         const result=backend.configure(payload)

@@ -38,20 +38,22 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
     finally{usageSaving=false}
    })()
   }
+  const control=(event,extra={})=>{try{c.observeControl?.({event,talkID:c.talk_id,providerID:c.provider_id,at:deadlineClock.now(),...extra})}catch{/* Passive private pilot metadata cannot affect closure. */}}
   const observe=channel=>{void (async()=>{
    try {
     for await(const event of channel.events) {
      if(event.sessionID!==c.provider_id)continue
      if(event.type==='session.closed') {
-      terminal=event.seconds===undefined?{}:{p_seconds:event.seconds};pendingUsage=undefined
+      control('terminal_received');terminal=event.seconds===undefined?{}:{p_seconds:event.seconds};pendingUsage=undefined
       channel.dispose();await persistTerminal();return
      }
      if(event.type==='session.usage.updated'&&event.seconds!==undefined)recordUsage(event.seconds)
     }
    }catch{/* Metadata/control failure uses the same unconfirmed close path. */}
-   if(!confirmed&&!disposed)void close()
+   if(!confirmed&&!disposed)void close('sideband')
   })()}
-  const close=()=>disposed?Promise.resolve(confirmed):closing??=(async()=>{
+  const close=(trigger='control')=>disposed?Promise.resolve(confirmed):closing??=(async()=>{
+   control('close_started',{trigger})
    const controller=new AbortController(),signal=controller.signal
    let timer,retry
    const timeout=new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve()},closeMs)})
@@ -62,14 +64,14 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
     if(terminal){await persistTerminal();return final}
     try {
      if(!peer)throw Error('Sideband unavailable')
-     await peer.closeSession({signal})
+     await peer.closeSession({signal});control('close_write_accepted')
     }catch {
      if(signal.aborted||disposed||terminal)return
      peer?.dispose()
      const replacement=await attach(c.provider_id,key,{signal})
      // A late attach must never revive a timed-out/disposed monitor.
      if(signal.aborted||disposed||terminal){replacement.dispose();return}
-     peer=replacement;observe(peer);await peer.closeSession({signal})
+     peer=replacement;observe(peer);await peer.closeSession({signal});control('close_write_accepted')
     }
     return final
    })()
@@ -91,7 +93,7 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
    }catch{await close()}
   }}
   active.set(identityKey,record);if(peer)observe(peer)
-  if(c.voice_deadline)budgetTimer=deadlineClock.setTimeout(()=>{void close()},Math.max(0,Date.parse(c.voice_deadline)-deadlineClock.now()))
+  if(c.voice_deadline)budgetTimer=deadlineClock.setTimeout(()=>{void close('deadline')},Math.max(0,Date.parse(c.voice_deadline)-deadlineClock.now()))
   return record
  }
  async function prepareSetup({grant,talkID,payload,clientLease=false,pilot}) {
@@ -119,7 +121,7 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
    const answer=JSON.parse(await readBounded(r.body,signal,65536))
    const provider=answer.session?.id
    if(typeof provider!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(provider))throw Error('Unknown provider call')
-   known={...c,provider_id:provider,...(selected?{voice_deadline:new Date(Math.min(Date.parse(c.voice_deadline),selected.deadline)).toISOString()}: {})}
+   known={...c,provider_id:provider,...(selected?.observeControl?{observeControl:selected.observeControl}:{}),...(selected?{voice_deadline:new Date(Math.min(Date.parse(c.voice_deadline),selected.deadline)).toISOString()}: {})}
    if(await update(c,'provider',{p_provider:provider})!==true)throw Error('Call state unavailable')
    const options=backend?.attachOptions({owner:c.user_id,talkID:c.talk_id,sessionID:c.session_id,
     consentID:c.consent_id,providerID:provider,claim:c.claim},async()=>{

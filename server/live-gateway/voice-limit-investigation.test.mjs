@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {createCallSupervisor} from './call-supervisor.mjs'
 const flush=()=>new Promise(r=>setImmediate(r))
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
-function fixture({slowClosing,slowSend,slowUsage,failFirstSend=false,failClosing=false,confirm=true}={}) {
+function fixture({slowClosing,slowSend,slowUsage,failFirstSend=false,observeControl,failClosing=false,confirm=true}={}) {
  let fire,created=0,closed=0,sent=0,orphan=null,now=0,usageWrites=0
  const row={user_id:'synthetic-owner',talk_id:'synthetic-talk',session_id:'synthetic-session',consent_id:'synthetic-consent',claim:'synthetic-claim',setup_claim:'synthetic-setup',voice_reservation:'synthetic-reservation',voice_deadline:new Date(600000).toISOString(),state:'starting'}
  const peers=[]
@@ -33,7 +33,7 @@ function fixture({slowClosing,slowSend,slowUsage,failFirstSend=false,failClosing
   peers.push(peer);return peer
  }
  const clock={now:()=>now,setTimeout:(f,delay)=>{fire=f;assert.equal(delay,600000-now);return 1},clearTimeout(){}}
- const supervisor=createCallSupervisor({rpc,key:'synthetic',attach,closeMs:10,deadlineClock:clock,fetcher:async()=>{created++;return Response.json({session:{id:'live_synthetic'},transport:{type:'webrtc',sdp:'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'}},{status:201})}})
+ const supervisor=createCallSupervisor({rpc,key:'synthetic',attach,closeMs:10,selectResponsesPilot:observeControl?()=>({observeControl,deadline:Date.parse(row.voice_deadline),configure:p=>p,acknowledgement:{version:1}}):undefined,deadlineClock:clock,fetcher:async()=>{created++;return Response.json({session:{id:'live_synthetic'},transport:{type:'webrtc',sdp:'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'}},{status:201})}})
  return {row,peers,rpc,attach,supervisor,get usageWrites(){return usageWrites},get sent(){return sent},get closed(){return closed},get created(){return created},
   start:()=>supervisor.setup({grant:{owner:row.user_id,sessionID:row.session_id,consentID:row.consent_id},talkID:row.talk_id,payload:{session:{store:false}}}),
   deadline(){now=600000;fire()},orphan(){orphan={...row}},}
@@ -108,4 +108,15 @@ test('blocked usage write cannot hide a received terminal receipt past shutdown 
 test('failed close send reattaches only to existing provider and confirms closure',async()=>{
  const f=fixture({failFirstSend:true});await f.start();f.deadline();await flush()
  assert.equal(f.peers.length,2);assert.equal(f.sent,2);assert.equal(f.closed,1);assert.equal(f.created,1);assert.equal(f.row.seconds,634)
+})
+
+test('private pilot close trace positively records deadline and write/terminal without contents',async()=>{
+ const events=[],f=fixture({observeControl:e=>events.push(e)});await f.start();f.deadline();await flush()
+ assert.equal(f.closed,1);assert.equal(events.filter(e=>e.event==='close_started').length,1)
+ assert.equal(events.find(e=>e.event==='close_started').trigger,'deadline')
+ assert.ok(events.some(e=>e.event==='close_write_accepted'));assert.ok(events.some(e=>e.event==='terminal_received'))
+ for(const e of events)for(const k of Object.keys(e))assert.ok(['event','talkID','providerID','at','trigger'].includes(k))
+})
+test('private control observer failure cannot interfere with closure',async()=>{
+ const f=fixture({observeControl:()=>{throw Error('Synthetic observer failure')}});await f.start();f.deadline();await flush();assert.equal(f.closed,1)
 })

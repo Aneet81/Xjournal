@@ -73,3 +73,7 @@ The paid call allowance is consumed, even though the intended prompts were not e
 2. After the answer finishes: “Sorry, I meant February28,2000. Fetch that day instead and tell me what I did.”
 
 Explain the existing End control before starting. This is an operator test handoff, not a product opening/instruction/voice change. Keep Okay/Stop natural, same records and private acoustic route, no extra tools, and stage five separate. A new unused Talk ID is required because saved evidence must not be overwritten. Any next paid call requires a fresh bounded approval; no retry was automatically made. [Detailed proof and cleanup](VERIFICATION.md#reconciled-allowance-and-connected-retest--december-4).
+
+## Combined stage-four completion preparation
+
+The owner requested finishing stage four in one attended session if possible. The [combined plan](STAGE_FOUR_COMPLETION_TEST.md) preserves the two priority journal requests and adds separately attributable normal cutoff/watchdog closure checks across at most two calls. It is a new proposed scope, not extension of a consumed call approval. No paid or hosted activation has occurred.
