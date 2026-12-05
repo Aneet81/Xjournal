@@ -337,6 +337,31 @@ test('stale-date new request receives a clock correction without reading, then c
  }finally{f.stop()}
 })
 
+// Characterization of an unresolved provider boundary, NOT a passing date-correctness test.
+// Managed Responses can finish without a function call while configuration acknowledgements
+// are pending. No sideband continuation is needed for that answer to reach Live.
+test('no-tool automatic completion has no application barrier during a rollover update',async()=>{
+ const {responsesActivation}=await import('./responses-activation.mjs')
+ let now=Date.parse('2026-12-06T04:59:59Z'),reads=0,failed=0
+ const selected=responsesActivation({enabled:true,now:()=>now,rpc:async()=>{reads++;return {status:'not_found'}}})({responses:{version:1,timeZone:'America/New_York'}})
+ const sent=[],observed=[]
+ const options=selected.backend.attachOptions(binding,async()=>true).responses
+ const f=createResponsesToolSession({...options,observe:e=>observed.push(e),send:async e=>{sent.push(e)},fail:()=>failed++})
+ try{
+  await f.activate();now+=1000
+  f.receive(delegation());f.receive(created());await flush()
+  assert.deepEqual(sent.map(e=>e.type),['session.update','session.instructions.append'])
+  f.receive(envelope({type:'response.output_item.done',item:{type:'message',role:'assistant',content:[{type:'output_text',text:'Synthetic cached answer'}]}}))
+  f.receive(completed());await flush()
+  assert.ok(observed.some(e=>e.stage==='response_completed'))
+  assert.equal(reads,0);assert.equal(failed,0)
+  assert.ok(!sent.some(e=>['response.create','response.item.create','session.close'].includes(e.type)))
+  for(const e of [...sent])f.receive({type:e.type==='session.update'?'session.updated':'session.instructions.appended',client_event_id:e.event_id})
+  await flush()
+  assert.equal(sent.length,2,'Acknowledgements do not resample or restart the completed answer')
+ }finally{f.stop()}
+})
+
 test('startup spanning midnight does not mistake the attach-time clock for configured provider instructions',async()=>{
  const {responsesActivation}=await import('./responses-activation.mjs')
  let now=Date.parse('2026-12-06T04:59:59Z'),reads=0
