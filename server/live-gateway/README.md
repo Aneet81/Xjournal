@@ -1,8 +1,20 @@
-# Journal GPT-Live relay — isolated candidate
+# Journal service tests and legacy relay reference
 
-**Document purpose:** Defines the isolated AI gateway runtime, configuration, authorization, controls, and remaining deployment gates. Native integration is in main, but a configured, hosted, accepted service is a separate requirement.
+**Document purpose:** Explains free local workflow verification and preserves the retired relay reference. Current normal voice uses authenticated Responses delegation through the hosted journal service; [Status](../../docs/STATUS.md#stage-five-acceptance-preparation) owns deployment/installation facts.
 
-This is a localhost-tested server candidate, **not deployed, enabled in the iPhone, or ready for public traffic**. The retained full-audio adapter has an empty `JOURNAL_AI_GATEWAY_URL` build setting; shared hosted WebRTC is the default release route, and distribution preflight rejects a relay override; nothing is installed or activated. See [credential checkpoint](../../docs/OPENAI_CREDENTIAL_CHECKPOINT.md) for all remaining routes and gates.
+## Free Responses workflow simulation
+
+From the repository root, run `npm --prefix server/live-gateway run test:responses-simulation` (with the existing locked dependencies installed). It runs in under a second on the inspected Mac and requires only permission to open local loopback sockets. No real credentials, OpenAI request, production database, phone, microphone or paid audio is needed. There is no new service or environment configuration.
+
+The simulation connects the actual voice Edge handler, supervisor HTTP client, journal HTTP service, sideband/tool handler and End control through local HTTP/WebSocket servers. Auth, database and model responses are explicitly synthetic; every outbound application URL is rewritten to127.0.0.1 and unexpected hosts fail. Fixtures include two independent accounts and saved records. Seven cases cover normal Responses-only setup/get_day results/continuations for both accounts, a supplied corrected date, missing and other-account records, old/disabled/unreachable/revoked setup, and End/revocation during a delayed read. All services/sockets are cleaned up after each case. The ordinary `npm test` also discovers these cases.
+
+This proves application wiring and result delivery, not spoken date recognition, model reading/grounding, real SQL/RLS or audible playback. Synthetic SDP is a setup placeholder, not a real WebRTC/audio endpoint. Reuse the passed real PostgreSQL and physical voice evidence for those boundaries; the existing native mock transport/save/recovery tests and opt-in local WebRTC microphone test remain separate checks. [Evidence and limits](../../docs/VERIFICATION.md#free-responses-workflow-simulation).
+
+## Historical relay candidate (retired for supported voice)
+
+The remaining sections describe the older full-audio relay. Its supported voice endpoint now rejects upgrades with410; the explicit constructor-only test seam preserves historical regression cases. These sections do not authorize client delegation/fallback or replace the normal Responses-only service.
+
+At the historical relay checkpoint, this was a localhost-tested candidate, **not deployed, enabled in the iPhone, or ready for public traffic**. The retained full-audio adapter has an empty `JOURNAL_AI_GATEWAY_URL` build setting; shared hosted WebRTC is the default release route, and distribution preflight rejects a relay override; nothing is installed or activated. See [credential checkpoint](../../docs/OPENAI_CREDENTIAL_CHECKPOINT.md) for all remaining routes and gates.
 
 `npm ci --ignore-scripts` then `npm test` runs real local WebSocket pairs with synthetic Auth/provider fixtures. Tests never load a real OpenAI key or contact OpenAI/Supabase. Node >=22, pinned `ws` 8.22.2 and lockfile; no install scripts.
 
