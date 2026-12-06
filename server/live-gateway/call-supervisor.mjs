@@ -4,7 +4,7 @@ import {readBounded} from '../../supabase/functions/_shared/http.mjs'
 
 const sdp=value=>typeof value==='string'&&/^v=0\r?\n/.test(value)&&/^m=audio [1-9]\d* /m.test(value)&&!value.includes('\0')
 export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID(),kind='supervisor',hostGroup,closeMs=15000,deadlineClock={now:Date.now,setTimeout,clearTimeout},responsesBackend,selectResponsesPilot=()=>null,selectResponses}={}) {
- const active=new Map();let draining=false,pending=0
+ const active=new Map(),preparing=new Set();let draining=false
  const identity=c=>({p_owner:c.user_id,p_talk:c.talk_id,p_claim:c.claim})
  const update=(c,action,extra={},signal)=>rpc('update_journal_call',{...identity(c),p_action:action,...extra},signal)
  function monitor(c,firstPeer) {
@@ -84,7 +84,7 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
    if(!terminal||confirmed)dispose()
    return confirmed
   })()
-  const record={c,close,dispose,async tick(){
+  const record={c,identityKey,close,dispose,async tick(){
    if(terminal){await persistTerminal();return}
    try {
     const state=await rpc('journal_call_state',identity(c))
@@ -96,7 +96,7 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
   if(c.voice_deadline)budgetTimer=deadlineClock.setTimeout(()=>{void close('deadline')},Math.max(0,Date.parse(c.voice_deadline)-deadlineClock.now()))
   return record
  }
- async function prepareSetup({grant,talkID,payload,clientLease=false,pilot,responses}) {
+ async function prepareSetup({grant,talkID,payload,clientLease=false,pilot,responses}, track) {
   if(draining||kind!=='supervisor')throw Error('Call admission paused')
   const selected=selectResponses?selectResponses({grant,talkID,responses}):selectResponsesPilot({grant,talkID,pilot})
   if(pilot&&!selected)throw Error('Pilot unavailable')
@@ -130,13 +130,13 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
      return state?.valid===true&&state.state==='open'
     })
    const peer=await attach(provider,key,options)
-   tracking=monitor(known,peer)
+   tracking=track(known,peer)
    if(draining||answer.transport?.type!=='webrtc'||!sdp(answer.transport.sdp)||await update(c,'open')!==true)throw Error('Call control unavailable')
    if(await peer.activateResponses?.()===false||draining)throw Error('Responses activation unavailable')
    return {session:{id:provider},transport:answer.transport,supervised:true,...(selectResponses?{responses:selected.acknowledgement}:selected?{responsesPilot:selected.acknowledgement}: {})}
   }catch{
    if(known){
-    if(!tracking)try{tracking=monitor(known,await attach(known.provider_id,key))}catch{}
+    if(!tracking)try{tracking=track(known,await attach(known.provider_id,key))}catch{}
     if(tracking)await tracking.close()
    }
    await update(c,'unknown').catch(()=>false)
@@ -144,9 +144,14 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
   }
  }
  async function setup(input) {
-  if(draining||active.size+pending>=16)throw Error('Call capacity unavailable')
-  pending++
-  try{return await prepareSetup(input)}finally{pending--}
+  // A setup can already have a monitor before its HTTP response is ready.
+  // Count the union so that each call holds one slot throughout both lifetimes.
+  const untracked=[...preparing].filter(slot=>!slot.monitor||active.get(slot.monitor.identityKey)!==slot.monitor).length
+  if(draining||active.size+untracked>=16)throw Error('Call capacity unavailable')
+  const slot={monitor:null}
+  preparing.add(slot)
+  try{return await prepareSetup(input,(call,peer)=>slot.monitor=monitor(call,peer))}
+  finally{preparing.delete(slot)}
  }
  async function tick() {
   await rpc('touch_journal_service',{p_id:id,p_kind:kind,p_host:hostGroup})
@@ -164,7 +169,7 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
   async shutdown(){
    draining=true
    // A graceful stop must not discard a known terminal fact during a database outage.
-   while(pending>0)await new Promise(resolve=>setTimeout(resolve,100))
+   while(preparing.size>0)await new Promise(resolve=>setTimeout(resolve,100))
    await Promise.allSettled([...active.values()].map(c=>c.close()))
    while(active.size){
     await Promise.allSettled([...active.values()].map(c=>c.tick()))
