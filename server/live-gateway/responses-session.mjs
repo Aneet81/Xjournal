@@ -5,10 +5,8 @@ import {createGetDayResponsesBackend} from './get-day.mjs'
 // not allocation targets, billing guarantees or a promise every entry fits.
 export const NORMAL_RESPONSES_LIMITS=Object.freeze({maxResponses:512,maxOutputTokens:32768})
 
-export function createDaySelection({rpc,context,deadline,observe=()=>{},verification,acknowledgement,dateContext,limits=NORMAL_RESPONSES_LIMITS}) {
-    const clock=dateContext?{...dateContext,initial:dateContext.snapshot()}:undefined
-    context=clock?.initial.context??context
-    const backend=createGetDayResponsesBackend({rpc,dateContext:context,observe,...limits,clockContext:clock,reasoning:{effort:'low'},verifyTool:verification?.verifyTool,verifyResponse:verification?.verifyResponse})
+export function createDaySelection({rpc,context,deadline,observe=()=>{},verification,acknowledgement,limits=NORMAL_RESPONSES_LIMITS}) {
+    const backend=createGetDayResponsesBackend({rpc,dateContext:context,observe,...limits,reasoning:{effort:'low'},verifyTool:verification?.verifyTool,verifyResponse:verification?.verifyResponse})
     return {backend,deadline,observeControl:metadata=>observe({stage:'call_control',...metadata}),
       acknowledgement,
       configure(payload){

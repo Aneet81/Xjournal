@@ -1,4 +1,3 @@
-import {dateContextSync} from './date-context-sync.mjs'
 import {randomUUID, createHash} from 'node:crypto'
 
 const identifier = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,256}$/.test(value)
@@ -6,7 +5,7 @@ const bytes = value => Buffer.byteLength(value, 'utf8')
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 // Trusted construction only. No environment switch, HTTP parameter, database reader or default tool.
-export function createLiveResponsesBackend({model, instructions, tools = [], maxOutputTokens = 1024, observe = () => {}, maxResponses = 64, verifyTool, verifyResponse,dateContext,reasoning}) {
+export function createLiveResponsesBackend({model, instructions, tools = [], maxOutputTokens = 1024, observe = () => {}, maxResponses = 64, verifyTool, verifyResponse,reasoning}) {
   if ([verifyTool,verifyResponse].some(value=>value!==undefined&&typeof value!=='function') || !identifier(model) || typeof instructions !== 'string' || !instructions.trim() || bytes(instructions) > 16000 ||
       !Number.isInteger(maxResponses)||maxResponses<1||maxResponses>512||!Number.isInteger(maxOutputTokens) || maxOutputTokens < 16 || maxOutputTokens > 32768 || !Array.isArray(tools) || tools.length > 8) {
     throw Error('Invalid Responses backend configuration')
@@ -22,8 +21,7 @@ export function createLiveResponsesBackend({model, instructions, tools = [], max
     }
     registry.set(definition.name, {definition, validate: tool.validate, execute: tool.execute})
   }
-  const initialClock=dateContext?.initial??dateContext?.snapshot()
-  const delegation = {type: 'responses', responses: {model, instructions:instructions+(initialClock?'\n'+initialClock.context:''), max_output_tokens: maxOutputTokens,...(reasoning?{reasoning}:{}),
+  const delegation = {type: 'responses', responses: {model, instructions, max_output_tokens: maxOutputTokens,...(reasoning?{reasoning}:{}),
     tools: [...registry.values()].map(tool => tool.definition), tool_choice: tools.length ? 'auto' : 'none', parallel_tool_calls: false}}
   return Object.freeze({
     configure(payload) {
@@ -31,14 +29,14 @@ export function createLiveResponsesBackend({model, instructions, tools = [], max
       return {...payload, session: {...payload.session, delegation: structuredClone(delegation)}}
     },
     attachOptions(binding, authorize) {
-      return {responses: {binding: Object.freeze({...binding}), authorize, tools: registry, observe, maxResponses, verifyTool, verifyResponse,dateContext:dateContext?{...dateContext,initialKey:initialClock.key,instructions:context=>instructions+'\n'+context}:undefined}}
+      return {responses: {binding: Object.freeze({...binding}), authorize, tools: registry, observe, maxResponses, verifyTool, verifyResponse}}
     },
   })
 }
 
 // Per-socket bounded state, deliberately not recoverable across disconnect/process loss.
 // Any protocol/transport uncertainty terminates this socket so the existing supervisor closes the call.
-export function createResponsesToolSession({binding, authorize, tools, send, fail, timeoutMs = 15000, maxResponses = 64, observe = () => {}, verifyTool, verifyResponse,dateContext}) {
+export function createResponsesToolSession({binding, authorize, tools, send, fail, timeoutMs = 15000, maxResponses = 64, observe = () => {}, verifyTool, verifyResponse}) {
   if (!object(binding) || !['owner', 'talkID', 'sessionID', 'consentID', 'providerID', 'claim'].every(key => identifier(binding[key])) ||
       typeof authorize !== 'function' || !(tools instanceof Map) || typeof send !== 'function' || typeof fail !== 'function' ||
       !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000 ||
@@ -49,8 +47,6 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
   const responses = new Map(), delegations = new Map(), origins = new Map(), calls = new Map(), pending = new Map()
   const controller = new AbortController()
   let active = false, stopped = false
-  const anchors=new Map()
-  const clock=dateContext?dateContextSync({source:dateContext,send,authorize:()=>permitted(),observe:metadata=>note(metadata.stage)}):null
   const note = (stage, response, call, status) => {
     try { observe({stage, providerID:binding.providerID,talkID:binding.talkID,
       ...(response?{responseID:response.id,delegationID:response.delegation}:{}),...(call?{callID:call.id}:{}),
@@ -58,7 +54,7 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
   }
   const stop = () => {
     if (stopped) return
-    stopped = true; controller.abort();clock?.stop();anchors.clear()
+    stopped = true; controller.abort()
     for (const timer of pending.values()) clearTimeout(timer)
     for (const response of responses.values()) {clearTimeout(response.timer); response.calls.clear()}
     responses.clear(); delegations.clear(); origins.clear(); calls.clear(); pending.clear()
@@ -94,17 +90,8 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
         const tool = tools.get(call.name)
         note('tool_requested',response,call)
         let output, args
-        if(clock){
-          let ready=clock.snapshot().ready
-          if(!ready){ready=await clock.refresh();if(!await permitted()||stopped)return}
-          const anchor=anchors.get(response.delegation)
-          if(!ready||!anchor?.ready){
-            const latest=clock.snapshot()
-            output={status:'unavailable',reason:ready?'date_context_updated':'date_context_unavailable',currentLocalDate:latest.key,timeZone:latest.timeZone,readPerformed:false}
-          }
-        }
-        if (!output&&!tool) output = {status: 'unsupported_tool'}
-        else if(!output) {
+        if (!tool) output = {status: 'unsupported_tool'}
+        else {
           try {args = JSON.parse(call.arguments)} catch {output = {status: 'invalid_arguments'}}
           if (!output && (!object(args) || tool.validate(args) !== true)) output = {status: 'invalid_arguments'}
           if (!output) {
@@ -123,15 +110,6 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
       }
       if (response.calls.size) {
         if (!await permitted() || stopped) return
-        if(clock){
-          if(!clock.snapshot().ready){await clock.refresh();if(!await permitted()||stopped)return}
-          const anchor=anchors.get(response.delegation),latest=clock.snapshot()
-          if(!anchor?.ready)anchors.set(response.delegation,latest)
-          else if(anchor.key!==latest.key){
-            await send({type:'response.item.create',event_id:randomUUID(),item:{type:'message',role:'developer',content:[{type:'input_text',text:`This request began on local calendar date ${anchor.key}. Preserve its resolved absolute dates; current clock updates apply to new requests.`}]}})
-            if(!await permitted()||stopped)return
-          }
-        }
         response.continuing = true
         await send({type: 'response.create', event_id: randomUUID()})
         note('continuation_sent',response)
@@ -146,7 +124,6 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
   function receive(event) {
     if(notice&&event.type==='session.commentary.appended'&&event.client_event_id===notice.id){note('backend_limit_notice_accepted');notice.finish();return}
     if (stopped) return
-    if(clock?.receive(event))return
     try {
       if (event.type === 'session.delegation.created') {
         const d = event.delegation
@@ -162,7 +139,6 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
           if (!previous?.finished || previous.continuing) throw Error('Overlapping delegation')
         }
         if (delegations.size >= maxResponses) {boundedFailure('response_limit');return}
-        if(clock){anchors.set(d.id,clock.snapshot());void clock.refresh()}
         delegations.set(d.id, d.response_id); origins.set(d.id, d.response_id)
         pending.set(d.id, setTimeout(fatal, timeoutMs))
         return
@@ -227,7 +203,7 @@ export function createResponsesToolSession({binding, authorize, tools, send, fai
   }
   return {
     receive,
-    activate() {if(stopped)return false;active=true;clock?.start();for(const response of responses.values())void run(response);return clock?clock.refresh():true},
+    activate() {if(stopped)return false;active=true;for(const response of responses.values())void run(response);return true},
     stop(){notice?.cancel();stop()},
   }
 }

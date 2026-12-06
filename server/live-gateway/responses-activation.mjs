@@ -5,7 +5,7 @@ export function responsesActivation({rpc,enabled=false,now=Date.now,observe=()=>
     if(!enabled)throw Error('Responses voice disabled')
     if(!responses||responses.version!==1||typeof responses.timeZone!=='string'||responses.timeZone.length>128||Object.keys(responses).some(k=>!['version','timeZone'].includes(k)))throw Error('Responses-capable app required')
     const dateContext=voiceDateContext(responses.timeZone,{now})
-    return createDaySelection({rpc,context:dateContext.snapshot().context,observe,deadline:Infinity,dateContext,acknowledgement:{version:1,type:'responses'}})
+    return createDaySelection({rpc,context:dateContext.context,observe,deadline:Infinity,acknowledgement:{version:1,type:'responses'}})
   }
 }
 

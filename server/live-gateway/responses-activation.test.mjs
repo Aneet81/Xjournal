@@ -32,3 +32,13 @@ test('tool and lifecycle traces retain the same stable content-free component',a
  assert.ok(lines.every(line=>line.component==='responses_voice'))
  assert.equal(lines[1].event,'terminal_received')
 })
+
+test('backend admission date is fixed without rewriting the existing phone capture context',()=>{
+ const selected=responsesActivation({enabled:true,rpc:()=>{},now:()=>Date.parse('2026-12-06T05:00:01Z')})(request)
+ const input=[{role:'developer',content:[{type:'input_text',text:'Synthetic phone capture day 2026-12-05'}]}]
+ const result=selected.configure({session:{instructions:'Existing opening',input}})
+ assert.deepEqual(result.session.input,input)
+ for(const instructions of [result.session.instructions,result.session.delegation.responses.instructions]){
+  assert.ok(instructions.includes('2026-12-06'));assert.ok(instructions.includes('fixed reference for this entire call'))
+ }
+})

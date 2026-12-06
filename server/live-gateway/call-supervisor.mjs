@@ -132,7 +132,7 @@ export function createCallSupervisor({rpc,key,attach,fetcher=fetch,id=randomUUID
    const peer=await attach(provider,key,options)
    tracking=monitor(known,peer)
    if(draining||answer.transport?.type!=='webrtc'||!sdp(answer.transport.sdp)||await update(c,'open')!==true)throw Error('Call control unavailable')
-   if(await peer.activateResponses?.()===false||draining)throw Error('Backend date context unavailable')
+   if(await peer.activateResponses?.()===false||draining)throw Error('Responses activation unavailable')
    return {session:{id:provider},transport:answer.transport,supervised:true,...(selectResponses?{responses:selected.acknowledgement}:selected?{responsesPilot:selected.acknowledgement}: {})}
   }catch{
    if(known){

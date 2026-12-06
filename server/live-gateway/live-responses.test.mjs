@@ -312,112 +312,48 @@ test('partial output at token ceiling is reported incomplete, without a read or 
   assert.ok(observations.some(e=>e.status==='output_limit'))
  }finally{f.stop()}
 })
-test('stale-date new request receives a clock correction without reading, then continues in the same binding',async()=>{
+for(const crossing of ['attachment','read'])test('call-start date remains fixed across midnight during '+crossing,async()=>{
  const {responsesActivation}=await import('./responses-activation.mjs')
- let now=Date.parse('2026-12-06T04:59:59Z'),reads=0
- const chosen=responsesActivation({enabled:true,now:()=>now,rpc:async()=>{reads++;return {status:'not_found'}}})({responses:{version:1,timeZone:'America/New_York'}})
- const options=chosen.backend.attachOptions(binding,async()=>true).responses,sent=[];let f,failed=0
- f=createResponsesToolSession({...options,send:async e=>{
-  sent.push(e)
-  if(e.type==='session.update'||e.type==='session.instructions.append')setImmediate(()=>f.receive({type:e.type==='session.update'?'session.updated':'session.instructions.appended',client_event_id:e.event_id}))
- },fail:()=>failed++})
- f.activate()
- try{
-  now+=1000
-  f.receive(delegation());f.receive(created());f.receive(call({name:'get_day',args:'{"date":"2026-12-04"}'}));f.receive(completed())
-  for(let i=0;i<5;i++)await flush()
-  assert.equal(reads,0);assert.equal(failed,0)
-  const correction=sent.find(e=>e.item?.type==='function_call_output')
-  assert.equal(JSON.parse(correction.item.output).reason,'date_context_updated')
-  assert.equal(JSON.parse(correction.item.output).currentLocalDate,'2026-12-06')
-  assert.ok(sent.some(e=>e.type==='response.create'));assert.ok(!sent.some(e=>e.type==='session.close'))
-  f.receive(created('response_2'));f.receive(call({id:'call_2',name:'get_day',args:'{"date":"2026-12-05"}',r:'response_2'}));f.receive(completed('response_2'))
-  for(let i=0;i<3;i++)await flush()
-  assert.equal(reads,1);assert.equal(failed,0)
- }finally{f.stop()}
-})
-
-// Characterization of an unresolved provider boundary, NOT a passing date-correctness test.
-// Managed Responses can finish without a function call while configuration acknowledgements
-// are pending. No sideband continuation is needed for that answer to reach Live.
-test('no-tool automatic completion has no application barrier during a rollover update',async()=>{
- const {responsesActivation}=await import('./responses-activation.mjs')
- let now=Date.parse('2026-12-06T04:59:59Z'),reads=0,failed=0
- const selected=responsesActivation({enabled:true,now:()=>now,rpc:async()=>{reads++;return {status:'not_found'}}})({responses:{version:1,timeZone:'America/New_York'}})
- const sent=[],observed=[]
- const options=selected.backend.attachOptions(binding,async()=>true).responses
- const f=createResponsesToolSession({...options,observe:e=>observed.push(e),send:async e=>{sent.push(e)},fail:()=>failed++})
- try{
-  await f.activate();now+=1000
-  f.receive(delegation());f.receive(created());await flush()
-  assert.deepEqual(sent.map(e=>e.type),['session.update','session.instructions.append'])
-  f.receive(envelope({type:'response.output_item.done',item:{type:'message',role:'assistant',content:[{type:'output_text',text:'Synthetic cached answer'}]}}))
-  f.receive(completed());await flush()
-  assert.ok(observed.some(e=>e.stage==='response_completed'))
-  assert.equal(reads,0);assert.equal(failed,0)
-  assert.ok(!sent.some(e=>['response.create','response.item.create','session.close'].includes(e.type)))
-  for(const e of [...sent])f.receive({type:e.type==='session.update'?'session.updated':'session.instructions.appended',client_event_id:e.event_id})
-  await flush()
-  assert.equal(sent.length,2,'Acknowledgements do not resample or restart the completed answer')
- }finally{f.stop()}
-})
-
-test('startup spanning midnight does not mistake the attach-time clock for configured provider instructions',async()=>{
- const {responsesActivation}=await import('./responses-activation.mjs')
- let now=Date.parse('2026-12-06T04:59:59Z'),reads=0
- const selected=responsesActivation({enabled:true,now:()=>now,rpc:async()=>{reads++;return {status:'not_found'}}})({responses:{version:1,timeZone:'America/New_York'}})
- const configured=selected.configure({session:{instructions:'Opening'}})
- assert.ok(configured.session.delegation.responses.instructions.includes('2026-12-05'))
- now+=1000
- const options=selected.backend.attachOptions(binding,async()=>true).responses,sent=[];let f
- f=createResponsesToolSession({...options,send:async e=>{sent.push(e);if(e.type==='session.update'||e.type==='session.instructions.append')setImmediate(()=>f.receive({type:e.type==='session.update'?'session.updated':'session.instructions.appended',client_event_id:e.event_id}))},fail:()=>assert.fail('Clock update closed call')})
- try{
-  f.activate();f.receive(delegation());f.receive(created());f.receive(call({name:'get_day',args:'{"date":"2026-12-04"}'}));f.receive(completed())
-  for(let i=0;i<5;i++)await flush()
-  assert.equal(reads,0);assert.equal(JSON.parse(sent.find(e=>e.item?.type==='function_call_output').item.output).reason,'date_context_updated')
-  assert.ok(sent.find(e=>e.type==='session.update').session.delegation.responses.instructions.includes('2026-12-06'))
- }finally{f.stop()}
-})
-
-test('End or revoked authority during rollover acknowledgements cannot send a paid continuation',async()=>{
- const {voiceDateContext}=await import('./voice-date-context.mjs')
- for(const mode of ['end','revoked','complete']){
-  let now=Date.parse('2026-12-06T04:59:59Z'),allowed=true,reads=0,failed=0
-  const date=voiceDateContext('America/New_York',{now:()=>now})
-  const b=createLiveResponsesBackend({model:'gpt-6-luna',instructions:'Synthetic rules',dateContext:date,tools:[tool(async()=>{reads++;return {status:'ok'}})]})
-  const sent=[];const f=createResponsesToolSession({...b.attachOptions(binding,async()=>allowed).responses,send:async e=>{sent.push(e);if(e.item?.type==='function_call_output')now+=1000},fail:()=>failed++})
-  f.activate()
-  try{
-   turn(f);for(let i=0;i<4;i++)await flush()
-   const updates=sent.filter(e=>['session.update','session.instructions.append'].includes(e.type));assert.equal(updates.length,2)
-   assert.equal(reads,1) // This request started before midnight: its explicit date remains valid.
-   if(mode==='end')f.stop();else if(mode==='revoked')allowed=false
-   for(const e of updates)f.receive({type:e.type==='session.update'?'session.updated':'session.instructions.appended',client_event_id:e.event_id})
-   for(let i=0;i<4;i++)await flush()
-   if(mode==='complete'){
-    assert.equal(sent.filter(e=>e.type==='response.create').length,1)
-    assert.match(sent.find(e=>e.item?.role==='developer').item.content[0].text,/2026-12-05/)
-    assert.equal(failed,0)
-   }else assert.equal(sent.filter(e=>e.type==='response.create').length,0)
-  }finally{f.stop()}
+ let now=Date.parse('2026-12-06T04:59:59Z');const reads=[]
+ const select=responsesActivation({enabled:true,now:()=>now,rpc:async(name,args)=>{reads.push(args);if(crossing==='read')now+=2000;return {status:'not_found'}}})
+ const selected=select({responses:{version:1,timeZone:'America/New_York'}})
+ const payload={session:{instructions:'Existing opening'}}
+ const configured=selected.configure(payload)
+ for(const instructions of [configured.session.instructions,configured.session.delegation.responses.instructions]){
+  assert.ok(instructions.includes('2026-12-05'));assert.ok(instructions.includes('fixed reference for this entire call'))
  }
+ if(crossing==='attachment')now+=2000
+ const sent=[];let failed=0
+ const f=createResponsesToolSession({...selected.backend.attachOptions(binding,async()=>true).responses,send:async e=>{sent.push(e)},fail:()=>failed++})
+ try{
+  assert.equal(f.activate(),true)
+  f.receive(delegation());f.receive(created());f.receive(call({name:'get_day',args:'{"date":"2026-12-04"}'}));f.receive(completed())
+  for(let i=0;i<4;i++)await flush()
+  assert.equal(reads.length,1);assert.equal(reads[0].p_date,'2026-12-04');assert.equal(reads[0].p_owner,binding.owner)
+  assert.deepEqual(sent.map(e=>e.type),['response.item.create','response.create'])
+  assert.equal(JSON.parse(sent[0].item.output).status,'not_found');assert.equal(failed,0)
+  assert.equal(selected.configure(payload).session.delegation.responses.instructions,configured.session.delegation.responses.instructions)
+  const next=select({responses:{version:1,timeZone:'America/New_York'}}).configure(payload)
+  assert.ok(next.session.delegation.responses.instructions.includes('2026-12-06'))
+  assert.equal(selected.deadline,Infinity)
+ }finally{f.stop()}
 })
 
-test('real sideband routes both clock acknowledgements before releasing startup across midnight',async t=>{
+test('real sideband startup crossing midnight needs no date updates or acknowledgements',async t=>{
  const {responsesActivation}=await import('./responses-activation.mjs')
  let now=Date.parse('2026-12-06T04:59:59Z')
  const selected=responsesActivation({enabled:true,now:()=>now,rpc:async()=>({status:'not_found'})})({responses:{version:1,timeZone:'America/New_York'}})
  const options=selected.backend.attachOptions(binding,async()=>true)
  const server=new WebSocketServer({port:0,host:'127.0.0.1'});await once(server,'listening')
- const connected=once(server,'connection');now+=1000
+ const connected=once(server,'connection');now+=2000
  const channel=await attachSideband(binding.providerID,'synthetic',{...options,dial:()=>new WebSocket('ws://127.0.0.1:'+server.address().port)})
- const [peer]=await connected,sent=[]
- peer.on('message',b=>{const e=JSON.parse(b.toString());sent.push(e);if(e.type==='session.update'||e.type==='session.instructions.append')peer.send(JSON.stringify({type:e.type==='session.update'?'session.updated':'session.instructions.appended',client_event_id:e.event_id}))})
+ const [peer]=await connected,sent=[];peer.on('message',b=>sent.push(JSON.parse(b.toString())))
  t.after(async()=>{channel.dispose();peer.terminate();await new Promise(r=>server.close(r))})
  assert.equal(await channel.activateResponses(),true)
- assert.deepEqual(sent.map(e=>e.type),['session.update','session.instructions.append'])
- assert.ok(sent[0].session.delegation.responses.instructions.includes('2026-12-06'))
- assert.ok(!sent.some(e=>e.type==='session.close'))
+ for(const e of [delegation(),created(),call({name:'get_day',args:'{"date":"2026-12-04"}'}),completed()])peer.send(JSON.stringify(e))
+ for(let i=0;i<100&&sent.length<2;i++)await new Promise(r=>setTimeout(r,5))
+ assert.deepEqual(sent.map(e=>e.type),['response.item.create','response.create'])
+ assert.equal(JSON.parse(sent[0].item.output).date,'2026-12-04')
 })
 test('real sideband routes the fixed exhaustion acknowledgement without retaining commentary in lifecycle events',async t=>{
  const observations=[]
