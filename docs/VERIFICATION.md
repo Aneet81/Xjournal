@@ -24,6 +24,10 @@ Read-only requests from inside the actual primary confirm Supabase Auth health20
 
 HWMT/embedding cron jobs are active with latest runs succeeded; pg_net records20HTTP200responses/no timeouts over the last10minutes. This demonstrates recent scheduler/HTTP liveness, not that every historical journal is embedded or every analysis request completed. Those queues and historical-scope holds are not changed. Recent phone-call evidence separately confirms final closed31seconds and source62/matching saving receipt. Phone is connected and installed build72 was previously verified; current phone-local outbox/recovery backlog and fresh audible speech are not inspected or certified by server readiness. No diagnostic/journal/audio phone export, production setting, migration, deployment or retry occurs. At this health checkpoint the earlier midnight provider-timing limitation was accepted; the later fixed-date revision above supersedes the update policy. Invoice totals and heavy-load capacity remain outside this proof.
 
+## Local server capacity
+
+See the [server capacity investigation](SERVER_CAPACITY.md) for the workload, thresholds, loopback-only runner, database fixture and limitations. Earlier paid voice and physical acceptance evidence remains scoped to its recorded runs.
+
 ## Free Responses workflow simulation
 
 The owner requests reusable free verification instead of another repeated paid/physical voice sequence. Run `npm --prefix server/live-gateway run test:responses-simulation`. Seven fresh cases pass (0failed/0skipped) against actual Edge/service/control/tool handlers joined by local HTTP and WebSocket connections. Synthetic auth/coordination/record fixtures and provider events replace remote services. The production HTTPS destinations are strictly mapped to loopback inside test-only injected transports; unexpected hosts fail. No production code path, configuration, credential, database schema, native app or hosted image changes for this harness. The package script is test-only; no dependency is added. Initial listener denial was a sandbox restriction; the approved real loopback run passes.

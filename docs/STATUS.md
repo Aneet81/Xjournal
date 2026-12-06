@@ -28,6 +28,10 @@ Gateway/native consent/account code and release-resource/privacy work are integr
 
 The owner subsequently confirmed that a Talk and typed text both remained visible after closing and reopening the iPhone app. Build identity and cloud acknowledgment for that observation were not checked.
 
+## Local capacity investigation
+
+The [local capacity investigation](SERVER_CAPACITY.md) found and corrected setup double-counting on the task branch. The tested workload includes 1,000 synthetic identities at 50 authenticated requests per second with 16 voice calls. This is local evidence and the production capacity and admission policy remain separate.
+
 ## Stage-five acceptance preparation
 
 **Fixed call-start date is merged and deployed.** The latest annotation supersedes earlier midnight refresh/timing acceptance. One backend-admission local date/timezone stays fixed throughout the call; midnight updates/calendar expiry/restart logic are removed.7date/activation+50local sideband/workflow/protection+3reader-contract cases pass, with independent review and passed paid/native/PostgreSQL evidence reused. The actual primary is now597b01b/e59bad86; no Edge/native/schema change accompanies this revision. [Contract and delivered source](RESPONSES_ONLY_DELIVERY.md#call-start-date-contract).
