@@ -182,3 +182,7 @@ The owner selected Railway, approved Hobby within a $60/month operating budget, 
 
 
 For the remaining long-duration investigation the owner increased test spending to$3 and separately approved deploying reviewed4853629 to the two existing Railway services. This preserves the earlier ordered public-activation/merge approval and phone-installation exclusion. Provider5xx/408 outcomes stay held because a server error cannot establish that inference never ran; no automatic paid replay or new runtime mode is authorized. [Current evidence](VERIFICATION.md#long-duration-diagnosis-and-retry-safety).
+
+## Responses-only normal bounds and call-start date anchor
+
+The owner explicitly rejects inheriting the short pilot's512-token/16-object caps. Normal composition retains32,768output tokens/low reasoning and512cumulative compact response/replay records, with honest incomplete notices and unchanged duration/allowance. The latest owner instruction supersedes the earlier acceptance of asynchronous midnight refresh: capture one server-time/validated-zone date at call setup and share it with both models for the whole call. Relative dates use that fixed reference; explicit requested dates/corrections still work. Remove rollover updates, calendar expiry and forced cutoff/restart; preserve audio, controls, saving, syncing, recovery, authenticated identity/consent and call protection. No fresh paid reading/correction/watchdog call is required. [Contract and delivery boundary](RESPONSES_ONLY_DELIVERY.md#call-start-date-contract).

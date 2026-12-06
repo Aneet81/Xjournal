@@ -170,6 +170,7 @@ struct LiveWebRTCSetup {
                 "sdp": sdp, "instructions": prompt["instructions"] ?? "", "input": prompt["input"] ?? [],
             ]
             if let talkID = prompt["talkID"] { payload["talkID"] = talkID }
+            payload["responses"] = ["version": 1, "timeZone": TimeZone.current.identifier]
             request.httpBody = try JSONSerialization.data(withJSONObject: payload)
             let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
             defer { session.finishTasksAndInvalidate() }
@@ -187,8 +188,10 @@ struct LiveWebRTCSetup {
             struct Answer: Decodable {
                 struct Transport: Decodable { let type: String; let sdp: String }
                 struct Supervision: Decodable { let talkID: String; let intervalSeconds: Int }
+                struct Backend: Decodable { let version: Int; let type: String }
                 let transport: Transport
                 let supervision: Supervision
+                let responses: Backend?
             }
             guard (response as? HTTPURLResponse)?.statusCode == 201, data.count <= 65_536,
                   let answer = try? JSONDecoder().decode(Answer.self, from: data),
@@ -196,6 +199,8 @@ struct LiveWebRTCSetup {
                   answer.supervision.talkID.lowercased() == (prompt["talkID"] as? String)?.lowercased(),
                   answer.supervision.intervalSeconds == 15
             else { throw VoiceInputError.message("WebRTC setup was rejected. Check the setup service and signed-in account.") }
+            guard answer.responses?.version == 1, answer.responses?.type == "responses"
+            else { throw VoiceInputError.message("Backend voice was not confirmed. Your captured work is kept.") }
             return answer.transport.sdp
         }
     }

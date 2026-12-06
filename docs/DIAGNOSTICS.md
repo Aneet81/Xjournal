@@ -55,3 +55,18 @@ Fixed events `voiceSendFailed`, `voiceReceiveFailed`, `voiceCommandRejected` and
 ## Lock Screen wake-up diagnostics
 
 Wake-up troubleshooting uses the iOS unified log under subsystem `com.aneet.mirrorjournal` and category `WakeUpControl`. Fixed messages distinguish intent entry, missing storage binding, save failure or success, and confirmation status. They carry no journal contents, wake times, credentials, or raw errors. The app’s Technical logs toggle controls its own log store only. Confirmation submission records acceptance by the notification API. Lock Screen presentation, including Sleep Focus behavior, needs observation on the phone.
+
+
+## Optional synthetic voice retest evidence
+
+The [focused stage-four retest](RESPONSES_VOICE_RETEST.md) proposes operator-only tool/Responses verification under the existing isolated primary pilot. It emits case aliases, match booleans and existing correlation IDs, never raw dates, journal text, hashes or credentials. Expectations never enter model context. The separate bounded Mac audio helper writes private local evidence outside Git, not AppDiagnostics or recovery files. The owner verified both voices in a saved acoustic microphone recording on December4; the separate digital output remains silent. See the retest plan for this evidence limit. No new production logging or paid test is approved by this document. [Delivery](STATUS.md#responses-voice-pilot-preparation).
+
+## Prepared stage-four lifecycle evidence
+
+The [completion test candidate](STAGE_FOUR_COMPLETION_TEST.md) adds passive metadata only to the isolated Responses pilot: `call_control` with fixed `close_started`/`close_write_accepted`/`terminal_received`, fixed trigger`deadline`/`control`/`sideband`, epoch milliseconds and existing Talk/provider IDs. No journal/audio/transcript, model arguments, credentials or raw errors are emitted. It records timer origin and local write acceptance separately from provider-terminal proof. Ordinary sessions have no observer; callback failure cannot alter closure. Observer delivery and further approval boundaries are recorded in [Status](STATUS.md#responses-voice-pilot-preparation). Operator fault-helper receipts remain private process metadata, outside app diagnostics and Git artifacts.
+
+## Responses-only server trace candidate
+
+The [normal voice candidate](RESPONSES_ONLY_DELIVERY.md) wires the existing bounded sideband observation records to a stable `component:responses_voice` filter. Tool stages/status and lifecycle events retain that component even when the lifecycle `event` is close_started or terminal_received. Only existing random correlation IDs, fixed stage/event/status and server timing are logged. No authenticated owner UUID, journal/date/tool arguments/results, captions, credentials or recordings are included. This is server metadata under existing Railway logging, not a new phone export, database/table or monitoring service. Startup/capability success does not prove real retrieval or heard speech. Deployment is owned by [Status](STATUS.md#stage-five-acceptance-preparation).
+
+The normal boundary revision retains fixed backend_limit_reached stages and response_limit/output_limit/response_incomplete reasons under the same component filter. The fixed call-start date is model context, never technical-log content. Earlier date_context_updated/date_context_unavailable stages belong to the superseded clock-refresh runtime; the fixed-date candidate emits neither. A bounded fixed commentary control ID lets the phone show only a reviewed limit warning; it is not raw provider error text, journal content or proof speech finished. The warning remains visible through saving. [Call-start date and limit evidence](RESPONSES_ONLY_DELIVERY.md).

@@ -642,25 +642,82 @@ final class FullTranscriptOrganizerTests: XCTestCase {
         try await checkWebRTCJournalSave(interrupted: false, hostedRetry: true)
     }
 
-    func testHostedWebRTCRequiresBothEndpointsFromConfiguredProject() {
-        let project = "https://test-project.supabase.co"
-        let setup = project + "/functions/v1/gpt-live-webrtc"
-        let organizer = project + "/functions/v1/organize-talk"
-        XCTAssertEqual(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: organizer, project: project)?.setup.absoluteString, setup)
-        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: nil, project: project))
-        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: nil, organization: organizer, project: project))
-        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: organizer + "?extra=1", project: project))
-        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: setup, organization: organizer, project: "https://other.supabase.co"))
-        XCTAssertNil(LiveWebRTCSetup.hostedEndpoints(setup: "https://mac.local/functions/v1/gpt-live-webrtc", organization: organizer, project: project))
+    func testResponsesKeepsOpeningCaptionsAndSavingWithoutClientLookup() async throws {
+        try await checkWebRTCJournalSave(interrupted: false, pilot: true)
     }
 
-    private func checkWebRTCJournalSave(interrupted: Bool, hostedRetry: Bool = false) async throws {
+    func testResponsesDisconnectKeepsExistingRecovery() async throws {
+        try await checkWebRTCJournalSave(interrupted: true, pilot: true)
+    }
+
+    func testUnsupportedVoiceTransportFailsBeforeMicrophoneOrPaidDispatch() async throws {
+        try await withSyntheticAIConsent {
+            let live = LiveVoiceSession()
+            var permissions = 0
+            await live.start(key: "synthetic", today: "", microphonePermission: { permissions += 1; return true })
+            XCTAssertEqual(live.state, .failed)
+            XCTAssertEqual(permissions, 0)
+        }
+    }
+    func testCancellationDuringDelayedResponsesSetupCannotStartVoice() async throws {
+        try await withSyntheticAIConsent {
+            let live = LiveVoiceSession()
+            let connection = MockLiveWebRTC()
+            var waiting: CheckedContinuation<Void, Never>?
+            let setup = LiveWebRTCSetup(makeTransport: { connection }) { _, _, validate in
+                await withCheckedContinuation { waiting = $0 }
+                try validate()
+                return "mock-answer"
+            }
+            let task = Task { await live.start(key: "synthetic", today: "", webRTCSetup: setup, microphonePermission: { true }) }
+            for _ in 0..<100 where waiting == nil { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertNotNil(waiting)
+            live.cancelConnecting()
+            waiting?.resume()
+            await task.value
+            XCTAssertNotEqual(live.state, .listening)
+            XCTAssertFalse(connection.commands.contains("session.commentary.append"))
+        }
+    }
+
+    func testResponsesStartupDoesNotReadPhoneHistoricalContext() async throws {
+        try await withSyntheticAIConsent {
+            let live = LiveVoiceSession()
+            let connection = MockLiveWebRTC()
+            connection.responsesPilot = true
+            var historicalReads = 0
+            let setup = LiveWebRTCSetup(makeTransport: { connection }) { _, _, validate in try validate(); return "mock-answer" }
+            await live.start(key: "synthetic", today: "", recentContext: { historicalReads += 1; return "Private local archive" }, webRTCSetup: setup, microphonePermission: { true })
+            for _ in 0..<100 where live.state != .listening { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(live.state, .listening)
+            XCTAssertEqual(historicalReads, 0)
+            await live.end()
+        }
+    }
+
+    func testBackendLimitWarningPreservesCaptionSaving() async throws {
+        try await checkWebRTCJournalSave(interrupted: false, limitWarning: true)
+    }
+    func testBackendLimitWarningSurvivesRemoteClosureAndRecovery() async throws {
+        try await checkWebRTCJournalSave(interrupted: true, limitWarning: true)
+    }
+    func testBackendLimitNoticeAcceptsOnlyFixedReasonsAndUUIDs() {
+        let id = UUID().uuidString
+        XCTAssertTrue(LiveVoiceSession.limitNotice(eventID: "journal_backend_limit_output_" + id)?.contains("incomplete") == true)
+        XCTAssertTrue(LiveVoiceSession.limitNotice(eventID: "journal_backend_limit_responses_" + id)?.contains("not completed") == true)
+        XCTAssertNil(LiveVoiceSession.limitNotice(eventID: "journal_backend_limit_output_not-a-uuid"))
+        XCTAssertNil(LiveVoiceSession.limitNotice(eventID: "journal_backend_limit_arbitrary_" + id))
+    }
+
+    private func checkWebRTCJournalSave(interrupted: Bool, hostedRetry: Bool = false, pilot: Bool = false, limitWarning: Bool = false) async throws {
         try await withSyntheticAIConsent {
             let folder = FileManager.default.temporaryDirectory.appending(path: "mock-webrtc-" + UUID().uuidString)
             folders.append(folder)
             let db = try ModelContainer(for: VoiceDatabase.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
             let capture = ConversationTurnCapture(enabled: true, directory: folder.appending(path: "capture"))
             let connection = MockLiveWebRTC()
+            connection.responsesPilot = true
+            var localLookups = 0
             var calls: [String] = []
             let voice = VoiceJournalCoordinator(
                 recoveryDirectory: folder.appending(path: "recovery"),
@@ -681,17 +738,29 @@ final class FullTranscriptOrganizerTests: XCTestCase {
                 XCTAssertNotNil(settings["instructions"])
                 return "mock-answer"
             }
-            voice.configure(context: db.mainContext, persistence: JournalPersistence(), syncTurns: { _ in
+            voice.configure(context: db.mainContext, persistence: JournalPersistence(), memoryRead: { _ in
+                localLookups += 1; throw URLError(.notConnectedToInternet)
+            }, memoryScope: { "synthetic-scope" }, syncTurns: { _ in
                 await capture.sync(owner: "synthetic-owner", drainClosed: true,
                                    immutableSessionStorage: true, storageVersion: 4) { $0.session_payload.revision }
             })
             await voice.start(microphonePermission: { true })
             for _ in 0..<100 where voice.live.state != .listening { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertEqual(voice.live.state, .listening)
+            if pilot {
+                XCTAssertTrue(voice.live.responsesBackendActive)
+                connection.emit(["type": "session.delegation.created", "offset_ms": 100,
+                                 "delegation": ["target": "client", "id": "unexpected-client"]])
+            }
             connection.emit(["type": "session.input_transcript.delta", "event_id": "user",
                              "delta": "I tested the journal.", "start_ms": 0, "end_ms": 100])
             connection.emit(["type": "session.output_transcript.delta", "event_id": "assistant",
                              "delta": "It worked.", "start_ms": 200, "end_ms": 300])
+            if limitWarning {
+                connection.emit(["type": "session.commentary.appended", "client_event_id": "journal_backend_limit_output_" + UUID().uuidString])
+                for _ in 0..<100 where voice.live.backendLimitNotice == nil { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertNotNil(voice.live.backendLimitNotice)
+            }
             if interrupted {
                 connection.disconnect()
             } else {
@@ -704,9 +773,11 @@ final class FullTranscriptOrganizerTests: XCTestCase {
             }
             await voice.recoverPending(explicitRetry: true)
             XCTAssertEqual(voice.live.state, terminal)
+            if limitWarning { XCTAssertTrue(voice.conversationError?.contains("incomplete") == true) }
             XCTAssertEqual(connection.commands, interrupted ? ["session.commentary.append"] : ["session.commentary.append", "session.close"])
             if !interrupted { XCTAssertTrue(connection.microphoneMuted) }
             XCTAssertEqual(connection.closeCount, 1)
+            XCTAssertEqual(localLookups, 0)
             if hostedRetry {
                 await voice.recoverPending(explicitRetry: true)
                 XCTAssertTrue(calls.isEmpty)
@@ -793,12 +864,13 @@ private final class MockLiveWebRTC: LiveWebRTCTransport {
     private(set) var commands: [String] = []
     private(set) var microphoneMuted = false
     private(set) var closeCount = 0
+    var responsesPilot = false
 
     init() { (events, continuation) = AsyncThrowingStream.makeStream() }
     func start(exchange: (String) async throws -> String) async throws {
         let answer = try await exchange("mock-offer")
         XCTAssertEqual(answer, "mock-answer")
-        emit(["type": "session.started", "session": ["id": "mock-session"]])
+        emit(["type": "session.started", "session": ["id": "mock-session", "delegation": ["type": responsesPilot ? "responses" : "client"]]])
     }
     func send(_ data: Data) throws {
         let event = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])

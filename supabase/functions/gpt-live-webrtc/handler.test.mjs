@@ -11,7 +11,7 @@ const key = "test-server-only-key"
 
 function setup({ providerEnabled = true, openAIKey = key, userStatus = 200, approved = true,
   grant = active(), refreshedGrant = grant, providerStatus = 201, providerAnswer,
-  claimSetup = async () => true, closeUnarmed = async () => {}, retainSetup, onProvider } = {}) {
+  capabilitiesAnswer = {protocol:1,responses:true}, claimSetup = async () => true, closeUnarmed = async () => {}, retainSetup, onProvider, onSetup } = {}) {
   const calls = []
   const logged = []
   let checks = 0
@@ -33,16 +33,16 @@ function setup({ providerEnabled = true, openAIKey = key, userStatus = 200, appr
       assert.equal(url, "https://api.openai.com/v1/live/sessions")
       await onProvider?.(options)
       return Response.json(providerAnswer ?? {
-        supervised: true, session: { id: "live_test", unexpected: key },
+        responses:{version:1,type:'responses'},supervised: true, session: { id: "live_test", unexpected: key },
         transport: { type: "webrtc", sdp, unexpected: key },
       }, { status: providerStatus })
     },
   }
-  config.createSession = async ({payload},signal) => config.fetcher("https://api.openai.com/v1/live/sessions", {
-    method: "POST", redirect: "error", signal, headers: { Authorization: "Bearer " + openAIKey, "Content-Type": "application/json" }, body: JSON.stringify(payload),
-  })
+  config.createSession = async (input,signal) => {if(input.capabilities===true)return Response.json(capabilitiesAnswer);onSetup?.(input);return config.fetcher("https://api.openai.com/v1/live/sessions", {
+    method: "POST", redirect: "error", signal, headers: { Authorization: "Bearer " + openAIKey, "Content-Type": "application/json" }, body: JSON.stringify(input.payload),
+  })}
   const handler = createHandler(config)
-  const request = (authorization = bearer, offer = JSON.stringify({ sdp, talkID, instructions: "", input: [{ content: [{ text: "" }] }] }), contentType = "application/json", signal) => handler(new Request("http://localhost/call", {
+  const request = (authorization = bearer, offer = JSON.stringify({ responses:{version:1,timeZone:"UTC"}, sdp, talkID, instructions: "", input: [{ content: [{ text: "" }] }] }), contentType = "application/json", signal) => handler(new Request("http://localhost/call", {
     signal,
     method: "POST",
     headers: { ...(authorization ? { Authorization: authorization } : {}), "Content-Type": contentType },
@@ -56,6 +56,14 @@ test("signed-out and malformed requests never reach upstream", async () => {
   assert.equal((await request(null)).status, 401)
   assert.equal((await request("Bearer fake")).status, 401)
   assert.equal(calls.length, 0)
+})
+
+test('older apps, pilot markers and unsupported Responses requests fail before reservation or paid setup',async()=>{
+ for(const responses of [undefined,{version:2,timeZone:'UTC'},{version:1,timeZone:'UTC',owner}]){
+  let claims=0,paid=0;const f=setup({claimSetup:async()=>{claims++;return true},onSetup:()=>paid++})
+  const r=await f.request(bearer,JSON.stringify({sdp,talkID,instructions:'',input:[{content:[{text:''}]}],responses}))
+  assert.equal(r.status,426);assert.equal(claims,0);assert.equal(paid,0)
+ }
 })
 
 test("invalid or expired token stops at Supabase Auth", async () => {
@@ -78,7 +86,7 @@ test("approved account negotiates GPT-Live using the server key and fixed voice"
   const response = await request()
   assert.equal(response.status, 201)
   assert.equal(response.headers.get("Cache-Control"), "no-store")
-  assert.deepEqual(await response.json(), { session: { id: "live_test" }, transport: { type: "webrtc", sdp } })
+  assert.deepEqual(await response.json(), { responses:{version:1,type:"responses"}, session: { id: "live_test" }, transport: { type: "webrtc", sdp } })
   assert.equal(calls.length, 17)
   assert.equal(calls[0].options.headers.Authorization, bearer)
   assert.equal(calls[1].options.headers.Authorization, bearer)
@@ -91,7 +99,6 @@ test("approved account negotiates GPT-Live using the server key and fixed voice"
       store: false,
       audio: { output: { voice: "meridian" } },
       instructions: "", input: [{ role: "developer", content: [{ type: "input_text", text: "" }] }],
-      delegation: { type: "client", acknowledgement_delay_ms: 800 },
       client: {
         data_channel: {
           allowed_client_events: ["session.close", "session.commentary.append", "session.thinking.append", "session.instructions.append"],
@@ -112,7 +119,7 @@ test("approved account negotiates GPT-Live using the server key and fixed voice"
 
 test("rejects malformed and oversized offers before OpenAI", async () => {
   const { request, calls } = setup()
-  assert.equal((await request(bearer, "not SDP", "application/sdp")).status, 400)
+  assert.equal((await request(bearer, "not SDP", "application/sdp")).status, 426)
   assert.equal((await request(bearer, sdp + "a".repeat(65536), "application/sdp")).status, 413)
   assert.equal(calls.length, 8)
 })
@@ -177,7 +184,7 @@ test("native setup permits journal recall and captions with fixed Meridian setti
   const { request, calls } = setup()
   const input = [{ role: "developer", content: [{ type: "input_text", text: "Synthetic opening context." }] }]
   const response = await request(bearer, JSON.stringify({
-    sdp, talkID, instructions: "Use synthetic journal context.", input, model: "ignored", voice: "ignored",
+    responses:{version:1,timeZone:"UTC"}, sdp, talkID, instructions: "Use synthetic journal context.", input, model: "ignored", voice: "ignored",
   }), "application/json")
   assert.equal(response.status, 201)
   const body = JSON.parse(calls.find(call => call.url.includes("api.openai.com")).options.body)
@@ -186,14 +193,14 @@ test("native setup permits journal recall and captions with fixed Meridian setti
   assert.equal(body.session.model, "gpt-live-1")
   assert.equal(body.session.audio.output.voice, "meridian")
   assert.equal(body.session.store, false)
-  assert.equal(body.session.delegation.type, "client")
+  assert.equal(body.session.delegation, undefined) // Railway owns Responses configuration, never the phone.
   assert.ok(body.session.client.data_channel.allowed_client_events.includes("session.commentary.append"))
   assert.ok(body.session.client.data_channel.allowed_server_events.some(event => event.type === "session.delegation.created"))
 })
 
 test("invalid native context never reaches OpenAI", async () => {
   const { request, calls } = setup()
-  assert.equal((await request(bearer, JSON.stringify({ sdp, talkID, instructions: [] }), "application/json")).status, 400)
+  assert.equal((await request(bearer, JSON.stringify({ responses:{version:1,timeZone:"UTC"}, sdp, talkID, instructions: [] }), "application/json")).status, 400)
   assert.equal(calls.length, 4)
 })
 
@@ -244,7 +251,7 @@ test("all accounts use one setup path without a test marker or account-specific 
       supabaseURL: "https://example.supabase.co", publishableKey: "synthetic", providerEnabled: true,
       openAIKey: key, claimSetup: async (account, talk) => { assert.equal(account, id); assert.equal(talk, talkID); return ++claims === 1 },
       closeUnarmed: async () => assert.fail("Valid session was closed"),
-      createSession: async () => Response.json({supervised:true,session:{id:"live_test"},transport:{type:"webrtc",sdp}},{status:201}),
+      createSession: async input => input.capabilities===true?Response.json({protocol:1,responses:true}):Response.json({responses:{version:1,type:'responses'},supervised:true,session:{id:"live_test"},transport:{type:"webrtc",sdp}},{status:201}),
       fetcher: async url => {
         const path = new URL(url).pathname
         if (path.endsWith("/user")) return Response.json({ id, email_confirmed_at: "yes" })
@@ -254,7 +261,7 @@ test("all accounts use one setup path without a test marker or account-specific 
         return Response.json({ session: { id: "live_test" }, transport: { type: "webrtc", sdp } }, { status: 201 })
       },
     })
-    const call = () => handler(new Request("https://example.invalid", { method: "POST", headers: { Authorization: bearer, "Content-Type": "application/json" }, body: JSON.stringify({ sdp, talkID, instructions: "", input: [{ content: [{ text: "" }] }] }) }))
+    const call = () => handler(new Request("https://example.invalid", { method: "POST", headers: { Authorization: bearer, "Content-Type": "application/json" }, body: JSON.stringify({ responses:{version:1,timeZone:"UTC"}, sdp, talkID, instructions: "", input: [{ content: [{ text: "" }] }] }) }))
     assert.equal((await call()).status, 201)
     assert.equal((await call()).status, 409)
   }
@@ -273,4 +280,13 @@ test("a malformed media answer closes a known session", async () => {
   const mock = setup({ providerAnswer: { session: { id: "live_test" }, transport: { type: "webrtc", sdp: "invalid" } }, closeUnarmed: async id => closed.push(id) })
   assert.equal((await mock.request()).status, 502)
   assert.deepEqual(closed, ["live_test"])
+})
+
+test('disabled, incompatible or unavailable backend capabilities stop before reservation and provider dispatch',async()=>{
+ for(const capabilitiesAnswer of [{protocol:1,responses:false},{protocol:2,responses:true},{ready:true},null]){
+  let claims=0,paid=0
+  const f=setup({capabilitiesAnswer,claimSetup:async()=>{claims++;return true},onSetup:()=>paid++})
+  assert.equal((await f.request()).status,503)
+  assert.equal(claims,0);assert.equal(paid,0)
+ }
 })

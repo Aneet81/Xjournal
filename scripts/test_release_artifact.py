@@ -75,6 +75,12 @@ class ReleaseArtifactTests(unittest.TestCase):
             'JournalWebRTCSetupURL': origin + '/functions/v1/gpt-live-webrtc',
             'JournalTalkOrganizationURL': origin + '/functions/v1/organize-talk'}
         info.write_bytes(plistlib.dumps(configured)); m.validate_services(self.app)
+        info.write_bytes(plistlib.dumps({**configured, 'JournalResponsesAcceptanceEnabled': 'YES'}))
+        with self.assertRaises(m.Rejected): m.validate_services(self.app)
+        m.validate_services(self.app, allow_responses_acceptance=True)
+        for invalid in (True, 'yes', '', '$(UNEXPANDED)'):
+            info.write_bytes(plistlib.dumps({**configured, 'JournalResponsesAcceptanceEnabled': invalid}))
+            with self.assertRaises(m.Rejected): m.validate_services(self.app, allow_responses_acceptance=True)
         for key, value in [('SUPABASE_PUBLISHABLE_KEY', 'sk-synthetic-secret'),
                            ('JournalAIGatewayURL', 'https://developer.example.ts.net'),
                            ('JournalWebRTCSetupURL', 'https://other.supabase.co/functions/v1/gpt-live-webrtc'),

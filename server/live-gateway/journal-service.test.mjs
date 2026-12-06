@@ -23,7 +23,7 @@ test('private service requires its server secret and never dispatches for an unr
   const rejected=await fetch(origin+'/setup',{method:'POST',headers:{'Content-Type':'application/json','X-Journal-Service-Secret':env.JOURNAL_SERVICE_SECRET},body:JSON.stringify({grant:{owner:'11111111-1111-4111-8111-111111111111',sessionID:'22222222-2222-4222-8222-222222222222',consentID:'33333333-3333-4333-8333-333333333333'},talkID:'44444444-4444-4444-8444-444444444444',payload:{}})})
   now+=15001;assert.equal((await fetch(origin+'/healthz')).status,503)
   assert.equal((await fetch(origin+'/ready',{headers:{'X-Journal-Service-Secret':env.JOURNAL_SERVICE_SECRET}})).status,503)
-  assert.equal(rejected.status,503);assert.ok(! (await rejected.text()).includes(env.OPENAI_API_KEY));assert.ok(rpcCalls>=2)
+  assert.equal(rejected.status,503);assert.ok(! (await rejected.text()).includes(env.OPENAI_API_KEY));assert.equal(rpcCalls,1) // Disabled Responses rejects before any reservation RPC.
  }finally{await service.shutdown()}
 })
 

@@ -14,7 +14,13 @@ A blank committed-local result falls through to authenticated cloud lookup rathe
 
 Talk and native authorized callers share the same authenticated date/session loader. [Versioned response, bounds and pending-state limits](JOURNAL_READING.md).
 
-## Runtime
+## Responses-only voice candidate
+
+The owner now requires Responses-only supported voice. The local [delivery candidate](RESPONSES_ONLY_DELIVERY.md) uses ordinary authenticated setup and exactly get_day, removes Mac/two-mode/client fallback dependencies and leaves historical client readers below outside the supported voice path. Both models receive the same fixed call-start local date/timezone. Relative dates stay anchored to that date even after midnight; explicit date corrections still select the requested day. There is no rollover update/timer, date expiry, midnight cutoff or restart. Existing account/consent expiry and call protections remain. Existing current-day opening information/audio/captions/saving are retained; historical archive context and lookup interpretation are backend-owned. Current installed/deployed evidence is in [Status](STATUS.md#stage-five-acceptance-preparation).
+
+## Historical client runtime (not the supported Responses candidate)
+
+The default-inactive [server-side get_day reader](DURABLE_JOURNAL_SERVICES.md#single-get_day-tool) reads only the saved daily journal fields and uses Responses delegation through Railway sideband. Only explicit pilot selection routes a session through it; the ordinary native readers below remain active. It adds no transcripts/findings/topic/month tools. [Delivery and limits](STATUS.md#responses-get_day-local-stage).
 
 `LiveVoiceSession` forwards captions/delegations to `VoiceRecallCoordinator` without blocking microphone/audio handling. It constructs revisable request windows only for provider-delegated work and runs `SingleDayMemory`; resolved-date progress requests a brief spoken acknowledgment before results. The installed build-15 owner's authenticated Supabase client SELECTs only `journal_entries`, `daily_findings`, `session_conversations` and `session_contributions`, paginated by `day_key`. Session-ID lookup uses the canonical session table. It no longer requests daily raw projections or legacy fragment tables. Organized history remains readable when its owner-approved old raw test source has been removed; missing dialogue is reported honestly. Local normalization preserves current script text and the receipt linkage. Historical decoders remain for local/private backups, not live legacy cloud retrieval. Cloud reads explicitly filter user ID plus RLS and perform no sync/restore. `SingleDayMemory` separately uses committed local journals first for supported day/field requests, falling back to cloud for absence, all-source requests, and refresh as described below. Production rollout is tracked in [Status](STATUS.md).
 

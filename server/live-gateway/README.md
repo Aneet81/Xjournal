@@ -1,8 +1,20 @@
-# Journal GPT-Live relay — isolated candidate
+# Journal service tests and legacy relay reference
 
-**Document purpose:** Defines the isolated AI gateway runtime, configuration, authorization, controls, and remaining deployment gates. Native integration is in main, but a configured, hosted, accepted service is a separate requirement.
+**Document purpose:** Explains free local workflow verification and preserves the retired relay reference. Current normal voice uses authenticated Responses delegation through the hosted journal service; [Status](../../docs/STATUS.md#stage-five-acceptance-preparation) owns deployment/installation facts.
 
-This is a localhost-tested server candidate, **not deployed, enabled in the iPhone, or ready for public traffic**. The retained full-audio adapter has an empty `JOURNAL_AI_GATEWAY_URL` build setting; shared hosted WebRTC is the default release route, and distribution preflight rejects a relay override; nothing is installed or activated. See [credential checkpoint](../../docs/OPENAI_CREDENTIAL_CHECKPOINT.md) for all remaining routes and gates.
+## Free Responses workflow simulation
+
+From the repository root, run `npm --prefix server/live-gateway run test:responses-simulation` (with the existing locked dependencies installed). It runs in under a second on the inspected Mac and requires only permission to open local loopback sockets. No real credentials, OpenAI request, production database, phone, microphone or paid audio is needed. There is no new service or environment configuration.
+
+The simulation connects the actual voice Edge handler, supervisor HTTP client, journal HTTP service, sideband/tool handler and End control through local HTTP/WebSocket servers. Auth, database and model responses are explicitly synthetic; every outbound application URL is rewritten to127.0.0.1 and unexpected hosts fail. Fixtures include two independent accounts and saved records. Seven cases cover normal Responses-only setup/get_day results/continuations for both accounts, a supplied corrected date, missing and other-account records, old/disabled/unreachable/revoked setup, and End/revocation during a delayed read. All services/sockets are cleaned up after each case. The ordinary `npm test` also discovers these cases.
+
+This proves application wiring and result delivery, not spoken date recognition, model reading/grounding, real SQL/RLS or audible playback. Synthetic SDP is a setup placeholder, not a real WebRTC/audio endpoint. Reuse the passed real PostgreSQL and physical voice evidence for those boundaries; the existing native mock transport/save/recovery tests and opt-in local WebRTC microphone test remain separate checks. [Evidence and limits](../../docs/VERIFICATION.md#free-responses-workflow-simulation).
+
+## Historical relay candidate (retired for supported voice)
+
+The remaining sections describe the older full-audio relay. Its supported voice endpoint now rejects upgrades with410; the explicit constructor-only test seam preserves historical regression cases. These sections do not authorize client delegation/fallback or replace the normal Responses-only service.
+
+At the historical relay checkpoint, this was a localhost-tested candidate, **not deployed, enabled in the iPhone, or ready for public traffic**. The retained full-audio adapter has an empty `JOURNAL_AI_GATEWAY_URL` build setting; shared hosted WebRTC is the default release route, and distribution preflight rejects a relay override; nothing is installed or activated. See [credential checkpoint](../../docs/OPENAI_CREDENTIAL_CHECKPOINT.md) for all remaining routes and gates.
 
 `npm ci --ignore-scripts` then `npm test` runs real local WebSocket pairs with synthetic Auth/provider fixtures. Tests never load a real OpenAI key or contact OpenAI/Supabase. Node >=22, pinned `ws` 8.22.2 and lockfile; no install scripts.
 
@@ -71,3 +83,19 @@ The RPC SQL under `sql/` passed real isolated PostgreSQL/Auth/PostgREST lifecycl
 
 
 The synthetic hosted-duration fixture lives in `scripts/hosted_long_request_fixture.mjs`, outside runtime imports. Run `node --test ../../scripts/test_hosted_long_request_fixture.mjs` from this directory. It requires a compact schema with exactly28,000 one-digit array values, rejecting short explanatory text and truncation before judging dispatched duration. It supplies no credentials, admission bypass, production selector, fake delay or automatic paid runner. Live execution still requires the normal confirmed synthetic account/consent, common admission, independent bounded shutoff and explicit paid-test approval; generic response transport does not prove native journal decoding/apply acceptance.
+
+## Isolated Responses voice pilot
+
+The shared service retains ordinary client-delegation behavior. Only a trusted optional primary-service `JOURNAL_RESPONSES_PILOT` JSON setting plus a matching native pilot request selects Responses with exactly `get_day`. The setting binds `owner`, `sessionID`, `talkID`, `timeZone` and absolute `expiresAt`; absent/empty values leave the pilot disabled. Never put this setting on the watchdog or replace existing login, secrets, admission or call supervision. The Debug Simulator fixture cannot opt in on Release/device builds. No separate Responses HTTP request, service or stored tool history is introduced.
+
+The approved single call is complete and the setting is empty. More paid calls/activation require a new bounded scope; the remaining voice acceptance is not a backend-startup task. [Current delivery](../../docs/STATUS.md#responses-voice-pilot-preparation), [exact scope/rollback](../../docs/RESPONSES_VOICE_PILOT.md), and [hosted evidence/limits](../../docs/VERIFICATION.md#responses-voice-pilot-hosted-result).
+
+
+The [focused retest controls](../../docs/RESPONSES_VOICE_RETEST.md) additionally accepts optional trusted `maxCallSeconds` (integer30–480, default480) and `verification.records` with exactly two case/date/field/journal/word fingerprints. These are primary pilot-only controls, not client arguments or model context. Result and completed-answer observers emit only aliases/match flags plus existing correlation IDs, and cannot fail model continuation. The owner-approved primary deployment now contains these controls. Its earlier December4 attempt was blocked before provider dispatch by a shared voice-budget hold, subsequently reconciled as recorded below; speech outcomes remain untested. Test consent/login were revoked and stored selection emptied without another restart; the running bound configuration is ineligible through revocation/expiry. A further attempt needs fresh bounded approval. The free acoustic recording gate passed, while a separate digital output track remains unavailable. No native update or watchdog change is required.
+
+
+The owner-approved allowance accounting migration and exact real634/600 reconciliation are now applied; all limits and future anomaly guards remain. A following63-second Simulator call verified connection/End/capture/organization but did not exercise the intended saved-day prompts. Pilot consent/session are revoked and stored selection empty; the process's bound snapshot is ineligible via authority/expiry. No tool-result/readback acceptance is claimed. See [current delivery](../../docs/STATUS.md#responses-voice-pilot-preparation) and [operator handoff/next-approval limits](../../docs/RESPONSES_VOICE_RETEST.md#reconciled-allowance-and-following-call).
+
+## Local shutdown recovery follow-up
+
+The owner-authorized source fix starts provider close alongside bookkeeping and uses the existing15-second timeout for the whole attempt, including close-only attach/send. Abort releases pending sideband sends/handshakes and disposes late sockets. Coalesced numeric usage writes cannot delay received terminal facts; terminal retry/drain and unknown reservations remain conservative. The SQL replacement/rollback under `sql/voice-shutdown-recovery.*.sql` are reviewed templates for the now-applied canonical migrations. Exact454cc0b is deployed on both existing services after an initial rollback and explicit-commit retry; limits and the paid-pilot hold remain. [Delivery and maintenance interruption](../../docs/VOICE_SHUTDOWN_ROLLOUT_PLAN.md#execution-result). [Evidence and residual limits](../../docs/VOICE_LIMIT_INVESTIGATION.md#shutdown-and-watchdog-fixes).

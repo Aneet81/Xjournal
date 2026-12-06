@@ -41,8 +41,12 @@ final class VoiceJournalCoordinator {
     }
     private static let sourceReviewHoldMessage = "A changed or unreadable cloud checkpoint needs review. Both source copies are kept."
     var conversationError: String? {
-        guard captionProjectionIsSourceReview else { return captionProjectionError ?? error }
-        return error == Self.sourceReviewHoldMessage ? nil : error
+        let existing = captionProjectionIsSourceReview
+            ? (error == Self.sourceReviewHoldMessage ? nil : error)
+            : (captionProjectionError ?? error)
+        guard let notice = live.backendLimitNotice else { return existing }
+        guard let existing, existing != notice else { return notice }
+        return existing + "\n" + notice
     }
     /// UI acknowledgment identity only; never clears the underlying source hold.
     var sourceReviewNoticeKey: String? {
@@ -355,6 +359,7 @@ final class VoiceJournalCoordinator {
         completedWithoutJournalAddition = false
         organizationNeedsRetry = false
         do {
+            guard webRTCSetup != nil else { throw JournalRecordingError.message("Backend voice is unavailable. Your saved work is kept.") }
             _ = try (AISharingContext.consent ?? AISharingConsent.shared).requirePermission()
             // Full session capture is now the only new-talk workflow; retain an existing upload pause.
             if savesTalks && !turnCapture.enabled { try turnCapture.setCanaryEnabled(true) }
@@ -362,14 +367,7 @@ final class VoiceJournalCoordinator {
             guard let key = try webRTCSetup == nil ? startCredential() : "server-authenticated", !key.isEmpty else {
                 throw JournalRecordingError.message("The signed-in AI service is unavailable. Saved work is kept.")
             }
-            if let memoryRead {
-                live.memory=SingleDayMemory(read:memoryRead,scope:memoryScope,journalRead:journalRead,monthRead:monthRead) { question,sources,issues,previous in
-                    try await DayMemoryAnswerer.answer(question:question,sources:sources,issues:issues,previous:previous,key:key)
-                }
-                if let topicSearch, let topicRead {
-                    live.memory?.topic = TopicMemory(candidates: topicSearch, read: topicRead, scope: memoryScope)
-                }
-            } else { live.memory=nil }
+            live.memory = nil // All supported voice journal reasoning is backend-owned.
             current = nil
             var audioURL: URL?
             if savesTalks {
